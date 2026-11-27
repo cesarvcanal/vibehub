@@ -18,7 +18,7 @@ import { clipLine } from "../../utils/clipLine.js";
 import {
   MAX_ROUNDS, MERGE_GATE_AUTO_RETRIES, mergeGateSelfHealing, applyAuthorResponses, applyReviewerVerdicts, autoMergeEligible, cardsToConclude, waivedText, type ReviewOrders, blockingOpen, normalizeSubmittedFindings, pendingImprovements, pendingQuestions,
   isReviewClosed, phaseAfterReviewerRound, reopensOnNewHead, IMPASSE_ROUNDS, type HeadMovedCause, type HeadMovedFrom,
-  type AuthorAnswerStatus, type Finding, type FindingStatus, type Review, type ReviewEvent, type ReviewEventItem,
+  type AuthorAnswerStatus, type Finding, type FindingStatus, type MergeGate, type Review, type ReviewEvent, type ReviewEventItem,
   fleetRunForReaders, type ReviewFleetRun, type SubmittedFinding,
 } from "./model.js";
 import { findActiveAnalysisCard } from "./analysisReport.js";
@@ -400,6 +400,10 @@ async function refuseAutoMerge(r: Review, why: string): Promise<void> {
 /** Reviews with the merge gate running in THIS process: a recorded `running` absent from here is from before a deploy. */
 const mergeGatesRunning = new Set<string>();
 
+export const MERGE_GATE_REREAD_MS = 5 * 60_000;
+
+const mergeGateUnreadAt = new Map<string, number>();
+
 /** Whether that review's merge gate is running now, in this process. */
 export function mergeGateRunning(reviewId: string): boolean {
   return mergeGatesRunning.has(reviewId);
@@ -413,11 +417,14 @@ export function mergeGateRunning(reviewId: string): boolean {
 function needsMergeGate(r: Review, again: boolean): boolean {
   if (r.phase !== "ready" || !r.reviewedSha || mergeGatesRunning.has(r.id)) return false;
   const gate = r.mergeGate?.sha === r.reviewedSha ? r.mergeGate : undefined;
-  if (!gate || gate.state === "running") return true;
+  if (!gate) return Date.now() - (mergeGateUnreadAt.get(r.id) ?? 0) >= MERGE_GATE_REREAD_MS;
+  if (gate.state === "running") return true;
   return again && gate.state === "failed";
 }
 
 type MergeVerdict = GateResult & { conflict?: true };
+
+const ciUnread = (verdict: MergeVerdict): boolean => verdict.unread === true || verdict.pending === true;
 
 async function readMergeVerdict(r: Review, sha: string): Promise<MergeVerdict> {
   try {
@@ -467,6 +474,10 @@ async function checkMergeGate(reviewId: string, opts: { again?: boolean; by?: st
       };
     });
     const verdict = await readMergeVerdict(r, sha);
+    if (ciUnread(verdict)) {
+      await keepMergeGateAfterUnreadCi(reviewId, sha, previous?.state === "failed" ? previous : undefined, verdict, opts.by);
+      return;
+    }
     let landed = false as boolean;
     const sameFailureKind = previous?.conflict === verdict.conflict;
     const failures = sameFailureKind ? failuresBefore + 1 : 1;
@@ -498,6 +509,30 @@ async function checkMergeGate(reviewId: string, opts: { again?: boolean; by?: st
   } finally {
     mergeGatesRunning.delete(reviewId);
   }
+}
+
+async function keepMergeGateAfterUnreadCi(
+  reviewId: string, sha: string, previous: MergeGate | undefined, verdict: MergeVerdict, by: string | undefined,
+): Promise<void> {
+  mergeGateUnreadAt.set(reviewId, Date.now());
+  const commit = sha.slice(0, 7);
+  const nextRead = previous
+    ? "o veredito anterior continua valendo, e \"Tentar de novo\" lê o CI outra vez"
+    : `o painel aberto lê o CI de novo em ${MERGE_GATE_REREAD_MS / 60_000} min, e o Mergear lê na hora`;
+  await mutateReview(reviewId, (x) => {
+    if (x.phase !== "ready" || x.reviewedSha !== sha) return;
+    if (previous) x.mergeGate = previous;
+    else delete x.mergeGate;
+    note(
+      x, "system",
+      `Não consegui ler o CI do PR no commit aprovado (${commit}): ${clipLine(verdict.output, 300)}. Não é teste vermelho: ${nextRead}.`,
+      by ? { by } : {},
+    );
+  });
+  logger.info(
+    { audit: true, action: "review.merge_gate", review: reviewId, sha, passed: false, unread: true, by },
+    "PR review merge gate could not read the CI",
+  );
 }
 
 async function sendMergeGateFailure(r: Review): Promise<void> {
