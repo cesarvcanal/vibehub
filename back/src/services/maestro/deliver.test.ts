@@ -378,11 +378,11 @@ describe("buildMergeScript", () => {
   });
 
   it("executado de verdade: o conflito que o GitHub ainda não tinha calculado na leitura e recusa no merge sai como conflict", async () => {
-    const r = await runMerge(HEAD_SHA, HEAD_SHA, {
+    const { parsed, log } = await runMerge(HEAD_SHA, HEAD_SHA, {
       mergeable: "UNKNOWN", mergeErrors: ["GraphQL: Pull Request has merge conflicts (mergePullRequest)"],
     });
-    expect(r.parsed).toMatchObject({ merged: false, conflict: true });
-    expect(countLogLines(r.log, "gh pr merge")).toBe(1);
+    expect(parsed).toMatchObject({ merged: false, conflict: true });
+    expect(countLogLines(log, "gh pr merge")).toBe(1);
   });
 
   it("executado de verdade: outra recusa do merge não é repetida", async () => {
