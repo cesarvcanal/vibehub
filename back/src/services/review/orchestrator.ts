@@ -452,15 +452,15 @@ function mergeVerdictNote(r: Review, sha: string, verdict: MergeVerdict, exhaust
  * not even run (runner down, card gone) is red with the reason. Never throws.
  */
 async function checkMergeGate(reviewId: string, opts: { again?: boolean; by?: string } = {}): Promise<void> {
-  const r = await getReview(reviewId).catch((err: unknown) => {
-    logger.warn({ review: reviewId, detail: (err as Error).message }, "PR review merge gate failed to run");
+  const review = await getReview(reviewId).catch((err: unknown) => {
+    logger.warn({ review: reviewId, detail: (err as Error).message }, "could not read the PR review to run its merge gate");
     return undefined;
   });
-  if (!r || !needsMergeGate(r, opts.again === true)) return;
-  const sha = r.reviewedSha as string;
+  if (!review || !needsMergeGate(review, opts.again === true)) return;
+  const sha = review.reviewedSha as string;
   mergeGatesRunning.add(reviewId);
   try {
-    const previous = r.mergeGate?.sha === sha ? r.mergeGate : undefined;
+    const previous = review.mergeGate?.sha === sha ? review.mergeGate : undefined;
     const failuresBefore = previous?.failures ?? (previous?.state === "failed" ? 1 : 0);
     await mutateReview(reviewId, (x) => {
       x.mergeGate = {
@@ -468,7 +468,7 @@ async function checkMergeGate(reviewId: string, opts: { again?: boolean; by?: st
         ...(failuresBefore ? { failures: failuresBefore } : {}), ...(previous?.conflict ? { conflict: true as const } : {}),
       };
     });
-    const verdict = await readMergeVerdict(r, sha);
+    const verdict = await readMergeVerdict(review, sha);
     let landed = false as boolean;
     const sameFailureKind = previous?.conflict === verdict.conflict;
     const failures = sameFailureKind ? failuresBefore + 1 : 1;
