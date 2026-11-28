@@ -491,7 +491,7 @@ export function buildMergeScript(
     `  fi`,
     `  printf '%s\\n' "$MERGE_OUT"`,
     // external: GitHub mergePullRequest via gh 2.100.0 refuses with "Base branch was modified. Review and try the merge again." when the base moves mid-call (seen in a deliver, 2026-11-23; not in GitHub docs)
-    // external: and with "Pull Request has merge conflicts" when `mergeable` still read MERGEABLE or UNKNOWN right after the base moved (measured 2026-11-20; not in GitHub docs)
+    // external: GitHub mergePullRequest via gh 2.100.0 refuses with "Pull Request has merge conflicts" when `mergeable` still read MERGEABLE or UNKNOWN right after the base moved (measured 2026-11-20; not in GitHub docs)
     `  case "$MERGE_OUT" in`,
     `    *"Base branch was modified"*) [ "$MERGE_ATTEMPT" -lt ${MERGE_ATTEMPTS} ] || break; sleep ${MERGE_RETRY_SECONDS} ;;`,
     `    *"Pull Request has merge conflicts"*) echo "${MARKER} error conflict"; exit 0 ;;`,
