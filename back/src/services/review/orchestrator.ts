@@ -455,15 +455,17 @@ async function checkMergeGate(reviewId: string, opts: { again?: boolean; by?: st
   try {
     const r = await getReview(reviewId);
     if (!r || !needsMergeGate(r, opts.again === true)) return;
+    const sha = r.reviewedSha as string;
     mergeGatesRunning.add(reviewId);
-    await runMergeGate(r, opts).finally(() => mergeGatesRunning.delete(reviewId));
+    await runMergeGate(r, sha, opts)
+      .catch((err: unknown) => logger.warn({ review: reviewId, sha, detail: (err as Error).message }, "PR review merge gate failed to run"))
+      .finally(() => mergeGatesRunning.delete(reviewId));
   } catch (err) {
-    logger.warn({ review: reviewId, detail: (err as Error).message }, "PR review merge gate failed to run");
+    logger.warn({ review: reviewId, detail: (err as Error).message }, "PR review merge gate could not read the review");
   }
 }
 
-async function runMergeGate(r: Review, opts: { again?: boolean; by?: string }): Promise<void> {
-  const sha = r.reviewedSha as string;
+async function runMergeGate(r: Review, sha: string, opts: { again?: boolean; by?: string }): Promise<void> {
   const previous = r.mergeGate?.sha === sha ? r.mergeGate : undefined;
   const failuresBefore = previous?.failures ?? (previous?.state === "failed" ? 1 : 0);
   await mutateReview(r.id, (x) => {
