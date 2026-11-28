@@ -146,6 +146,16 @@ describe("turno parado", () => {
     expect(markNewlyStalledTurns(1_000 + STALLED)).toEqual([{ cardId: "card-1", sentAt: 1_000, lastSignalAt: 1_000 }]);
   });
 
+  it("com duas ferramentas do agente principal abertas, o turno só volta a contar o silêncio quando as duas devolvem resultado", () => {
+    noteTurnEvent("card-1", { type: "tool_use", id: "tool-1" }, 0);
+    noteTurnEvent("card-1", { type: "tool_use", id: "tool-2" }, 0);
+    noteTurnSent("card-1", 1_000);
+    noteTurnEvent("card-1", { type: "tool_result", id: "tool-1" }, 2_000);
+    expect(markNewlyStalledTurns(2_000 + STALLED)).toEqual([]);
+    noteTurnEvent("card-1", { type: "tool_result", id: "tool-2" }, 400_000);
+    expect(markNewlyStalledTurns(400_000 + STALLED)).toEqual([{ cardId: "card-1", sentAt: 1_000, lastSignalAt: 400_000 }]);
+  });
+
   it("bloco de ferramenta aberto e abandonado sem o tool_use não deixa o turno imune", () => {
     noteTurnSent("card-1", 0);
     noteTurnEvent("card-1", { type: "tool_use_start", id: "tool-abortado" }, 1_000);
