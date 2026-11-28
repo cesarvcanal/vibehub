@@ -3136,6 +3136,23 @@ describe("gate do merge rodado quando a revisão fica pronta", () => {
     expect(after.log.at(-1)?.text).toMatch(/Testes do merge vermelhos/);
   });
 
+  it("caso real: leituras do painel com o gate rodando não abrem outro gate, e o autor recebe a falha uma vez só", async () => {
+    const o = await load();
+    const { author, review } = await started(o);
+    mergeGateVerdict.answer = RED;
+    const gateHeld = { release: () => {} };
+    gateGate = new Promise<void>((resolve) => { gateHeld.release = resolve; });
+    await o.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [], headSha: SHA1, summary: "limpo" });
+    await vi.waitFor(() => expect(gateSpy).toHaveBeenCalledTimes(1));
+    const panelReads = Array.from({ length: 5 }, () => o.store.getReview(review.id).then((now) => o.orch.reviewForRead(now!)));
+    await Promise.all(panelReads);
+    gateHeld.release();
+    await vi.waitFor(async () => expect((await o.store.getReview(review.id))?.mergeGate?.state).toBe("failed"));
+    await vi.waitFor(() => expect(o.orch.mergeGateRunning(review.id)).toBe(false));
+    expect(gateSpy).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls.filter(([card]) => card === author.id)).toHaveLength(1);
+  });
+
   it("pronta num repo sem CI: o merge fica recusado esperando uma pessoa, e o autor não recebe a falha como bug", async () => {
     const o = await load();
     const { author, review } = await started(o);

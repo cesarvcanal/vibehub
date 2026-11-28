@@ -452,12 +452,14 @@ function mergeVerdictNote(r: Review, sha: string, verdict: MergeVerdict, exhaust
  * not even run (runner down, card gone) is red with the reason. Never throws.
  */
 async function checkMergeGate(reviewId: string, opts: { again?: boolean; by?: string } = {}): Promise<void> {
-  let sha = "";
+  const r = await getReview(reviewId).catch((err: unknown) => {
+    logger.warn({ review: reviewId, detail: (err as Error).message }, "PR review merge gate failed to run");
+    return undefined;
+  });
+  if (!r || !needsMergeGate(r, opts.again === true)) return;
+  const sha = r.reviewedSha as string;
+  mergeGatesRunning.add(reviewId);
   try {
-    const r = await getReview(reviewId);
-    if (!r || !needsMergeGate(r, opts.again === true)) return;
-    sha = r.reviewedSha as string;
-    mergeGatesRunning.add(reviewId);
     const previous = r.mergeGate?.sha === sha ? r.mergeGate : undefined;
     const failuresBefore = previous?.failures ?? (previous?.state === "failed" ? 1 : 0);
     await mutateReview(reviewId, (x) => {
