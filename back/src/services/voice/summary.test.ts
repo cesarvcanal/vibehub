@@ -62,6 +62,29 @@ describe("summarizeConversation", () => {
     expect(await summarize(`card-d ${failure}`, conversation, healthy)).toBe("agora sim");
   });
 
+  const longErrorCode = "x".repeat(200);
+  it.each([
+    ["com código, diz o código e nunca o corpo", 400, JSON.stringify({ error: { message: "Invalid body: failed to parse JSON value.", type: "invalid_request_error", param: null, code: "invalid_json" } }), "(HTTP 400, invalid_json)"],
+    ["só com o tipo do erro, diz o tipo", 400, JSON.stringify({ error: { message: "bad", type: "invalid_request_error" } }), "(HTTP 400, invalid_request_error)"],
+    ["com código null e tipo, diz o tipo", 400, JSON.stringify({ error: { message: "bad", type: "server_error", code: null } }), "(HTTP 400, server_error)"],
+    ["com código que não é texto, diz só o status", 400, JSON.stringify({ error: { code: 123 } }), "(HTTP 400)"],
+    ["com código enorme, diz só os 80 primeiros caracteres", 400, JSON.stringify({ error: { code: longErrorCode } }), `(HTTP 400, ${longErrorCode.slice(0, 80)})`],
+    ["com JSON null, diz só o status", 400, "null", "(HTTP 400)"],
+    ["sem JSON (página de erro de um proxy), diz só o status", 502, "<html>bad gateway</html>", "(HTTP 502)"],
+  ])("a recusa da OpenAI %s", async (refusalCase, status, responseBody, expectedSuffix) => {
+    const fetchImpl = vi.fn(async () => new Response(responseBody, { status }));
+    const failure = summarize(`card-g ${refusalCase}`, conversation, fetchImpl).catch((err: Error) => err.message);
+    expect(await failure).toBe(`OpenAI refused the conversation summary ${expectedSuffix}`);
+  });
+
+  it("uma mensagem cortada no meio de um emoji ainda sai como Unicode válido para a OpenAI", async () => {
+    const fetchImpl = vi.fn(async () => modelAnswer("resumo"));
+    const emojiAtTheCut = `${"a".repeat(3_998)}😀 fim`;
+    await summarize("card-h", [{ type: "user", text: emojiAtTheCut, at: 1 }], fetchImpl);
+    const [, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
+    expect(JSON.parse(String(init.body)).input).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/);
+  });
+
   it("a chamada desistida (aba fechada) cancela o pedido à OpenAI", async () => {
     const gone = new AbortController();
     const fetchImpl = vi.fn((_url: string, init?: RequestInit) => new Promise<Response>((_resolve, reject) => {
