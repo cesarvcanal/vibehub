@@ -456,11 +456,7 @@ async function checkMergeGate(reviewId: string, opts: { again?: boolean; by?: st
     const r = await getReview(reviewId);
     if (!r || !needsMergeGate(r, opts.again === true)) return;
     mergeGatesRunning.add(reviewId);
-    try {
-      await runMergeGate(r, opts);
-    } finally {
-      mergeGatesRunning.delete(reviewId);
-    }
+    await runMergeGate(r, opts).finally(() => mergeGatesRunning.delete(reviewId));
   } catch (err) {
     logger.warn({ review: reviewId, detail: (err as Error).message }, "PR review merge gate failed to run");
   }
