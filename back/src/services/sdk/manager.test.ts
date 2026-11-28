@@ -3706,4 +3706,38 @@ describe("latência até a primeira resposta — fiação para as falhas da plat
     const sentAt = Date.now();
     expect(markNewlyStalledTurns(sentAt + STALLED_TURN_MS + 1)).toEqual([{ cardId: CARD, sentAt, lastSignalAt: sentAt }]);
   });
+
+  it("result atrasado do driver parado não apaga o turno do sucessor: o silêncio dele ainda vira turno parado", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1_700_000_000_000);
+    ensure();
+    stopCardDriver(CARD);
+    const successor = ensure();
+    injectSystemTurn(successor, "revisa o PR", { kind: "system", name: "vibehub" }, 1);
+    const sentAt = Date.now();
+    spawned[0]!.stdout.emit("data", line({ type: "result", subtype: "aborted", isError: false }));
+    spawned[0]!.emit("close", null, "SIGTERM");
+    expect(markNewlyStalledTurns(sentAt + STALLED_TURN_MS + 1)).toEqual([{ cardId: CARD, sentAt, lastSignalAt: sentAt }]);
+  });
+
+  it("tool_result atrasado do driver parado não fecha a ferramenta que o sucessor tem aberta", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1_700_000_000_000);
+    ensure();
+    stopCardDriver(CARD);
+    const successor = ensure();
+    injectSystemTurn(successor, "revisa o PR", { kind: "system", name: "vibehub" }, 1);
+    spawned[1]!.stdout.emit("data", line({ type: "tool_use", id: "tool-1", name: "Bash", input: {} }));
+    spawned[0]!.stdout.emit("data", line({ type: "tool_result", id: "tool-1", output: "", isError: false }));
+    spawned[0]!.emit("close", null, "SIGTERM");
+    expect(markNewlyStalledTurns(Date.now() + STALLED_TURN_MS + 1)).toEqual([]);
+  });
+
+  it("turno enviado a um driver parado de propósito não vira turno parado", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1_700_000_000_000);
+    injectSystemTurn(ensure(), "revisa o PR", { kind: "system", name: "vibehub" }, 1);
+    stopCardDriver(CARD);
+    expect(markNewlyStalledTurns(Date.now() + STALLED_TURN_MS + 1)).toEqual([]);
+  });
 });
