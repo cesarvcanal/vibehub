@@ -221,7 +221,7 @@ export async function releasePlatformFailureInvestigation(id: string, statusBefo
   return releasedFailure;
 }
 
-export async function resolveRecoveredPlatformFailures(alarmAction: string): Promise<PlatformFailure[]> {
+export async function resolveRecoveredPlatformFailures(alarmAction: string): Promise<void> {
   const recoveredFailures = await store.mutate((doc) => {
     const awaitingOwnerFailures = doc.failures.filter((failure) =>
       failure.action === alarmAction && INVESTIGABLE_STATUSES.includes(failure.status));
@@ -229,7 +229,6 @@ export async function resolveRecoveredPlatformFailures(alarmAction: string): Pro
     return awaitingOwnerFailures.map((failure) => ({ ...failure }));
   });
   for (const failure of recoveredFailures) announceFailureChange({ failure });
-  return recoveredFailures;
 }
 
 export async function setPlatformFailureInvestigationCard(id: string, cardId: string): Promise<PlatformFailure> {
