@@ -1,9 +1,10 @@
 import { describe, it, expect, beforeEach, afterEach, onTestFinished, vi } from "vitest";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathWithFakeDocker } from "../../testkit/fakeDocker.js";
 
 const runScript = vi.fn(async () => ({ stdout: "", stderr: "" }));
 
@@ -461,6 +462,53 @@ describe("parseCiChecks", () => {
     // a token in what gh printed never rides back out in the answer
     expect(p(`fatal: ${TOKEN} rejected\n__VIBEHUB_CI__ done`).output).not.toContain(TOKEN);
   });
+  it("caso real: o motivo que o GitHub anotou no job que falhou (o job que a cobrança do Actions não deixou começar) sai no vermelho, debaixo do link do job", async () => {
+    const { deliver } = await load();
+    const link = "https://github.com/o/r/actions/runs/1/job/141906782905";
+    const billing = "The job was not started because recent account payments have failed or your spending limit needs to be increased.";
+    const stdout = [
+      `[{"name":"Detectar alteração de código","bucket":"fail","link":"${link}"},{"name":"front","bucket":"skipping"}]`,
+      `__VIBEHUB_CI__ annotation 141906782905 ${billing}`,
+      `__VIBEHUB_CI__ done ${HEAD_SHA}`,
+    ].join("\n");
+    expect(deliver.parseCiChecks(stdout)).toEqual({
+      verdict: "fail",
+      output: `CI do PR vermelho: Detectar alteração de código\n  Detectar alteração de código: ${link}\n    ${billing}`,
+    });
+  });
+  it.each([
+    ["stale", "__VIBEHUB_CI__ stale"],
+    ["done de outro commit", `__VIBEHUB_CI__ done ${"e".repeat(40)}`],
+  ])("anotação que imita o marcador %s não muda o veredito nem o commit do CI", async (_marker, message) => {
+    const { deliver } = await load();
+    const stdout = [
+      '[{"name":"back","bucket":"pass"},{"name":"t","bucket":"fail","link":"https://github.com/o/r/actions/runs/1/job/2"}]',
+      `__VIBEHUB_CI__ annotation 2 ${message}`,
+      `__VIBEHUB_CI__ done ${HEAD_SHA}`,
+    ].join("\n");
+    expect(deliver.parseCiChecks(stdout)).toMatchObject({ verdict: "fail", output: expect.stringContaining(`    ${message}`) });
+    expect(deliver.parseCiChecks(stdout.replace('"bucket":"fail"', '"bucket":"pass"')).headSha).toBe(HEAD_SHA);
+  });
+  it("o motivo longo do GitHub sai pelo começo, numa linha só", async () => {
+    const { deliver } = await load();
+    const reason = `The job was not started because ${"x".repeat(5000)}`;
+    const stdout = `[{"name":"t","bucket":"fail","link":"https://github.com/o/r/actions/runs/1/job/2"}]\n__VIBEHUB_CI__ annotation 2 ${reason}\n`;
+    const reasonLine = deliver.parseCiChecks(stdout).output.split("\n")[2] ?? "";
+    expect(reasonLine.startsWith("    The job was not started because")).toBe(true);
+    expect(reasonLine.length).toBeLessThan(1000);
+  });
+  it("cada motivo do GitHub sai debaixo do job dele, nunca do outro job vermelho", async () => {
+    const { deliver } = await load();
+    const backLink = "https://github.com/o/r/actions/runs/1/job/2";
+    const frontLink = "https://github.com/o/r/actions/runs/1/job/12";
+    const stdout = [
+      `[{"name":"back","bucket":"fail","link":"${backLink}"},{"name":"front","bucket":"cancel","link":"${frontLink}"}]`,
+      "__VIBEHUB_CI__ annotation 12 The operation was canceled.",
+      `__VIBEHUB_CI__ done ${HEAD_SHA}`,
+    ].join("\n");
+    expect(deliver.parseCiChecks(stdout).output)
+      .toBe(`CI do PR vermelho: back, front\n  back: ${backLink}\n  front: ${frontLink}\n    The operation was canceled.`);
+  });
   it("names the commit the checks were read on", async () => {
     const { deliver } = await load();
     expect(deliver.parseCiChecks(`[{"name":"b","bucket":"pass"}]\n__VIBEHUB_CI__ done ${HEAD_SHA}\n`).headSha).toBe(HEAD_SHA);
@@ -490,6 +538,58 @@ describe("buildCiChecksScript", () => {
     // the checks are read only once the PR points at the pushed commit
     expect(s.indexOf(`gh pr view '${PR}' --json headRefOid`)).toBeGreaterThan(-1);
     expect(s.indexOf(`gh pr view '${PR}' --json headRefOid`)).toBeLessThan(s.indexOf("gh pr checks"));
+  });
+
+  async function runChecksBodyWithFakeGh(checks: string, annotations: string) {
+    const { deliver } = await load();
+    const root = await mkdtemp(join(tmpdir(), "vibehub-ci-"));
+    onTestFinished(() => rm(root, { recursive: true, force: true }));
+    await mkdir(join(root, "bin"));
+    await writeFile(join(root, "bin", "gh"), [
+      "#!/bin/bash",
+      'echo "gh $*" >> "$ROOT/log"',
+      'case "$1 $2" in',
+      `  "pr view") case "$*" in *headRefOid*) echo "$FAKE_HEAD" ;; *) echo main ;; esac ;;`,
+      `  "pr checks") [ "$#" -gt 5 ] || { printf '%s\\n' "$FAKE_CHECKS"; exit 0; }`,
+      `    printf '%s\\n' "$FAKE_CHECKS" | jq -r "\${7}" ;;`,
+      `  "api repos/o/r/check-runs/2/annotations") printf '%s\\n' "$FAKE_ANNOTATIONS" | jq -r "\${4}" ;;`,
+      "  *) exit 1 ;;",
+      "esac",
+    ].join("\n"), { mode: 0o755 });
+    await writeFile(join(root, "bin", "git"), "#!/bin/bash\n[ \"$1\" = rev-parse ] && echo \"$FAKE_HEAD\"; exit 0\n", { mode: 0o755 });
+    const script = deliver.buildCiChecksScript("vibehub-runner", TOKEN, root, PR, undefined, { waitForChecks: false });
+    const env = { PATH: `${join(root, "bin")}:${await pathWithFakeDocker()}`, ROOT: root, FAKE_HEAD: HEAD_SHA, FAKE_CHECKS: checks, FAKE_ANNOTATIONS: annotations };
+    const stdout = execFileSync("bash", ["-c", script], { env, encoding: "utf8" });
+    const ghCalls = await readFile(join(root, "log"), "utf8");
+    return { ghCalls, parsed: deliver.parseCiChecks(stdout) };
+  }
+
+  it("executado de verdade: só os 3 primeiros motivos de cada job vermelho entram no aviso", async () => {
+    const failures = [1, 2, 3, 4].map((index) => ({ annotation_level: "failure", message: `falha ${index}` }));
+    const { parsed } = await runChecksBodyWithFakeGh(
+      '[{"name":"back","bucket":"fail","link":"https://github.com/o/r/actions/runs/1/job/2"}]',
+      JSON.stringify(failures),
+    );
+    expect(parsed.output).toContain("falha 3");
+    expect(parsed.output).not.toContain("falha 4");
+  });
+
+  it("executado de verdade: job que o GitHub não iniciou por cobrança sai com o motivo, não só com o nome do job", async () => {
+    const link = "https://github.com/o/r/actions/runs/1/job/2";
+    const { parsed } = await runChecksBodyWithFakeGh(
+      `[{"name":"detect","bucket":"fail","link":"${link}"},{"name":"back","bucket":"skipping","link":"https://github.com/o/r/actions/runs/1/job/3"}]`,
+      '[{"annotation_level":"warning","message":"Node 16 is deprecated"},{"annotation_level":"failure","message":"The job was not started because recent account payments have failed.\\nsecond line"}]',
+    );
+    expect(parsed).toEqual({
+      verdict: "fail",
+      output: `CI do PR vermelho: detect\n  detect: ${link}\n    The job was not started because recent account payments have failed.`,
+    });
+  });
+
+  it("executado de verdade: CI verde não pede anotação nenhuma ao GitHub", async () => {
+    const { ghCalls, parsed } = await runChecksBodyWithFakeGh('[{"name":"back","bucket":"pass","link":"https://github.com/o/r/actions/runs/1/job/2"}]', "[]");
+    expect(parsed.verdict).toBe("pass");
+    expect(ghCalls).not.toContain("annotations");
   });
 });
 

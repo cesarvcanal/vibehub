@@ -174,6 +174,13 @@ export interface DeliverOpts {
 
 const MARKER = "__VIBEHUB_DELIVER__";
 const CI_MARKER = "__VIBEHUB_CI__";
+// external: a job's id is its check run id (REST "Get a job for a workflow run" returns check_run_url …/check-runs/<job id>, checked 2026-11-30), whose annotations ("List check run annotations") say why GitHub failed it
+const FAILED_CHECK_RUNS_JQ =
+  `.[] | select(.bucket == "fail" or .bucket == "cancel") | .link // "" | ` +
+  `capture("^https://github\\\\.com/(?<repo>[A-Za-z0-9._-]+/[A-Za-z0-9._-]+)/actions/runs/[0-9]+/job/(?<job>[0-9]+)$") | "\\(.repo)/check-runs/\\(.job)"`;
+const FAILURE_ANNOTATIONS_JQ = `.[] | select(.annotation_level == "failure") | .message | split("\\n")[0]`;
+const CI_ANNOTATIONS_PER_JOB = 3;
+const CI_ANNOTATION_MAX_CHARS = 300;
 
 /** How often the CI checks are re-read while some are still running. */
 export const CI_POLL_SECONDS = 20;
@@ -516,8 +523,9 @@ export const PR_WORKFLOWS_DETECT = [
 
 /**
  * Script for step (c) when the PR has CI: wait for the PR to point at the pushed commit, read `gh pr
- * checks` until nothing is pending (or the wait runs out), then print the last answer read and a marker
- * naming the commit it is about (`__VIBEHUB_CI__ done <sha>`). While checks have not been registered yet,
+ * checks` until nothing is pending (or the wait runs out), then print the last answer read, the reasons
+ * GitHub gave each red job (`__VIBEHUB_CI__ annotation <job id> <message>`) and a marker naming the
+ * commit it is about (`__VIBEHUB_CI__ done <sha>`). While checks have not been registered yet,
  * a repo with workflows keeps asking for `CI_APPEAR_SECONDS`; one without stops at once.
  * `headSha` replaces the worktree's HEAD as "the pushed commit" in merge-only mode, where nothing was
  * pushed and the commit that counts is the reviewed one. PURE.
@@ -557,6 +565,11 @@ export function buildCiChecksScript(
     `  sleep ${CI_POLL_SECONDS}`,
     `done`,
     `printf '%s\n' "$J"`,
+    `case "$J" in *'"bucket":"fail"'*|*'"bucket":"cancel"'*)`,
+    `  for CHECK_RUN_PATH in $(gh pr checks ${shQuote(prUrl)} --json bucket,link --jq ${shQuote(FAILED_CHECK_RUNS_JQ)} 2>/dev/null); do`,
+    `    gh api "repos/$CHECK_RUN_PATH/annotations" --jq ${shQuote(FAILURE_ANNOTATIONS_JQ)} 2>/dev/null | head -n ${CI_ANNOTATIONS_PER_JOB} | sed "s|^|${CI_MARKER} annotation \${CHECK_RUN_PATH##*/} |"`,
+    `  done ;;`,
+    `esac`,
     // The commit these checks are about: the merge is pinned to it.
     `echo "${CI_MARKER} done $HEAD"`,
   ];
@@ -567,7 +580,8 @@ export function buildCiChecksScript(
  * The CI verdict from what `gh pr checks --json name,bucket,link` printed:
  *  - `pass`: every check passed or was skipped — on `headSha`, the commit the script read them for;
  *  - `fail`: some check failed or was cancelled (named in `output`, each with its job link when GitHub
- *    gave one — the red then points straight at the log that failed);
+ *    gave one, and under it the reasons GitHub annotated on that job — the red then points straight at
+ *    the log that failed, or says why the job never ran);
  *  - `pending`: checks still running when the wait ran out, or the PR never moved to the pushed
  *    commit (`stale`) — red either way;
  *  - `error`: any other answer (GitHub down, rate limit, a revoked token, the script died) — the CI
@@ -577,7 +591,7 @@ export function buildCiChecksScript(
 export function parseCiChecks(
   stdout: string,
 ): { verdict: "none" | "pass" | "fail" | "pending" | "error"; output: string; headSha?: string } {
-  if (stdout.includes(`${CI_MARKER} stale`)) {
+  if (new RegExp(`^${CI_MARKER} stale$`, "m").test(stdout)) {
     return { verdict: "pending", output: "o PR ainda não aponta para o commit enviado — o CI dele não foi lido" };
   }
   const body = stdout.replace(new RegExp(`${CI_MARKER} \\S+.*`, "g"), "").trim();
@@ -596,12 +610,18 @@ export function parseCiChecks(
   const named = (buckets: string[]) => checks!.filter((c) => buckets.includes(String(c.bucket))).map((c) => c.name || "?");
   const failed = named(["fail", "cancel"]);
   if (failed.length) {
+    const annotations = [...stdout.matchAll(new RegExp(`^${CI_MARKER} annotation (\\d+) (.+)$`, "gm"))]
+      .map(([, checkRunId, message]) => ({ checkRunId, message: redactSecrets(message ?? "").slice(0, CI_ANNOTATION_MAX_CHARS) }));
+    const annotationLines = (link: string) => annotations
+      .filter((annotation) => link.endsWith(`/job/${annotation.checkRunId}`))
+      .map((annotation) => `\n    ${annotation.message}`)
+      .join("");
     const links = checks
       .filter((c) => ["fail", "cancel"].includes(String(c.bucket)) && typeof c.link === "string" && /^https:\/\//.test(c.link))
-      .map((c) => `\n  ${c.name || "?"}: ${c.link}`);
+      .map((c) => `\n  ${c.name || "?"}: ${c.link}${annotationLines(String(c.link))}`);
     return { verdict: "fail", output: `CI do PR vermelho: ${failed.join(", ")}${links.join("")}` };
   }
-  const headSha = new RegExp(`${CI_MARKER} done ([0-9a-fA-F]{40,64})\\b`).exec(stdout)?.[1]?.toLowerCase();
+  const headSha = new RegExp(`^${CI_MARKER} done ([0-9a-fA-F]{40,64})\\b`, "m").exec(stdout)?.[1]?.toLowerCase();
   const pending = named(["pending"]);
   if (pending.length) return { verdict: "pending", output: `CI do PR ainda rodando: ${pending.join(", ")}`, ...(headSha ? { headSha } : {}) };
   return { verdict: "pass", output: `CI do PR verde: ${checks.map((c) => c.name || "?").join(", ")}`, ...(headSha ? { headSha } : {}) };
