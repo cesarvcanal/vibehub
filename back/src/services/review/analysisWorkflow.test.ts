@@ -94,7 +94,15 @@ describe("frota da análise de PR", () => {
     });
   });
 
-  it("consolidação e juiz rodam em Opus, com esforço alto; contexto e verificação em Sonnet, e o contexto com esforço médio", async () => {
+  it("o contexto descreve o PR pelo código, sem herdar a versão do autor: a descrição do PR é afirmação a conferir e a divergência vai para o resumo", async () => {
+    const { calls } = await runFleet(async (_prompt, opts) => (opts.phase === "Contexto" ? brief(ALL_APPLY) : { findings: [] }));
+    const contextPrompt = calls.find((call) => call.opts.phase === "Contexto")!.prompt;
+    expect(contextPrompt).toContain("o que o diff faz, lido no código");
+    expect(contextPrompt).toContain("não é fonte do resumo");
+    expect(contextPrompt).toContain("onde ela diverge do código");
+  });
+
+  it("contexto, consolidação e juiz rodam em Opus, com esforço alto; a verificação em Sonnet", async () => {
     const { calls } = await runFleet(async (_prompt, opts) => {
       if (opts.phase === "Contexto") return brief(ALL_APPLY);
       if (opts.phase === "Revisão") return { findings: [scenarioFinding("bug")] };
@@ -103,7 +111,7 @@ describe("frota da análise de PR", () => {
       return { findings: [{ ...scenarioFinding("bug"), dimension: "correctness", severity: "blocking" }] };
     });
     const settingsOf = (phase: string) => new Set(calls.filter((call) => call.opts.phase === phase).map((call) => `${call.opts.model}/${call.opts.effort}`));
-    expect(settingsOf("Contexto")).toEqual(new Set(["sonnet/medium"]));
+    expect(settingsOf("Contexto")).toEqual(new Set(["opus/high"]));
     expect(settingsOf("Consolidação")).toEqual(new Set(["opus/high"]));
     expect(settingsOf("Verificação")).toEqual(new Set(["sonnet/high"]));
     expect(settingsOf("Julgamento")).toEqual(new Set(["opus/high"]));

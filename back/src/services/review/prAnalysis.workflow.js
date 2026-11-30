@@ -2,7 +2,7 @@ export const meta = {
   name: 'vibehub-pr-analysis',
   description: 'Análise de PR do vibehub: especialistas em paralelo, achados repetidos consolidados, verificação adversarial e juiz',
   phases: [
-    { title: 'Contexto', model: 'sonnet' },
+    { title: 'Contexto', model: 'opus' },
     { title: 'Revisão', detail: 'correção, segurança e contratos em Opus; performance, testes e regras do repo em Sonnet' },
     { title: 'Consolidação', model: 'opus' },
     { title: 'Verificação', model: 'sonnet' },
@@ -158,11 +158,14 @@ const briefText = (brief) =>
 
 const contextPrompt =
   `PR #${args.prNumber} (branch ${args.branch} -> ${args.base}, head ${args.headSha}). ${READ_ONLY_RULE}\n` +
-  `${diffScope} Leia o diff, a descrição do PR (gh pr view ${args.prNumber}) e as regras do repositório. ` +
-  'Monte o brief que os revisores vão receber: o resumo do que o PR faz, as áreas tocadas, quem consome o que mudou ' +
+  `${diffScope} Leia o diff e as regras do repositório. ` +
+  'Monte o brief que os revisores vão receber: o resumo do que o diff faz, lido no código, as áreas tocadas, quem consome o que mudou ' +
   '(procure os imports e as chamadas) e, para cada dimensão abaixo, se o diff a toca (applies) e por quê. ' +
   'No summary, um tópico markdown ("- ") por mudança do PR, cada um uma frase curta que quem não abriu o código entende; ' +
-  'nunca um parágrafo corrido nem "(1) … (2) …" na mesma linha.\n' +
+  'nunca um parágrafo corrido nem "(1) … (2) …" na mesma linha. ' +
+  `A descrição do PR (gh pr view ${args.prNumber}) é o que o autor afirma e não é fonte do resumo: confronte-a com o código ` +
+  'e, onde ela diverge do código (mudança que ela promete e o diff não faz, ou que o diff faz e ela não conta), ' +
+  'diga a divergência num tópico do summary.\n' +
   DIMENSIONS.map((dimension) => `- ${dimension.key}: ${dimension.focus}`).join('\n')
 
 const reviewPrompt = (dimension, brief) =>
@@ -213,7 +216,7 @@ const judgePrompt = (confirmedGroups, brief) =>
   `fora do escopo, ou gosto que nenhuma regra escrita decide). ${PROOF_RULE}`
 
 phase('Contexto')
-const brief = await agent(contextPrompt, { label: 'contexto', phase: 'Contexto', model: 'sonnet', effort: 'medium', schema: BRIEF_SCHEMA })
+const brief = await agent(contextPrompt, { label: 'contexto', phase: 'Contexto', model: 'opus', effort: 'high', schema: BRIEF_SCHEMA })
 if (!brief) throw new Error('o agente de contexto da análise não respondeu')
 
 const briefByDimension = new Map(brief.dimensions.map((dimension) => [dimension.key, dimension]))
