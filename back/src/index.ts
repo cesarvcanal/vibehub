@@ -1,8 +1,8 @@
-import { pathToFileURL } from "node:url";
 import { mkdir } from "node:fs/promises";
 import { config, trustProxyBootWarning } from "./config/env.js";
 import { logger } from "./utils/logger.js";
 import { logUnownedRejections } from "./utils/processGuards.js";
+import { isEntryPoint } from "./utils/entryPoint.js";
 import { buildServer } from "./server.js";
 import { startPauseReconciler, sweepCardUploads, sweepIdleCards } from "./services/board/workspace.js";
 import { reconcileStaleWorking } from "./services/board/status.js";
@@ -189,16 +189,6 @@ async function main(): Promise<void> {
     { port: config.port, dataDir: config.dataDir, runner: config.runner.kind },
     `vibehub listening on http://${config.host}:${config.port}`,
   );
-}
-
-/**
- * Was this module the script node was asked to run? URL against URL: a hand-made `file://${argv1}`
- * never matched on Windows (backslashes, drive letter) nor with a space in the path (%20), and the
- * process then exited without a server and without a word.
- */
-export function isEntryPoint(moduleUrl: string, argv1: string | undefined): boolean {
-  if (!argv1) return false;
-  return moduleUrl === pathToFileURL(argv1).href;
 }
 
 if (isEntryPoint(import.meta.url, process.argv[1])) {
