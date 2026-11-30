@@ -174,6 +174,12 @@ export interface DeliverOpts {
 
 const MARKER = "__VIBEHUB_DELIVER__";
 const CI_MARKER = "__VIBEHUB_CI__";
+// external: a job link's id is its check run id, whose annotations carry why GitHub failed it, e.g. a job never started for billing (docs.github.com, REST "List check run annotations")
+const FAILED_CHECK_RUNS_JQ =
+  `.[] | select(.bucket == "fail" or .bucket == "cancel") | .link // "" | ` +
+  `capture("^https://github\\\\.com/(?<repo>[A-Za-z0-9._-]+/[A-Za-z0-9._-]+)/actions/runs/[0-9]+/job/(?<job>[0-9]+)$") | "\\(.repo)/check-runs/\\(.job)"`;
+const FAILURE_ANNOTATIONS_JQ = `.[] | select(.annotation_level == "failure") | .message | split("\\n")[0]`;
+const CI_ANNOTATIONS_PER_JOB = 3;
 
 /** How often the CI checks are re-read while some are still running. */
 export const CI_POLL_SECONDS = 20;
@@ -557,6 +563,11 @@ export function buildCiChecksScript(
     `  sleep ${CI_POLL_SECONDS}`,
     `done`,
     `printf '%s\n' "$J"`,
+    `case "$J" in *'"bucket":"fail"'*|*'"bucket":"cancel"'*)`,
+    `  for RUN in $(gh pr checks ${shQuote(prUrl)} --json bucket,link --jq ${shQuote(FAILED_CHECK_RUNS_JQ)} 2>/dev/null); do`,
+    `    gh api "repos/$RUN/annotations" --jq ${shQuote(FAILURE_ANNOTATIONS_JQ)} 2>/dev/null | head -n ${CI_ANNOTATIONS_PER_JOB} | sed "s|^|${CI_MARKER} annotation \${RUN##*/} |"`,
+    `  done ;;`,
+    `esac`,
     // The commit these checks are about: the merge is pinned to it.
     `echo "${CI_MARKER} done $HEAD"`,
   ];
@@ -596,9 +607,15 @@ export function parseCiChecks(
   const named = (buckets: string[]) => checks!.filter((c) => buckets.includes(String(c.bucket))).map((c) => c.name || "?");
   const failed = named(["fail", "cancel"]);
   if (failed.length) {
+    const annotations = [...stdout.matchAll(new RegExp(`^${CI_MARKER} annotation (\\d+) (.+)$`, "gm"))]
+      .map(([, checkRunId, message]) => ({ checkRunId, message: cleanOutput(message ?? "") }));
+    const annotationLines = (link: string) => annotations
+      .filter((annotation) => link.endsWith(`/job/${annotation.checkRunId}`))
+      .map((annotation) => `\n    ${annotation.message}`)
+      .join("");
     const links = checks
       .filter((c) => ["fail", "cancel"].includes(String(c.bucket)) && typeof c.link === "string" && /^https:\/\//.test(c.link))
-      .map((c) => `\n  ${c.name || "?"}: ${c.link}`);
+      .map((c) => `\n  ${c.name || "?"}: ${c.link}${annotationLines(String(c.link))}`);
     return { verdict: "fail", output: `CI do PR vermelho: ${failed.join(", ")}${links.join("")}` };
   }
   const headSha = new RegExp(`${CI_MARKER} done ([0-9a-fA-F]{40,64})\\b`).exec(stdout)?.[1]?.toLowerCase();
