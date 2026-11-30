@@ -299,7 +299,7 @@ export interface PlatformFailureNotice {
   firstSeenAt: number;
   lastSeenAt: number;
   details?: Pick<PlatformFailure, "symptom" | "component" | "evidence" | "reproduction" | "hypothesis" | "narrative" | "narrativeUnavailable" | "investigationReport" | "previousInvestigationReport">;
-  ongoingInvestigationCard?: { id: string; projectId: string };
+  hasOpenInvestigationCard?: true;
 }
 
 export interface PlatformFailureInvestigation {

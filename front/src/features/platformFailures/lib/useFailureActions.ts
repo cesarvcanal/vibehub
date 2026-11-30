@@ -6,6 +6,7 @@ import { apiErrorMessage } from "@/lib/apiError";
 import { t as translate } from "@/i18n";
 import { writeLocation } from "@/features/board/lib/board";
 import { Paths } from "@/lib/paths";
+import type { PlatformFailureInvestigation } from "@/api/types";
 import { PLATFORM_FAILURES_KEY, platformFailuresApi } from "../api";
 
 const LEAVE_ANIMATION_MS = 200;
@@ -20,19 +21,24 @@ export function useFailureActions(failureId: string, { leavesListOnSuccess }: { 
     setLeaving(true);
     setTimeout(refreshFailures, LEAVE_ANIMATION_MS);
   };
-  const openInvestigationCard = (card: { id: string; projectId: string }) =>
+  const openInvestigationCard = ({ card }: PlatformFailureInvestigation) =>
     navigate(`${Paths.BOARD}?${writeLocation({ projectId: card.projectId, cardId: card.id })}`);
   const investigate = useMutation({
     mutationFn: () => platformFailuresApi.investigate(failureId),
-    onSuccess: ({ card }) => {
-      toast.success(translate("platformFailures.investigationStarted", { title: card.title }), {
+    onSuccess: (investigation) => {
+      toast.success(translate("platformFailures.investigationStarted", { title: investigation.card.title }), {
         action: {
           label: translate("platformFailures.openInvestigationCard"),
-          onClick: () => openInvestigationCard(card),
+          onClick: () => openInvestigationCard(investigation),
         },
       });
       leaveList();
     },
+    onError: (error) => toast.error(apiErrorMessage(error)),
+  });
+  const openOngoingInvestigation = useMutation({
+    mutationFn: () => platformFailuresApi.investigate(failureId),
+    onSuccess: openInvestigationCard,
     onError: (error) => toast.error(apiErrorMessage(error)),
   });
   const dismiss = useMutation({
@@ -40,5 +46,6 @@ export function useFailureActions(failureId: string, { leavesListOnSuccess }: { 
     onSuccess: leaveList,
     onError: (error) => toast.error(apiErrorMessage(error)),
   });
-  return { investigate, dismiss, openInvestigationCard, isBusy: investigate.isPending || dismiss.isPending, isLeaving };
+  const isBusy = investigate.isPending || openOngoingInvestigation.isPending || dismiss.isPending;
+  return { investigate, openOngoingInvestigation, dismiss, isBusy, isLeaving };
 }

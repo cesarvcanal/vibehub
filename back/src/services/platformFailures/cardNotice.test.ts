@@ -103,7 +103,7 @@ describe("aviso de falha para um card", () => {
     expect((await notices.buildCardFailureNotice(FAILURE, "card-2", true)).details).toMatchObject({ evidence: FAILURE.evidence });
   });
 
-  it("o aviso nunca leva os outros cards afetados nem o card da investigação", async () => {
+  it("o aviso nunca leva os outros cards afetados nem o id do card da investigação", async () => {
     const { notices } = await fresh();
     const notice = await notices.buildCardFailureNotice(FAILURE, "card-1", true);
     expect(notice).not.toHaveProperty("affectedCardIds");
@@ -115,8 +115,8 @@ describe("aviso de falha para um card", () => {
     const investigationCard = await seedInvestigationCard(registry);
     const investigatingFailure = { ...FAILURE, status: "investigating" as const, investigationCardId: investigationCard.id };
     expect(await notices.buildCardFailureNotice(investigatingFailure, "card-1", true))
-      .toMatchObject({ ongoingInvestigationCard: { id: investigationCard.id, projectId: investigationCard.projectId } });
-    expect(await notices.buildCardFailureNotice(investigatingFailure, "card-1", false)).not.toHaveProperty("ongoingInvestigationCard");
+      .toMatchObject({ hasOpenInvestigationCard: true });
+    expect(await notices.buildCardFailureNotice(investigatingFailure, "card-1", false)).not.toHaveProperty("hasOpenInvestigationCard");
   });
 
   it.each([
@@ -127,7 +127,7 @@ describe("aviso de falha para um card", () => {
     const investigationCard = await seedInvestigationCard(registry);
     await leaveCard(registry, investigationCard.id);
     const investigatingFailure = { ...FAILURE, status: "investigating" as const, investigationCardId: investigationCard.id };
-    expect(await notices.buildCardFailureNotice(investigatingFailure, "card-1", true)).not.toHaveProperty("ongoingInvestigationCard");
+    expect(await notices.buildCardFailureNotice(investigatingFailure, "card-1", true)).not.toHaveProperty("hasOpenInvestigationCard");
   });
 
   it("o stream leva ao dono o card da investigação quando a falha entra em investigação", async () => {
@@ -141,7 +141,7 @@ describe("aviso de falha para um card", () => {
     await failures.setPlatformFailureInvestigationCard(recorded!.id, investigationCard.id);
     await vi.waitFor(() => expect(frames.at(-1)).toEqual({
       type: "platform_failure",
-      notice: expect.objectContaining({ status: "investigating", ongoingInvestigationCard: { id: investigationCard.id, projectId: investigationCard.projectId } }),
+      notice: expect.objectContaining({ status: "investigating", hasOpenInvestigationCard: true }),
     }));
   });
 
@@ -154,7 +154,11 @@ describe("aviso de falha para um card", () => {
     await failures.dismissPlatformFailure(existing!.id);
     await vi.waitFor(() => expect(frames.at(-1)).toEqual({ type: "platform_failure", notice: expect.objectContaining({ id: existing!.id, status: "dismissed" }) }));
     stopStream();
+    const laterFrames: { type: string }[] = [];
+    onTestFinished(notices.streamCardFailureNotices("card-1", false, (frame) => laterFrames.push(frame)));
+    await vi.waitFor(() => expect(laterFrames).toHaveLength(1));
     await failures.recordPlatformFailure({ ...userReport("card-1"), component: "other" });
+    await vi.waitFor(() => expect(laterFrames).toHaveLength(2));
     expect(frames).toHaveLength(2);
   });
 
@@ -164,7 +168,9 @@ describe("aviso de falha para um card", () => {
     onTestFinished(notices.streamCardFailureNotices("card-1", true, (frame) => frames.push(frame)));
     await vi.waitFor(() => expect(frames).toEqual([{ type: "platform_failures", notices: [] }]));
     await failures.recordPlatformFailure(userReport("card-2"));
-    expect(frames).toHaveLength(1);
+    await failures.recordPlatformFailure({ ...userReport("card-1"), component: "other" });
+    await vi.waitFor(() => expect(frames).toHaveLength(2));
+    expect(frames[1]).toEqual({ type: "platform_failure", notice: expect.objectContaining({ details: expect.objectContaining({ component: "other" }) }) });
   });
 
   it("o fim da falha chega ao card aberto que já saiu da lista de afetados", async () => {
@@ -190,7 +196,9 @@ describe("aviso de falha para um card", () => {
     await vi.waitFor(() => expect(frames).toHaveLength(1));
     await failures.dismissPlatformFailure(recorded!.id);
     await failures.recordPlatformFailure({ ...userReport("card-2"), component: "other" });
-    expect(frames).toHaveLength(1);
+    await failures.recordPlatformFailure({ ...userReport("card-other"), component: "sentinel" });
+    await vi.waitFor(() => expect(frames).toHaveLength(2));
+    expect(frames[1]).toEqual({ type: "platform_failure", notice: expect.objectContaining({ details: expect.objectContaining({ component: "sentinel" }) }) });
   });
 
   it("a falha que alcança o card com ele aberto chega como aviso novo", async () => {

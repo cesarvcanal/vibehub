@@ -1,5 +1,6 @@
 import { logger } from "../../utils/logger.js";
 import * as registry from "../board/registry.js";
+import { isOpenInvestigationCard } from "./investigation.js";
 import { PLATFORM_FAILURE_LOG_MARK } from "./backendError.js";
 import { listActivePlatformFailuresOfCard, onPlatformFailureChange, type PlatformFailureChange } from "./platformFailures.js";
 import type { PlatformFailure } from "./types.js";
@@ -13,23 +14,21 @@ export interface PlatformFailureNotice {
   firstSeenAt: number;
   lastSeenAt: number;
   details?: Pick<PlatformFailure, "symptom" | "component" | "evidence" | "reproduction" | "hypothesis" | "narrative" | "narrativeUnavailable" | "investigationReport" | "previousInvestigationReport">;
-  ongoingInvestigationCard?: { id: string; projectId: string };
+  hasOpenInvestigationCard?: true;
 }
 
 export type CardFailureNoticeFrame =
   | { type: "platform_failures"; notices: PlatformFailureNotice[] }
   | { type: "platform_failure"; notice: PlatformFailureNotice };
 
-async function readOngoingInvestigationCard(failure: PlatformFailure): Promise<PlatformFailureNotice["ongoingInvestigationCard"]> {
-  if (failure.status !== "investigating" || !failure.investigationCardId) return undefined;
-  const investigationCard = await registry.getCard(failure.investigationCardId);
-  if (!investigationCard || investigationCard.column === "done") return undefined;
-  return { id: investigationCard.id, projectId: investigationCard.projectId };
+async function readHasOpenInvestigationCard(failure: PlatformFailure): Promise<boolean> {
+  if (failure.status !== "investigating" || !failure.investigationCardId) return false;
+  return isOpenInvestigationCard(await registry.getCard(failure.investigationCardId));
 }
 
 export async function buildCardFailureNotice(failure: PlatformFailure, cardId: string, viewerIsOwner: boolean): Promise<PlatformFailureNotice> {
   const canSeeDetails = viewerIsOwner || failure.originCardId === cardId;
-  const ongoingInvestigationCard = viewerIsOwner ? await readOngoingInvestigationCard(failure) : undefined;
+  const hasOpenInvestigationCard = viewerIsOwner && await readHasOpenInvestigationCard(failure);
   return {
     id: failure.id,
     source: failure.source,
@@ -51,7 +50,7 @@ export async function buildCardFailureNotice(failure: PlatformFailure, cardId: s
         ...(failure.previousInvestigationReport ? { previousInvestigationReport: failure.previousInvestigationReport } : {}),
       },
     } : {}),
-    ...(ongoingInvestigationCard ? { ongoingInvestigationCard } : {}),
+    ...(hasOpenInvestigationCard ? { hasOpenInvestigationCard } : {}),
   };
 }
 
@@ -60,10 +59,10 @@ export function streamCardFailureNotices(cardId: string, viewerIsOwner: boolean,
   const isChangeOfThisCard = ({ failure, newForCardId }: PlatformFailureChange) => newForCardId === undefined
     ? shownFailureIds.has(failure.id) || failure.affectedCardIds.includes(cardId)
     : newForCardId === cardId;
-  const frames = { queue: Promise.resolve() };
+  const sendQueue = { queue: Promise.resolve() };
   const sendInOrder = (buildFrame: () => Promise<CardFailureNoticeFrame>) => {
-    const next = frames.queue.then(buildFrame).then(send);
-    frames.queue = next.catch((err: unknown) => {
+    const next = sendQueue.queue.then(buildFrame).then(send);
+    sendQueue.queue = next.catch((err: unknown) => {
       logger.warn({ ...PLATFORM_FAILURE_LOG_MARK, card: cardId, detail: (err as Error).message }, "could not send the platform failures of a card");
     });
   };
