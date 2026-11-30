@@ -203,6 +203,19 @@ describe("troca automática para a conta reserva no chat nativo", () => {
     expect((await world.registry.getCard(world.card.id))?.accountSlug).toBe("cesar");
   });
 
+  it("cadeia esgotada pela organização que desativou o acesso: o chat não manda esperar limite, diz o que fazer", async () => {
+    const world = await boot({ backups: [["albert", "cesar"]], cardAccount: "albert" });
+    world.manager.sendAgentTurn(world.session, "abre o PR", ORDER);
+    world.refuseSubscription(0);
+    await vi.waitFor(() => expect(world.userWrites(1)).toHaveLength(1));
+
+    world.refuseSubscription(1);
+
+    await vi.waitFor(async () => expect(await world.notes()).toContain(
+      `${world.backupSwitch.BACKUP_CHAIN_EXHAUSTED_NOTE} (albert, cesar). ${world.backupSwitch.CHAIN_NEEDS_ACCESS_NOTE}`,
+    ));
+  });
+
   it("cadeia esgotada: a aba aberta recebe o aviso na hora", async () => {
     const world = await boot({ backups: [["albert", "cesar"]], cardAccount: "albert" });
     world.manager.sendAgentTurn(world.session, "abre o PR", ORDER);
