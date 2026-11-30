@@ -20,13 +20,15 @@ export function useFailureActions(failureId: string, { leavesListOnSuccess }: { 
     setLeaving(true);
     setTimeout(refreshFailures, LEAVE_ANIMATION_MS);
   };
+  const openInvestigationCard = (card: { id: string; projectId: string }) =>
+    navigate(`${Paths.BOARD}?${writeLocation({ projectId: card.projectId, cardId: card.id })}`);
   const investigate = useMutation({
     mutationFn: () => platformFailuresApi.investigate(failureId),
     onSuccess: ({ card }) => {
       toast.success(translate("platformFailures.investigationStarted", { title: card.title }), {
         action: {
           label: translate("platformFailures.openInvestigationCard"),
-          onClick: () => navigate(`${Paths.BOARD}?${writeLocation({ projectId: card.projectId, cardId: card.id })}`),
+          onClick: () => openInvestigationCard(card),
         },
       });
       leaveList();
@@ -38,5 +40,5 @@ export function useFailureActions(failureId: string, { leavesListOnSuccess }: { 
     onSuccess: leaveList,
     onError: (error) => toast.error(apiErrorMessage(error)),
   });
-  return { investigate, dismiss, isBusy: investigate.isPending || dismiss.isPending, isLeaving };
+  return { investigate, dismiss, openInvestigationCard, isBusy: investigate.isPending || dismiss.isPending, isLeaving };
 }

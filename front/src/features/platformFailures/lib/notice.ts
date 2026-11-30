@@ -72,6 +72,13 @@ function parseNoticeDetails(value: unknown): PlatformFailureNotice["details"] | 
   };
 }
 
+function parseOngoingInvestigationCard(value: unknown): PlatformFailureNotice["ongoingInvestigationCard"] | null {
+  if (!isRecord(value)) return null;
+  const id = readOptionalText(value, "id");
+  const projectId = readOptionalText(value, "projectId");
+  return id && projectId ? { id, projectId } : null;
+}
+
 export function parsePlatformFailureNotice(value: unknown): PlatformFailureNotice | null {
   if (!isRecord(value)) return null;
   const { id, source, status, occurrences, firstSeenAt, lastSeenAt } = value;
@@ -81,6 +88,10 @@ export function parsePlatformFailureNotice(value: unknown): PlatformFailureNotic
   const explanation = readOptionalText(value, "explanation");
   const details = value.details === undefined ? undefined : parseNoticeDetails(value.details);
   if (details === null) return null;
+  const ongoingInvestigationCard = value.ongoingInvestigationCard === undefined
+    ? undefined
+    : parseOngoingInvestigationCard(value.ongoingInvestigationCard);
+  if (ongoingInvestigationCard === null) return null;
   return {
     id,
     source: source as PlatformFailureSource,
@@ -90,6 +101,7 @@ export function parsePlatformFailureNotice(value: unknown): PlatformFailureNotic
     firstSeenAt,
     lastSeenAt,
     ...(details ? { details } : {}),
+    ...(ongoingInvestigationCard ? { ongoingInvestigationCard } : {}),
   };
 }
 

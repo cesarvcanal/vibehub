@@ -1970,6 +1970,8 @@ export const ptBR: Record<string, string> = {
   "platformFailures.openingInvestigation": "Abrindo o card da investigação…",
   "platformFailures.dismissing": "Marcando como não é bug…",
   "platformFailures.openInvestigationCard": "Abrir card",
+  "platformFailures.openOngoingInvestigationCard": "Abrir card da investigação",
+  "platformFailures.investigatingInOngoingCard": "Em investigação num card do projeto do vibehub. Abra o card para acompanhar.",
   "platformFailures.loadError": "Não deu pra carregar as falhas do vibehub",
   "platformFailures.plain.backend_error": "O vibehub teve um erro interno enquanto trabalhava. Algo na tela pode não ter atualizado ou não ter terminado.",
   "platformFailures.plain.slow_turn": "As respostas do agente estão demorando mais que o normal para começar.",
