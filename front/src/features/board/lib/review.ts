@@ -417,13 +417,6 @@ interface MergeErrorBody {
   review?: Review;
 }
 
-/**
- * Sorts a failed `POST /api/reviews/:id/merge`. The request waits for the verification (up to ~20 min), so "no
- * answer" is not "refused": the panel keeps reading the review and calls it a success if it turns
- * `merged`; so is the 409 `merging` (a merge is already running). `head_moved` is the 409 the server
- * answers when the PR moved after the approval — and it has already put the review back, which the
- * body carries. PURE.
- */
 export function mergeFailure(err: unknown): MergeFailure {
   const response = (err as { response?: { status?: number; data?: MergeErrorBody | string } })?.response;
   const status = response?.status;

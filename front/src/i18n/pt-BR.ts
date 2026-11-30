@@ -1606,6 +1606,7 @@ export const ptBR: Record<string, string> = {
   "analysis.timeline.recheckFound": "Reconferência achou um problema na correção",
   "analysis.timeline.delivered.pushed": "Correções enviadas para a PR",
   "analysis.timeline.delivered.gate": "Entrega parada: a verificação do PR não passou",
+  "analysis.timeline.delivered.no_ci": "Entrega parada: o PR não tinha CI no GitHub",
   "analysis.timeline.delivered.no_verify_script": "Entrega parada: o repositório não tem o script verify:changed",
   "analysis.timeline.delivered.unauthorized": "Correções na PR; o merge, com a verificação, espera a sua ordem",
   "analysis.timeline.delivered.merge_queued": "Merge guardado: sai quando a verificação ficar verde",

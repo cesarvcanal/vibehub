@@ -79,7 +79,9 @@ function describeDroppedOrder(result: DeliverResult): string {
     return `o PR recebeu commit novo depois da ordem (${result.output ?? "outro commit"}). A ordem voltou para você: entregue de novo para mergear o commit novo.`;
   }
   if (result.reason === "gate") {
-    return `A verificação não passou: corrija o que ela aponta, rode de novo o que falhou e entregue o commit novo.\n\n${result.output ?? "sem detalhe"}`;
+    return "A verificação não deixou o merge sair: leia o resultado abaixo. Se aponta erro no código, corrija, rode de novo o que " +
+      "falhou e entregue o commit novo; se diz que ela não chegou a rodar, resolva o motivo dito e entregue de novo." +
+      `\n\n${result.output ?? "sem detalhe"}`;
   }
   return `${result.reason}: ${result.output ?? "sem detalhe"}`;
 }

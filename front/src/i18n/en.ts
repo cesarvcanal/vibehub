@@ -1594,6 +1594,7 @@ export const en: Record<string, string> = {
   "analysis.timeline.recheckFound": "Recheck found a problem in the fix",
   "analysis.timeline.delivered.pushed": "Fixes pushed to the PR",
   "analysis.timeline.delivered.gate": "Delivery stopped: the PR's verification did not pass",
+  "analysis.timeline.delivered.no_ci": "Delivery stopped: the PR had no CI on GitHub",
   "analysis.timeline.delivered.no_verify_script": "Delivery stopped: the repository has no verify:changed script",
   "analysis.timeline.delivered.unauthorized": "Fixes on the PR; the merge, with its verification, waits for your order",
   "analysis.timeline.delivered.merge_queued": "Merge saved: it goes out once the verification is green",

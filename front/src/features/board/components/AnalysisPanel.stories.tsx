@@ -136,7 +136,7 @@ export const AptoMergeBarrado: Story = {
   },
 };
 
-export const AptoSemCiNoGithub: Story = {
+export const AptoSemVerifyScript: Story = {
   name: "Apto · repo sem verify:changed",
   parameters: {
     analysis: {

@@ -5,7 +5,7 @@ import { assertBranchName } from "../board/registry.js";
 import { CREATE_CARD_TMPDIR, cardTmpEnv } from "../board/cardTmp.js";
 import { CARD_ID_RE } from "../board/cardId.js";
 import { logger } from "../../utils/logger.js";
-import { FULL_SHA_RE, cleanOutput, decoded, ghTokenPreamble } from "./runnerScript.js";
+import { FULL_SHA_RE, OUTPUT_TAIL_BYTES, cleanOutput, buildDecodeCommand, ghTokenPreamble } from "./runnerScript.js";
 
 export interface GateResult {
   passed: boolean;
@@ -30,11 +30,10 @@ export interface VerificationRun {
   settledAt?: number;
 }
 
-export const VERIFY_SCRIPT_NAME = "verify:changed";
+const VERIFY_SCRIPT_NAME = "verify:changed";
 export const VERIFY_TIMEOUT_MS = 20 * 60_000;
 export const VERIFY_WRAP_UP_SECONDS = 30;
 const VERIFY_RESULT_TTL_MS = 6 * 60 * 60_000;
-const VERIFY_OUTPUT_TAIL_BYTES = 4_000;
 const KILLED_BY_TIMEOUT_EXIT_CODE = 137;
 const MARKER = "__VIBEHUB_VERIFY__";
 
@@ -43,7 +42,7 @@ export const NO_VERIFY_SCRIPT_OUTPUT =
   `O vibehub roda \`npm run ${VERIFY_SCRIPT_NAME} -- origin/<base>\` no commit que vai entrar e só mergeia com ele verde ` +
   "(código de saída 0); o script recebe a branch base e decide o que verificar do que mudou (lint, tipos, testes afetados, build).";
 
-export function verifyCommand(base: string): string {
+export function verifyCommandLine(base: string): string {
   return `npm run ${VERIFY_SCRIPT_NAME} -- origin/${base}`;
 }
 
@@ -62,10 +61,11 @@ export function buildVerifyScript(containerName: string, target: VerifyTarget, t
   const pin = shQuote(sha);
   const pr = shQuote(target.prUrl);
   const onPinnedCommit = `{ [ "$(git rev-parse HEAD 2>/dev/null)" = ${pin} ] && [ -z "$(git status --porcelain --untracked-files=no 2>&1)" ]; }`;
-  const hasVerifyScript =
-    `node -e 'const scripts = require("./package.json").scripts; process.exit(typeof scripts?.[process.argv[1]] === "string" ? 0 : 1)' ` +
-    `${shQuote(VERIFY_SCRIPT_NAME)} </dev/null >/dev/null 2>&1`;
-  const commentHeader = `**Verificação do vibehub: verde** no commit \`${sha.slice(0, 7)}\`\n\n- Comando: \`${verifyCommand(base)}\`\n`;
+  const readPackageScripts =
+    `const fs = require("fs"); if (!fs.existsSync("package.json")) process.exit(1); ` +
+    `const readPackage = () => { try { return JSON.parse(fs.readFileSync("package.json", "utf8")); } catch (error) { console.log(String(error.message).split("\\n")[0]); process.exit(2); } }; ` +
+    `const scripts = readPackage().scripts; process.exit(typeof scripts?.[process.argv[1]] === "string" ? 0 : 1)`;
+  const commentHeader = `**Verificação do vibehub: verde** no commit \`${sha.slice(0, 7)}\`\n\n- Comando: \`${verifyCommandLine(base)}\`\n`;
   const ciChecksJq = 'map(.name + ": " + .bucket) | join(", ")';
   const body = [
     ...ghTokenPreamble(target.token),
@@ -73,7 +73,12 @@ export function buildVerifyScript(containerName: string, target: VerifyTarget, t
     `if ! ${onPinnedCommit}; then`,
     `  echo "${MARKER} off_commit $(git rev-parse HEAD 2>/dev/null)"; git status --porcelain --untracked-files=no 2>&1 | head -n 20; exit 0`,
     `fi`,
-    `${hasVerifyScript} || { echo "${MARKER} missing"; exit 0; }`,
+    `PACKAGE_ERROR=$(node -e ${shQuote(readPackageScripts)} ${shQuote(VERIFY_SCRIPT_NAME)} </dev/null 2>&1)`,
+    `case $? in`,
+    `  0) ;;`,
+    `  1) echo "${MARKER} missing"; exit 0 ;;`,
+    `  *) printf '%s\n' "$PACKAGE_ERROR"; echo "${MARKER} package_unreadable"; exit 0 ;;`,
+    `esac`,
     testWorkerExports().trim(),
     `export VIBEHUB_CARD_ID=${shQuote(target.cardId)}`,
     ...cardTmpEnv(target.cardId).map(([name, value]) => `export ${name}=${shQuote(value)}`),
@@ -84,12 +89,12 @@ export function buildVerifyScript(containerName: string, target: VerifyTarget, t
       `>"$VERIFY_LOG" 2>&1 </dev/null`,
     `VERIFY_CODE=$?`,
     `VERIFY_SECONDS=$(( $(date +%s) - VERIFY_START ))`,
-    `tail -c ${VERIFY_OUTPUT_TAIL_BYTES} "$VERIFY_LOG"; echo; rm -f "$VERIFY_LOG"`,
+    `tail -c ${OUTPUT_TAIL_BYTES} "$VERIFY_LOG"; echo; rm -f "$VERIFY_LOG"`,
     `${onPinnedCommit} || { echo "${MARKER} moved"; exit 0; }`,
     `case "$VERIFY_CODE" in`,
     `  0)`,
     `    CI_CHECKS=$(gh pr checks ${pr} --json name,bucket --jq ${shQuote(ciChecksJq)} 2>/dev/null </dev/null)`,
-    `    if { ${decoded(commentHeader)}; printf -- '- Tempo: %d min %d s\\n- Resultado: verde (código de saída 0)\\n' $((VERIFY_SECONDS / 60)) $((VERIFY_SECONDS % 60));`,
+    `    if { ${buildDecodeCommand(commentHeader)}; printf -- '- Tempo: %d min %d s\\n- Resultado: verde (código de saída 0)\\n' $((VERIFY_SECONDS / 60)) $((VERIFY_SECONDS % 60));`,
     `      [ -z "$CI_CHECKS" ] || printf -- '- CI do GitHub (só informação, não barra o merge): %s\\n' "$CI_CHECKS"; } | gh pr comment ${pr} --body-file - >/dev/null; then`,
     `      echo "${MARKER} commented"`,
     `    fi`,
@@ -105,10 +110,17 @@ export function buildVerifyScript(containerName: string, target: VerifyTarget, t
 export function parseVerifyRun(stdout: string, target: VerifyTarget): GateResult {
   const sha = target.sha.toLowerCase();
   const commit = sha.slice(0, 7);
-  const command = verifyCommand(target.base);
+  const command = verifyCommandLine(target.base);
   const log = cleanOutput(stdout.replace(new RegExp(`^${MARKER} .*$\\n?`, "gm"), "").trim());
   const marker = (name: string) => new RegExp(`^${MARKER} ${name}(?: (.*))?$`, "m").exec(stdout);
   if (marker("missing")) return { passed: false, noVerifyScript: true, output: NO_VERIFY_SCRIPT_OUTPUT };
+  if (marker("package_unreadable")) {
+    return {
+      passed: false,
+      output: `não deu para ler o package.json da raiz no commit ${commit}, então o script ${VERIFY_SCRIPT_NAME} não foi procurado: ` +
+        `${log}. Corrija o arquivo e entregue de novo.`,
+    };
+  }
   const offCommit = marker("off_commit");
   if (offCommit) {
     const head = offCommit[1]?.trim();

@@ -96,6 +96,11 @@ describe("servidor cumpre a ordem de merge guardada", { timeout: 30_000 }, () =>
   it.each([
     ["verificação vermelha", answer({ reason: "gate", output: "FAIL back/x.test.ts" }), "corrija"],
     ["verificação vermelha, com o fim da saída", answer({ reason: "gate", output: "FAIL back/x.test.ts" }), "FAIL back/x.test.ts"],
+    [
+      "verificação que não chegou a rodar (runner fora), sem mandar só corrigir código",
+      answer({ reason: "gate", output: "a verificação não chegou a rodar no runner: container not running" }),
+      "se diz que ela não chegou a rodar, resolva o motivo dito",
+    ],
     ["PR andou", answer({ reason: "head_moved", output: "o PR está em eeeeeee" }), "voltou para você"],
     ["conflito", answer({ reason: "conflict", output: "o PR tem conflito com main" }), "conflito"],
     ["repo sem verify:changed", answer({ reason: "no_verify_script", output: "adicione o script verify:changed ao package.json" }), "adicione o script verify:changed"],

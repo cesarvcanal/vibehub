@@ -4,7 +4,7 @@ import { redactSecrets } from "../../utils/redactSecrets.js";
 
 export const FULL_SHA_RE = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i;
 
-const OUTPUT_TAIL_BYTES = 4_000;
+export const OUTPUT_TAIL_BYTES = 4_000;
 
 export function cleanOutput(text: string): string {
   const redacted = redactSecrets(String(text ?? ""));
@@ -21,6 +21,6 @@ export function ghTokenPreamble(token: string): string[] {
   ];
 }
 
-export function decoded(text: string): string {
+export function buildDecodeCommand(text: string): string {
   return `printf '%s' '${Buffer.from(text, "utf8").toString("base64")}' | base64 -d`;
 }

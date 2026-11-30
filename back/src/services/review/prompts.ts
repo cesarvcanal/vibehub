@@ -1,3 +1,4 @@
+import { verifyCommandLine } from "../maestro/verify.js";
 import { clipLine } from "../../utils/clipLine.js";
 import { defuseUltraWords } from "../../utils/ultraWords.js";
 import { PR_ANALYSIS_WORKFLOW_PATH } from "./analysisWorkflow.js";
@@ -76,8 +77,8 @@ function rules(): string {
       "a melhoria que preserva o comportamento no código do PR é improvement, que o autor aplica sozinho.",
     // Measured in the transcripts of the erp-aux reviews (PRs #599, #605, #624, #627): most of the round
     // went into 5-to-10-minute commands (the whole suite, `npm ci`, `tsc --force`), one after the other.
-    "- Teste por recorte: rode só os testes do que o PR tocou (o arquivo ou a pasta). A suíte inteira é do CI: confira " +
-      "com `gh pr checks`. Comando que passaria de uns 2 minutos troca por um recorte menor.",
+    "- Teste por recorte: rode só os testes do que o PR tocou (o arquivo ou a pasta). A suíte inteira não roda aqui: " +
+      "antes do merge o vibehub roda o verify:changed do repositório, no que o PR mudou. Comando que passaria de uns 2 minutos troca por um recorte menor.",
   ].join("\n");
 }
 
@@ -578,7 +579,7 @@ export function authorMergeGatePrompt(r: Review): string {
   return [
     header(r),
     "A revisão aprovou o PR, mas a verificação do merge (o script verify:changed do repositório, que o vibehub roda no runner " +
-      `com \`npm run verify:changed -- origin/${r.base}\`) falhou no commit aprovado (${(r.reviewedSha ?? "").slice(0, 7)}). ` +
+      `com \`${verifyCommandLine(r.base)}\`) falhou no commit aprovado (${(r.reviewedSha ?? "").slice(0, 7)}). ` +
       "Enquanto estiver vermelha, o merge não sai.",
     rules(),
     "",
@@ -695,8 +696,8 @@ export function analysisPrompt(a: AnalysisInput): string {
     `   O painel mostra a correção ao vivo: antes de mexer em cada achado, chame vibehub_analysis_step com ${reportTarget}, ` +
       'kind: "fixing" e findingId; logo depois do commit dele, a mesma ferramenta com kind: "fixed", findingId e commit (o sha).',
     "   Durante a correção, rode só o teste do achado, filtrado pelo caso (-t \"<caso>\"); antes da entrega (passo 7), " +
-      "uma rodada só dos testes dos arquivos que você mexeu e o typecheck do pacote tocado, nunca a suíte inteira (ela é " +
-      "do CI). Corrija o que falhar e rode só o que falhou: não rode de novo o teste que já passou sem que o código dele mudasse.",
+      "uma rodada só dos testes dos arquivos que você mexeu e o typecheck do pacote tocado, nunca a suíte inteira (antes do merge o vibehub " +
+      "roda o verify:changed do repositório). Corrija o que falhar e rode só o que falhou: não rode de novo o teste que já passou sem que o código dele mudasse.",
     "   Quando a pessoa responder uma question: se a resposta pede mudança, corrija como no passo 5, entregue (passo 7) e " +
       "marque fixed com o commit; se não pede, marque com status \"decided\" e decision (a decisão dela, numa frase). Nos " +
       "dois casos, se o done já foi gravado, grave de novo o relatório done (passo 8).",
@@ -716,7 +717,7 @@ export function analysisPrompt(a: AnalysisInput): string {
       "as mesmas dimensions do passo 3, inclusive o unverifiedCount, e os mesmos findings, cada um com status " +
       "\"fixed\" e o commit, \"decided\" com a decision (question que a pessoa já respondeu sem pedir mudança) ou " +
       "\"open\" (question ainda sem resposta, suggestion e o que não corrigiu, com o motivo no summary). O selo do painel " +
-      "sai do último done: toda correção entregue depois do done (CI vermelho, reconferência) grava o done de novo, com os status novos.",
+      "sai do último done: toda correção entregue depois do done (verificação vermelha, reconferência) grava o done de novo, com os status novos.",
     "9. Publique tudo numa única revisão COMMENT da PR, na sua conta: grave fora do repositório um review.json com " +
       '{ "commit_id": "<o head entregue>", "event": "COMMENT", "body": "<resumo>", "comments": [{ "path", "line", ' +
       '"side": "RIGHT", "body" }] } e rode ' +

@@ -5,6 +5,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathWithFakeDocker } from "../../testkit/fakeDocker.js";
+import { ISOLATED_GIT_CONFIG } from "../../testkit/isolatedGit.js";
 
 const runScript = vi.fn(async () => ({ stdout: "", stderr: "" }));
 
@@ -121,7 +122,7 @@ describe("forgetDeletedRemoteBranch — a branch the merge deleted on GitHub doe
     // Only a clean git: none of the runner's GIT_* (the card's GIT_CONFIG_* is set there, a GIT_DIR
     // would point every command at another repository), and no global or system config.
     const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
-    const gitEnv = { ...env, GIT_TERMINAL_PROMPT: "0", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" };
+    const gitEnv = { ...env, ...ISOLATED_GIT_CONFIG };
     const sh = (cwd: string, script: string) => execFileSync("bash", ["-c", script], { cwd, encoding: "utf8", env: gitEnv });
     const commit = (m: string) => `git -c user.name=t -c user.email=t@t commit -q --allow-empty -m ${m}`;
     sh(root, "git init -q --bare remote.git && git clone -q remote.git card 2>/dev/null");
@@ -213,7 +214,7 @@ describe("push do card do autor depois da análise (git de verdade, um repositó
     const root = await mkdtemp(join(tmpdir(), "vibehub-analysis-push-"));
     roots.push(root);
     const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
-    const gitEnv = { ...env, GIT_TERMINAL_PROMPT: "0", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" };
+    const gitEnv = { ...env, ...ISOLATED_GIT_CONFIG };
     const sh = (cwd: string, script: string) => execFileSync("bash", ["-c", script], { cwd, encoding: "utf8", env: gitEnv });
     const commit = (m: string) => `git -c user.name=t -c user.email=t@t commit -q --allow-empty -m ${m}`;
     const pushLine = (opts: { pushHeadOnto?: boolean }) =>
@@ -246,7 +247,7 @@ describe("push do card de análise numa PR que já foi mergeada (git de verdade)
     const root = await mkdtemp(join(tmpdir(), "vibehub-analysis-gone-"));
     roots.push(root);
     const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
-    const gitEnv = { ...env, GIT_TERMINAL_PROMPT: "0", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" };
+    const gitEnv = { ...env, ...ISOLATED_GIT_CONFIG };
     const sh = (cwd: string, script: string) => execFileSync("bash", ["-c", script], { cwd, encoding: "utf8", env: gitEnv });
     const commit = (m: string) => `git -c user.name=t -c user.email=t@t commit -q --allow-empty -m ${m}`;
     sh(root, "git init -q --bare remote.git && git clone -q remote.git repo 2>/dev/null");

@@ -166,11 +166,12 @@ describe("prompts da revisão: o merge por ordem", () => {
 });
 
 describe("prompts da revisão: tempo de cada rodada", () => {
-  it("revisor e autor testam por recorte e deixam a suíte inteira com o CI", () => {
+  it("revisor e autor testam por recorte e sabem que antes do merge o vibehub roda o verify:changed, sem mandar ler o CI", () => {
     const delta = { ...review(), round: 2, reviewedSha: "a".repeat(40) };
     for (const text of [reviewerRoundPrompt(review()), reviewerDeltaPrompt(delta), authorFixPrompt(review())]) {
       expect(text).toMatch(/rode só os testes do que o PR tocou/);
-      expect(text).toMatch(/A suíte inteira é do CI: confira com `gh pr checks`/);
+      expect(text).toMatch(/antes do merge o vibehub roda o verify:changed do repositório/);
+      expect(text).not.toMatch(/gh pr checks|do CI/);
     }
   });
 
@@ -312,7 +313,7 @@ describe("prompt da análise de PR", () => {
 
   it("correção entregue depois do done grava o done de novo, para o selo acompanhar", async () => {
     const { analysisPrompt } = await import("./prompts.js");
-    expect(analysisPrompt(input)).toContain("toda correção entregue depois do done (CI vermelho, reconferência) grava o done de novo");
+    expect(analysisPrompt(input)).toContain("toda correção entregue depois do done (verificação vermelha, reconferência) grava o done de novo");
   });
 
   it("parte do código atual da PR e lê as regras do repositório antes de julgar", async () => {

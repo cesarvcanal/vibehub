@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CONTAINER_DEADLINE_MARGIN_MS } from "../../runtime/host.js";
 import { pathWithFakeDocker } from "../../testkit/fakeDocker.js";
+import { ISOLATED_GIT_CONFIG } from "../../testkit/isolatedGit.js";
 
 const runScript = vi.fn<(script: string, opts?: { timeoutMs?: number }) => Promise<{ stdout: string; stderr: string }>>();
 
@@ -29,7 +30,7 @@ beforeEach(() => {
 
 const gitEnv = {
   ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_") && key !== "GH_TOKEN")),
-  GIT_TERMINAL_PROMPT: "0", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null",
+  ...ISOLATED_GIT_CONFIG,
 };
 
 const shellIn = (cwd: string, script: string) => execFileSync("bash", ["-c", script], { cwd, encoding: "utf8", env: gitEnv });
@@ -127,6 +128,18 @@ describe("buildVerifyScript executado de verdade (git e npm de verdade, gh falso
     expect(result).toMatchObject({ passed: false, noVerifyScript: true });
     expect(result.output).toContain("adicione o script verify:changed ao package.json");
     expect(ghCalls).toBe("");
+  });
+
+  it("package.json que não dá para ler não vira 'falta o script': o resultado diz que o arquivo está quebrado, com o erro", async () => {
+    const verify = await loadVerify();
+    const worktree = await createWorktree({ "verify:changed": "exit 0" });
+    await writeFile(join(worktree.repo, "package.json"), "{ \"scripts\": ");
+    shellIn(worktree.repo, `git add -A && ${COMMIT} quebrado`);
+    const { result } = await runForReal(verify, { ...worktree, sha: shellIn(worktree.repo, "git rev-parse HEAD").trim() });
+    expect(result).toMatchObject({ passed: false });
+    expect(result.noVerifyScript).toBeUndefined();
+    expect(result.output).toContain("package.json");
+    expect(result.output).toMatch(/JSON/);
   });
 
   it("package.json sem scripts nenhum também é repo sem verify:changed", async () => {

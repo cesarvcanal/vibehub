@@ -9,8 +9,8 @@ import { resolveIdentity } from "../github/identity.js";
 import { getUserGit } from "../../auth/userGit.js";
 import { getSettings } from "../settings/settings.js";
 import { redactSecrets } from "../../utils/redactSecrets.js";
-import { FULL_SHA_RE, cleanOutput, decoded, ghTokenPreamble } from "./runnerScript.js";
-import { verifyCommand, verifyCommit, type GateResult, type VerifyTarget } from "./verify.js";
+import { FULL_SHA_RE, cleanOutput, buildDecodeCommand, ghTokenPreamble } from "./runnerScript.js";
+import { verifyCommandLine, verifyCommit, type GateResult, type VerifyTarget } from "./verify.js";
 import { activeReviewFor, activeReviewForPr } from "../review/store.js";
 import {
   validatePrDocs, canOpenPr, undocumentedOutput, freshComments, reviewPayload,
@@ -34,17 +34,12 @@ import { logger } from "../../utils/logger.js";
  *      title, a body with every section of the team's standard, and comments on the diff — otherwise
  *      the branch is pushed and the delivery stops at `undocumented`. Then the comments go up as one
  *      COMMENT review on the pushed commit (those already on the PR are skipped).
- *   d. MERGE only when the caller passed `authorized: true` AND the verification (verify.ts) is green
- *      on the commit that goes in. A merge commit, NEVER a squash, pinned to that commit: a PR that
- *      moved meanwhile is `head_moved`, never merged unchecked.
+ *   d. MERGE only when the caller passed `authorized: true` AND the gate is green. A merge commit,
+ *      NEVER a squash, pinned to the commit the gate passed on: a PR that moved meanwhile is
+ *      `head_moved`, never merged unchecked.
  *
  * `authorized` is the whole safety story: merging is deploying. The maestro persona passes it only
  * when the user named where to ship ("sobe pra dev"), and it is NEVER defaulted to true.
- *
- * A LOCKED CARD (`Card.locked`) overrides all of it: the target is forced to the card's own base,
- * whatever was asked for, and step (d) never runs — the delivery ENDS at the open pull request,
- * for a reviewer to merge. That is the hotfix shape turned into the only
- * shape that card has.
  *
  * Around the flow for the PR review: once the PR exists it is recorded on the card, one per base
  * (`Card.prs`), and a REVIEWER card (`Card.reviewOf`) is refused up front — it reviews a branch it
@@ -129,11 +124,6 @@ export interface DeliverOpts {
   pushOnly?: boolean;
   /** Merge-only: the full sha the review approved (`Review.reviewedSha`). Required with `mergeOnly`. */
   expectedHeadSha?: string;
-  /**
-   * Merge-only: the gate ALREADY passed on `expectedHeadSha` (the review's merge gate, run when it
-   * became ready — `gateAtCommit`), so the verification is skipped. Safe because the merge is pinned to that
-   * very commit: a PR that moved is refused (`head_moved`) before any merge.
-   */
   gatePassed?: boolean;
   /**
    * The GitHub connection every git/gh step runs as, INSTEAD of the card actor's. The review's merge
@@ -232,8 +222,8 @@ export function buildPushAndPrScript(
         `echo "a branch da PR não existe mais no GitHub (mergeada ou fechada)"; echo "${MARKER} error push"; exit 0; fi`]
       : []),
     `if ! ${pushCommand}; then echo "${MARKER} error push"; exit 0; fi`,
-    ...(docs.title !== undefined ? [`TITLE=$(${decoded(docs.title)})`] : []),
-    ...(docs.body !== undefined ? [`BODY=$(mktemp)`, `trap 'rm -f "$BODY"' EXIT`, `${decoded(docs.body)} > "$BODY"`] : []),
+    ...(docs.title !== undefined ? [`TITLE=$(${buildDecodeCommand(docs.title)})`] : []),
+    ...(docs.body !== undefined ? [`BODY=$(mktemp)`, `trap 'rm -f "$BODY"' EXIT`, `${buildDecodeCommand(docs.body)} > "$BODY"`] : []),
     `exec 3>&1`,
     `if ! URL=$(gh pr list --head ${shQuote(branch)} --base ${shQuote(target)} --state open --json url --jq '.[0].url // empty' 2>&3); then`,
     `  echo "${MARKER} error list"; exit 0;`,
@@ -323,7 +313,7 @@ export function buildPrReviewScript(
     `cd ${shQuote(cwd)} || { echo "${MARKER} error cwd"; exit 0; }`,
     `F=$(mktemp)`,
     `trap 'rm -f "$F"' EXIT`,
-    `${decoded(JSON.stringify(payload))} > "$F"`,
+    `${buildDecodeCommand(JSON.stringify(payload))} > "$F"`,
     `if OUT=$(gh api --method POST ${shQuote(`repos/${pr.repo}/pulls/${pr.number}/reviews`)} --input "$F" 2>&1); then`,
     `  echo "${MARKER} review ok"`,
     `else`,
@@ -406,15 +396,6 @@ export function buildResolvePrScript(
 const MERGE_ATTEMPTS = 3;
 const MERGE_RETRY_SECONDS = 5;
 
-/**
- * Script for step (d): merge the PR with a MERGE COMMIT (never squash), ALWAYS pinned to `matchHead`
- * — the commit the verification passed on. The verification can take minutes, and a merge without the pin took
- * whatever had been pushed to the PR meanwhile, unchecked. A PR already past it is answered as
- * `__VIBEHUB_DELIVER__ error head_moved <sha>` without merging; for the push that lands between that
- * read and the merge, GitHub itself refuses (`--match-head-commit`: the check and the merge are one
- * call). A PR in conflict with its base is answered as `__VIBEHUB_DELIVER__ error conflict` without merging.
- * Otherwise emits `__VIBEHUB_DELIVER__ merged` or `__VIBEHUB_DELIVER__ error merge`. PURE.
- */
 export function buildMergeScript(
   containerName: string, token: string, cwd: string, prUrl: string, matchHead: string,
 ): string {
@@ -975,12 +956,12 @@ export async function gateAtCommit(cardId: string, prUrl: string, sha: string, b
   return await verifyCommit({ cardId: card.id, cwd, token, prUrl, sha, base }, { rerunFailed: true }).done;
 }
 
-async function readVerification(target: VerifyTarget, opts: { queued: boolean; followingOrder: boolean }): Promise<GateResult> {
-  const run = verifyCommit(target, { rerunFailed: !opts.followingOrder });
-  if (!opts.queued) return await run.done;
+async function startOrAwaitVerification(target: VerifyTarget, opts: { awaitVerdict: boolean; rerunFailed: boolean }): Promise<GateResult> {
+  const run = verifyCommit(target, { rerunFailed: opts.rerunFailed });
+  if (opts.awaitVerdict) return await run.done;
   return run.settled ?? {
     passed: false, pending: true,
-    output: `a verificação (${verifyCommand(target.base)}) está na fila ou rodando no runner, no commit ${target.sha.slice(0, 7)}`,
+    output: `a verificação (${verifyCommandLine(target.base)}) está na fila ou rodando no runner, no commit ${target.sha.slice(0, 7)}`,
   };
 }
 
@@ -1049,12 +1030,6 @@ export async function deliver(cardId: string, opts: DeliverOpts = {}): Promise<D
   return result;
 }
 
-/**
- * Delivers a card: push → PR → (authorized) verification → merge. The verification runs only when the
- * merge is asked for, right before it, on the commit that goes in. Merging happens only when
- * `authorized === true` and the verification is green. In merge-only mode the push and the
- * PR creation are replaced by reading the open PR and comparing its head with `expectedHeadSha`.
- */
 async function runDelivery(cardId: string, opts: DeliverOpts): Promise<DeliverResult> {
   const mergeOnly = opts.mergeOnly === true;
   const queueWhileVerifying = opts.queueWhileVerifying === true;
@@ -1231,9 +1206,9 @@ async function runDelivery(cardId: string, opts: DeliverOpts): Promise<DeliverRe
       output: "o HEAD da worktree do card não foi lido: sem o commit que vai entrar, a verificação não tem a que se prender e o merge não sai",
     };
   }
-  const gate: GateResult = mergeOnly && opts.gatePassed ? { passed: true, output: "" } : await readVerification(
+  const gate: GateResult = mergeOnly && opts.gatePassed ? { passed: true, output: "" } : await startOrAwaitVerification(
     { cardId: card.id, cwd, token, prUrl, sha: verifiedSha, base: target },
-    { queued: queueWhileVerifying, followingOrder: mergeOnly && queueWhileVerifying },
+    { awaitVerdict: !queueWhileVerifying, rerunFailed: !(mergeOnly && queueWhileVerifying) },
   );
   const queuedSha = gate.pending ? verifiedSha : undefined;
   if (!gate.passed && !queuedSha) {

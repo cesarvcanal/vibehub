@@ -10,28 +10,6 @@ import { concludeMergedCard, buildMergeQueuedOutput, saveOrderFromDelivery } fro
 import { recordReviewOrders } from "./orchestrator.js";
 import { activeReviewFor, getReview, reviewByReviewerCard } from "./store.js";
 
-/**
- * A card's `vibehub_deliver` — the usual deliver, with the PR REVIEW rule on top, which the generic
- * deliver does not need to know about:
- *
- *  - no active review, or no `authorized`: it is the usual `deliver` (push → PR → gate → merge);
- *  - with an active review and `authorized`: first the PUSH (only that, `pushOnly`) — that is how the author
- *    delivers the fix, and it happens whoever asked for it. After that, the merge belongs to the review: only
- *    whoever has a role in it (`canMergeReview`), on their account, only with the review ready and of this PR, and through the SAME path as the
- *    panel's button (`mergeReviewedPr`: merge-only pinned to the approved commit, their own GitHub connection, the
- *    review closing as merged). Whoever gave the order is the card's ACTOR (who sent the latest
- *    message) — and only when it is the card ITSELF being delivered (`from` = the card): another card's AI
- *    delivering this one does not carry the order of whoever spoke to it. For anybody else, another
- *    card, or a review that is not ready, `review_active` saying who merges, where and how far along the
- *    review is. A refusal of the merge itself arrives with the real reason (conflict, verification, connection).
- *  - on the REVIEWER's card (`reviewOf`) with `authorized`: there is never a push (it does not push to the
- *    branch it reviews), but the same order from whoever has a role in the review merges for it, by the same path.
- *
- * On either card, the MERGER's order is also RECORDED on the running review ({@link recordOrder}): the merge
- * authorisation and, with `concludeWhenMerged`, the conclusion of that card — a review that is not ready yet
- * then merges and concludes with nobody coming back to it. A `concludeWhenMerged` that could not be recorded
- * says so in the answer: the AI concludes by hand after the merge instead of promising it.
- */
 export async function deliverCard(
   cardId: string, opts: DeliverCardOpts,
 ): Promise<DeliverResult> {
@@ -228,12 +206,6 @@ function mergeResult(outcome: ReviewMergeOutcome, base: DeliverResult, review: R
   return { ...base, reason: refusalReason(outcome), output: outcome.error };
 }
 
-/**
- * The reason for a refused merge, so the AI tells the truth: the deliver's own when it ran (red verification,
- * conflict), the conflict the merge gate already holds, "a revisão está ativa" when it was not ready or
- * another merge is going out, and merge
- * failure for the rest (the owner's GitHub connection, permission, error).
- */
 function refusalReason(outcome: Extract<ReviewMergeOutcome, { kind: "refused" }>): DeliverResult["reason"] {
   if (outcome.result) return outcome.result.reason;
   if (outcome.reason === "gate" || outcome.reason === "gate_running") return "gate";

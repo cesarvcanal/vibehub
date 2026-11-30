@@ -342,7 +342,7 @@ export const ConflitoQueAIaNaoResolveu: Story = {
   },
 };
 
-export const ProntoSemCiNoGithub: Story = {
+export const ProntoSemVerifyScript: Story = {
   name: "5d. Pronto, mas o repo não tem o script verify:changed",
   args: {
     review: {
