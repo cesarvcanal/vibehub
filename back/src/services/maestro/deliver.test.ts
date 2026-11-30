@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathWithFakeDocker } from "../../testkit/fakeDocker.js";
 
 const runScript = vi.fn(async () => ({ stdout: "", stderr: "" }));
 
@@ -461,7 +462,7 @@ describe("parseCiChecks", () => {
     // a token in what gh printed never rides back out in the answer
     expect(p(`fatal: ${TOKEN} rejected\n__VIBEHUB_CI__ done`).output).not.toContain(TOKEN);
   });
-  it("caso real (erp-aux #673): o motivo que o GitHub anotou no job que falhou sai no vermelho, debaixo do link do job", async () => {
+  it("caso real: o motivo que o GitHub anotou no job que falhou (o job que a cobrança do Actions não deixou começar) sai no vermelho, debaixo do link do job", async () => {
     const { deliver } = await load();
     const link = "https://github.com/o/r/actions/runs/1/job/141906782905";
     const billing = "The job was not started because recent account payments have failed or your spending limit needs to be increased.";
@@ -495,6 +496,18 @@ describe("parseCiChecks", () => {
     const reasonLine = deliver.parseCiChecks(stdout).output.split("\n")[2] ?? "";
     expect(reasonLine.startsWith("    The job was not started because")).toBe(true);
     expect(reasonLine.length).toBeLessThan(1000);
+  });
+  it("cada motivo do GitHub sai debaixo do job dele, nunca do outro job vermelho", async () => {
+    const { deliver } = await load();
+    const backLink = "https://github.com/o/r/actions/runs/1/job/2";
+    const frontLink = "https://github.com/o/r/actions/runs/1/job/12";
+    const stdout = [
+      `[{"name":"back","bucket":"fail","link":"${backLink}"},{"name":"front","bucket":"cancel","link":"${frontLink}"}]`,
+      "__VIBEHUB_CI__ annotation 12 The operation was canceled.",
+      `__VIBEHUB_CI__ done ${HEAD_SHA}`,
+    ].join("\n");
+    expect(deliver.parseCiChecks(stdout).output)
+      .toBe(`CI do PR vermelho: back, front\n  back: ${backLink}\n  front: ${frontLink}\n    The operation was canceled.`);
   });
   it("names the commit the checks were read on", async () => {
     const { deliver } = await load();
@@ -544,15 +557,24 @@ describe("buildCiChecksScript", () => {
       "esac",
     ].join("\n"), { mode: 0o755 });
     await writeFile(join(root, "bin", "git"), "#!/bin/bash\n[ \"$1\" = rev-parse ] && echo \"$FAKE_HEAD\"; exit 0\n", { mode: 0o755 });
-    const scriptLines = deliver.buildCiChecksScript("vibehub-runner", TOKEN, root, PR, undefined, { waitForChecks: false }).split("\n");
-    const containerBody = scriptLines.slice(scriptLines.findIndex((line) => line.startsWith("docker exec")) + 1, -1).join("\n");
-    const env = { PATH: `${join(root, "bin")}:${process.env.PATH}`, ROOT: root, FAKE_HEAD: HEAD_SHA, FAKE_CHECKS: checks, FAKE_ANNOTATIONS: annotations };
-    const stdout = execFileSync("bash", ["-s"], { input: containerBody, env, encoding: "utf8" });
+    const script = deliver.buildCiChecksScript("vibehub-runner", TOKEN, root, PR, undefined, { waitForChecks: false });
+    const env = { PATH: `${join(root, "bin")}:${await pathWithFakeDocker()}`, ROOT: root, FAKE_HEAD: HEAD_SHA, FAKE_CHECKS: checks, FAKE_ANNOTATIONS: annotations };
+    const stdout = execFileSync("bash", ["-c", script], { env, encoding: "utf8" });
     const ghCalls = await readFile(join(root, "log"), "utf8");
     return { ghCalls, parsed: deliver.parseCiChecks(stdout) };
   }
 
-  it("executado de verdade (erp-aux #673): job que o GitHub não iniciou por cobrança sai com o motivo, não só com o nome do job", async () => {
+  it("executado de verdade: só os 3 primeiros motivos de cada job vermelho entram no aviso", async () => {
+    const failures = [1, 2, 3, 4].map((index) => ({ annotation_level: "failure", message: `falha ${index}` }));
+    const { parsed } = await runChecksBodyWithFakeGh(
+      '[{"name":"back","bucket":"fail","link":"https://github.com/o/r/actions/runs/1/job/2"}]',
+      JSON.stringify(failures),
+    );
+    expect(parsed.output).toContain("falha 3");
+    expect(parsed.output).not.toContain("falha 4");
+  });
+
+  it("executado de verdade: job que o GitHub não iniciou por cobrança sai com o motivo, não só com o nome do job", async () => {
     const link = "https://github.com/o/r/actions/runs/1/job/2";
     const { parsed } = await runChecksBodyWithFakeGh(
       `[{"name":"detect","bucket":"fail","link":"${link}"},{"name":"back","bucket":"skipping","link":"https://github.com/o/r/actions/runs/1/job/3"}]`,
