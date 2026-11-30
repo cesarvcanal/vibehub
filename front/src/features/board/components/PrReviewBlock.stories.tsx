@@ -76,17 +76,33 @@ export const AnaliseCorrigindo = analysisStory("Análise · depois do juiz, corr
   health: { ...healthOk, tests: "problem" },
   verdict: "pending",
   uncheckedDimensions: [],
+  canMerge: false,
+  merging: false,
+  timeline: [],
 }, true);
-export const AnaliseApta = analysisStory("Análise · apta", { analysis: analysisReport(), health: healthOk, verdict: "apt", uncheckedDimensions: [] });
+export const AnaliseApta = analysisStory("Análise · apta", { analysis: analysisReport(), health: healthOk, verdict: "apt", uncheckedDimensions: [], canMerge: false, merging: false, timeline: [] });
+export const AnaliseMergeando = analysisStory("Análise · apta, merge rodando", {
+  analysis: analysisReport(), health: healthOk, verdict: "apt", uncheckedDimensions: [], canMerge: true, merging: true, timeline: [],
+});
+export const AnaliseMergeBarrado = analysisStory("Análise · apta, último merge barrado", {
+  analysis: analysisReport(), health: healthOk, verdict: "apt", uncheckedDimensions: [], canMerge: true, merging: false, timeline: [],
+  lastMergeRefusal: { cardId: "c1", analysedSha: analysisReport().analysedSha, reason: "gate", by: "mussa", at: 1 },
+});
 export const AnaliseNaoAptaSemConferencia = analysisStory("Análise · não apta, dimensão sem conferência", {
   analysis: analysisReport({ dimensions: ANALYSIS_DIMENSIONS.map((key) => ({ key, status: key === "security" ? "not_run" as const : "ran" as const })) }),
   health: { ...healthOk, security: "not_run" },
   verdict: "not_apt",
   uncheckedDimensions: ["security"],
+  canMerge: false,
+  merging: false,
+  timeline: [],
 });
 export const AnaliseFrotaIndisponivel = analysisStory("Análise · frota indisponível", {
   analysis: analysisReport({ stage: "fleet_unavailable", dimensions: [], findings: [], refutedCount: 0, unavailableReason: "sem Workflow" }),
   health: { correctness: "not_run", security: "not_run", performance: "not_run", contracts: "not_run", tests: "not_run", repoRules: "not_run" },
   verdict: "not_apt",
   uncheckedDimensions: [...ANALYSIS_DIMENSIONS],
+  canMerge: false,
+  merging: false,
+  timeline: [],
 });

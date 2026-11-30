@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { setLanguage } from "@/i18n";
-import { INITIAL_SDK_STATE, applySdkEvent, groupSdkRows, type AgentTask, type SdkChatState, type SdkRow } from "@/features/board/lib/sdkChat";
+import { INITIAL_SDK_STATE, applySdkEvent, groupSdkRows, type AgentTask, type BackgroundTask, type SdkChatState, type SdkRow } from "@/features/board/lib/sdkChat";
 import {
   AGENT_CLOCK_STALE_MS,
   agentElapsedMs,
@@ -9,6 +9,8 @@ import {
   changedFiles,
   createDetailChannel,
   formatDuration,
+  listForegroundRunningAgents,
+  listRunningWork,
   parseDetailResponse,
   parseUnifiedDiff,
   patchRows,
@@ -212,5 +214,112 @@ describe("agentElapsedMs", () => {
 
   it("sem dado nenhum: nada", () => {
     expect(agentElapsedMs("running", undefined, undefined, 1)).toBeUndefined();
+  });
+});
+
+describe("os subagentes do turno atual que ainda rodam (a faixa fixa acima do campo)", () => {
+  const agentTask = (toolUseId: string, status: AgentTask["status"]): AgentTask => ({ toolUseId, taskId: `k-${toolUseId}`, status });
+  const turnWithAgent = () => tool(applySdkEvent(ready(), { type: "user", text: "analisa" }), "a1", "Agent", { description: "Analisar" });
+  const listedIds = (state: SdkChatState, tasks: Record<string, AgentTask>, backgroundTasks: BackgroundTask[] = []) => listForegroundRunningAgents(state.rows, tasks, backgroundTasks).map((row) => row.id);
+
+  it("o subagente sem resultado e com a tarefa rodando entra", () => {
+    expect(listedIds(turnWithAgent(), { a1: agentTask("a1", "running") })).toEqual(["a1"]);
+  });
+
+  it("o subagente recém-disparado, ainda sem tarefa, entra porque nasceu ao vivo", () => {
+    expect(listedIds(turnWithAgent(), {})).toEqual(["a1"]);
+  });
+
+  it.each(["completed", "failed", "stopped"] as const)("o subagente cuja tarefa terminou como %s não entra", (status) => {
+    expect(listedIds(turnWithAgent(), { a1: agentTask("a1", status) })).toEqual([]);
+  });
+
+  it("o subagente em segundo plano não entra: a chamada dele já devolveu resultado", () => {
+    const state = applySdkEvent(turnWithAgent(), { type: "tool_result", id: "a1", toolResult: { background: true } });
+    expect(listedIds(state, { a1: agentTask("a1", "running") })).toEqual([]);
+  });
+
+  it("o subagente que o CLI já lista como tarefa em segundo plano não entra, antes mesmo de a chamada devolver resultado", () => {
+    const backgroundTasks = [{ id: "k-a1", type: "local_agent", description: "Analisar", toolUseId: "a1" }];
+    expect(listedIds(turnWithAgent(), { a1: agentTask("a1", "running") }, backgroundTasks)).toEqual([]);
+  });
+
+  it("o subagente de um turno anterior não entra, mesmo com a tarefa ainda marcada como rodando", () => {
+    const state = applySdkEvent(turnWithAgent(), { type: "user", text: "e agora?" });
+    expect(listedIds(state, { a1: agentTask("a1", "running") })).toEqual([]);
+  });
+
+  it("o subagente que o fim do turno deu como parado não volta num turno aberto sem mensagem do usuário", () => {
+    const ended = applySdkEvent(turnWithAgent(), { type: "result", isError: false });
+    const autoTurn = tool(ended, "b1", "Bash", { command: "ls" });
+    expect(listedIds(autoTurn, { a1: agentTask("a1", "running") })).toEqual([]);
+  });
+
+  it("o subagente de um subagente não entra: ele aparece na linha do tempo do pai", () => {
+    const state = tool(turnWithAgent(), "a2", "Agent", { description: "Neto" }, "a1");
+    expect(listedIds(state, { a1: agentTask("a1", "running"), a2: agentTask("a2", "running") })).toEqual(["a1"]);
+  });
+});
+
+describe("o que fica preso acima do campo enquanto roda", () => {
+  const agentTask = (toolUseId: string, status: AgentTask["status"]): AgentTask => ({ toolUseId, taskId: `k-${toolUseId}`, status });
+  const fleetOf = (ids: string[]) => {
+    const state = ids.reduce((current, id) => tool(current, id, "Agent", { description: id }), applySdkEvent(ready(), { type: "user", text: "revisa" }));
+    return { state, entries: groupSdkRows(state.rows) };
+  };
+  const runningWorkOf = (ids: string[], tasks: Record<string, AgentTask>, backgroundTasks: BackgroundTask[] = []) => {
+    const { state, entries } = fleetOf(ids);
+    return listRunningWork(entries, listForegroundRunningAgents(state.rows, tasks, backgroundTasks), backgroundTasks, tasks);
+  };
+
+  it("um subagente rodando prende a frota inteira, com os que já terminaram, para a barra encher", () => {
+    const work = runningWorkOf(["a1", "a2"], { a1: agentTask("a1", "completed"), a2: agentTask("a2", "running") });
+    expect(work.agents.map((row) => row.id)).toEqual(["a1", "a2"]);
+    expect([...work.pinnedFleetIds]).toEqual(["a1"]);
+  });
+
+  it("a frota toda concluída não fica presa: volta para o lugar dela na conversa", () => {
+    const work = runningWorkOf(["a1", "a2"], { a1: agentTask("a1", "completed"), a2: agentTask("a2", "completed") });
+    expect(work.agents).toEqual([]);
+    expect(work.pinnedFleetIds.size).toBe(0);
+  });
+
+  it("o subagente em segundo plano ligado à tarefa do CLI prende a frota e não se repete como tarefa solta", () => {
+    const backgroundTasks = [{ id: "k-a1", type: "local_agent", description: "a1", toolUseId: "a1" }];
+    const work = runningWorkOf(["a1"], { a1: agentTask("a1", "running") }, backgroundTasks);
+    expect(work.agents.map((row) => row.id)).toEqual(["a1"]);
+    expect(work.looseTasks).toEqual([]);
+  });
+
+  it("o subagente já concluído que o CLI ainda lista como tarefa não prende a frota nem se repete como tarefa solta", () => {
+    const backgroundTasks = [{ id: "k-a1", type: "local_agent", description: "a1", toolUseId: "a1" }];
+    const work = runningWorkOf(["a1"], { a1: agentTask("a1", "completed") }, backgroundTasks);
+    expect(work.pinnedFleetIds.size).toBe(0);
+    expect(work.looseTasks).toEqual([]);
+  });
+
+  it("o subagente de estado desconhecido que o CLI ainda lista continua visível como tarefa solta", () => {
+    const replayed = tool(INITIAL_SDK_STATE, "a1", "Agent", { description: "a1" });
+    const silenced = applySdkEvent(replayed, { type: "tool_result", id: "a1", toolResult: { background: true } });
+    const backgroundTasks = [{ id: "k-a1", type: "local_agent", description: "a1", toolUseId: "a1" }];
+    expect(agentStatus(rowOf(silenced, "a1"), undefined)).toBe("unknown");
+    const work = listRunningWork(groupSdkRows(silenced.rows), [], backgroundTasks, {});
+    expect(work.looseTasks).toEqual(backgroundTasks);
+  });
+
+  it("a tarefa que não é subagente fica solta, com a chamada que a disparou", () => {
+    const backgroundTasks = [{ id: "b1", type: "local_bash", description: "Aguarda o deploy", toolUseId: "t1" }];
+    const work = runningWorkOf(["a1"], { a1: agentTask("a1", "completed") }, backgroundTasks);
+    expect(work.agents).toEqual([]);
+    expect(work.looseTasks).toEqual(backgroundTasks);
+  });
+
+  it("duas frotas rodando ficam presas juntas, numa caixa só", () => {
+    const first = fleetOf(["a1"]);
+    const second = tool(tool(first.state, "b1", "Bash", { command: "ls" }), "a2", "Agent", { description: "a2" });
+    const tasks = { a1: agentTask("a1", "running"), a2: agentTask("a2", "running") };
+    const work = listRunningWork(groupSdkRows(second.rows), listForegroundRunningAgents(second.rows, tasks, []), [], tasks);
+    expect(work.agents.map((row) => row.id)).toEqual(["a1", "a2"]);
+    expect([...work.pinnedFleetIds]).toEqual(["a1", "a2"]);
   });
 });

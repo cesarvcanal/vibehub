@@ -46,7 +46,7 @@ async function boot(): Promise<FastifyInstance> {
     const actual = await vi.importActual<typeof import("../services/maestro/maestro.js")>("../services/maestro/maestro.js");
     return { ...actual, sendToTerminal };
   });
-  const { buildServer } = await import("../index.js");
+  const { buildServer } = await import("../server.js");
   const server = await buildServer();
   await server.ready();
   return server;

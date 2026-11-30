@@ -11,10 +11,15 @@ import { reportCardStatus } from "../services/board/status.js";
 import { purgeRemovedCards } from "../services/board/purge.js";
 import { runnerToken } from "../runtime/runner.js";
 import { listReviewsFollowedBy } from "../services/review/store.js";
-import { mergeGateSelfHealing, pendingQuestions, type Review } from "../services/review/model.js";
+import {
+  mergeGateSelfHealing, pendingQuestions, readDistinctHubCardId, readReviewSide, type MergeGate, type Review, type ReviewSide,
+} from "../services/review/model.js";
 import { logger } from "../utils/logger.js";
 import { isBusy } from "../services/maestro/maestro.js";
-import { sendError } from "./httpError.js";
+import { isAnalysisMerging } from "../services/review/analysisMerge.js";
+import { NOT_FOUND, sendError } from "./httpError.js";
+import { cancelCardWait, fireCardWait } from "../services/waits/waits.js";
+import type { PublicUser } from "../auth/users.js";
 
 /**
  * BOARD — projects, cards, accounts, and the public status callback the runner's Claude hooks fire.
@@ -30,19 +35,22 @@ import { sendError } from "./httpError.js";
  * "aguardando decisão" instead of the orange "rodada N/3" that means the AIs are on it.
  */
 type ReviewSummary = Pick<Review, "id" | "prNumber" | "phase" | "round"> & {
+  side?: ReviewSide;
   pendingQuestions?: number;
   authorWorking?: boolean;
   /**
    * Ready, but the merge gate on the approved commit is still running, failed and the author's AI is fixing
-   * it (`fixing`: runs again on its own) or failed and waits for a person: the line does not say "pronto pra merge".
+   * it (`fixing`: runs again on its own) or failed and waits for a person; or the PR conflicts with its base
+   * while the author's AI brings it in (`conflict`) or past the orders it gets (`conflictFailed`): the line does
+   * not say "pronto pra merge".
    */
-  mergeGateState?: "running" | "fixing" | "failed";
+  mergeGateState?: "running" | "fixing" | "failed" | "conflict" | "conflictFailed" | "noVerifyScript";
 };
 /**
  * `review` = the most recent; `reviews` = the most recent of EACH PR (only with more than one PR
  * reviewed), the one line per PR of a card that attached several.
  */
-type BoardCard = registry.Card & { review?: ReviewSummary; reviews?: ReviewSummary[] };
+type BoardCard = registry.Card & { review?: ReviewSummary; reviews?: ReviewSummary[]; analysisMerging?: true; waitTargetTitle?: string };
 
 /**
  * Each card with the summary of its most recent review that was not cancelled (a merged one stays:
@@ -63,24 +71,42 @@ async function withReviewSummary(cards: registry.Card[]): Promise<BoardCard[]> {
   for (const r of await listReviewsFollowedBy(cards.map((c) => c.id))) {
     if (r.phase === "cancelled") continue;
     keep(r.cardId, r);
-    if (r.hubCardId && r.hubCardId !== r.cardId) keep(r.hubCardId, r);
+    const hubCardId = readDistinctHubCardId(r);
+    if (hubCardId) keep(hubCardId, r);
   }
-  return cards.map((c) => {
+  return cards.map((card) => withAnalysisMerging(card)).map((c) => {
     const perPr = [...(latest.get(c.id)?.values() ?? [])].sort((a, b) => b.createdAt - a.createdAt);
     if (perPr.length === 0) return c;
     const summaries = perPr.map((r) => {
       const waiting = pendingQuestions(r.findings).length;
       const review: ReviewSummary = { id: r.id, prNumber: r.prNumber, phase: r.phase, round: r.round };
+      const side = readReviewSide(r, c.id);
+      if (side) review.side = side;
       if (waiting > 0) review.pendingQuestions = waiting;
       // Ready, with the author's AI in a turn (hooks or native chat): the line says "IA trabalhando". Only when
       // the author is THIS card; an attached PR's is another one, and the line reads that live.
       if (r.phase === "ready" && r.cardId === c.id && isBusy(c)) review.authorWorking = true;
       const gate = r.mergeGate?.sha === r.reviewedSha ? r.mergeGate : undefined;
       if (r.phase === "ready" && gate?.state === "running") review.mergeGateState = "running";
-      if (r.phase === "ready" && gate?.state === "failed") review.mergeGateState = mergeGateSelfHealing(gate) ? "fixing" : "failed";
+      if (r.phase === "ready" && gate?.state === "failed") review.mergeGateState = failedMergeGateState(gate);
       return review;
     });
     return { ...c, review: summaries[0], ...(summaries.length > 1 ? { reviews: summaries } : {}) };
+  });
+}
+
+function withAnalysisMerging(card: registry.Card): BoardCard {
+  return isAnalysisMerging(card.id) ? { ...card, analysisMerging: true } : card;
+}
+
+async function withWaitTargetTitles(user: PublicUser | null, cards: BoardCard[]): Promise<BoardCard[]> {
+  const targetIds = new Set(cards.flatMap((card) => (card.waitingFor ? [card.waitingFor.cardId] : [])));
+  if (targetIds.size === 0) return cards;
+  const targets = (await registry.listAllCards()).filter((card) => targetIds.has(card.id));
+  const titleById = new Map((await visibleCards(user, targets)).map((card) => [card.id, card.title]));
+  return cards.map((card) => {
+    const waitTargetTitle = card.waitingFor && titleById.get(card.waitingFor.cardId);
+    return waitTargetTitle ? { ...card, waitTargetTitle } : card;
   });
 }
 
@@ -88,8 +114,8 @@ async function withReviewSummary(cards: registry.Card[]): Promise<BoardCard[]> {
  * A card listing as the board shows it. REVIEWER cards (`reviewOf`) are left out — a review shows up
  * as a line under the author's card, not as a card of its own.
  */
-async function boardCards(cards: registry.Card[]): Promise<BoardCard[]> {
-  return await withReviewSummary(cards.filter((c) => !c.reviewOf));
+async function boardCards(user: PublicUser | null, cards: registry.Card[]): Promise<BoardCard[]> {
+  return await withWaitTargetTitles(user, await withReviewSummary(cards.filter((c) => !c.reviewOf)));
 }
 
 /**
@@ -105,6 +131,12 @@ const MEMBER_CARD_FIELDS: ReadonlySet<string> = new Set<keyof registry.UpdateCar
 /** The fields of a card patch a member may not send (empty = the patch is theirs to make). PURE. */
 function fieldsRefusedToMember(patch: registry.UpdateCardInput): string[] {
   return Object.keys(patch).filter((key) => !MEMBER_CARD_FIELDS.has(key));
+}
+
+function failedMergeGateState(gate: MergeGate): "fixing" | "failed" | "conflict" | "conflictFailed" | "noVerifyScript" {
+  if (gate.noVerifyScript) return "noVerifyScript";
+  if (gate.conflict) return gate.exhausted ? "conflictFailed" : "conflict";
+  return mergeGateSelfHealing(gate) ? "fixing" : "failed";
 }
 
 export async function boardRoutes(app: FastifyInstance): Promise<void> {
@@ -187,15 +219,17 @@ export async function boardRoutes(app: FastifyInstance): Promise<void> {
   });
 
   app.get<{ Params: { id: string } }>("/api/projects/:id/cards", { preHandler: requireSession }, async (req, reply) => {
-    const cards = await visibleCards(await requestUser(req), await registry.listCards(req.params.id));
-    return await reply.send({ cards: await boardCards(cards) });
+    const user = await requestUser(req);
+    const cards = await visibleCards(user, await registry.listCards(req.params.id));
+    return await reply.send({ cards: await boardCards(user, cards) });
   });
 
   /* ------------------------------------------------------------------- cards */
 
   app.get("/api/cards", { preHandler: requireSession }, async (req, reply) => {
-    const cards = await visibleCards(await requestUser(req), await registry.listAllCards());
-    return await reply.send({ cards: await boardCards(cards) });
+    const user = await requestUser(req);
+    const cards = await visibleCards(user, await registry.listAllCards());
+    return await reply.send({ cards: await boardCards(user, cards) });
   });
 
   app.post<{ Body: registry.CreateCardInput & registry.UpdateCardInput }>(
@@ -238,7 +272,45 @@ export async function boardRoutes(app: FastifyInstance): Promise<void> {
     const card = await registry.getCard(req.params.id);
     if (!card) return await reply.code(404).send({ error: "card not found" });
     // Not through `boardCards`: a reviewer card is still reachable by its id (the panel opens its session).
-    return await reply.send({ card: (await withReviewSummary([card]))[0] });
+    const [boardCard] = await withWaitTargetTitles(await requestUser(req), await withReviewSummary([card]));
+    return await reply.send({ card: boardCard });
+  });
+
+  app.delete<{ Params: { id: string } }>("/api/cards/:id/wait", { preHandler: requireCardWork }, async (req, reply) => {
+    try {
+      await cancelCardWait(req.params.id);
+      return await reply.send({ ok: true });
+    } catch (err) {
+      return await sendError(reply, err, { rules: [NOT_FOUND, [/no wait/, 404]] });
+    }
+  });
+
+  app.post<{ Params: { id: string } }>("/api/cards/:id/account-return", { preHandler: requireCardWork }, async (req, reply) => {
+    try {
+      const { before, after } = await registry.returnCardAccount(req.params.id);
+      const by = (await requestUser(req))?.username;
+      const session = await applySessionChange(before, after, by);
+      logger.info(
+        { audit: true, action: "card.account.return", card: after.worktreeSlug, from: before.accountSlug ?? null, to: after.accountSlug ?? null, by },
+        "card returned to the account it had before the automatic backup switch",
+      );
+      return await reply.send({ card: after, session });
+    } catch (err) {
+      return await sendError(reply, err);
+    }
+  });
+
+  app.post<{ Params: { id: string } }>("/api/cards/:id/wait/fire", { preHandler: requireCardWork }, async (req, reply) => {
+    try {
+      const fired = await fireCardWait(req.params.id);
+      if (fired === "not_ready") {
+        return await reply.code(409).send({ error: "the wait is not ready: the awaited card has not finished, or this card is paused" });
+      }
+      if (fired === "in_progress") return await reply.code(409).send({ error: "this card is being woken right now" });
+      return await reply.send({ fired: true });
+    } catch (err) {
+      return await sendError(reply, err, { rules: [NOT_FOUND], fallback: 502 });
+    }
   });
 
   /**
@@ -301,8 +373,24 @@ export async function boardRoutes(app: FastifyInstance): Promise<void> {
 
   app.get("/api/accounts", { preHandler: requireOwner }, async (_req, reply) => {
     const [accounts, config] = await Promise.all([registry.listAccounts(), registry.getConfig()]);
-    return await reply.send({ accounts, defaultLabel: config.defaultAccountLabel ?? null });
+    return await reply.send({ accounts, defaultLabel: config.defaultAccountLabel ?? null, defaultBackup: config.defaultAccountBackup ?? null });
   });
+
+  app.put<{ Params: { slug: string }; Body: { backupAccountSlug?: string | null } }>(
+    "/api/accounts/:slug/backup",
+    { preHandler: requireOwner },
+    async (req, reply) => {
+      try {
+        const backupAccountSlug = req.body?.backupAccountSlug;
+        if (backupAccountSlug !== null && typeof backupAccountSlug !== "string") {
+          throw new Error("backupAccountSlug must be an account slug or null");
+        }
+        return await reply.send(await registry.setAccountBackup(req.params.slug, backupAccountSlug));
+      } catch (err) {
+        return await sendError(reply, err);
+      }
+    },
+  );
 
   app.post<{ Body: { name?: string } }>("/api/accounts", { preHandler: requireOwner }, async (req, reply) => {
     try {

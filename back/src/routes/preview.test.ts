@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, onTestFinished, vi } from "vitest";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -57,7 +57,7 @@ async function boot(): Promise<FastifyInstance> {
       }),
     };
   });
-  const { buildServer } = await import("../index.js");
+  const { buildServer } = await import("../server.js");
   const server = await buildServer();
   await server.listen({ port: 0, host: "127.0.0.1" });
   appPort = (server.server.address() as AddressInfo).port;
@@ -114,6 +114,21 @@ describe("GET /api/preview/ports", () => {
     });
     const res = await app.inject({ method: "GET", url: "/api/preview/ports", headers: { cookie } });
     expect(res.statusCode).toBe(200);
+    expect(res.json().ports).toEqual([{ port: 5173, address: "loopback", process: "node", pid: 12 }]);
+  });
+
+  it("a lista de portas não leva a pasta do processo do runner para a tela", async () => {
+    runScript.mockResolvedValueOnce({
+      stdout: [
+        "   1: 0100007F:1435 00000000:0000 0A 00000000:00000000 00:00000000 00000000 0 0 77 1",
+        "__VIBEHUB_PROC__",
+        "77 12 node",
+        "__VIBEHUB_CWD__",
+        "/proc/12 /tmp/segredo-de-outro-card",
+      ].join("\n"),
+      stderr: "",
+    });
+    const res = await app.inject({ method: "GET", url: "/api/preview/ports", headers: { cookie } });
     expect(res.json().ports).toEqual([{ port: 5173, address: "loopback", process: "node", pid: 12 }]);
   });
 
@@ -440,6 +455,23 @@ describe("/preview/:port proxy", () => {
       wss.close();
       upstream.close();
     }
+  });
+
+  it("a troca de senha fecha o túnel de preview que a sessão antiga já tinha aberto", async () => {
+    const upstream = createServer();
+    const wss = new WebSocketServer({ server: upstream });
+    const port = await listen(upstream);
+    onTestFinished(() => { wss.close(); upstream.close(); });
+    const ws = new WebSocket(`ws://127.0.0.1:${appPort}/preview/${port}/hmr`, { headers: { cookie } });
+    const closed = new Promise<void>((resolve) => ws.on("close", () => resolve()));
+    await new Promise<void>((resolve, reject) => { ws.on("open", () => resolve()); ws.on("error", reject); });
+
+    const res = await app.inject({
+      method: "POST", url: "/api/auth/password", headers: { cookie }, payload: { password: "anothersecret" },
+    });
+
+    expect(res.statusCode).toBe(200);
+    await closed;
   });
 
   it("refuses a websocket upgrade with no session", async () => {

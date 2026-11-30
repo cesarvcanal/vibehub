@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { WebSocket } from "ws";
 import * as registry from "../board/registry.js";
 import { syncPendingQuestion } from "./pendingQuestion.js";
-import { onCardBackgroundProbe, onCardDefaultEffortProbe, onCardDriverProbe, onCardEffortApplier, reportCardStatusFromDriver, type DriverActivity } from "../board/agentState.js";
+import { onCardBackgroundProbe, onCardDefaultEffortProbe, onCardDriverProbe, onCardEffortApplier, onCardUsageLimitProbe, reportCardStatusFromDriver, type CardUsageLimit, type DriverActivity } from "../board/agentState.js";
 import { onCardInUseProbe, onCardSessionKill } from "../board/workspace.js";
 import { HISTORY_REPLAY_LIMIT, appendHistory, appendHistoryReported, clearHistoryBeforeLastClear, readHistory, replayableHistoryEvent, rewindHistory, unwrapEditedMessage, type HistoryEvent } from "./history.js";
 import { clearInflightMarker, inflightPreview, writeInflightMarker, type InflightBackground, type InflightMarker } from "./inflight.js";
@@ -15,15 +15,15 @@ import { writeCardCatalog } from "./catalog.js";
 import { normalizeRateLimit, type RateLimitInfo } from "./rateLimit.js";
 import { normalizeContextUsage, type ContextUsageInfo } from "./contextUsage.js";
 import { saveLastContext, type StoredContext } from "./lastContext.js";
-import { forgetCardWorkflows, lastWorkflowRuns, readAgentFeed, watchCardWorkflows } from "./workflow.js";
-import { InvalidWorkflowIdError } from "./workflowProbe.js";
+import { forgetCardWorkflows, lastWorkflowRuns, readAgentFeed, readWorkflowRuns, watchCardWorkflows } from "./workflow.js";
+import { InvalidWorkflowIdError, type WorkflowRun } from "./workflowProbe.js";
 import { InvalidDetailIdError, readAgentTimeline, readToolDetail } from "./detail.js";
 import { readCardChanges, readCardFileDiff } from "../maestro/changes.js";
 import { mergeTaskEvent, taskSnapshot, toolResultEvent, type AgentTaskEvent, type RawTaskEvent, type RawToolResultEvent } from "./toolResult.js";
 import { isHarnessFiller } from "../chat/chat.js";
 import {
-  NOTE_CONVERSATION_CLEARED, buildLateAnswerText, buildOrphanAnswerText, mergePeerAnswers, buildSupersedeText, interruptNote, normalizeSlashCommands, withBtwCommand, parseDriverLine, parseSdkClientFrame, parseTypingFrame, parseQuestionDraftFrame, isEmptyQuestionDraft, parseWorkflowFeedFrame, parseDetailFrame, encodeControl,
-  type BackgroundTaskInfo, type CatalogEvent, type DriverControl, type DriverEvent, type EffortAckEvent, type QuestionAnswerControl, type QuestionDraft, type StopHow, type UserQuestionItem,
+  NOTE_CONVERSATION_CLEARED, appendStoppedTasksNotice, buildLateAnswerText, buildOrphanAnswerText, mergePeerAnswers, buildSupersedeText, interruptNote, normalizeSlashCommands, withBtwCommand, parseDriverLine, parseSdkClientFrame, parseTypingFrame, parseVoiceCallFrame, parseQueuedNoteFrame, parseQuestionDraftFrame, isEmptyQuestionDraft, parseWorkflowFeedFrame, parseDetailFrame, encodeControl,
+  type AccountAccessLossEvent, type BackgroundTaskInfo, type CatalogEvent, type DriverControl, type DriverEvent, type EffortAckEvent, type QuestionAnswerControl, type QuestionDraft, type StopHow, type UserQuestionItem,
   type WorkflowFeedEvent, type WorkflowFeedRequest, type DetailRequest, type ResultEvent,
 } from "./protocol.js";
 import type { MessageOrigin } from "../chat/provenance.js";
@@ -142,12 +142,10 @@ export interface DriverSession {
    * Session state: resent to whoever connects later, never recorded.
    */
   rateLimits: Map<string, RateLimitInfo>;
-  /**
-   * The account's LOGIN DIED in this driver (`login_failed`): what the chat's reconnect warning reads. Session
-   * state like the limit warning: resent to whoever connects, never recorded, and cleared by the first turn that
-   * works again (that one sends `login_restored`).
-   */
-  loginFailed: boolean;
+  accountAccessLoss: AccountAccessLossEvent["type"] | null;
+  accountRefusedTurn: boolean;
+  fleetViewedAt?: number;
+  usageLimit?: CardUsageLimit;
   /**
    * The last reading of how much of the context window the session takes (the meter next to the "está
    * digitando"). Session state, like the limit warning: resent to whoever connects, never recorded.
@@ -195,6 +193,8 @@ export interface DriverSession {
    * opens a turn for it when the model is free. Until then the notice is work a deploy would erase.
    */
   pendingNotices: string[];
+  stoppedTasksUnknownToModel: string[];
+  sentTextByShownText: Map<string, string>;
   /**
    * An AUTOMATIC resume (injectSystemTurn) that has not produced anything yet. `marker` is its
    * in-flight marker: the first text or tool call rewrites it with `progressed: true` — the proof the
@@ -360,6 +360,20 @@ export type ClientFrameOutcome =
 const STDERR_TAIL_MAX = 2000;
 
 const sessions = new Map<string, DriverSession>();
+const voiceCallSocketsByCard = new Map<string, Set<WebSocket>>();
+const VOICE_CALL_MARK_RETRIES = 3;
+export const VOICE_CALL_MARK_RETRY_MS = 2_000;
+
+function saveVoiceCallMark(cardId: string, label: string, retriesLeft: number): void {
+  const inCall = (voiceCallSocketsByCard.get(cardId)?.size ?? 0) > 0;
+  void registry.setCardVoiceCall(cardId, inCall ? Date.now() : null).catch((err: unknown) => {
+    if (retriesLeft === 0) {
+      logger.error({ card: label, detail: (err as Error).message }, "could not save the card's voice call mark");
+      return;
+    }
+    setTimeout(() => saveVoiceCallMark(cardId, label, retriesLeft - 1), VOICE_CALL_MARK_RETRY_MS).unref();
+  });
+}
 
 /* ------------------------------------------------------------- test seams */
 
@@ -646,6 +660,13 @@ function emitSystemNote(session: DriverSession, text: string): void {
   void appendHistory(session.cardId, { type: "system_note", text, at });
 }
 
+export async function emitCardSystemNote(cardId: string, text: string): Promise<void> {
+  const at = Date.now();
+  const session = sessions.get(cardId);
+  if (session && !session.closed) broadcast(session, { type: "system_note", text, at });
+  await appendHistory(cardId, { type: "system_note", text, at });
+}
+
 /** Every clock of the session, in a single exit (close, stop, shutdown): none survives the driver. */
 function clearSessionTimers(session: DriverSession): void {
   clearIdleTimer(session);
@@ -693,7 +714,7 @@ function applyDriverEvent(session: DriverSession, event: DriverEvent): void {
   // answer — shown, it reads as Claude dismissing the person's message (the production symptom).
   if (event.type === "assistant_text" && typeof (event as { text?: unknown }).text === "string"
     && isHarnessFiller("assistant", (event as { text: string }).text)) return;
-  noteTurnEvent(session.cardId, event, Date.now());
+  if (!session.closed) noteTurnEvent(session.cardId, event, Date.now());
   if (event.type === "assistant_text" || event.type === "tool_use" || event.type === "thinking") {
     noteAgentWork(session, event);
   }
@@ -756,7 +777,14 @@ function applyDriverEvent(session: DriverSession, event: DriverEvent): void {
     const key = raw.toolUseId || [...session.tasks.values()].find((t) => t.taskId === raw.taskId)?.toolUseId;
     const merged = key ? mergeTaskEvent(session.tasks.get(key), { ...raw, toolUseId: key }, Date.now()) : null;
     if (!merged) return;
+    const stoppedNow = merged.status === "stopped" && session.tasks.get(merged.toolUseId)?.status !== "stopped";
+    if (stoppedNow) session.stoppedTasksUnknownToModel.push(merged.description || "tarefa em segundo plano");
     session.tasks.set(merged.toolUseId, merged);
+    const listedWithoutCall = session.backgroundTasks.some((task) => task.id === merged.taskId && !task.toolUseId);
+    if (listedWithoutCall) {
+      session.backgroundTasks = session.backgroundTasks.map((task) => (task.id === merged.taskId ? { ...task, toolUseId: merged.toolUseId } : task));
+      broadcast(session, { type: "background_tasks", tasks: session.backgroundTasks });
+    }
     // Cap: a long session fires hundreds of tasks; the oldest finished ones go first.
     if (session.tasks.size > TASKS_MAX) {
       for (const [id, task] of session.tasks) {
@@ -812,10 +840,17 @@ function applyDriverEvent(session: DriverSession, event: DriverEvent): void {
     syncInflightMarker(session);
     maybeScheduleIdleStop(session);
   }
-  if (event.type === "login_failed") session.loginFailed = true;
-  // A turn that WORKED after the login died: the account is back. Only the screen's warning has to go.
-  const loginRestored = event.type === "result" && session.loginFailed && !event.isError && event.subtype !== "aborted";
-  if (loginRestored) session.loginFailed = false;
+  const accountAccessLoss = event.type === "login_failed" || event.type === "subscription_disabled" ? event.type : null;
+  if (accountAccessLoss) session.accountAccessLoss = accountAccessLoss;
+  if (accountAccessLoss || event.type === "usage_limited") session.accountRefusedTurn = true;
+  const accountAccessRestored = event.type === "result" && session.accountAccessLoss !== null && !event.isError && event.subtype !== "aborted";
+  if (accountAccessRestored) session.accountAccessLoss = null;
+  if (event.type === "result" && !event.isError && event.subtype !== "aborted") session.usageLimit = undefined;
+  if (event.type === "usage_limited") {
+    const refusal = normalizeRateLimit(event.rateLimit);
+    if (refusal?.status === "rejected") session.usageLimit = refusal.resetsAt === undefined ? {} : { resetsAt: refusal.resetsAt };
+    return;
+  }
   if (event.type === "rate_limit") {
     const info = normalizeRateLimit(event);
     if (!info) return;
@@ -868,11 +903,15 @@ function applyDriverEvent(session: DriverSession, event: DriverEvent): void {
     if (session.resumeWatch && !isTurnInFlight(session)) armResumeWatch(session);
     // Before the marker and the dot: the new scheduled attempt keeps both as a turn in flight.
     noteApiOutcome(session, event);
+    logFailedTurn(session, event);
+    noteAccountOutcome(session, event);
+    session.accountRefusedTurn = false;
     // The last turn in flight CLOSED: the durable marker comes off — unless work goes on in the
     // background (a task, a scheduled wake-up), which a deploy would kill just the same: then it
     // stays, now saying what is running (see `syncInflightMarker`).
     syncInflightMarker(session);
     maybeScheduleIdleStop(session);
+    event = { ...event, turnActive: isTurnInFlight(session) };
   }
   let silenced = false;
   if (event.type === "rewound") {
@@ -990,6 +1029,7 @@ function applyDriverEvent(session: DriverSession, event: DriverEvent): void {
       logger.warn({ card: session.label, detail: (err as Error).message }, "could not clear the sdk chat history");
     });
     forgetCardWorkflows(session.cardId);
+    session.stoppedTasksUnknownToModel = [];
     // The erased conversation takes up nothing any more: its meter goes with it (the new session's reading
     // arrives at the end of the /clear's turn).
     session.contextUsage = undefined;
@@ -997,7 +1037,7 @@ function applyDriverEvent(session: DriverSession, event: DriverEvent): void {
     emitSystemNote(session, NOTE_CONVERSATION_CLEARED);
   }
   if (interruptNoteToFlush) emitSystemNote(session, interruptNoteToFlush);
-  if (loginRestored) broadcast(session, { type: "login_restored" });
+  if (accountAccessRestored) broadcast(session, { type: "login_restored" });
   // History + mirror dedupe are MANAGER duties, not socket duties: they must keep happening while
   // no page is open — that is the whole point of the detach.
   noteDriverEventFor(session.cardId, event);
@@ -1021,23 +1061,43 @@ function workflowDirs(session: Pick<DriverSession, "transcriptDir" | "lastSessio
   return { runs: `${base}/subagents/workflows`, scripts: `${base}/workflows/scripts` };
 }
 
+const FLEET_VIEWER_TTL_MS = 15_000;
+
 /** Turns on this card's fleet probe (idempotent — see `watchCardWorkflows`). */
 function startWorkflowWatch(session: DriverSession): void {
   watchCardWorkflows(session.cardId, {
     label: session.label,
     dirs: () => workflowDirs(session),
-    watchers: () => session.sockets.size,
+    watchers: () => session.sockets.size + (Date.now() - (session.fleetViewedAt ?? 0) < FLEET_VIEWER_TTL_MS ? 1 : 0),
     publish: (run) => broadcast(session, { type: "workflow_progress", ...run }),
   });
 }
 
+export function watchCardFleet(cardId: string): WorkflowRun[] {
+  const session = sessions.get(cardId);
+  if (!session || session.closed) return [];
+  session.fleetViewedAt = Date.now();
+  return lastWorkflowRuns(cardId);
+}
+
+export async function readCardFleet(cardId: string): Promise<WorkflowRun[]> {
+  const session = sessions.get(cardId);
+  const dirs = session && !session.closed ? workflowDirs(session) : null;
+  return dirs ? await readWorkflowRuns(dirs) : [];
+}
+
+export async function readCardAgentFeed(cardId: string, request: WorkflowFeedRequest): Promise<WorkflowFeedEvent> {
+  const session = sessions.get(cardId);
+  return await feedReply(session && !session.closed ? session : undefined, request);
+}
+
 /** A subagent's feed for whoever asked, with the reason when it comes back empty because of an error. */
-async function feedReply(session: DriverSession, request: WorkflowFeedRequest): Promise<WorkflowFeedEvent> {
+async function feedReply(session: DriverSession | undefined, request: WorkflowFeedRequest): Promise<WorkflowFeedEvent> {
   const reply = (items: WorkflowFeedEvent["items"], error?: WorkflowFeedEvent["error"]): WorkflowFeedEvent => ({
     type: "workflow_feed", runId: request.runId, agentId: request.agentId, items, ...(error ? { error } : {}),
   });
-  const dirs = workflowDirs(session);
-  if (!dirs) return reply([], "no-session");
+  const dirs = session ? workflowDirs(session) : null;
+  if (!session || !dirs) return reply([], "no-session");
   try {
     return reply(await readAgentFeed(dirs.runs, request.runId, request.agentId));
   } catch (err) {
@@ -1171,9 +1231,12 @@ export function ensureDriverSession(opts: EnsureDriverOpts): DriverSession {
     agentSignals: 0,
     backgroundTasks: [],
     pendingNotices: [],
+    stoppedTasksUnknownToModel: [],
+    sentTextByShownText: new Map(),
     tasks: new Map(),
     rateLimits: new Map(),
-    loginFailed: false,
+    accountAccessLoss: null,
+    accountRefusedTurn: false,
     rewinds: [],
     idleTimer: null,
     stderrTail: "",
@@ -1250,7 +1313,7 @@ export function ensureDriverSession(opts: EnsureDriverOpts): DriverSession {
     logger.warn({ card: opts.label, detail: err.message }, "sdk driver process error");
     broadcast(session, { type: "error", message: `driver process error: ${err.message}` });
   });
-  child.on("close", (code) => {
+  child.on("close", (code, signal) => {
     // The driver died (idle stop, killCardSession, a crash): tell whoever is watching and close
     // their sockets — the front's reconnect loop spawns the successor on its next connect.
     const deliberate = session.closed; // stopCardDriver stamped it BEFORE killing
@@ -1316,6 +1379,7 @@ export function ensureDriverSession(opts: EnsureDriverOpts): DriverSession {
           action: "sdk.driver.exit",
           card: opts.label,
           code,
+          detail: signal ? `driver killed by signal ${signal}` : `driver exited with code ${code ?? "?"}`,
           deliberate,
           turnsInFlight: session.activeTurns,
           stderr: session.stderrTail.trim().slice(-STDERR_TAIL_MAX) || undefined,
@@ -1360,8 +1424,9 @@ function writeToDriver(session: DriverSession, control: DriverControl): boolean 
  * makes "estou conversando com esse card" a sign of life the sweep can see (see
  * `lastActivityAt`/`cardsToHibernate` in services/board/workspace.ts).
  */
-function noteChatActivity(session: DriverSession): void {
-  void registry.markCardHumanActive(session.cardId).catch(() => { /* best effort, never fails a send */ });
+function noteChatActivity(session: DriverSession, typistUserId: string | undefined): void {
+  // eslint-disable-next-line no-restricted-syntax -- best effort: the next message stamps it again
+  void registry.markCardHumanActive(session.cardId, typistUserId).catch(() => undefined);
 }
 
 /**
@@ -1432,6 +1497,7 @@ export function dispatchClientFrame(
   raw: string,
   origin?: MessageOrigin,
   sender?: WebSocket,
+  typistUserId?: string,
 ): ClientFrameOutcome {
   const control = parseSdkClientFrame(raw);
   if (!control) return { kind: "ignored" };
@@ -1464,7 +1530,8 @@ export function dispatchClientFrame(
     // conversation can be taken back to before the original, `fallback` the supersede used when it
     // cannot. Either way the edit reaches the model — the choice is never "nothing happens".
     const first = control.first === true ? { first: true } : {};
-    if (!writeToDriver(session, { type: "edit_user", original: control.original, text: control.text, fallback: wrapped, ...first })) {
+    const originalAsSent = session.sentTextByShownText.get(control.original) ?? control.original;
+    if (!writeToDriver(session, { type: "edit_user", original: originalAsSent, text: control.text, fallback: wrapped, ...first })) {
       return { kind: "refused", cid: control.cid, reason: "driver-gone" };
     }
     // Which message a `rewound: ok` will cut the log back to, and which words went in its place.
@@ -1473,7 +1540,7 @@ export function dispatchClientFrame(
     session.rewinds.push({ original: control.original, text: control.text, ...first });
     // The transcript will carry the WRAPPED words — that is what the mirror must not re-emit.
     countSentTurn(session, wrapped);
-    noteChatActivity(session);
+    noteChatActivity(session, typistUserId);
     const at = Date.now();
     const edited: HistoryEvent = { type: "message_edited", originalText: control.original, ...first, at };
     void appendHistory(session.cardId, edited);
@@ -1491,11 +1558,19 @@ export function dispatchClientFrame(
     // The "enviar agora" with a tool running STOPS the turn (see `sendUserNow` in the driver) — and with
     // it whatever question is open.
     if (control.now && session.openAsks.size > 0) noteStop(session, origin, "send_now");
-    if (!writeToDriver(session, control)) return { kind: "refused", cid: control.cid, reason: "driver-gone" };
-    countSentTurn(session, control.text);
-    noteChatActivity(session);
+    else if (control.now && session.activeTurns > 0) noteUserStop(session.cardId, session.label, Date.now());
+    const sentText = appendStoppedTasksNotice(control.text, session.stoppedTasksUnknownToModel);
+    if (!writeToDriver(session, { ...control, text: sentText })) return { kind: "refused", cid: control.cid, reason: "driver-gone" };
+    const noticeWent = sentText !== control.text;
+    if (noticeWent) {
+      session.stoppedTasksUnknownToModel = [];
+      session.sentTextByShownText.set(control.text, sentText);
+    }
+    countSentTurn(session, sentText);
+    noteChatActivity(session, typistUserId);
     const at = Date.now();
-    const line: HistoryEvent = { type: "user", text: control.text, at, from: origin };
+    const sent = noticeWent ? { sent: sentText } : {};
+    const line: HistoryEvent = { type: "user", text: control.text, ...sent, at, from: origin };
     const persisted = appendHistoryReported(session.cardId, line);
     relayToPeers(session, sender, line);
     // The durable "turn in flight" record: if a deploy kills the back (and this driver with it)
@@ -1512,7 +1587,7 @@ export function dispatchClientFrame(
     // carries the question, goes into the history. Driver dead: whoever asked knows right away, instead of
     // being left with the pending line forever.
     if (canAcceptTurn(session) && writeToDriver(session, control)) {
-      noteChatActivity(session);
+      noteChatActivity(session, typistUserId);
     } else {
       if (sender) {
         sendFrame(sender, {
@@ -1526,13 +1601,13 @@ export function dispatchClientFrame(
   if (control.type === "question_answer" && !session.ownQuestions.has(control.id)) {
     // ORPHAN: this driver never asked this question. Passing it on returned "no pending question with id"
     // and the answer was lost — it becomes a message (see `answerOrphanQuestion`).
-    void answerOrphanQuestion(session, control, origin);
+    void answerOrphanQuestion(session, control, origin, typistUserId);
     return { kind: "ignored" };
   }
   if (control.type === "question_answer") {
     const card = session.questionCards.get(control.id);
     if (card?.state === "answered") {
-      answerLate(session, card, control, origin);
+      answerLate(session, card, control, origin, typistUserId);
       return { kind: "ignored" };
     }
     if (card?.state === "open") {
@@ -1573,13 +1648,15 @@ export function dispatchClientFrame(
  * empty answer become nothing. The conversation shows only what the person chose; `sent` keeps what
  * the model read.
  */
-function answerLate(session: DriverSession, card: QuestionCard, control: QuestionAnswerControl, origin?: MessageOrigin): void {
+function answerLate(
+  session: DriverSession, card: QuestionCard, control: QuestionAnswerControl, origin: MessageOrigin | undefined, typistUserId: string | undefined,
+): void {
   if ((origin?.name ?? null) === card.by) return;
   const late = buildLateAnswerText(card.questions, control.answers, origin?.name, card.by);
   if (!late || !canAcceptTurn(session)) return;
   if (!writeToDriver(session, { type: "user", text: late.sent, keepQuestions: true })) return;
   countSentTurn(session, late.sent);
-  noteChatActivity(session);
+  noteChatActivity(session, typistUserId);
   const line: HistoryEvent = { type: "user", text: late.shown, sent: late.sent, at: Date.now(), from: origin };
   void appendHistoryReported(session.cardId, line);
   relayToPeers(session, undefined, line);
@@ -1668,7 +1745,9 @@ async function settleOrphanQuestions(session: DriverSession): Promise<void> {
  * still matter — they go to the model as a MESSAGE, each question quoted next to the choice, and the
  * card closes as answered. It is a turn: it counts, disarms the idle and gets the marker.
  */
-async function answerOrphanQuestion(session: DriverSession, control: QuestionAnswerControl, origin?: MessageOrigin): Promise<void> {
+async function answerOrphanQuestion(
+  session: DriverSession, control: QuestionAnswerControl, origin: MessageOrigin | undefined, typistUserId: string | undefined,
+): Promise<void> {
   // Marked BEFORE any await: the second click (another tab, double click) arrives in the middle of the
   // disk read and needs to find the slot already taken.
   if (session.answeringOrphans.has(control.id)) return; // the same answer is already on its way
@@ -1710,7 +1789,7 @@ async function answerOrphanQuestion(session: DriverSession, control: QuestionAns
     return;
   }
   countSentTurn(session, text);
-  noteChatActivity(session);
+  noteChatActivity(session, typistUserId);
   markPersonTurn(session, { startedAt: Date.now(), preview: inflightPreview(text), attempts: 0 });
   session.answeringOrphans.delete(control.id);
   session.settledOrphans.add(control.id);
@@ -1831,6 +1910,35 @@ export function onDriverCrashWithWork(listener: CrashListener): () => void {
   return () => { crashListeners.delete(listener); };
 }
 
+export type AccountTurnOutcome =
+  | { kind: "answered" }
+  | { kind: "refused"; reason: registry.AccountRefusal["reason"]; renewsAt?: number };
+
+type AccountOutcomeListener = (cardId: string, outcome: AccountTurnOutcome, driver: DriverSession) => void;
+const accountOutcomeListeners = new Set<AccountOutcomeListener>();
+
+export function onAccountTurnOutcome(listener: AccountOutcomeListener): () => void {
+  accountOutcomeListeners.add(listener);
+  return () => { accountOutcomeListeners.delete(listener); };
+}
+
+function accountTurnOutcome(session: DriverSession, event: ResultEvent): AccountTurnOutcome | null {
+  if (!event.isError && event.subtype !== "aborted") return { kind: "answered" };
+  if (!session.accountRefusedTurn) return null;
+  if (session.usageLimit) {
+    const renewsAt = session.usageLimit.resetsAt;
+    return { kind: "refused", reason: "usage_limit", ...(renewsAt !== undefined ? { renewsAt } : {}) };
+  }
+  if (session.accountAccessLoss === "subscription_disabled") return { kind: "refused", reason: "subscription_disabled" };
+  return session.accountAccessLoss === "login_failed" ? { kind: "refused", reason: "login" } : null;
+}
+
+function noteAccountOutcome(session: DriverSession, event: ResultEvent): void {
+  const outcome = accountTurnOutcome(session, event);
+  if (!outcome) return;
+  for (const listener of accountOutcomeListeners) listener(session.cardId, outcome, session);
+}
+
 /**
  * The wait before each new attempt of a turn the API knocked down with a TRANSIENT failure — the CLI
  * has already tried on its own before giving up, so the network usually needs minutes, not
@@ -1861,6 +1969,13 @@ export function isTransientApiFailure(result: string | undefined): boolean {
   if (/^API Error:\s*5\d\d\b/i.test(text)) return true;
   return /can't reach the API|connection error|timed out|overloaded|EAI_AGAIN|ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|socket hang up|fetch failed/i
     .test(text);
+}
+
+function logFailedTurn(session: DriverSession, event: ResultEvent): void {
+  const isCoveredElsewhere = isTransientApiFailure(event.result) || session.accountRefusedTurn;
+  if (!event.isError || isCoveredElsewhere) return;
+  const endReason = [event.subtype, event.result?.slice(0, 200)].filter((part) => part !== undefined && part !== "").join(": ");
+  logger.warn({ card: session.label, action: "sdk.turn.failed", detail: endReason || "no subtype or result text" }, "agent turn ended with an error");
 }
 
 /** Gives up the scheduled new attempt: the dot and the marker stop counting on it. */
@@ -2038,6 +2153,7 @@ function noteAgentWork(session: DriverSession, event: DriverEvent): void {
 export function sendAgentTurn(session: DriverSession, text: string, origin: MessageOrigin): boolean {
   if (!writeInjectedTurn(session, text, origin)) return false;
   markPersonTurn(session, { startedAt: Date.now(), preview: inflightPreview(text), attempts: 0 });
+  void settleOrphanQuestions(session);
   return true;
 }
 
@@ -2088,6 +2204,7 @@ export interface AttachOpts {
    * identity to land in the runner. `undefined` = go now: the common case costs no await.
    */
   beforeTurn?: (raw: string) => Promise<void> | undefined;
+  typistUserId?: string;
 }
 
 /**
@@ -2147,9 +2264,7 @@ export function attachSocket(
     sendFrame(socket, { type: "rate_limit", ...info });
   }
 
-  // The dead login too: a tab opened after the failure must say that the ACCOUNT needs reconnecting, not just
-  // show the CLI's sentence somewhere up in the conversation.
-  if (session.loginFailed) sendFrame(socket, { type: "login_failed" });
+  if (session.accountAccessLoss) sendFrame(socket, { type: session.accountAccessLoss });
 
   // The context meter too: the reading only comes at the end of a turn, and whoever opens the stopped card
   // needs to see how much the conversation already takes without sending any message.
@@ -2275,11 +2390,23 @@ export function attachSocket(
     draftedHere.clear();
   };
 
+  const noteVoiceCall = (active: boolean): void => {
+    const cardCallSockets = voiceCallSocketsByCard.get(session.cardId) ?? new Set<WebSocket>();
+    const wasInCall = cardCallSockets.size > 0;
+    if (active) cardCallSockets.add(socket);
+    else cardCallSockets.delete(socket);
+    const inCall = cardCallSockets.size > 0;
+    if (inCall) voiceCallSocketsByCard.set(session.cardId, cardCallSockets);
+    else voiceCallSocketsByCard.delete(session.cardId);
+    if (inCall === wasInCall) return;
+    saveVoiceCallMark(session.cardId, session.label, VOICE_CALL_MARK_RETRIES);
+  };
+
   const answerFeed = createFeedResponder(session, socket);
   const answerDetail = createDetailResponder(session, socket);
 
   const deliver = (text: string): void => {
-    const outcome = dispatchClientFrame(session, text, origin, socket);
+    const outcome = dispatchClientFrame(session, text, origin, socket, opts.typistUserId);
     // The message is out: whoever wrote it stopped typing — even if the front's own "parou" is lost.
     if (outcome.kind === "accepted" || (outcome.kind === "ignored" && outcome.sent)) noteTyping(false);
     replyFrameOutcome(socket, outcome);
@@ -2291,6 +2418,16 @@ export function attachSocket(
     const typing = parseTypingFrame(text);
     if (typing !== null) {
       noteTyping(typing);
+      return;
+    }
+    const voiceCall = parseVoiceCallFrame(text);
+    if (voiceCall !== null) {
+      noteVoiceCall(voiceCall);
+      return;
+    }
+    const queuedNote = parseQueuedNoteFrame(text);
+    if (queuedNote !== null) {
+      if (origin && queuedNote !== "") broadcast(session, { type: "peer_queued", name: origin.name, text: queuedNote }, socket);
       return;
     }
     const draft = parseQuestionDraftFrame(text);
@@ -2333,6 +2470,7 @@ export function attachSocket(
     session.sockets.delete(socket);
     // A tab closed mid-sentence must not leave "Cesar está digitando…" on everyone else's screen.
     noteTyping(false);
+    noteVoiceCall(false);
     dropDraftsOfThisSocket();
     if (session.sockets.size === 0) maybeScheduleIdleStop(session);
   };
@@ -2361,6 +2499,7 @@ export function stopCardDriver(cardId: string): void {
   if (!session) return;
   sessions.delete(cardId);
   killDriverChild(session);
+  noteDriverGone(cardId);
   // A DELIBERATE stop (pause, hibernate, restart, delete, model switch, idle) abandons the turn on
   // purpose — the marker comes off so the next boot does not "resume" something a person ended.
   session.marker = undefined;
@@ -2500,3 +2639,7 @@ onCardDefaultEffortProbe((cardId) => driverDefaultEffort(cardId));
 // put the card in "aguardando" (see services/board/status.ts).
 // The same holds for a turn in flight: the `waiting` that arrives with it open is a late hook.
 onCardBackgroundProbe((cardId) => driverHoldsBackgroundWork(cardId) || driverTurnRunning(cardId));
+onCardUsageLimitProbe((cardId) => {
+  const session = sessions.get(cardId);
+  return session && !session.closed ? session.usageLimit ?? null : null;
+});

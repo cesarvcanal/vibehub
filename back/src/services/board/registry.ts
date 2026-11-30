@@ -4,6 +4,9 @@ import { dataPath } from "../../config/env.js";
 import { logger } from "../../utils/logger.js";
 import { allocateBrowserSlot, cardBrowserSlot, isBrowserSlotPort, rememberBrowserSlot, SLOT_SPACE } from "../browser/ports.js";
 import { UUID_RE } from "./cardId.js";
+import { backupChainOf, nextBackupAccount, type ExhaustedAccount } from "../accounts/backupChain.js";
+import { DEFAULT_ACCOUNT_SLUG } from "../accounts/profiles.js";
+import { markWaitsReady, parseCardWait, type CardWait, type WaitFailure } from "./cardWait.js";
 
 /**
  * BOARD REGISTRY — the projects and cards of the kanban of Claude Code terminals.
@@ -149,14 +152,19 @@ export function normalizePreviewCwd(cwd: string | null | undefined): string | un
 
 /**
  * HUMAN-ACTIVE WINDOW — a card counts as "a human is at this terminal right now" for this long after
- * the last keystroke a person typed into it (stamped as `humanActiveAt`). While it holds, a maestro
- * must not type into the card (it would fight the human for the prompt); reading is always fine.
+ * the last keystroke a person typed into it (stamped as `humanActiveAt`).
  */
 export const HUMAN_ACTIVE_WINDOW_MS = 5 * 60_000;
+export const HUMAN_ACTIVE_THROTTLE_MS = 5_000;
 
-/** true = a human typed in this card's terminal within the last {@link HUMAN_ACTIVE_WINDOW_MS}. PURE. */
-export function isHumanActive(card: Pick<Card, "humanActiveAt">, now: number = Date.now()): boolean {
-  return !!card.humanActiveAt && now - card.humanActiveAt < HUMAN_ACTIVE_WINDOW_MS;
+export function isHumanActive(
+  card: Pick<Card, "humanActiveAt" | "awaitingDecisionAt" | "pendingQuestionAt">,
+  now: number = Date.now(),
+  answeringAskedAt?: number,
+): boolean {
+  if (!card.humanActiveAt || now - card.humanActiveAt >= HUMAN_ACTIVE_WINDOW_MS) return false;
+  const lastAskedAt = Math.max(card.awaitingDecisionAt ?? 0, card.pendingQuestionAt ?? 0, answeringAskedAt ?? 0);
+  return lastAskedAt < card.humanActiveAt + HUMAN_ACTIVE_THROTTLE_MS;
 }
 
 /**
@@ -242,6 +250,14 @@ export interface Account {
   slug: string;
   name: string;
   createdAt: number;
+  backupAccountSlug?: string;
+}
+
+export interface AccountLoan {
+  originalCardAccountSlug?: string;
+  originalEffectiveAccount: string;
+  renewsAt?: number;
+  exhausted: ExhaustedAccount[];
 }
 
 export interface Project {
@@ -319,6 +335,7 @@ export interface Card {
   statusAt?: number;
   /** Claude account for THIS card. Absent = inherit the project's (absent there = default account). */
   accountSlug?: string;
+  accountLoan?: AccountLoan;
   /** Claude model for THIS card (one of CLAUDE_MODELS). Absent = the account default (no flag). */
   model?: string;
   /**
@@ -435,6 +452,7 @@ export interface Card {
    * never opened one (or predates the field). Written by `deliver`, never through the HTTP edit.
    */
   prs?: CardPr[];
+  waitingFor?: CardWait;
   /**
    * REVIEWER CARD — the id of the author card whose PR this card reviews. Present = the card exists
    * only to review: it is born from the PR's branch, on the reviewer's account, never pushes or
@@ -451,6 +469,7 @@ export interface Card {
    * Absent = the card pushes its own branch, as always.
    */
   pushBranch?: string;
+  mergeOrder?: MergeOrder;
   /**
    * DECLARED STATE reported by the agent through `vibehub_report` — its own judgement of where the
    * task stands ({@link DeclaredState}). ORTHOGONAL to `status`/`column`: reporting it never moves
@@ -477,6 +496,7 @@ export interface Card {
    * the next turn starts; null/absent = nothing pending.
    */
   pendingQuestionAt?: number | null;
+  voiceCallAt?: number | null;
   /**
    * Since when a status report took the card OUT OF `done` (reactivatesOnActivity) without its agent
    * being told yet. The next UserPromptSubmit hook consumes it (`takeReopenedNotice`) and hands the
@@ -497,6 +517,7 @@ export interface Card {
    * card. Absent = nobody has typed here (or not since the field existed).
    */
   humanActiveAt?: number;
+  humanActiveUserId?: string;
   /**
    * Last sign of life the BACK itself produced for this card (epoch ms): an open/wake, an instruction
    * delivered to it. The idle sweep counts it ({@link lastActivityAt}), and so does the done-card
@@ -662,6 +683,7 @@ export function sanitizeConnectionLabel(label: string | null | undefined, login:
  */
 export interface BoardConfig {
   defaultAccountLabel?: string;
+  defaultAccountBackup?: string;
 }
 
 /** Display label for the default account: trimmed, at most 40 chars. Empty -> undefined (clears). PURE. */
@@ -741,7 +763,7 @@ const store = new JsonStore<BoardDoc>(
       config: doc?.config && typeof doc.config === "object" ? doc.config : {},
       accounts: Array.isArray(doc?.accounts) ? doc.accounts : [],
       projects: Array.isArray(doc?.projects) ? doc.projects : [],
-      cards: assignBrowserSlots(readReviewFields(readModelPins(Array.isArray(doc?.cards) ? doc.cards : []))),
+      cards: assignBrowserSlots(readCardWaits(readReviewFields(readModelPins(Array.isArray(doc?.cards) ? doc.cards : [])))),
       mcps: Array.isArray(doc?.mcps) ? doc.mcps : [],
       mcpDrops: Array.isArray(doc?.mcpDrops)
         ? (doc.mcpDrops as unknown[]).map(parseMcpDrop).filter((d): d is McpDrop => d !== null)
@@ -787,6 +809,22 @@ function readReviewFields(cards: Card[]): Card[] {
     }
     if (card.reviewOf !== undefined && (typeof card.reviewOf !== "string" || !card.reviewOf)) card.reviewOf = undefined;
     if (card.pushBranch !== undefined && !isBranchName(card.pushBranch)) card.pushBranch = undefined;
+    if (card.mergeOrder !== undefined && !isMergeOrder(card.mergeOrder)) card.mergeOrder = undefined;
+  }
+  return cards;
+}
+
+function isMergeOrder(value: unknown): value is MergeOrder {
+  const order = value as Partial<MergeOrder> | null;
+  const textFields = [order?.sha, order?.target, order?.prUrl, order?.orderedBy, order?.connectionId];
+  return textFields.every((field) => typeof field === "string" && field.length > 0) &&
+    typeof order?.orderedAt === "number" &&
+    (order.claimedAt === undefined || typeof order.claimedAt === "number");
+}
+
+function readCardWaits(cards: Card[]): Card[] {
+  for (const card of cards) {
+    if (card.waitingFor !== undefined) card.waitingFor = parseCardWait(card.waitingFor);
   }
   return cards;
 }
@@ -1155,6 +1193,27 @@ export function onCardConcluded(sink: ConcludedSink): () => void {
   return () => concludedSinks.delete(sink);
 }
 
+type WaitsReadySink = (waitingCardIds: string[]) => void;
+const waitsReadySinks = new Set<WaitsReadySink>();
+
+export function onWaitsReady(sink: WaitsReadySink): () => void {
+  waitsReadySinks.add(sink);
+  return () => waitsReadySinks.delete(sink);
+}
+
+function announceWaitsReady(waitingCardIds: string[]): void {
+  if (waitingCardIds.length === 0) return;
+  queueMicrotask(() => { for (const sink of waitsReadySinks) sink(waitingCardIds); });
+}
+
+function pauseHoldsWake(card: Card): boolean {
+  return !!card.pausedAt || card.column === "paused";
+}
+
+function announceWaitReleasedFromPause(card: Card): void {
+  if (card.waitingFor?.readyAt !== undefined && !pauseHoldsWake(card)) announceWaitsReady([card.id]);
+}
+
 /**
  * Puts the card in the target column at the requested (clamped) position, renumbering both columns.
  * `now` is the instant of the whole mutation: the caller stamps `updatedAt` with the same value, so a
@@ -1171,6 +1230,8 @@ function placeCard(cards: Card[], card: Card, column: BoardColumn, now: number, 
       card.doneAt = now;
       // Told on the next microtask: placeCard runs inside a mutation, which must finish first.
       queueMicrotask(() => { for (const sink of concludedSinks) sink(card.id); });
+      card.waitingFor = undefined;
+      announceWaitsReady(markWaitsReady(cards, card.id, { outcome: "concluded" }, now));
     }
   } else if (card.doneAt !== undefined) {
     card.doneAt = undefined;
@@ -1178,6 +1239,7 @@ function placeCard(cards: Card[], card: Card, column: BoardColumn, now: number, 
   const parked = (c: BoardColumn) => c === "done" || c === "paused";
   if (parked(column) && !parked(from)) card.parkedAt = now;
   card.column = column;
+  if (from === "paused") announceWaitReleasedFromPause(card);
   const dest = cards
     .filter((c) => c.projectId === card.projectId && c.column === column && c.id !== card.id)
     .sort((a, b) => a.position - b.position);
@@ -1372,6 +1434,7 @@ export async function getConfig(): Promise<BoardConfig> {
 export async function setDefaultAccountLabel(label: string | null | undefined): Promise<BoardConfig> {
   const clean = sanitizeDefaultAccountLabel(label);
   return store.mutate((doc) => {
+    if (clean) assertAccountNameFree(doc, clean, DEFAULT_ACCOUNT_OWNER);
     doc.config = { ...doc.config, defaultAccountLabel: clean };
     return doc.config;
   });
@@ -1380,6 +1443,25 @@ export async function setDefaultAccountLabel(label: string | null | undefined): 
 // ---------------------------------------------------------------------------
 // Claude accounts
 // ---------------------------------------------------------------------------
+
+const DEFAULT_ACCOUNT_OWNER = "default";
+
+function assertAccountNameFree(doc: BoardDoc, name: string, ownerSlug: string): void {
+  const nameKey = name.trim().toLocaleLowerCase();
+  const takenNames = [
+    ...doc.accounts.map((account) => ({ ownerSlug: account.slug, name: account.name })),
+    ...(doc.config.defaultAccountLabel ? [{ ownerSlug: DEFAULT_ACCOUNT_OWNER, name: doc.config.defaultAccountLabel }] : []),
+  ].map((taken) => ({ ownerSlug: taken.ownerSlug, nameKey: taken.name.trim().toLocaleLowerCase() }));
+  const keepsOwnName = takenNames.some((taken) => taken.ownerSlug === ownerSlug && taken.nameKey === nameKey);
+  if (keepsOwnName) return;
+  const clash = takenNames.some((taken) => taken.ownerSlug !== ownerSlug && taken.nameKey === nameKey);
+  if (clash) throw new Error("account name is already in use");
+}
+
+export async function assertDefaultAccountLabelFree(label: string | null | undefined): Promise<void> {
+  const clean = sanitizeDefaultAccountLabel(label);
+  if (clean) assertAccountNameFree(await store.load(), clean, DEFAULT_ACCOUNT_OWNER);
+}
 
 export async function listAccounts(): Promise<Account[]> {
   return (await store.load()).accounts;
@@ -1391,6 +1473,7 @@ export async function createAccount(input: { name: string }): Promise<Account> {
   const slug = accountSlugFor(name);
   return store.mutate((doc) => {
     if (doc.accounts.some((a) => a.slug === slug)) throw new Error(`account '${slug}' already exists`);
+    assertAccountNameFree(doc, name, slug);
     const account: Account = { slug, name, createdAt: Date.now() };
     doc.accounts.push(account);
     return account;
@@ -1404,8 +1487,51 @@ export async function renameAccount(slug: string, name: string): Promise<Account
   return store.mutate((doc) => {
     const account = doc.accounts.find((candidate) => candidate.slug === accountSlug);
     if (!account) throw new Error("account not found");
+    assertAccountNameFree(doc, trimmedName, accountSlug);
     account.name = trimmedName;
     return account;
+  });
+}
+
+function findAccountOrDefault(doc: BoardDoc, accountSlug: string): Account | typeof DEFAULT_ACCOUNT_SLUG {
+  if (accountSlug === DEFAULT_ACCOUNT_SLUG) return DEFAULT_ACCOUNT_SLUG;
+  const slug = assertAccountSlug(accountSlug);
+  const account = doc.accounts.find((candidate) => candidate.slug === slug);
+  if (!account) throw new Error("account not found");
+  return account;
+}
+
+function accountSlugOf(account: Account | typeof DEFAULT_ACCOUNT_SLUG): string {
+  return account === DEFAULT_ACCOUNT_SLUG ? account : account.slug;
+}
+
+function accountBackups(doc: BoardDoc): Map<string, string> {
+  const named = doc.accounts.flatMap((account) => (account.backupAccountSlug ? [[account.slug, account.backupAccountSlug] as const] : []));
+  const fromDefault = doc.config.defaultAccountBackup ? [[DEFAULT_ACCOUNT_SLUG, doc.config.defaultAccountBackup] as const] : [];
+  return new Map([...named, ...fromDefault]);
+}
+
+export async function readAccountBackups(): Promise<Map<string, string>> {
+  return accountBackups(await store.load());
+}
+
+export async function setAccountBackup(
+  accountSlug: string,
+  backupAccountSlug: string | null,
+): Promise<{ accountSlug: string; backupAccountSlug: string | null }> {
+  return store.mutate((doc) => {
+    const account = findAccountOrDefault(doc, accountSlug);
+    const backup = backupAccountSlug === null ? null : accountSlugOf(findAccountOrDefault(doc, backupAccountSlug));
+    if (backup === accountSlugOf(account)) throw new Error("an account cannot be its own backup");
+    if (account === DEFAULT_ACCOUNT_SLUG) {
+      const { defaultAccountBackup: _previous, ...rest } = doc.config;
+      doc.config = backup === null ? rest : { ...rest, defaultAccountBackup: backup };
+    } else if (backup === null) {
+      delete account.backupAccountSlug;
+    } else {
+      account.backupAccountSlug = backup;
+    }
+    return { accountSlug: accountSlugOf(account), backupAccountSlug: backup };
   });
 }
 
@@ -1424,6 +1550,14 @@ export async function removeAccount(slug: string): Promise<Account> {
       throw new Error(
         `account '${v}' is in use by ${cards} card(s) and ${projects} project(s) — move them to another account first`,
       );
+    }
+    const backedUp = [...accountBackups(doc)].filter(([, backup]) => backup === v).map(([account]) => account);
+    if (backedUp.length > 0) {
+      throw new Error(`account '${v}' is the backup of ${backedUp.join(", ")} — pick another backup first`);
+    }
+    const lentCards = doc.cards.filter((card) => card.accountLoan?.originalEffectiveAccount === v).length;
+    if (lentCards > 0) {
+      throw new Error(`${lentCards} card(s) are borrowed from account '${v}' — return them first`);
     }
     doc.accounts = doc.accounts.filter((a) => a.slug !== v);
     return found;
@@ -1727,6 +1861,56 @@ export async function recordCardPr(cardId: string, pr: Omit<CardPr, "openedAt">)
   });
 }
 
+export interface MergeOrder {
+  sha: string;
+  target: string;
+  prUrl: string;
+  orderedBy: string;
+  connectionId: string;
+  orderedAt: number;
+  claimedAt?: number;
+}
+
+export const MERGE_ORDER_CLAIM_MS = 20 * 60_000;
+
+export async function saveMergeOrder(cardId: string, order: MergeOrder | undefined): Promise<void> {
+  if (order !== undefined && !isMergeOrder(order)) throw new Error("invalid merge order");
+  await store.mutate((doc) => {
+    const card = doc.cards.find((candidate) => candidate.id === cardId);
+    if (!card) return;
+    if (order) card.mergeOrder = { ...order };
+    else delete card.mergeOrder;
+  });
+}
+
+export async function claimMergeOrder(cardId: string, now: number): Promise<MergeOrder | null> {
+  return await store.mutate((doc) => {
+    const order = doc.cards.find((candidate) => candidate.id === cardId)?.mergeOrder;
+    const claimAlive = order?.claimedAt !== undefined && now - order.claimedAt < MERGE_ORDER_CLAIM_MS;
+    if (!order || claimAlive) return null;
+    order.claimedAt = now;
+    return { ...order };
+  });
+}
+
+export async function deleteMergeOrderAt(cardId: string, sha: string): Promise<void> {
+  await store.mutate((doc) => {
+    const card = doc.cards.find((candidate) => candidate.id === cardId);
+    if (card?.mergeOrder?.sha === sha) delete card.mergeOrder;
+  });
+}
+
+export async function releaseMergeOrder(cardId: string, sha: string): Promise<void> {
+  await store.mutate((doc) => {
+    const order = doc.cards.find((candidate) => candidate.id === cardId)?.mergeOrder;
+    if (order?.sha === sha) delete order.claimedAt;
+  });
+}
+
+export async function listCardsWithMergeOrder(): Promise<Card[]> {
+  return (await store.load()).cards.filter((card) => card.mergeOrder !== undefined);
+}
+
 /** What {@link attachCardPrs} takes: a PR as GitHub has it, already read by the caller. */
 export type AttachedPrInput = Pick<CardPr, "number" | "url" | "base" | "branch" | "author" | "title">;
 
@@ -1776,7 +1960,9 @@ export async function attachCardPrs(cardId: string, input: AttachedPrInput[]): P
 export async function markCardPrMerged(cardId: string, base: string, number: number, at: number): Promise<void> {
   await store.mutate((doc) => {
     const pr = doc.cards.find((c) => c.id === cardId)?.prs?.find((p) => p.base === base && p.number === number);
-    if (pr) pr.mergedAt = at;
+    if (!pr) return;
+    pr.mergedAt = at;
+    if (!pr.attached) announceWaitsReady(markWaitsReady(doc.cards, cardId, { outcome: "pr_merged", base, prNumber: number }, at));
   });
 }
 
@@ -1912,6 +2098,7 @@ function validateCardPatch(
   // Switching accounts on a live session is handled by the caller (kill-session) — this is the record only.
   if (patch.accountSlug !== undefined) {
     next.accountSlug = patch.accountSlug === null ? undefined : requireAccountSlug(doc, patch.accountSlug);
+    next.accountLoan = undefined;
   }
   // model: null/"" = CLEAR (back to the account default); a string must be whitelisted. A change
   // stamps `modelAt`: from that instant the pin is newer than any turn already in the transcript,
@@ -1978,6 +2165,96 @@ export async function updateCard(id: string, patch: UpdateCardInput): Promise<Ca
   });
 }
 
+export interface AccountRefusal {
+  reason: "usage_limit" | "login" | "subscription_disabled";
+  renewsAt?: number;
+}
+
+export type BackupSwitch =
+  | { outcome: "switched"; from: string; to: string; returnedToOriginal: boolean; card: Card }
+  | { outcome: "skipped" }
+  | { outcome: "exhausted"; exhausted: string[]; unusableDefault: boolean; card: Card };
+
+function findCardOrThrow(doc: BoardDoc, cardId: string): Card {
+  const card = doc.cards.find((candidate) => candidate.id === cardId);
+  if (!card) throw new Error("card not found");
+  return card;
+}
+
+function findCardProjectOrThrow(doc: BoardDoc, card: Card): Project {
+  const project = doc.projects.find((candidate) => candidate.id === card.projectId);
+  if (!project) throw new Error("project not found");
+  return project;
+}
+
+function startAccountLoan(card: Card, from: string, refusal: AccountRefusal): AccountLoan {
+  return {
+    ...(card.accountSlug ? { originalCardAccountSlug: card.accountSlug } : {}),
+    originalEffectiveAccount: from,
+    ...(refusal.renewsAt !== undefined ? { renewsAt: refusal.renewsAt } : {}),
+    exhausted: [],
+  };
+}
+
+export async function switchCardToBackupAccount(cardId: string, refusal: AccountRefusal, now: number = Date.now()): Promise<BackupSwitch> {
+  return store.mutate((doc): BackupSwitch => {
+    const card = findCardOrThrow(doc, cardId);
+    const project = findCardProjectOrThrow(doc, card);
+    const from = effectiveAccountSlug(card, project) ?? DEFAULT_ACCOUNT_SLUG;
+    const chainInProgress = (card.accountLoan?.exhausted.length ?? 0) > 0;
+    if (refusal.reason === "login" && !chainInProgress) return { outcome: "skipped" };
+    const backups = accountBackups(doc);
+    if (!backups.has(from) && !card.accountLoan) return { outcome: "skipped" };
+    const loan = card.accountLoan ?? startAccountLoan(card, from, refusal);
+    const refused: ExhaustedAccount = { accountSlug: from, ...(refusal.renewsAt !== undefined ? { renewsAt: refusal.renewsAt } : {}) };
+    const exhausted = [...loan.exhausted.filter((entry) => entry.accountSlug !== from), refused];
+    const originalUntilRenewal: ExhaustedAccount = {
+      accountSlug: loan.originalEffectiveAccount,
+      ...(loan.renewsAt !== undefined ? { renewsAt: loan.renewsAt } : {}),
+    };
+    const defaultIsUnusable = project.defaultAccountSlug !== undefined;
+    const unusable: ExhaustedAccount[] = defaultIsUnusable ? [{ accountSlug: DEFAULT_ACCOUNT_SLUG }] : [];
+    const backupOf = (accountSlug: string) => backups.get(accountSlug);
+    const to = nextBackupAccount({ from, backupOf, exhausted: [...exhausted, originalUntilRenewal, ...unusable], now });
+    if (to === null) {
+      if (card.accountLoan) card.accountLoan = { ...loan, exhausted };
+      const unusableDefault = defaultIsUnusable && backupChainOf(from, backupOf).includes(DEFAULT_ACCOUNT_SLUG);
+      return { outcome: "exhausted", exhausted: exhausted.map((entry) => entry.accountSlug), unusableDefault, card };
+    }
+    card.updatedAt = now;
+    if (to === loan.originalEffectiveAccount) {
+      card.accountSlug = loan.originalCardAccountSlug;
+      card.accountLoan = undefined;
+      return { outcome: "switched", from, to, returnedToOriginal: true, card };
+    }
+    card.accountSlug = to === DEFAULT_ACCOUNT_SLUG ? undefined : to;
+    card.accountLoan = { ...loan, exhausted };
+    return { outcome: "switched", from, to, returnedToOriginal: false, card };
+  });
+}
+
+export async function returnCardAccount(cardId: string): Promise<{ before: Card; after: Card }> {
+  return store.mutate((doc) => {
+    const card = findCardOrThrow(doc, cardId);
+    const loan = card.accountLoan;
+    if (!loan) throw new Error("card has no borrowed account");
+    const before = { ...card };
+    card.accountSlug = loan.originalCardAccountSlug;
+    card.accountLoan = undefined;
+    card.updatedAt = Date.now();
+    return { before, after: card };
+  });
+}
+
+export async function clearCardBackupChain(cardId: string): Promise<void> {
+  const loan = (await getCard(cardId))?.accountLoan;
+  if (!loan || loan.exhausted.length === 0) return;
+  await store.mutate((doc) => {
+    const card = findCardOrThrow(doc, cardId);
+    if (card.accountLoan) card.accountLoan = { ...card.accountLoan, exhausted: [] };
+  });
+}
+
 /**
  * The browser of this deleted card is confirmed down: its slot may go to a new card again (see
  * BoardDoc.browserSlotHolds). A card still on the board holds nothing — a no-op.
@@ -1993,6 +2270,47 @@ export async function listBrowserSlotHolds(): Promise<BrowserSlotHold[]> {
   return (await store.load()).browserSlotHolds.map((h) => ({ ...h }));
 }
 
+export async function setCardWait(cardId: string, wait: CardWait): Promise<void> {
+  await store.mutate((doc) => {
+    const card = doc.cards.find((c) => c.id === cardId);
+    if (!card) throw new Error("card not found");
+    card.waitingFor = wait;
+  });
+}
+
+export async function removeCardWait(cardId: string): Promise<CardWait | undefined> {
+  return store.mutate((doc) => {
+    const card = doc.cards.find((c) => c.id === cardId);
+    const removed = card?.waitingFor;
+    if (card) card.waitingFor = undefined;
+    return removed;
+  });
+}
+
+export async function getReadyCardWait(cardId: string): Promise<CardWait | undefined> {
+  const card = await getCard(cardId);
+  if (!card || card.waitingFor?.readyAt === undefined || pauseHoldsWake(card)) return undefined;
+  return card.waitingFor;
+}
+
+function isSameCardWait(stored: CardWait | undefined, wait: CardWait): stored is CardWait {
+  return stored?.cardId === wait.cardId && stored.createdAt === wait.createdAt;
+}
+
+export async function clearFiredCardWait(cardId: string, firedWait: CardWait): Promise<void> {
+  await store.mutate((doc) => {
+    const card = doc.cards.find((c) => c.id === cardId);
+    if (card && isSameCardWait(card.waitingFor, firedWait)) card.waitingFor = undefined;
+  });
+}
+
+export async function setCardWaitFailure(cardId: string, firedWait: CardWait, failure: WaitFailure): Promise<void> {
+  await store.mutate((doc) => {
+    const card = doc.cards.find((c) => c.id === cardId);
+    if (card && isSameCardWait(card.waitingFor, firedWait)) card.waitingFor.failure = failure;
+  });
+}
+
 /** Removes a card and renumbers the column it came from. Unknown id -> undefined (the caller decides the 404). */
 export async function removeCard(id: string): Promise<Card | undefined> {
   return store.mutate((doc) => {
@@ -2002,6 +2320,7 @@ export async function removeCard(id: string): Promise<Card | undefined> {
     holdBrowserSlots(doc, [found]);
     doc.shares = doc.shares.filter((s) => !(s.kind === "card" && s.targetId === id));
     normalizeColumns(doc.cards, found.projectId, [found.column]);
+    announceWaitsReady(markWaitsReady(doc.cards, id, { outcome: "deleted" }, Date.now()));
     return found;
   });
 }
@@ -2228,11 +2547,17 @@ export async function pruneCardPreviews(listening: readonly number[]): Promise<n
  * an unknown card is a no-op (the websocket that calls this must never fail over a stale id), and
  * the CALLER throttles so this is not a disk write per keystroke. Returns the card, or undefined.
  */
-export async function markCardHumanActive(cardId: string, at: number = Date.now()): Promise<Card | undefined> {
+export async function markCardHumanActive(
+  cardId: string, userId: string | undefined, at: number = Date.now(),
+): Promise<Card | undefined> {
   return store.mutate((doc) => {
     const card = doc.cards.find((c) => c.id === cardId);
     if (!card) return undefined;
+    const previousStillActive = card.humanActiveAt !== undefined && at - card.humanActiveAt < HUMAN_ACTIVE_WINDOW_MS;
+    const sharedWithSomeoneElse = previousStillActive && card.humanActiveUserId !== userId;
     card.humanActiveAt = at;
+    if (userId && !sharedWithSomeoneElse) card.humanActiveUserId = userId;
+    else delete card.humanActiveUserId;
     // Deliberately NOT bumping updatedAt: a keystroke is not an edit of the card, and it would churn
     // the board's ordering (updatedAt is a tie-breaker) on every few seconds of typing.
     return card;
@@ -2265,6 +2590,21 @@ export async function setCardPendingQuestion(cardId: string, at: number | null):
     const card = doc.cards.find((c) => c.id === cardId);
     if (!card || Boolean(card.pendingQuestionAt) === (at !== null)) return;
     card.pendingQuestionAt = at;
+  });
+}
+
+export async function setCardVoiceCall(cardId: string, at: number | null): Promise<void> {
+  await store.mutate((doc) => {
+    const card = doc.cards.find((candidate) => candidate.id === cardId);
+    if (!card || Boolean(card.voiceCallAt) === (at !== null)) return;
+    card.voiceCallAt = at;
+  });
+}
+
+export async function clearStaleVoiceCalls(): Promise<void> {
+  await store.mutate((doc) => {
+    const cardsInCall = doc.cards.filter((card) => card.voiceCallAt);
+    for (const card of cardsInCall) card.voiceCallAt = null;
   });
 }
 
@@ -2315,6 +2655,7 @@ export async function applyOpenTerminal(cardId: string): Promise<Card | undefine
     if (card.pausedAt) {
       card.pausedAt = null;
       changed = true;
+      announceWaitReleasedFromPause(card);
     }
     // Same for a hibernated one: the attach recreates the session, so the card is warm again.
     if (card.hibernatedAt) {
@@ -2398,7 +2739,7 @@ export async function pauseCard(cardId: string, opts: PauseOpts = {}): Promise<C
     // `done` is the user's own sticky column: pausing does NOT take the card out of it. And a card
     // already in `paused` has nowhere to move.
     if (card.column !== "paused" && card.column !== "done") placeCard(doc.cards, card, "paused", Date.now());
-    if (opts.effective || shouldEndSessionOnMove(card.status)) {
+    if (opts.effective ?? shouldEndSessionOnMove(card.status)) {
       // Idle -> effective pause: the caller kills the session now.
       card.pausedAt = Date.now();
       card.status = null;

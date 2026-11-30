@@ -28,7 +28,7 @@ async function boot(): Promise<FastifyInstance> {
   env.config.insecureCookies = true;
   env.config.voiceLive = { enabled: true, apiKey: KEY };
   live = await import("../services/voice/live.js");
-  const { buildServer } = await import("../index.js");
+  const { buildServer } = await import("../server.js");
   const server = await buildServer();
   await server.ready();
   return server;
@@ -209,5 +209,22 @@ describe("createLiveSession cancellation", () => {
     await inFlight;
     gone.abort();
     await expect(pending).rejects.toMatchObject({ status: 499 });
+  });
+
+  it("quem desiste enquanto as instruções são preparadas não abre sessão no GPT-Live", async () => {
+    live.resetCreateSlots();
+    const gone = new AbortController();
+    const fetchImpl = vi.fn(async () => answer());
+    const pending = live.createLiveSession(OFFER, {
+      user: "u",
+      signal: gone.signal,
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      instructionsFor: async () => {
+        gone.abort();
+        return "instruções";
+      },
+    });
+    await expect(pending).rejects.toMatchObject({ status: 499 });
+    expect(fetchImpl).not.toHaveBeenCalled();
   });
 });

@@ -19,6 +19,15 @@ function backendReport(symptom: string, cardId?: string): PlatformFailureReport 
   return { source: "backend_error", component: "services/sdk/manager", symptom, evidence: `mensagem: ${symptom}`, ...(cardId ? { cardId } : {}) };
 }
 
+const INVESTIGATION_REPORT = { verdict: "not_a_bug" as const, conclusion: "c", howItHappened: "h", cause: "x", resolution: "r" };
+
+async function startInvestigation(failures: Awaited<ReturnType<typeof fresh>>, investigationCardId: string): Promise<string> {
+  const recorded = await failures.recordPlatformFailure(backendReport("driver gone"));
+  await failures.claimPlatformFailureInvestigation(recorded!.id);
+  await failures.setPlatformFailureInvestigationCard(recorded!.id, investigationCardId);
+  return recorded!.id;
+}
+
 describe("registro de falhas da plataforma", () => {
   it("não registra nada enquanto o projeto do vibehub não está configurado", async () => {
     const failures = await fresh({ configured: false });
@@ -70,17 +79,19 @@ describe("registro de falhas da plataforma", () => {
     expect(await failures.listActivePlatformFailures()).toEqual([]);
   });
 
-  it("'não é bug' numa lentidão silencia por 7 dias, e depois a detecção volta", async () => {
+  it.each([
+    ["uma lentidão", { source: "slow_turn", component: "sdk/turn", symptom: "primeira resposta acima de 90s", evidence: "episódio antigo" }],
+    ["um turno parado", { source: "stalled_turn", component: "sdk/turn", symptom: "turno parado: nenhum sinal do agente por mais de 3 min", evidence: "episódio antigo" }],
+  ] satisfies Array<[string, PlatformFailureReport]>)("'não é bug' n%s silencia por 7 dias, e depois a detecção volta", async (_case, slowTurn) => {
     const failures = await fresh();
-    const slowTurn: PlatformFailureReport = { source: "slow_turn", component: "sdk/turn", symptom: "primeira resposta acima de 90s", evidence: "episódio antigo" };
     const recorded = await failures.recordPlatformFailure(slowTurn, 1_000);
     await failures.dismissPlatformFailure(recorded!.id, 2_000);
-    expect(await failures.recordPlatformFailure(slowTurn, 2_000 + failures.SLOW_TURN_DISMISSAL_MS)).toBeNull();
-    const back = await failures.recordPlatformFailure({ ...slowTurn, evidence: "episódio novo", cardId: "card-9" }, 2_001 + failures.SLOW_TURN_DISMISSAL_MS);
-    expect(back).toMatchObject({ status: "open", occurrences: 1, evidence: "episódio novo", affectedCardIds: ["card-9"], firstSeenAt: 2_001 + failures.SLOW_TURN_DISMISSAL_MS });
+    expect(await failures.recordPlatformFailure(slowTurn, 2_000 + failures.TURN_DISMISSAL_MS)).toBeNull();
+    const back = await failures.recordPlatformFailure({ ...slowTurn, evidence: "episódio novo", cardId: "card-9" }, 2_001 + failures.TURN_DISMISSAL_MS);
+    expect(back).toMatchObject({ status: "open", occurrences: 1, evidence: "episódio novo", affectedCardIds: ["card-9"], firstSeenAt: 2_001 + failures.TURN_DISMISSAL_MS });
     expect(back!.id).not.toBe(recorded!.id);
     expect((await failures.listActivePlatformFailures()).map((failure) => failure.id)).toEqual([back!.id]);
-    const repeated = await failures.recordPlatformFailure(slowTurn, 3_000 + failures.SLOW_TURN_DISMISSAL_MS);
+    const repeated = await failures.recordPlatformFailure(slowTurn, 3_000 + failures.TURN_DISMISSAL_MS);
     expect(repeated).toMatchObject({ id: back!.id, occurrences: 2 });
     await expect(failures.getPlatformFailure(recorded!.id)).rejects.toBeInstanceOf(failures.PlatformFailureNotFoundError);
   });
@@ -89,7 +100,7 @@ describe("registro de falhas da plataforma", () => {
     const failures = await fresh();
     const recorded = await failures.recordPlatformFailure(backendReport("expected thing"), 1_000);
     await failures.dismissPlatformFailure(recorded!.id, 2_000);
-    expect(await failures.recordPlatformFailure(backendReport("expected thing"), 3_000 + failures.SLOW_TURN_DISMISSAL_MS)).toBeNull();
+    expect(await failures.recordPlatformFailure(backendReport("expected thing"), 3_000 + failures.TURN_DISMISSAL_MS)).toBeNull();
   });
 
   it("investigação concluída sem merge volta para decisão do dono", async () => {
@@ -101,6 +112,64 @@ describe("registro de falhas da plataforma", () => {
       .toMatchObject({ status: "concluded_without_fix", investigationCardId: "fix-card" });
   });
 
+  it("a conclusão do card de investigação fica na falha depois que o card termina sem merge", async () => {
+    const failures = await fresh();
+    const failureId = await startInvestigation(failures, "fix-card");
+    const report = {
+      verdict: "not_a_bug" as const,
+      conclusion: "O gate parou a suíte no prazo, como deve.",
+      howItHappened: "O projeto não tem gate próprio e o npm test inteiro passou de 10 min.",
+      cause: "Suíte lenta do projeto.",
+      resolution: "Criar um gate só dos testes afetados no projeto.",
+      pendingDecision: "Tratar o estouro do npm test padrão como vermelho do projeto?",
+    };
+    await failures.saveFailureInvestigationReport("fix-card", report, 5_000);
+    await failures.settlePlatformFailureInvestigation("fix-card", { merged: false });
+    expect(await failures.getPlatformFailure(failureId))
+      .toMatchObject({ status: "concluded_without_fix", investigationReport: { ...report, reportedAt: 5_000 } });
+  });
+
+  it("conclusão de investigação vinda de um card que não investiga falha nenhuma é recusada", async () => {
+    const failures = await fresh();
+    const failureId = await startInvestigation(failures, "fix-card");
+    await expect(failures.saveFailureInvestigationReport("other-card", INVESTIGATION_REPORT)).rejects.toBeInstanceOf(failures.PlatformFailureStateError);
+    expect(await failures.getPlatformFailure(failureId)).not.toHaveProperty("investigationReport");
+  });
+
+  it("investigar de novo tira a conclusão do topo e a guarda como investigação anterior", async () => {
+    const failures = await fresh();
+    const failureId = await startInvestigation(failures, "card-a");
+    await failures.saveFailureInvestigationReport("card-a", INVESTIGATION_REPORT, 5_000);
+    await failures.settlePlatformFailureInvestigation("card-a", { merged: false });
+    const reclaimed = await failures.claimPlatformFailureInvestigation(failureId);
+    expect(reclaimed.failure).not.toHaveProperty("investigationReport");
+    expect(reclaimed.failure.previousInvestigationReport).toMatchObject({ ...INVESTIGATION_REPORT, reportedAt: 5_000 });
+  });
+
+  it("o card novo que termina sem gravar conclusão não herda a conclusão do card anterior", async () => {
+    const failures = await fresh();
+    const failureId = await startInvestigation(failures, "card-a");
+    await failures.saveFailureInvestigationReport("card-a", INVESTIGATION_REPORT);
+    await failures.settlePlatformFailureInvestigation("card-a", { merged: false });
+    await failures.claimPlatformFailureInvestigation(failureId);
+    await failures.setPlatformFailureInvestigationCard(failureId, "card-b");
+    await failures.settlePlatformFailureInvestigation("card-b", { merged: false });
+    const failure = await failures.getPlatformFailure(failureId);
+    expect(failure).not.toHaveProperty("investigationReport");
+    expect(failure.previousInvestigationReport?.conclusion).toBe(INVESTIGATION_REPORT.conclusion);
+  });
+
+  it("se o card novo não chega a receber o pedido, a conclusão anterior volta a ser a atual", async () => {
+    const failures = await fresh();
+    const failureId = await startInvestigation(failures, "card-a");
+    await failures.saveFailureInvestigationReport("card-a", INVESTIGATION_REPORT);
+    await failures.settlePlatformFailureInvestigation("card-a", { merged: false });
+    const { statusBeforeClaim } = await failures.claimPlatformFailureInvestigation(failureId);
+    const released = await failures.releasePlatformFailureInvestigation(failureId, statusBeforeClaim);
+    expect(released).toMatchObject({ status: "concluded_without_fix", investigationReport: { conclusion: INVESTIGATION_REPORT.conclusion } });
+    expect(released).not.toHaveProperty("previousInvestigationReport");
+  });
+
   it("acima do teto de falhas ativas, uma falha nova é descartada e uma conhecida ainda soma", async () => {
     const failures = await fresh();
     for (const index of Array.from({ length: failures.ACTIVE_FAILURES_CAP }, (_unused, position) => position)) {
@@ -108,6 +177,17 @@ describe("registro de falhas da plataforma", () => {
     }
     expect(await failures.recordPlatformFailure({ ...backendReport("x"), component: "brand-new" })).toBeNull();
     expect(await failures.recordPlatformFailure({ ...backendReport("x"), component: "component-a0" })).toMatchObject({ occurrences: 2 });
+  });
+
+  it("relatos de tela em excesso não descartam falha do backend", async () => {
+    const failures = await fresh();
+    const screenReport = (message: string): PlatformFailureReport => ({ source: "screen_error", component: "front", symptom: message, evidence: `mensagem: ${message}` });
+    for (const index of Array.from({ length: failures.ACTIVE_FAILURES_CAP }, (_unused, position) => position)) {
+      await failures.recordPlatformFailure(screenReport(`erro de tela ${String.fromCharCode(97 + (index % 26))}${String.fromCharCode(97 + Math.floor(index / 26))}`));
+    }
+    expect(await failures.recordPlatformFailure(screenReport("mais um erro de tela"))).toBeNull();
+    expect(await failures.recordPlatformFailure(backendReport("driver gone"))).toMatchObject({ source: "backend_error", occurrences: 1 });
+    expect((await failures.listActivePlatformFailures()).filter((failure) => failure.source === "screen_error")).toHaveLength(failures.ACTIVE_SCREEN_ERRORS_CAP);
   });
 
   it("dispensar falha em investigação é recusado", async () => {
@@ -175,14 +255,18 @@ describe("sinal de mudança de falha", () => {
     ]);
   });
 
-  it("falha sem card não é anunciada", async () => {
+  it("falha nova sem card é anunciada só como criada, e a repetição dela não é anunciada", async () => {
     const failures = await fresh();
-    const heard = listen(failures);
+    const heardCreations: boolean[] = [];
+    onTestFinished(failures.onPlatformFailureChange(({ isCreated, newForCardId }) => {
+      heardCreations.push(isCreated === true && newForCardId === undefined);
+    }));
     await failures.recordPlatformFailure(backendReport("driver gone"));
-    expect(heard).toEqual([]);
+    await failures.recordPlatformFailure(backendReport("driver gone"));
+    expect(heardCreations).toEqual([true]);
   });
 
-  it("cada mudança de status é anunciada sem card novo", async () => {
+  it("cada mudança de status e o card da investigação são anunciados sem card novo", async () => {
     const failures = await fresh();
     const recorded = await failures.recordPlatformFailure(backendReport("timed out", "card-1"));
     const heard = listen(failures);
@@ -191,8 +275,17 @@ describe("sinal de mudança de falha", () => {
     await failures.claimPlatformFailureInvestigation(recorded!.id);
     await failures.setPlatformFailureInvestigationCard(recorded!.id, "fix-card");
     await failures.settlePlatformFailureInvestigation("fix-card", { merged: true });
-    expect(heard).toEqual(["investigating", "open", "investigating", "resolved"].map((status) => expect.objectContaining({ status })));
+    expect(heard).toEqual(["investigating", "open", "investigating", "investigating", "resolved"].map((status) => expect.objectContaining({ status })));
     expect(heard.some((change) => change.newForCardId)).toBe(false);
+  });
+
+  it("a conclusão da investigação é anunciada, para o aviso nos cards afetados atualizar sem recarregar", async () => {
+    const failures = await fresh();
+    await startInvestigation(failures, "fix-card");
+    const heardVerdicts: (string | undefined)[] = [];
+    onTestFinished(failures.onPlatformFailureChange(({ failure }) => heardVerdicts.push(failure.investigationReport?.verdict)));
+    await failures.saveFailureInvestigationReport("fix-card", { ...INVESTIGATION_REPORT, verdict: "vibehub_bug" });
+    expect(heardVerdicts).toEqual(["vibehub_bug"]);
   });
 
   it("descarte é anunciado", async () => {

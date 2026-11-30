@@ -59,7 +59,7 @@ async function boot(): Promise<FastifyInstance> {
     listReviewsFollowedBy.mockImplementation(actual.listReviewsFollowedBy);
     return { ...actual, listReviewsFollowedBy };
   });
-  const { buildServer } = await import("../index.js");
+  const { buildServer } = await import("../server.js");
   const server = await buildServer();
   await server.ready();
   return server;
@@ -282,7 +282,7 @@ describe("cards", () => {
 
 describe("revisão de PR no board", () => {
   /** A review recorded directly in the store (the routes and the orchestrator have their own tests). */
-  async function review(cardId: string, projectId: string, over: { id: string; phase: string; createdAt: number; round?: number; prNumber?: number }) {
+  async function review(cardId: string, projectId: string, over: { id: string; phase: string; createdAt: number; round?: number; prNumber?: number; hubCardId?: string }) {
     const store = await import("../services/review/store.js");
     await store.insertReview({
       cardId, projectId, prNumber: over.prNumber ?? 7, prUrl: "https://github.com/acme/w/pull/7", prBranch: "card/x", base: "dev",
@@ -317,6 +317,22 @@ describe("revisão de PR no board", () => {
     }
     // the reviewer's card stays reachable by id (the panel opens its session)
     expect((await app.inject({ method: "GET", url: `/api/cards/${reviewerCard.id}`, headers: { cookie } })).statusCode).toBe(200);
+  });
+
+  it("caso real (PR #633): PR anexado com card de correção — o resumo diz qual card corrige e qual só acompanha", async () => {
+    const projectId = await makeProject();
+    const hubId = await makeCard(projectId, "PR #633");
+    const fixId = await makeCard(projectId, "Correção PR #633");
+    const ownId = await makeCard(projectId, "login");
+    await review(fixId, projectId, { id: "r-633", phase: "reviewing", createdAt: 1_000, prNumber: 633, hubCardId: hubId });
+    await review(ownId, projectId, { id: "r-own", phase: "reviewing", createdAt: 1_000 });
+
+    const cards = (await app.inject({ method: "GET", url: "/api/cards", headers: { cookie } })).json().cards as
+      { id: string; review?: unknown }[];
+    const summaryOf = (cardId: string) => cards.find((card) => card.id === cardId)?.review;
+    expect(summaryOf(fixId)).toEqual({ id: "r-633", prNumber: 633, phase: "reviewing", round: 1, side: "author" });
+    expect(summaryOf(hubId)).toEqual({ id: "r-633", prNumber: 633, phase: "reviewing", round: 1, side: "hub" });
+    expect(summaryOf(ownId)).toEqual({ id: "r-own", prNumber: 7, phase: "reviewing", round: 1 });
   });
 
   it("o resumo conta as dúvidas sem decisão humana (a linha diz 'aguardando decisão')", async () => {
@@ -361,6 +377,15 @@ describe("revisão de PR no board", () => {
     expect(await read()).toMatchObject({ mergeGateState: "failed" });
     await store.mutateReview("r-gate", (r) => { r.mergeGate = { sha, state: "running", at: 2 }; });
     expect(await read()).toMatchObject({ mergeGateState: "running" });
+    await store.mutateReview("r-gate", (r) => { r.mergeGate = { sha, state: "failed", at: 2, failures: 1, conflict: true }; });
+    expect(await read()).toMatchObject({ mergeGateState: "conflict" });
+    await store.mutateReview("r-gate", (r) => { r.mergeGate = { sha, state: "failed", at: 2, failures: 4, conflict: true, exhausted: true }; });
+    expect(await read()).toMatchObject({ mergeGateState: "conflictFailed" });
+    await store.mutateReview("r-gate", (r) => { r.mergeGate = { sha, state: "failed", at: 2, failures: 1, exhausted: true, noVerifyScript: true }; });
+    expect(await read()).toMatchObject({ mergeGateState: "noVerifyScript" });
+    const gateRecordedBeforeVerifyScript = { sha, state: "failed" as const, at: 2, failures: 1, exhausted: true as const, noCi: true };
+    await store.mutateReview("r-gate", (r) => { Object.assign(r, { mergeGate: gateRecordedBeforeVerifyScript }); });
+    expect(await read()).toMatchObject({ mergeGateState: "failed" });
     // green, or a verdict from a commit that is not the approved one: the line goes back to "pronto pra merge"
     await store.mutateReview("r-gate", (r) => { r.mergeGate = { sha, state: "passed", at: 3 }; });
     expect(await read()).toEqual({ id: "r-gate", prNumber: 7, phase: "ready", round: 1 });

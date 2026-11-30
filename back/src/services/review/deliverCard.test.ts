@@ -1,8 +1,9 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { DeliverOpts, DeliverResult } from "../maestro/deliver.js";
+import { reportTimelineEntry, type AnalysisReport } from "./analysisModel.js";
 import type { ReviewMergeOutcome } from "./merge.js";
 import type { ReviewPhase } from "./model.js";
 
@@ -38,6 +39,13 @@ async function load() {
   const store = await import("./store.js");
   const { deliverCard } = await import("./deliverCard.js");
   return { registry, store, deliverCard };
+}
+
+async function saveDoneReport(cardId: string, analysedSha: string): Promise<void> {
+  const report: AnalysisReport = {
+    cardId, prUrl: PR, prNumber: 7, analysedSha, stage: "done", summary: "s", dimensions: [], findings: [], refutedCount: 0, updatedAt: 1,
+  };
+  await (await import("./analysisStore.js")).saveAnalysis(report, () => undefined, reportTimelineEntry(report));
 }
 
 beforeEach(async () => {
@@ -87,6 +95,32 @@ describe("deliverCard — card de análise de PR", () => {
     return { ...o, analysis };
   }
 
+  it("a entrega das correções da análise entra na linha do tempo com o motivo, a PR e a saída do gate", async () => {
+    const { deliverCard, analysis } = await analysisCard();
+    await saveDoneReport(analysis.id, "e".repeat(40));
+    deliverAnswer = { prUrl: PR, merged: false, reason: "gate", branch: "dev", cardBranch: "feat-7", output: "lint: 12 erros" };
+    await deliverCard(analysis.id, { branch: "dev", by: "mussa" });
+    const timeline = await (await import("./analysisStore.js")).listAnalysisTimeline(analysis.id);
+    expect(timeline.at(-1)).toMatchObject({ kind: "delivered", reason: "gate", prUrl: PR, output: "lint: 12 erros" });
+  });
+
+  it("entrega de card que não é de análise não grava linha do tempo", async () => {
+    const o = await load();
+    const project = await o.registry.createProject({ name: "widgets" });
+    const card = await o.registry.createCard({ projectId: project.id, title: "Login" });
+    await o.deliverCard(card.id, { branch: "dev", by: "mussa" });
+    expect(await (await import("./analysisStore.js")).listAnalysisTimeline(card.id)).toEqual([]);
+  });
+
+  it("a linha do tempo que não grava não desfaz a entrega: a resposta mantém o resultado e diz o que faltou", async () => {
+    const { deliverCard, analysis } = await analysisCard();
+    await mkdir(join(dir, "analyses.json"));
+    deliverAnswer = { prUrl: PR, merged: false, reason: "pushed", branch: "dev", cardBranch: "feat-7" };
+    const out = await deliverCard(analysis.id, { branch: "dev", by: "mussa" });
+    expect(out).toMatchObject({ reason: "pushed", prUrl: PR });
+    expect(out.output).toMatch(/linha do tempo da análise não registrou esta entrega/);
+  });
+
   it("ordem de merge vinda de outro card não mergeia: o deliver vai sem authorized e a resposta diz por quê", async () => {
     const { deliverCard, analysis } = await analysisCard();
     deliverAnswer = { prUrl: PR, merged: false, reason: "unauthorized", branch: "dev", cardBranch: "feat-7", output: "falta authorized" };
@@ -102,6 +136,35 @@ describe("deliverCard — card de análise de PR", () => {
     const out = await deliverCard(analysis.id, { branch: "dev", authorized: true, by: "card", from: analysis.id });
     expect(deliver).toHaveBeenCalledWith(analysis.id, expect.objectContaining({ authorized: true }));
     expect(out).toMatchObject({ merged: true });
+  });
+
+  it("merge do próprio card de análise barrado pelo gate fica gravado no commit analisado, para o painel avisar antes do clique", async () => {
+    const { deliverCard, analysis } = await analysisCard();
+    const analysisStore = await import("./analysisStore.js");
+    const analysedSha = "e".repeat(40);
+    await saveDoneReport(analysis.id, analysedSha);
+    deliverAnswer = { prUrl: PR, merged: false, reason: "gate", branch: "dev", cardBranch: "feat-7", output: "npm test estourou 585 s" };
+    await deliverCard(analysis.id, { branch: "dev", authorized: true, by: "mussa", from: analysis.id });
+    expect(await analysisStore.getAnalysisMergeRefusal(analysis.id)).toMatchObject({
+      analysedSha, reason: "gate", output: "npm test estourou 585 s", by: "mussa",
+    });
+  });
+
+  it("com um merge da análise já rodando, a ordem do próprio card não dispara outro deliver", async () => {
+    const { deliverCard, analysis } = await analysisCard();
+    const firstDeliver = Promise.withResolvers<void>();
+    deliver.mockImplementationOnce(async () => {
+      await firstDeliver.promise;
+      return deliverAnswer;
+    });
+    const first = deliverCard(analysis.id, { branch: "dev", authorized: true, by: "mussa", from: analysis.id });
+    await vi.waitFor(() => expect(deliver).toHaveBeenCalledTimes(1));
+    const second = await deliverCard(analysis.id, { branch: "dev", authorized: true, by: "mussa", from: analysis.id });
+    firstDeliver.resolve();
+    await first;
+    expect(second).toMatchObject({ merged: false, reason: "merge_failed" });
+    expect(second.output).toContain("merge já em andamento");
+    expect(deliver).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -248,13 +311,13 @@ describe("deliverCard — o vibehub_deliver com revisão de PR ativa", () => {
     expect(review?.log).toEqual([]);
   });
 
-  it("concludeWhenMerged sem revisão ativa ou sem authorized: o deliver de sempre, avisando que a ordem de concluir não ficou", async () => {
+  it("concludeWhenMerged sem authorized: o deliver de sempre, avisando que a ordem de concluir não ficou", async () => {
     const o = await load();
     const project = await o.registry.createProject({ name: "widgets" });
     const card = await o.registry.createCard({ projectId: project.id, title: "Login" });
-    deliverAnswer = { prUrl: PR, merged: true, reason: "merged", branch: "dev", cardBranch: "card/x" };
-    const out = await o.deliverCard(card.id, { branch: "dev", authorized: true, from: card.id, concludeWhenMerged: true });
-    expect(out).toMatchObject({ merged: true, reason: "merged" });
+    deliverAnswer = { prUrl: PR, merged: false, reason: "unauthorized", branch: "dev", cardBranch: "card/x" };
+    const out = await o.deliverCard(card.id, { branch: "dev", from: card.id, concludeWhenMerged: true });
+    expect(out).toMatchObject({ merged: false, reason: "unauthorized" });
     expect(out.output).toMatch(/concluir o card NÃO foi registrada/);
     expect(out.output).toMatch(/vibehub_move_cards/);
   });
@@ -287,10 +350,20 @@ describe("deliverCard — o vibehub_deliver com revisão de PR ativa", () => {
     expect(out.output).toMatch(/rodada 3/);
   });
 
+  it("revisão barrada por repo sem verify:changed: o deliver do card volta no_verify_script, não gate", async () => {
+    const { deliverCard, card } = await cardUnderReview("ready", "u-m");
+    mergeAnswer = { kind: "refused", status: 409, reason: "no_verify_script", error: "o repositório não tem o script verify:changed" };
+    expect(await deliverCard(card.id, { branch: "dev", authorized: true, from: card.id })).toMatchObject({ merged: false, reason: "no_verify_script" });
+  });
+
   it("CI vermelho volta gate com o que falhou; outra recusa do merge volta review_active com o motivo", async () => {
     const { deliverCard, card } = await cardUnderReview("ready", "u-m");
     mergeAnswer = { kind: "refused", status: 409, reason: "gate", error: "back: failing" };
     expect(await deliverCard(card.id, { branch: "dev", authorized: true, from: card.id })).toMatchObject({ reason: "gate", output: expect.stringContaining("back: failing") });
+    mergeAnswer = { kind: "refused", status: 409, reason: "conflict", error: "o PR tem conflito com dev: o merge commit não sai limpo" };
+    expect(await deliverCard(card.id, { branch: "dev", authorized: true, from: card.id })).toMatchObject({
+      reason: "conflict", output: expect.stringContaining("o PR tem conflito com dev"),
+    });
     // the real reason reaches the AI, not a generic "a revisão está ativa"
     mergeAnswer = { kind: "refused", status: 400, reason: "merger_sem_github", error: "merger_sem_github: sem conexão" };
     expect(await deliverCard(card.id, { branch: "dev", authorized: true, from: card.id })).toMatchObject({
@@ -343,6 +416,149 @@ describe("deliverCard — o vibehub_deliver com revisão de PR ativa", () => {
     await deliverCard(reviewed.id, { branch: "dev" });
     expect(deliver).toHaveBeenCalledWith(reviewed.id, { branch: "dev" });
     expect(mergeReviewedPr).not.toHaveBeenCalled();
+  });
+});
+
+describe("deliverCard — merge feito pelo próprio card o conclui", () => {
+  const mergedAnswer: DeliverResult = { prUrl: PR, merged: true, reason: "merged", branch: "dev", cardBranch: "card/x" };
+
+  async function plainCard() {
+    const o = await load();
+    const project = await o.registry.createProject({ name: "widgets" });
+    const card = await o.registry.createCard({ projectId: project.id, title: "Docs" });
+    return { ...o, card };
+  }
+
+  it("caso real (PRs #387 e #388): o card mergeia o próprio PR sem revisão e vai para Concluído", async () => {
+    const { deliverCard, registry, card } = await plainCard();
+    deliverAnswer = mergedAnswer;
+    const out = await deliverCard(card.id, { branch: "main", authorized: true, by: "mussa", from: card.id });
+    expect(out).toMatchObject({ merged: true, reason: "merged" });
+    expect((await registry.getCard(card.id))?.column).toBe("done");
+  });
+
+  it("com concludeWhenMerged, o merge próprio conclui e a resposta não diz que a ordem ficou sem registro", async () => {
+    const { deliverCard, registry, card } = await plainCard();
+    deliverAnswer = mergedAnswer;
+    const out = await deliverCard(card.id, { branch: "dev", authorized: true, from: card.id, concludeWhenMerged: true });
+    expect((await registry.getCard(card.id))?.column).toBe("done");
+    expect(out.output ?? "").not.toMatch(/NÃO foi registrada/);
+  });
+
+  it.each([
+    ["de outro card", "outro-card"],
+    ["sem from", undefined],
+  ])("merge mandado %s não conclui o card entregue", async (_case, from) => {
+    const { deliverCard, registry, card } = await plainCard();
+    deliverAnswer = mergedAnswer;
+    await deliverCard(card.id, { branch: "dev", authorized: true, from });
+    expect((await registry.getCard(card.id))?.column).not.toBe("done");
+  });
+
+  it("entrega que não mergeou (gate vermelho) deixa o card onde estava", async () => {
+    const { deliverCard, registry, card } = await plainCard();
+    deliverAnswer = { prUrl: PR, merged: false, reason: "gate", branch: "dev", cardBranch: "card/x", output: "back: failing" };
+    await deliverCard(card.id, { branch: "dev", authorized: true, from: card.id });
+    expect((await registry.getCard(card.id))?.column).not.toBe("done");
+  });
+
+  it("revisão pronta mergeada pelo próprio card do autor também o conclui", async () => {
+    const { deliverCard, registry, card } = await cardUnderReview("ready", "u-m");
+    mergeAnswer = { kind: "merged", review: { phase: "merged" } as never, result: mergedAnswer };
+    await deliverCard(card.id, { branch: "dev", authorized: true, from: card.id });
+    expect((await registry.getCard(card.id))?.column).toBe("done");
+  });
+});
+
+describe("deliverCard — ordem de merge com a verificação na fila fica guardada no card", () => {
+  const QUEUED_SHA = "c".repeat(40);
+  const queuedAnswer: DeliverResult = {
+    prUrl: PR, merged: false, reason: "merge_queued", branch: "main", cardBranch: "card/x", queuedSha: QUEUED_SHA, output: "CI do PR ainda rodando: back",
+  };
+
+  async function cardWithConnection() {
+    const modules = await load();
+    const connection = await modules.registry.addGithubConnection({ login: "wellesley-mussolini" });
+    const project = await modules.registry.createProject({ name: "widgets" });
+    const card = await modules.registry.createCard({ projectId: project.id, title: "Docs" });
+    return { ...modules, card, connection };
+  }
+
+  it("a ordem do próprio card pede a fila ao deliver e grava commit, destino, PR, quem mandou e a conexão", async () => {
+    const { deliverCard, registry, card, connection } = await cardWithConnection();
+    deliverAnswer = queuedAnswer;
+    const out = await deliverCard(card.id, { branch: "main", authorized: true, by: "mussa", from: card.id });
+    expect(deliver).toHaveBeenCalledWith(card.id, expect.objectContaining({ authorized: true, queueWhileVerifying: true }));
+    expect((await registry.getCard(card.id))?.mergeOrder).toMatchObject({
+      sha: QUEUED_SHA, target: "main", prUrl: PR, orderedBy: "mussa", connectionId: connection.id, orderedAt: expect.any(Number),
+    });
+    expect(out).toMatchObject({ merged: false, reason: "merge_queued" });
+  });
+
+  it("com a ordem guardada, a resposta manda a IA seguir no turno acompanhando o PR até o merge, sem chamar de novo", async () => {
+    const { deliverCard, card } = await cardWithConnection();
+    deliverAnswer = queuedAnswer;
+    const out = await deliverCard(card.id, { branch: "main", authorized: true, by: "mussa", from: card.id });
+    expect(out.output).toContain("Não encerre o turno");
+    expect(out.output).toContain("verify:changed");
+    expect(out.output).toContain(`gh pr view ${PR} --json state`);
+    expect(out.output).toContain(QUEUED_SHA.slice(0, 7));
+    expect(out.output).toContain("Não chame o vibehub_deliver de novo enquanto a ordem está guardada");
+    expect(out.output).not.toContain("nem fique esperando");
+  });
+
+  it("a resposta da ordem guardada dá saída à IA pelo que o GitHub mostra, sem disputar o merge com a fila do servidor", async () => {
+    const { deliverCard, card } = await cardWithConnection();
+    deliverAnswer = queuedAnswer;
+    const out = await deliverCard(card.id, { branch: "main", authorized: true, by: "mussa", from: card.id });
+    expect(out.output).toContain(`gh pr view ${PR} --json state,mergeable`);
+    expect(out.output).toContain("Verificação vermelha ou PR CONFLICTING: a ordem cai");
+    expect(out.output).toContain("PR ainda OPEN depois de 60 min");
+    expect(out.output).not.toContain("gh pr checks");
+    expect(out.output).toContain("a cada 1 min");
+    expect(out.output).toContain("até 6 h");
+    expect(out.output).not.toContain("com a mesma ordem");
+  });
+
+  it("o acompanhamento do merge roda em comandos de até 5 min, abaixo do limite em que um card mudo deixa de contar como trabalhando", async () => {
+    const { deliverCard, card } = await cardWithConnection();
+    deliverAnswer = queuedAnswer;
+    const out = await deliverCard(card.id, { branch: "main", authorized: true, by: "mussa", from: card.id });
+    expect(out.output).toContain("timeout de 300000 ms");
+  });
+
+  it("ordem vinda de outro card não pede fila nem grava nada", async () => {
+    const { deliverCard, registry, card } = await cardWithConnection();
+    deliverAnswer = { ...queuedAnswer, reason: "gate" };
+    await deliverCard(card.id, { branch: "main", authorized: true, by: "mussa", from: "outro-card" });
+    expect(deliver).toHaveBeenCalledWith(card.id, expect.not.objectContaining({ queueWhileVerifying: true }));
+    expect((await registry.getCard(card.id))?.mergeOrder).toBeUndefined();
+  });
+
+  it.each([
+    ["mergeou", { prUrl: PR, merged: true, reason: "merged", branch: "main", cardBranch: "card/x" }],
+    ["verificação vermelha", { prUrl: PR, merged: false, reason: "gate", branch: "main", cardBranch: "card/x" }],
+  ] as const)("nova ordem do próprio card que %s apaga a ordem guardada antes", async (_case, answer) => {
+    const { deliverCard, registry, card } = await cardWithConnection();
+    deliverAnswer = queuedAnswer;
+    await deliverCard(card.id, { branch: "main", authorized: true, by: "mussa", from: card.id });
+    deliverAnswer = answer;
+    await deliverCard(card.id, { branch: "main", authorized: true, by: "mussa", from: card.id });
+    expect((await registry.getCard(card.id))?.mergeOrder).toBeUndefined();
+  });
+
+  it("card de análise: a ordem fica guardada e o painel não marca recusa do merge", async () => {
+    const modules = await load();
+    await modules.registry.addGithubConnection({ login: "wellesley-mussolini" });
+    const project = await modules.registry.createProject({ name: "widgets" });
+    const analysis = await modules.registry.createAnalysisCard({ projectId: project.id, accountSlug: undefined, prBranch: "feat-7", title: "Análise PR #7" });
+    const analysisStore = await import("./analysisStore.js");
+    await saveDoneReport(analysis.id, "e".repeat(40));
+    deliverAnswer = { ...queuedAnswer, cardBranch: "feat-7" };
+    await modules.deliverCard(analysis.id, { branch: "main", authorized: true, by: "mussa", from: analysis.id });
+    expect(deliver).toHaveBeenCalledWith(analysis.id, expect.objectContaining({ queueWhileVerifying: true }));
+    expect((await modules.registry.getCard(analysis.id))?.mergeOrder).toMatchObject({ sha: QUEUED_SHA });
+    expect(await analysisStore.getAnalysisMergeRefusal(analysis.id)).toBeUndefined();
   });
 });
 

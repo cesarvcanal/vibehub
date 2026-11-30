@@ -1,8 +1,10 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { act, renderHook } from "@testing-library/react";
 import { post } from "@/lib/api";
+import { resetReloadHoldsForTesting, useVersionCheck } from "@/lib/versionCheck";
 import { FakeAudioContext, FakeStream, fakeRig, type FakeRig } from "./fakeWebRtc";
 import { DEAD_ANALYSER_MS, SAVE_RETRY_MS, useVoiceCall } from "./useVoiceCall";
+import { RECONNECT_DELAYS_MS } from "./liveVoice";
 
 /**
  * The call's glue, with the browser's media stack and Web Audio replaced by hand-driven fakes: the
@@ -19,6 +21,8 @@ vi.mock("@/lib/api", () => ({
   patch: vi.fn(),
   del: vi.fn(),
 }));
+
+vi.mock("sonner", () => ({ toast: Object.assign(vi.fn(), { error: vi.fn(), success: vi.fn() }) }));
 
 const mockPost = vi.mocked(post);
 let rig: FakeRig;
@@ -188,13 +192,99 @@ describe("useVoiceCall — turns into the chat", () => {
   });
 });
 
+describe("useVoiceCall — dropped connection", () => {
+  it("a drop goes to the server with the connection's picture, the network and the tab", async () => {
+    const { result } = setup();
+    await goLive(result);
+    act(() => rig.peer().fail());
+    const drops = mockPost.mock.calls.filter(([url]) => url === "/cards/card-1/voice/drops");
+    expect(drops).toHaveLength(1);
+    expect(drops[0]![1]).toMatchObject({ cause: "peer_failed", sessionId: "live_1", peer: "failed", online: navigator.onLine, hidden: document.visibilityState === "hidden" });
+  });
+
+  it("a call that reconnects keeps its audio instead of giving it back", async () => {
+    const { result } = setup();
+    await goLive(result);
+    act(() => rig.peer().fail());
+    expect(result.current.snap.state).toBe("connecting");
+    expect(audio.closed).toBe(false);
+  });
+
+  it("a drop report that fails to send neither breaks nor delays the reconnect", async () => {
+    mockPost.mockImplementation((url: string) => (url.endsWith("/voice/drops") ? Promise.reject(new Error("offline")) : Promise.resolve({ saved: [], duplicate: [] })));
+    const { result } = setup();
+    await goLive(result);
+    act(() => rig.peer().fail());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(RECONNECT_DELAYS_MS[0]!);
+    });
+    expect(rig.exchanges).toHaveLength(2);
+    expect(result.current.snap.state).toBe("connecting");
+  });
+
+  it("a drop report sent while offline goes again once the call is back", async () => {
+    const dropPosts: unknown[] = [];
+    mockPost.mockImplementation((url: string, body: unknown) => {
+      if (!url.endsWith("/voice/drops")) return Promise.resolve({ saved: [], duplicate: [] });
+      dropPosts.push(body);
+      return dropPosts.length === 1 ? Promise.reject(new Error("Network Error")) : Promise.resolve(undefined);
+    });
+    const { result } = setup();
+    await goLive(result);
+    act(() => rig.peer().fail());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(RECONNECT_DELAYS_MS[0]!);
+    });
+    expect(dropPosts).toHaveLength(1);
+    await act(async () => {
+      rig.peer().channel!.emit({ type: "session.started", session: { id: "live_2" } });
+    });
+    expect(dropPosts).toHaveLength(2);
+    expect(dropPosts[1]).toEqual(dropPosts[0]);
+  });
+
+  it("a drop report that failed goes again when the person ends the call while it reconnects", async () => {
+    const dropPosts: unknown[] = [];
+    mockPost.mockImplementation((url: string, body: unknown) => {
+      if (!url.endsWith("/voice/drops")) return Promise.resolve({ saved: [], duplicate: [] });
+      dropPosts.push(body);
+      return dropPosts.length === 1 ? Promise.reject(new Error("Network Error")) : Promise.resolve(undefined);
+    });
+    const { result } = setup();
+    await goLive(result);
+    act(() => rig.peer().fail());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(dropPosts).toHaveLength(1);
+    await act(async () => {
+      result.current.stop();
+    });
+    expect(result.current.snap.state).toBe("idle");
+    expect(dropPosts).toHaveLength(2);
+  });
+
+  it("a drop report already delivered is not sent again when the call comes back", async () => {
+    const { result } = setup();
+    await goLive(result);
+    act(() => rig.peer().fail());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(RECONNECT_DELAYS_MS[0]!);
+    });
+    await act(async () => {
+      rig.peer().channel!.emit({ type: "session.started", session: { id: "live_2" } });
+    });
+    expect(mockPost.mock.calls.filter(([url]) => url === "/cards/card-1/voice/drops")).toHaveLength(1);
+  });
+});
+
 describe("useVoiceCall — lifecycle", () => {
   it("the AudioContext is born in the click, and every exit gives the audio back", async () => {
     const { result } = setup();
     await goLive(result);
     expect(audio.resumed).toBeGreaterThan(0);
-    act(() => rig.peer().fail());
-    expect(result.current.snap.state).toBe("error");
+    act(() => rig.peer().channel!.emit({ type: "session.closed", reason: "expired" }));
+    expect(result.current.snap.state).toBe("idle");
     expect(audio.closed).toBe(true);
     expect(rig.mic().tracks.every((t) => t.stopped)).toBe(true);
   });
@@ -229,5 +319,53 @@ describe("useVoiceCall — lifecycle", () => {
       b.result.current.start();
     });
     expect(rigA.peer().channel!.sent).toContainEqual({ type: "session.close" });
+  });
+});
+
+describe("useVoiceCall — a deploy during the call", () => {
+  const bundleHtml = (hash: string) => `<script type="module" src="/assets/index-${hash}.js"></script>`;
+
+  function setupWithVersionCheck() {
+    const served = { html: bundleHtml("AAA") };
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, text: async () => served.html })));
+    Object.defineProperty(document, "hidden", { configurable: true, get: () => true });
+    resetReloadHoldsForTesting();
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+      Reflect.deleteProperty(document, "hidden");
+    });
+    const reload = vi.fn();
+    renderHook(() => useVersionCheck({ intervalMs: 1_000, reload }));
+    const deploy = () => {
+      served.html = bundleHtml("BBB");
+    };
+    return { ...setup(), reload, deploy };
+  }
+
+  it("a live call holds the automatic reload of a new version, which happens once the call ends, not while it is closing", async () => {
+    const { result, reload, deploy } = setupWithVersionCheck();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10);
+    });
+    await goLive(result);
+
+    deploy();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5_000);
+    });
+    expect(reload).not.toHaveBeenCalled();
+    expect(result.current.snap.state).toBe("live");
+
+    act(() => result.current.stop());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5_000);
+    });
+    expect(result.current.snap.state).toBe("closing");
+    expect(reload).not.toHaveBeenCalled();
+    act(() => rig.peer().channel!.emit({ type: "session.closed", reason: "close_requested" }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10);
+    });
+    expect(reload).toHaveBeenCalledTimes(1);
   });
 });

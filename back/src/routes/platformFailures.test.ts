@@ -42,7 +42,7 @@ async function boot(): Promise<FastifyInstance> {
     const actual = await vi.importActual<typeof import("../services/maestro/maestro.js")>("../services/maestro/maestro.js");
     return { ...actual, sendToTerminal };
   });
-  const { buildServer } = await import("../index.js");
+  const { buildServer } = await import("../server.js");
   const server = await buildServer();
   onTestFinished(() => server.close());
   await server.ready();
@@ -112,6 +112,50 @@ describe("rotas de falha da plataforma", () => {
     expect(sendToTerminal).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    ["apagado", async (cardId: string) => { await (await import("../services/board/registry.js")).removeCard(cardId); }],
+    ["concluído sem fechar a falha", async (cardId: string) => { await (await import("../services/board/registry.js")).updateCard(cardId, { column: "done" }); }],
+  ])("falha com card de investigação aberto some da lista do dono e volta quando o card é %s", async (_case, leaveInvestigationCard) => {
+    const { app, ...world } = await bootFailureWorld();
+    const investigatedFailure = await recordFailure();
+    const untouchedFailure = await recordFailure("runner gone");
+    const listFailureIds = async () =>
+      (await app.inject({ method: "GET", url: "/api/platform-failures", headers: { cookie: world.ownerCookie } })).json().failures.map((failure: { id: string }) => failure.id);
+    const investigation = (await app.inject({ method: "POST", url: `/api/platform-failures/${investigatedFailure.id}/investigate`, headers: { cookie: world.ownerCookie } })).json();
+    expect(await listFailureIds()).toEqual([untouchedFailure.id]);
+    await leaveInvestigationCard(investigation.card.id);
+    expect((await listFailureIds()).sort()).toEqual([investigatedFailure.id, untouchedFailure.id].sort());
+  });
+
+  it("investigar uma falha com o card da investigação aberto devolve esse card sem mandar o brief de novo nem mexer na falha", async () => {
+    const { app, ...world } = await bootFailureWorld();
+    const failure = await recordFailure();
+    const firstInvestigation = (await app.inject({ method: "POST", url: `/api/platform-failures/${failure.id}/investigate`, headers: { cookie: world.ownerCookie } })).json();
+    expect(firstInvestigation.isNewInvestigation).toBe(true);
+    const platformFailuresService = await import("../services/platformFailures/platformFailures.js");
+    const failureBeforeReopen = await platformFailuresService.getPlatformFailure(failure.id);
+    const reopenResponse = await app.inject({ method: "POST", url: `/api/platform-failures/${failure.id}/investigate`, headers: { cookie: world.ownerCookie } });
+    expect(reopenResponse.statusCode).toBe(200);
+    expect(reopenResponse.json()).toMatchObject({ card: { id: firstInvestigation.card.id }, isNewInvestigation: false });
+    expect(sendToTerminal).toHaveBeenCalledTimes(1);
+    expect(await platformFailuresService.getPlatformFailure(failure.id)).toEqual(failureBeforeReopen);
+  });
+
+  it("investigar uma falha cujo card da investigação foi apagado abre card novo e diz que a investigação é nova", async () => {
+    const { app, ...world } = await bootFailureWorld();
+    const failure = await recordFailure();
+    const firstInvestigation = (await app.inject({ method: "POST", url: `/api/platform-failures/${failure.id}/investigate`, headers: { cookie: world.ownerCookie } })).json();
+    await (await import("../services/board/registry.js")).removeCard(firstInvestigation.card.id);
+    const reopenResponse = await app.inject({ method: "POST", url: `/api/platform-failures/${failure.id}/investigate`, headers: { cookie: world.ownerCookie } });
+    expect(reopenResponse.statusCode).toBe(200);
+    const { card: newCard, isNewInvestigation } = reopenResponse.json();
+    expect(newCard.id).not.toBe(firstInvestigation.card.id);
+    expect(isNewInvestigation).toBe(true);
+    expect(sendToTerminal).toHaveBeenCalledTimes(2);
+    const platformFailuresService = await import("../services/platformFailures/platformFailures.js");
+    expect(await platformFailuresService.getPlatformFailure(failure.id)).toMatchObject({ status: "investigating", investigationCardId: newCard.id });
+  });
+
   it("brief que não chega ao card libera a falha para investigar de novo, e o novo clique entrega", async () => {
     const { app, ...world } = await bootFailureWorld();
     const failure = await recordFailure();
@@ -165,8 +209,8 @@ describe("rotas de falha da plataforma", () => {
     const secondInvestigationCardId = secondInvestigationResponse.json().card.id;
     expect(secondInvestigationCardId).not.toBe(firstInvestigation.card.id);
     expect(sendToTerminal).toHaveBeenCalledTimes(2);
-    const listedFailures = (await app.inject({ method: "GET", url: "/api/platform-failures", headers: { cookie: world.ownerCookie } })).json().failures;
-    expect(listedFailures[0]).toMatchObject({ id: failure.id, status: "investigating", investigationCardId: secondInvestigationCardId });
+    const platformFailuresService = await import("../services/platformFailures/platformFailures.js");
+    expect(await platformFailuresService.getPlatformFailure(failure.id)).toMatchObject({ status: "investigating", investigationCardId: secondInvestigationCardId });
   });
 
   it("brief que falha ao investigar de novo uma concluída sem correção devolve a falha a esse estado", async () => {
@@ -221,5 +265,34 @@ describe("rotas de falha da plataforma", () => {
     const settingsResponse = await app.inject({ method: "PATCH", url: "/api/settings", headers: { cookie: world.ownerCookie }, payload: { selfProjectId: "ghost" } });
     expect(settingsResponse.statusCode).toBe(400);
     expect(settingsResponse.json().error).toMatch(/selfProjectId/);
+  });
+
+  it("erro que a tela mostrou vira falha screen_error, de quem tiver sessão, e sem sessão é 401", async () => {
+    const { app, ...world } = await bootFailureWorld();
+    const screenError = { message: "Cannot read properties of undefined (reading 'title')", stack: "TypeError: x\n    at CardView (https://vh.example/assets/index-abc.js:1:200)", screen: "/board" };
+    const memberResponse = await app.inject({ method: "POST", url: "/api/platform-failures/screen-errors", headers: { cookie: world.memberCookie }, payload: screenError });
+    expect(memberResponse.statusCode).toBe(200);
+    expect(memberResponse.json()).toEqual({ recorded: true });
+    expect((await app.inject({ method: "POST", url: "/api/platform-failures/screen-errors", payload: screenError })).statusCode).toBe(401);
+    const failures = (await app.inject({ method: "GET", url: "/api/platform-failures", headers: { cookie: world.ownerCookie } })).json().failures;
+    expect(failures).toEqual([expect.objectContaining({
+      source: "screen_error", component: "front", symptom: screenError.message,
+      evidence: expect.stringContaining("tela: /board"),
+    })]);
+    expect(failures[0].evidence).toContain("at CardView");
+  });
+
+  it.each([
+    ["sem mensagem", { screen: "/board" }],
+    ["mensagem vazia", { message: "", screen: "/board" }],
+    ["sem tela", { message: "x" }],
+    ["pilha que não é texto", { message: "x", screen: "/board", stack: 7 }],
+    ["mensagem longa demais", { message: "x".repeat(2001), screen: "/board" }],
+  ])("erro de tela malformado (%s) responde 400 e não grava nada", async (_case, payload) => {
+    const { app, ...world } = await bootFailureWorld();
+    const response = await app.inject({ method: "POST", url: "/api/platform-failures/screen-errors", headers: { cookie: world.ownerCookie }, payload });
+    expect(response.statusCode).toBe(400);
+    expect(response.json().error).toEqual(expect.any(String));
+    expect((await app.inject({ method: "GET", url: "/api/platform-failures", headers: { cookie: world.ownerCookie } })).json().failures).toEqual([]);
   });
 });

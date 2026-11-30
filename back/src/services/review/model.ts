@@ -1,3 +1,6 @@
+import { modelLabelFor } from "../maestro/maestro.js";
+import type { WorkflowAgent, WorkflowRun } from "../sdk/workflowProbe.js";
+
 /**
  * PR REVIEW — pure rules. This is where the invariants the server imposes on the reviewer's AI and on
  * the author's live, so the loop does not depend on the prompt's goodwill: blocking only with proof, a
@@ -51,6 +54,8 @@ export interface Finding {
   authorReply?: string;
   reviewerReply?: string;
   humanDecision?: "keep" | "accept_risk" | "block" | "drop";
+  answerOptions?: string[];
+  humanAnswer?: string;
   /**
    * A suggestion a person already told the author to apply (who and when). While it stays open, the
    * panel does not offer "fazer" again and the server refuses the resend: without this, the list sent
@@ -97,12 +102,15 @@ export interface MergeGate {
    */
   autoRetried?: true;
   /**
-   * How many times in a row the gate failed on this commit since the last human order ("Tentar de novo"
-   * resets it). Carried by `running`. Absent in a failure recorded before the field = 1.
+   * How many times in a row the gate failed on this commit with the same kind of failure (red checks, or a
+   * conflict with the base) since the last human order ("Tentar de novo" resets it); a change of kind starts
+   * it again at 1. Carried by `running`. Absent in a failure recorded before the field = 1.
    */
   failures?: number;
   /** The failure went past {@link MERGE_GATE_AUTO_RETRIES} automatic retries: nobody runs it again without a person. */
   exhausted?: true;
+  conflict?: true;
+  noVerifyScript?: true;
 }
 
 /**
@@ -117,6 +125,33 @@ export const MERGE_GATE_AUTO_RETRIES = 3;
  */
 export function mergeGateSelfHealing(gate: MergeGate): boolean {
   return gate.state === "failed" && !gate.exhausted && !(gate.autoRetried && gate.failures === undefined);
+}
+
+export type ReviewFleetAgent = Pick<WorkflowAgent, "id" | "label" | "phase" | "model" | "status" | "result" | "error" | "endedAt"> & {
+  modelLabel?: string;
+};
+export type ReviewFleetRun = Pick<WorkflowRun, "runId" | "name" | "phases" | "total" | "done" | "at" | "finished" | "outcome"> & {
+  agents: ReviewFleetAgent[];
+};
+
+function fleetAgentForReaders(agent: WorkflowAgent): ReviewFleetAgent {
+  const modelLabel = modelLabelFor(agent.model);
+  return {
+    id: agent.id, label: agent.label, phase: agent.phase, status: agent.status,
+    ...(agent.model !== undefined ? { model: agent.model } : {}),
+    ...(modelLabel ? { modelLabel } : {}),
+    ...(agent.result !== undefined ? { result: agent.result } : {}),
+    ...(agent.error !== undefined ? { error: agent.error } : {}),
+    ...(agent.endedAt !== undefined ? { endedAt: agent.endedAt } : {}),
+  };
+}
+
+export function fleetRunForReaders(run: WorkflowRun): ReviewFleetRun {
+  return {
+    runId: run.runId, name: run.name, phases: run.phases, total: run.total, done: run.done, at: run.at, finished: run.finished,
+    agents: run.agents.map(fleetAgentForReaders),
+    ...(run.outcome !== undefined ? { outcome: run.outcome } : {}),
+  };
 }
 
 export interface Review {
@@ -156,16 +191,11 @@ export interface Review {
    */
   approvePending?: boolean;
   /**
-   * The round in which the automatic merge was tried and refused (CI, conflict, connection). In that round
+   * The round in which the automatic merge was tried and refused (CI, connection; not a conflict, which the
+   * merge gate holds and orders the author to fix). In that round
    * it is not tried again and the texts go back to saying "merge pelo botão"; a new round resets the effect.
    */
   autoMergeFailedRound?: number;
-  /**
-   * The merge gate (the PR's CI, or the tests of the author's worktree), run on the approved commit as soon
-   * as the review is ready, and not only on the click: the panel shows the verdict before the button, a green
-   * is reused by the merge (which goes out right away) and a red goes back to the author with the failure.
-   * Valid only for `sha`; a `running` that is not running in this process is from before a deploy and runs again.
-   */
   mergeGate?: MergeGate;
   /**
    * Whoever merges ALREADY gave the merge order when asking for the review ("terminando pode mergear"):
@@ -185,6 +215,9 @@ export interface Review {
    * asked for the review ({@link cardsToConclude}). Never written again; the next order replaces it.
    */
   concludeWhenMerged?: boolean;
+  usageLimitWait?: { side: "reviewer" | "author"; until: number };
+  usageLimitResumes?: number;
+  fleet?: { round: number; runs: ReviewFleetRun[] }[];
   lastSubmitRound?: number;
   lastRespondRound?: number;
   nudges: number;
@@ -240,6 +273,7 @@ export function normalizeSubmittedFindings(input: SubmittedFinding[], round: num
     if (item.line !== undefined) finding.line = item.line;
     if (item.proof !== undefined) finding.proof = item.proof;
     if (item.fix !== undefined) finding.fix = item.fix;
+    if (severity === "question" && item.answerOptions !== undefined) finding.answerOptions = item.answerOptions;
     out.push(finding);
   }
   return out;
@@ -323,16 +357,25 @@ export function pendingImprovements(findings: Finding[]): Finding[] {
  * A pending improvement gives the turn to the author (they apply it without waiting for anyone), but never
  * becomes an impasse: on the last round it stays unapplied.
  */
+export const IMPASSE_ROUNDS = "rodadas";
+
 export function phaseAfterReviewerRound(review: Review): { phase: ReviewPhase; impasseReason?: string } {
   const blocking =
     blockingOpen(review.findings).length +
     review.findings.filter((f) => f.severity === "question" && f.humanDecision === "block" && isOpen(f)).length;
   if (blocking > 0) {
-    return review.round >= MAX_ROUNDS ? { phase: "impasse", impasseReason: "rodadas" } : { phase: "fixing" };
+    return review.round >= MAX_ROUNDS ? { phase: "impasse", impasseReason: IMPASSE_ROUNDS } : { phase: "fixing" };
   }
   if (review.round < MAX_ROUNDS && pendingImprovements(review.findings).length > 0) return { phase: "fixing" };
   if (pendingQuestions(review.findings).length > 0) return { phase: "reviewing" };
   return { phase: "ready" };
+}
+
+export type HeadMovedFrom = Extract<ReviewPhase, "ready" | "impasse">;
+export type HeadMovedCause = "merge" | "push";
+
+export function reopensOnNewHead(review: Pick<Review, "phase" | "impasseReason">): boolean {
+  return review.phase === "ready" || (review.phase === "impasse" && review.impasseReason === IMPASSE_ROUNDS);
 }
 
 /**
@@ -353,6 +396,18 @@ export function canMergeReview(
 export interface ReviewOrders {
   mergeAuthorized?: boolean;
   concludeWhenMerged?: boolean;
+}
+
+export type ReviewSide = "author" | "hub";
+
+export function readDistinctHubCardId(review: Pick<Review, "cardId" | "hubCardId">): string | undefined {
+  return review.hubCardId !== undefined && review.hubCardId !== review.cardId ? review.hubCardId : undefined;
+}
+
+export function readReviewSide(review: Pick<Review, "cardId" | "hubCardId">, cardId: string): ReviewSide | undefined {
+  const hubCardId = readDistinctHubCardId(review);
+  if (cardId === review.cardId && hubCardId) return "author";
+  return cardId === hubCardId ? "hub" : undefined;
 }
 
 /** The cards that go to `done` when the review is merged, legacy flag included ({@link Review.concludeCardIds}). PURE. */

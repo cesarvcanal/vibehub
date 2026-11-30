@@ -1,10 +1,12 @@
 import * as React from "react";
-import { Bot, Brain, ChevronLeft, ChevronRight, CircleCheck, CircleX, Copy, FileDiff, GitBranch, Loader2, Maximize2, MessageSquare, Wrench } from "lucide-react";
+import { Bot, Brain, ChevronLeft, ChevronRight, CircleCheck, CircleX, Copy, FileDiff, GitBranch, Loader2, Maximize2, Wrench } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
 import { useNow, usePageVisible } from "@/lib/useNow";
 import { useT, type Translate } from "@/i18n";
 import { Markdown } from "@/features/board/components/ChatView";
+import { AgentTaskPanel } from "@/features/board/components/AgentTaskPanel";
+import { groupAgentTimeline, type AgentTimelineWorkBlock, type TimelineToolItem } from "@/features/board/lib/agentTimeline";
 import { toolHeadline, type AgentTask, type SdkRow, type ToolResultSummary } from "@/features/board/lib/sdkChat";
 import { hunksToRows, toolDiff } from "@/features/board/lib/toolDiff";
 import { DiffView, SyntaxText, useCodeTokens } from "@/features/board/components/DiffView";
@@ -14,6 +16,8 @@ import {
   agentStatus,
   bashOutput,
   changedFiles,
+  countAgentActions,
+  describeRunningAgentStep,
   detailHasResult,
   formatDuration,
   formatTokens,
@@ -32,6 +36,7 @@ import {
   type ToolDetailData,
   type ToolStatus,
 } from "@/features/board/lib/sdkDetail";
+import { findDispatchingSkill } from "@/features/sdk/lib/dispatchingSkill";
 
 /**
  * SEEING WHAT CLAUDE IS DOING — the click the terminal has and the chat did not.
@@ -197,20 +202,22 @@ export function ToolResultText({ name, result }: { name: string; result?: ToolRe
  * THE SUBAGENTS fired in sequence: one row per subagent, with what it is doing now, how many
  * actions it did and how long ago. In place of the "6 ações" that hid all of them behind a click.
  */
-interface FleetProps { rows: SdkRow[]; tasks: Record<string, AgentTask>; children: ReadonlyMap<string, readonly SdkRow[]> }
+interface PinnedFleet { className: string; looseTaskRows: readonly React.ReactNode[] }
+
+interface FleetProps { rows: SdkRow[]; tasks: Record<string, AgentTask>; children: ReadonlyMap<string, readonly SdkRow[]>; pinned?: PinnedFleet }
 
 /**
  * The fleet only redraws when SOMETHING OF IT changed: a token of the main agent's answer recreates the array of
  * rows on every delta, but the subagents' rows are the same references. PURE.
  */
 export function fleetPropsEqual(a: FleetProps, b: FleetProps): boolean {
-  if (a.tasks !== b.tasks || a.rows.length !== b.rows.length || a.rows.some((row, i) => row !== b.rows[i])) return false;
+  if (a.pinned !== b.pinned || a.tasks !== b.tasks || a.rows.length !== b.rows.length || a.rows.some((row, i) => row !== b.rows[i])) return false;
   return a.rows.every((row) => a.children.get(row.id) === b.children.get(row.id));
 }
 
 export const SdkFleet = React.memo(SdkFleetView, fleetPropsEqual);
 
-function SdkFleetView({ rows, tasks, children }: FleetProps) {
+function SdkFleetView({ rows, tasks, children, pinned }: FleetProps) {
   const t = useT();
   const { open } = React.useContext(SdkDetailContext);
   const agents = rows.filter((r): r is ToolRow => r.kind === "tool");
@@ -221,8 +228,10 @@ function SdkFleetView({ rows, tasks, children }: FleetProps) {
   const now = useNow(running > 0 && visible);
   return (
     <FleetPanel
-      testId="sdk-fleet"
-      count={agents.length}
+      testId={pinned ? "sdk-running-tasks" : "sdk-fleet"}
+      role={pinned ? "status" : undefined}
+      className={pinned?.className}
+      count={agents.length + (pinned?.looseTaskRows.length ?? 0)}
       icon={<Bot className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />}
       title={t("sdk.fleet.title", { n: agents.length })}
       subtitle={agents.length > 1 ? t("sdk.fleet.count", { done, running }) : undefined}
@@ -230,11 +239,10 @@ function SdkFleetView({ rows, tasks, children }: FleetProps) {
     >
       {agents.map((row, i) => {
         const task = tasks[row.id];
-        const kids = children.get(row.id) ?? [];
-        const lastKid = [...kids].reverse().find((k) => k.kind === "tool") as ToolRow | undefined;
+        const childRows = children.get(row.id) ?? [];
         const status = statuses[i] as ToolStatus;
         const doing = task?.status === "running" || !task
-          ? task?.summary || (task?.lastTool ? task.lastTool : lastKid ? toolHeadline(lastKid.name, lastKid.input).title : "")
+          ? describeRunningAgentStep(task, childRows)
           : t(task.status === "completed" ? "sdk.fleet.finished" : "sdk.fleet.stopped");
         return (
           <FleetRow
@@ -243,12 +251,13 @@ function SdkFleetView({ rows, tasks, children }: FleetProps) {
             status={status}
             name={agentName(row.input)}
             now={doing}
-            actions={task?.toolUses ?? row.result?.agent?.toolUses ?? kids.filter((k) => k.kind === "tool").length}
+            actions={countAgentActions(row, task, childRows)}
             durationMs={agentElapsedMs(status, task, row.result?.agent, now)}
             onClick={() => open({ kind: "agent", id: row.id })}
           />
         );
       })}
+      {pinned?.looseTaskRows}
     </FleetPanel>
   );
 }
@@ -288,7 +297,7 @@ export function FleetPanel({
       </div>
       {progress !== undefined ? (
         <div className="mb-1 mt-2 h-1 overflow-hidden rounded-full bg-border/60">
-          <div className="h-full rounded-full bg-primary transition-all" style={{ width: `${Math.round(progress * 100)}%` }} />
+          <div data-testid="sdk-fleet-progress" className="h-full rounded-full bg-primary transition-all" style={{ width: `${Math.round(progress * 100)}%` }} />
         </div>
       ) : null}
       <div className="mt-1 space-y-0.5">{children}</div>
@@ -528,6 +537,7 @@ function ActionBody({ name, input, detail, row, onOpenAgent }: { name: string; i
   if (name === "Bash" || name === "BashOutput") {
     const command = field(input, "command");
     const out = detail ? bashOutput(detail) : null;
+    const commandFailed = detail?.isError === true;
     return (
       <>
         {command ? (
@@ -540,10 +550,14 @@ function ActionBody({ name, input, detail, row, onOpenAgent }: { name: string; i
             <Section label={t("sdk.detail.output")}>
               {out.stdout.trim() ? <CodeBlock text={out.stdout} /> : <div className="text-[13px] italic text-muted-foreground">{t("sdk.detail.noOutput")}</div>}
             </Section>
-            {out.stderr.trim() ? <Section label={<span className="text-red-500">{t("sdk.detail.stderr")}</span>}><CodeBlock text={out.stderr} tone="error" /></Section> : null}
+            {out.stderr.trim() ? (
+              <Section label={commandFailed ? <span className="text-red-500">{t("sdk.detail.stderr")}</span> : t("sdk.detail.stderrMessages")}>
+                <CodeBlock text={out.stderr} tone={commandFailed ? "error" : undefined} />
+              </Section>
+            ) : null}
           </>
         ) : null}
-        {detail?.isError && !out?.stderr.trim() && !out?.stdout.trim() ? <ErrorBox text={detail.text ?? ""} /> : null}
+        {commandFailed && !out?.stderr.trim() && !out?.stdout.trim() ? <ErrorBox text={detail.text ?? ""} /> : null}
       </>
     );
   }
@@ -646,6 +660,8 @@ function AgentView({
   const lastText = timeline ? [...timeline.items].reverse().find((i) => i.kind === "text") : undefined;
   const report = !running ? (task?.summary || (lastText && lastText.kind === "text" ? lastText.text : "")) : "";
   const toolUses = task?.toolUses ?? timeline?.toolCount;
+  const agentType = timeline?.agentType || task?.subagentType;
+  const dispatchingSkill = findDispatchingSkill(rows, id);
   const scroller = React.useRef<HTMLDivElement | null>(null);
   const count = timeline?.items.length ?? 0;
   React.useEffect(() => {
@@ -657,10 +673,11 @@ function AgentView({
     <>
       <div className="shrink-0 border-b border-border/70 px-5 pt-4">
         <BackButton back={back} label={t("sdk.detail.back")} />
-        <div className="flex min-w-0 items-center gap-2 pr-8">
+        <div className="flex min-w-0 flex-wrap items-center gap-2 pr-8">
           <Bot className="h-4 w-4 shrink-0 text-muted-foreground" />
-          <DialogTitle className="min-w-0 truncate text-base font-semibold">{name}</DialogTitle>
-          {timeline?.agentType || task?.subagentType ? <span className="shrink-0 rounded border border-border/70 bg-muted/50 px-1.5 py-px font-mono text-[11px] text-muted-foreground">{timeline?.agentType || task?.subagentType}</span> : null}
+          <DialogTitle className="min-w-0 break-words text-base font-semibold">{name}</DialogTitle>
+          {dispatchingSkill ? <span data-testid="sdk-agent-skill" className="min-w-0 break-all rounded border border-primary/40 bg-primary/10 px-1.5 py-px font-mono text-[11px] text-foreground">{dispatchingSkill}</span> : null}
+          {agentType ? <span data-testid="sdk-agent-type" className="shrink-0 rounded border border-border/70 bg-muted/50 px-1.5 py-px font-mono text-[11px] text-muted-foreground">{agentType}</span> : null}
           <StatusPill status={status} />
         </div>
         <DialogDescription asChild>
@@ -694,9 +711,7 @@ function AgentView({
             <>
               {timeline.partial ? <p className="mb-2 text-xs italic text-muted-foreground">{t("sdk.detail.partial")}</p> : null}
               {timeline.items.length === 0 ? <p className="text-xs italic text-muted-foreground">{t("sdk.detail.noSteps")}</p> : null}
-              <ol className="space-y-1.5">
-                {timeline.items.map((item, i) => <TimelineEntry key={i} item={item} onOpen={(stepId) => onOpenStep(stepId, seq)} />)}
-              </ol>
+              <AgentTimelineView items={timeline.items} agentName={name} onOpen={(stepId) => onOpenStep(stepId, seq)} />
               {running ? <div className="mt-3 flex items-center gap-2 text-xs text-muted-foreground"><Loader2 className="h-3 w-3 animate-spin text-primary" />{t("sdk.detail.live")}</div> : null}
             </>
           ) : loading ? (
@@ -705,9 +720,9 @@ function AgentView({
             <p data-testid="sdk-detail-missing" className="text-xs italic text-muted-foreground">{error === "offline" ? t("sdk.detail.offline") : error ? t("sdk.detail.failedToLoad") : t("sdk.detail.agentNotFound")}</p>
           )
         ) : tab === "task" ? (
-          prompt ? <div className="whitespace-pre-wrap rounded-md border border-border bg-card px-3 py-2 text-[13px] leading-relaxed">{prompt}</div> : <p className="text-xs italic text-muted-foreground">{t("sdk.detail.noTask")}</p>
+          prompt ? <AgentTaskPanel prompt={prompt} report={report} running={running} /> : <p className="text-xs italic text-muted-foreground">{t("sdk.detail.noTask")}</p>
         ) : report ? (
-          <div data-testid="sdk-agent-report" className="rounded-md border border-border bg-card px-4 py-3"><Markdown text={report} /></div>
+          <div data-testid="sdk-agent-report" className="rounded-md border border-border bg-card px-5 py-4 text-[13px]"><Markdown text={report} variant="document" /></div>
         ) : (
           <p className="text-xs italic text-muted-foreground">{running ? t("sdk.detail.reportLater") : t("sdk.detail.noReport")}</p>
         )}
@@ -716,38 +731,100 @@ function AgentView({
   );
 }
 
-function TimelineEntry({ item, onOpen }: { item: TimelineItem; onOpen: (id: string) => void }) {
-  const time = <span className="w-16 shrink-0 pt-0.5 font-mono text-[11px] text-muted-foreground/60">{formatTime(item.at)}</span>;
-  if (item.kind === "thinking") {
-    return (
-      <li data-testid="sdk-timeline-thinking" className="flex gap-2">
-        {time}<Brain className="mt-1 h-3 w-3 shrink-0 text-muted-foreground" />
-        <div className="min-w-0 whitespace-pre-wrap text-xs italic leading-relaxed text-muted-foreground">{item.text}</div>
-      </li>
-    );
-  }
-  if (item.kind === "text") {
-    return (
-      <li data-testid="sdk-timeline-text" className="flex gap-2">
-        {time}<MessageSquare className="mt-1 h-3 w-3 shrink-0 text-muted-foreground" />
-        <div className="min-w-0 text-[13px] leading-relaxed"><Markdown text={item.text} /></div>
-      </li>
-    );
-  }
-  if (item.kind !== "tool") return null;
+function AgentAvatar() {
+  return (
+    <span aria-hidden className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-sky-400 text-background">
+      <Bot className="h-3.5 w-3.5" />
+    </span>
+  );
+}
+
+export function AgentTimelineView({ items, agentName, onOpen }: { items: readonly TimelineItem[]; agentName: string; onOpen: (id: string) => void }) {
+  const blocks = groupAgentTimeline(items);
+  return (
+    <ol className="flex min-w-0 flex-col gap-2">
+      {blocks.map((block, index) => {
+        if (block.kind === "text") {
+          const continues = blocks[index - 1]?.kind === "text";
+          return (
+            <li key={index} data-testid="sdk-timeline-text" className="flex min-w-0 items-end gap-2">
+              {continues ? <span className="w-7 shrink-0" aria-hidden /> : <AgentAvatar />}
+              <article className={cn("min-w-0 max-w-[88%] rounded-xl bg-muted/50 px-2.5 py-1.5 text-[13px] leading-relaxed", continues ? "rounded-l-sm" : "rounded-bl-sm")}>
+                <p className="flex min-w-0 items-baseline gap-2">
+                  <span className="min-w-0 truncate text-xs font-semibold text-sky-300">{agentName}</span>
+                  <span className="ml-auto shrink-0 text-[10px] text-muted-foreground">{formatTime(block.at)}</span>
+                </p>
+                <Markdown text={block.text} />
+              </article>
+            </li>
+          );
+        }
+        if (block.kind === "thinking") {
+          return (
+            <li key={index} data-testid="sdk-timeline-thinking" className="flex min-w-0 gap-2">
+              <span className="w-7 shrink-0" aria-hidden />
+              <TimelineThinking text={block.text} />
+            </li>
+          );
+        }
+        return <TimelineWork key={index} block={block} onOpen={onOpen} />;
+      })}
+    </ol>
+  );
+}
+
+function TimelineThinking({ text }: { text: string }) {
+  const t = useT();
+  const [open, setOpen] = React.useState(false);
+  return (
+    <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}
+      className="flex min-w-0 max-w-[88%] items-start gap-1.5 rounded-lg px-2 py-0.5 text-left text-[11px] italic text-muted-foreground hover:bg-muted/40">
+      <Brain aria-hidden className="mt-0.5 h-3 w-3 shrink-0" />
+      <span className={cn("min-w-0", open ? "whitespace-pre-wrap [overflow-wrap:anywhere]" : "truncate")}>{t("sdk.detail.thought")} {text}</span>
+      <ChevronRight aria-hidden className={cn("mt-0.5 h-3 w-3 shrink-0 transition-transform", open && "rotate-90")} />
+    </button>
+  );
+}
+
+function TimelineWork({ block, onOpen }: { block: AgentTimelineWorkBlock; onOpen: (id: string) => void }) {
+  const t = useT();
+  const summary = block.verbs.map((verb) => t("sdk.detail.workVerbCount", { verb: t(verb.key, { tool: verb.tool }), n: verb.count })).join(", ");
+  const span = block.endedAt === undefined
+    ? t("sdk.detail.workSpanOpen", { from: formatTime(block.startedAt) })
+    : t("sdk.detail.workSpan", { from: formatTime(block.startedAt), to: formatTime(block.endedAt) });
+  return (
+    <li data-testid="sdk-timeline-work" className="flex min-w-0 gap-2">
+      <span className="w-7 shrink-0" aria-hidden />
+      <div className="min-w-0 max-w-[88%] flex-1 rounded-xl rounded-l-sm border border-border/60 bg-background/40 px-2 py-1.5 text-xs">
+        <p className="flex min-w-0 items-baseline gap-2 px-1.5 pb-1 text-[11px] text-muted-foreground">
+          <span data-testid="sdk-timeline-work-summary" className="min-w-0">{summary}</span>
+          <span className="ml-auto shrink-0 text-[10px]">{span}</span>
+        </p>
+        <ol className="space-y-0.5">
+          {block.steps.map((step, index) => (step.kind === "tool"
+            ? <TimelineTool key={step.id} item={step} onOpen={onOpen} />
+            : <li key={`thinking-${index}`} data-testid="sdk-timeline-thinking"><TimelineThinking text={step.text} /></li>))}
+        </ol>
+      </div>
+    </li>
+  );
+}
+
+function TimelineTool({ item, onOpen }: { item: TimelineToolItem; onOpen: (id: string) => void }) {
   const headline = toolHeadline(item.name, item.input);
   const status: ToolStatus = item.result ? (item.result.isError ? "error" : "ok") : "running";
   return (
-    <li data-testid="sdk-timeline-tool" className="flex gap-2">
-      {time}
-      <button type="button" onClick={() => onOpen(item.id)} className="group -my-0.5 flex min-w-0 flex-1 items-start gap-1.5 rounded px-1 py-0.5 text-left text-xs hover:bg-muted/50">
-        <StatusIcon status={status} className="mt-0.5" />
+    <li data-testid="sdk-timeline-tool">
+      <button type="button" onClick={() => onOpen(item.id)} className="group flex w-full min-w-0 items-start gap-2 rounded-md px-1.5 py-1 text-left hover:bg-muted/50">
+        <StatusIcon status={status} className="mt-0.5 h-3.5 w-3.5" />
         <div className="min-w-0 flex-1">
           <div className="truncate font-medium text-foreground/90">{headline.title}</div>
           {headline.detail ? <div className="truncate font-mono text-[11px] text-muted-foreground/75">{headline.detail}</div> : null}
-          {item.result ? <div className={cn("truncate", item.result.isError ? "text-red-500" : "text-muted-foreground/80")}>{toolResultLine(item.name, item.result)}</div> : null}
         </div>
-        <Maximize2 className="mt-0.5 h-3 w-3 shrink-0 opacity-0 group-hover:opacity-60" />
+        {item.result ? (
+          <span className={cn("max-w-[40%] shrink-0 truncate text-[11px]", item.result.isError ? "text-red-500" : "text-muted-foreground")}>{toolResultLine(item.name, item.result)}</span>
+        ) : null}
+        <Maximize2 aria-hidden className="mt-0.5 h-3 w-3 shrink-0 opacity-0 group-hover:opacity-60" />
       </button>
     </li>
   );

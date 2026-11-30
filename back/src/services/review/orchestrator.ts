@@ -5,28 +5,32 @@ import {
 } from "../board/registry.js";
 import { cardBranch, resumeCard } from "../board/workspace.js";
 import { recordCardActor } from "../board/actor.js";
+import { cardHoldsBackgroundWork, cardSwitchingAccount, cardUsageLimit } from "../board/agentState.js";
 import { findUser } from "../../auth/users.js";
 import { cardLevel } from "../../auth/access.js";
 import { cardAccountSlug, getUserGit, linkedAccountSlug } from "../../auth/userGit.js";
 import { sendToTerminal, SEND_READY_WAIT_MS } from "../maestro/maestro.js";
-import { afterPrMerged, gateAtCommit, readPrApproval, readPrState, setPrPeople } from "../maestro/deliver.js";
-import type { GateResult } from "../maestro/gate.js";
+import { afterPrMerged, gateAtCommit, readPrApproval, readPrDiffUnchanged, readPrState, setPrPeople } from "../maestro/deliver.js";
+import type { GateResult } from "../maestro/verify.js";
 import type { MessageOrigin } from "../chat/provenance.js";
 import { eventsAfter, onCardEvent, recordMessage, type CardEvent, type Severity } from "../events/cardEvents.js";
 import { logger } from "../../utils/logger.js";
 import { clipLine } from "../../utils/clipLine.js";
 import {
   MAX_ROUNDS, MERGE_GATE_AUTO_RETRIES, mergeGateSelfHealing, applyAuthorResponses, applyReviewerVerdicts, autoMergeEligible, cardsToConclude, waivedText, type ReviewOrders, blockingOpen, normalizeSubmittedFindings, pendingImprovements, pendingQuestions,
-  isReviewClosed, phaseAfterReviewerRound,
+  isReviewClosed, phaseAfterReviewerRound, reopensOnNewHead, IMPASSE_ROUNDS, type HeadMovedCause, type HeadMovedFrom,
   type AuthorAnswerStatus, type Finding, type FindingStatus, type Review, type ReviewEvent, type ReviewEventItem,
-  type SubmittedFinding,
+  fleetRunForReaders, type ReviewFleetRun, type SubmittedFinding, readDistinctHubCardId,
 } from "./model.js";
 import { findActiveAnalysisCard } from "./analysisReport.js";
+import { plantPrAnalysisWorkflow } from "./analysisWorkflow.js";
+import { readCardFleet } from "../sdk/manager.js";
+import { stopInFlight } from "../sdk/workflowProbe.js";
 import {
-  activeReviewForPr, getReview, insertReview, listReviewsForCards, mutateReview, reviewByReviewerCard,
+  activeReviewForPr, getReview, insertReview, listReviewsForCards, listReviewsWaitingUsageLimit, mutateReview, reviewByReviewerCard,
 } from "./store.js";
 import {
-  actionableForAuthor, approvePendingText, autoMergeFailedText, authorFixPrompt, authorMergeGatePrompt, mergeGateFailedText, authorQuestionNoticeText, authorSuggestionsPrompt, headMovedPrefix,
+  actionableForAuthor, approvePendingText, autoMergeFailedText, authorFixPrompt, authorMergeConflictPrompt, authorMergeGatePrompt, mergeConflictOutput, mergeGateFailedText, mergeGateNotRunText, authorQuestionNoticeText, authorSuggestionsPrompt, headMovedPrefix,
   impasseText, nudgePrefix, phaseNoticeText, questionNoticeText, reviewerApprovePrompt, reviewerDeltaPrompt,
   reviewerRoundPrompt, TOOL_RESPOND, TOOL_SUBMIT,
 } from "./prompts.js";
@@ -41,8 +45,6 @@ import {
  *   turn_finished without the tool ──► a reminder; on the second, impasse "IA não respondeu"
  *   human ──► decideQuestion | retryReview (impasse from a failure, pending Approve) | cancelReview
  *   merge button (route) ──► markReviewMerged | PR head moved: reopenAfterHeadMoved
- *   the PR on GitHub (end of the author's turn; panel open, throttled) ──► syncReviewWithGithub:
- *     merged outside the panel → merged | closed without merge → cancelled | push after ready → reopen
  *
  * The rules of the game (proof, closed list, cap on rounds) live in the pure model; here live the
  * persistence, who may call what, and the relays. Three guarantees run through the file:
@@ -74,6 +76,13 @@ const REVIEWER_VERDICTS: ReadonlySet<FindingStatus> = new Set(["fixed", "open", 
 export const HEAD_SHA_RE = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i;
 
 const NO_ANSWER = "IA não respondeu";
+const USAGE_LIMIT = "conta Claude sem limite de uso, sem horário de volta";
+const USAGE_LIMIT_STUCK = "conta Claude sem limite de uso depois de várias retomadas";
+const USAGE_RESUME_MARGIN_MS = 60_000;
+const MAX_USAGE_LIMIT_RESUMES = 3;
+const MAX_TIMER_DELAY_MS = 2 ** 31 - 1;
+const USAGE_WAITS_READ_ATTEMPTS = 5;
+const USAGE_WAITS_RETRY_MS = 30_000;
 /** Impasse reason when the PR moved after `ready` and no round is left to check what came in. */
 const HEAD_MOVED = "push depois do pronto";
 
@@ -180,7 +189,8 @@ async function namePeopleOnGithub(r: Review): Promise<void> {
 async function notifyBoth(r: Review, key: string, text: string, severity: Severity): Promise<void> {
   // The card that ATTACHED the PR (when it is not the author's) follows the review from there: it gets the same notice.
   const sides: [string, string][] = [[r.cardId, "author"], [r.reviewerCardId, "reviewer"]];
-  if (r.hubCardId && r.hubCardId !== r.cardId) sides.push([r.hubCardId, "hub"]);
+  const hubCardId = readDistinctHubCardId(r);
+  if (hubCardId) sides.push([hubCardId, "hub"]);
   for (const [cardId, who] of sides) {
     try {
       await recordMessage({ cardId, type: "info", severity, text, idempotencyKey: `${key}:${who}` });
@@ -192,11 +202,14 @@ async function notifyBoth(r: Review, key: string, text: string, severity: Severi
 
 /**
  * A phase change to `ready`, `impasse` or `merged` becomes a notice on the author's and reviewer's cards
- * (the notice tray that already exists), with the key `review:<id>:<phase>:<round>:<side>`.
+ * (the notice tray that already exists), with the key `review:<id>:<phase>:<round>:<side>`. The impasse key
+ * also carries the reviewed commit: a push after the impasse of the last round reopens it in the SAME round,
+ * and the impasse the extra check reaches is a new one that has to be announced.
  */
 export async function announcePhase(r: Review): Promise<void> {
   if (r.phase !== "ready" && r.phase !== "impasse" && r.phase !== "merged") return;
-  await notifyBoth(r, `review:${r.id}:${r.phase}:${r.round}`, phaseNoticeText(r), r.phase === "impasse" ? "warning" : "info");
+  const commit = r.phase === "impasse" && r.reviewedSha ? `:${r.reviewedSha.slice(0, 12)}` : "";
+  await notifyBoth(r, `review:${r.id}:${r.phase}:${r.round}${commit}`, phaseNoticeText(r), r.phase === "impasse" ? "warning" : "info");
 }
 
 /**
@@ -265,6 +278,7 @@ async function relayReview(
   const samePlace = (x: Review) => x.phase === r.phase && x.round === r.round;
   try {
     if (side === "author" && opts.unpause) await unpauseAuthor(r);
+    if (side === "reviewer" && r.phase === "reviewing") await plantPrAnalysisWorkflow();
     await sendToTerminal(cardId, text, {
       by: `review:${r.id}`,
       origin: REVIEW_ORIGIN,
@@ -344,9 +358,10 @@ async function dispatch(r: Review): Promise<Review> {
  * as the button (`mergeReviewedPr`, on behalf of the merge owner, pinned to the reviewed commit, with gate).
  * Called AFTER the Approve: from the end of the reviewer's turn that reported `ready`, or from "não fazer"
  * on the last suggestion of an already approved review. A refusal of "not ready"/"merge already going out"/
- * "head moved" is a race and stays quiet; any other (red CI, conflict, merger with no GitHub connection)
- * marks the round (`autoMergeFailedRound`: does not try again, and the texts go back to the button), becomes
- * a note on the review and a notice on both cards. Never throws. Dynamic import: merge.ts imports this file.
+ * "head moved" is a race and stays quiet, and a conflict already ordered the author to bring the base in; any
+ * other (red CI, merger with no GitHub connection) marks the round (`autoMergeFailedRound`: does not try
+ * again, and the texts go back to the button), becomes a note on the review and a notice on both cards.
+ * Never throws. Dynamic import: merge.ts imports this file.
  */
 async function autoMerge(r: Review): Promise<void> {
   const now = (await getReview(r.id)) ?? r;
@@ -367,6 +382,7 @@ async function autoMerge(r: Review): Promise<void> {
     const { mergeReviewedPr } = await import("./merge.js");
     const outcome = await mergeReviewedPr(now.id, now.mergerUserId, { auto: true });
     if (outcome.kind === "merged" || outcome.reason === "not_ready" || outcome.reason === "merging" || outcome.reason === "head_moved") return;
+    if (outcome.reason === "conflict") return;
     await refuseAutoMerge(now, outcome.error);
   } catch (err) {
     logger.warn({ review: r.id, detail: (err as Error).message }, "PR review auto-merge failed");
@@ -386,6 +402,10 @@ async function refuseAutoMerge(r: Review, why: string): Promise<void> {
 /** Reviews with the merge gate running in THIS process: a recorded `running` absent from here is from before a deploy. */
 const mergeGatesRunning = new Set<string>();
 
+export const MERGE_GATE_REREAD_MS = 5 * 60_000;
+
+const mergeGateNotRunAt = new Map<string, { sha: string; at: number }>();
+
 /** Whether that review's merge gate is running now, in this process. */
 export function mergeGateRunning(reviewId: string): boolean {
   return mergeGatesRunning.has(reviewId);
@@ -399,68 +419,146 @@ export function mergeGateRunning(reviewId: string): boolean {
 function needsMergeGate(r: Review, again: boolean): boolean {
   if (r.phase !== "ready" || !r.reviewedSha || mergeGatesRunning.has(r.id)) return false;
   const gate = r.mergeGate?.sha === r.reviewedSha ? r.mergeGate : undefined;
-  if (!gate || gate.state === "running") return true;
+  if (!gate) {
+    const notRun = mergeGateNotRunAt.get(r.id);
+    return notRun?.sha !== r.reviewedSha || Date.now() - notRun.at >= MERGE_GATE_REREAD_MS;
+  }
+  if (gate.state === "running") return true;
   return again && gate.state === "failed";
+}
+
+type MergeVerdict = GateResult & { conflict?: true };
+
+async function readMergeVerdict(r: Review, sha: string): Promise<MergeVerdict> {
+  try {
+    const pr = await readPrState(r.cardId, r.prUrl);
+    if (pr?.mergeable === "CONFLICTING") return { passed: false, conflict: true, output: mergeConflictOutput(r) };
+    return await gateAtCommit(r.cardId, r.prUrl, sha, r.base);
+  } catch (err) {
+    return { passed: false, output: `o gate não chegou a rodar: ${(err as Error).message}`, notRun: true };
+  }
+}
+
+function mergeVerdictNote(r: Review, sha: string, verdict: MergeVerdict, exhausted: boolean): string {
+  const commit = sha.slice(0, 7);
+  if (verdict.passed) return `Testes do merge verdes no commit aprovado (${commit}): o merge sai na hora.`;
+  if (verdict.noVerifyScript) return "Merge recusado: o repositório não tem o script verify:changed. Adicione o script verify:changed ao package.json.";
+  if (verdict.conflict && exhausted) {
+    return `O PR segue em conflito com ${r.base} depois de ${MERGE_GATE_AUTO_RETRIES} ordens ao autor: o merge espera uma pessoa trazer a base.`;
+  }
+  if (verdict.conflict) {
+    return `${mergeConflictOutput(r)}: o autor recebeu a ordem de trazer ${r.base} para a branch, e a revisão confere o que entrar.`;
+  }
+  if (exhausted) {
+    return `Testes do merge vermelhos no commit aprovado (${commit}) depois de rodarem de novo sozinhos ${MERGE_GATE_AUTO_RETRIES} vezes: o merge espera uma pessoa.`;
+  }
+  return `Testes do merge vermelhos no commit aprovado (${commit}): o autor recebeu a falha e, ao fim do turno dele, os testes rodam de novo sozinhos.`;
 }
 
 /**
  * Runs the merge gate on the approved commit of a ready review ({@link Review.mergeGate}) and records the
  * verdict, if the review is still ready on that commit. Green: the automatic merge goes out, if it applied.
- * Red: a notice on both cards and the failure to the author, to fix before somebody clicks. A gate that did
- * not even run (runner down, card gone) is red with the reason. Never throws.
+ * Red: a notice on both cards and the failure to the author, to fix before somebody clicks. Never throws.
  */
 async function checkMergeGate(reviewId: string, opts: { again?: boolean; by?: string } = {}): Promise<void> {
-  let sha = "";
   try {
     const r = await getReview(reviewId);
     if (!r || !needsMergeGate(r, opts.again === true)) return;
-    sha = r.reviewedSha as string;
+    const sha = r.reviewedSha as string;
     mergeGatesRunning.add(reviewId);
-    const previous = r.mergeGate?.sha === sha ? r.mergeGate : undefined;
-    const failuresBefore = previous?.failures ?? (previous?.state === "failed" ? 1 : 0);
-    await mutateReview(reviewId, (x) => {
-      x.mergeGate = { sha, state: "running", at: Date.now(), ...(failuresBefore ? { failures: failuresBefore } : {}) };
-    });
-    let verdict: GateResult;
-    try {
-      verdict = await gateAtCommit(r.cardId, r.prUrl, sha);
-    } catch (err) {
-      verdict = { ran: true, passed: false, output: `o gate não chegou a rodar: ${(err as Error).message}` };
-    }
-    let landed = false as boolean;
-    const failures = failuresBefore + 1;
-    const exhausted = failures > MERGE_GATE_AUTO_RETRIES;
-    const after = await mutateReview(reviewId, (x) => {
-      if (x.phase !== "ready" || x.reviewedSha !== sha) return;
-      x.mergeGate = verdict.passed
-        ? { sha, state: "passed", at: Date.now() }
-        : { sha, state: "failed", output: verdict.output, at: Date.now(), failures, ...(exhausted ? { exhausted: true as const } : {}) };
-      note(x, "system", verdict.passed
-        ? `Testes do merge verdes no commit aprovado (${sha.slice(0, 7)}): o merge sai na hora.`
-        : exhausted
-          ? `Testes do merge vermelhos no commit aprovado (${sha.slice(0, 7)}) depois de rodarem de novo sozinhos ${MERGE_GATE_AUTO_RETRIES} vezes: o merge espera uma pessoa.`
-          : `Testes do merge vermelhos no commit aprovado (${sha.slice(0, 7)}): o autor recebeu a falha e, ao fim do turno dele, os testes rodam de novo sozinhos.`,
-      opts.by ? { by: opts.by } : {});
-      landed = true;
-    });
-    logger.info(
-      { audit: true, action: "review.merge_gate", review: reviewId, sha, passed: verdict.passed, landed, again: opts.again === true, by: opts.by },
-      verdict.passed ? "PR review merge gate passed" : "PR review merge gate failed",
-    );
-    if (!landed) return;
-    if (verdict.passed) {
-      if (autoMergeEligible(after) && (await reviewerApproved(after))) await autoMerge(after);
-      return;
-    }
-    await notifyBoth(after, `review:${reviewId}:merge_gate_failed:${sha}:${after.mergeGate?.at}`, mergeGateFailedText(after), exhausted ? "warning" : "info");
-    if (exhausted) return;
-    await relayReview(after, "author", authorMergeGatePrompt(after), { unpause: true, optional: true }).catch((e: unknown) =>
-      logger.warn({ review: reviewId, detail: (e as Error).message }, "could not send the merge gate failure to the author"));
+    await runMergeGate(r, sha, opts)
+      .catch((err: unknown) => logger.warn({ review: reviewId, sha, detail: (err as Error).message }, "PR review merge gate failed to run"))
+      .finally(() => mergeGatesRunning.delete(reviewId));
   } catch (err) {
-    logger.warn({ review: reviewId, sha, detail: (err as Error).message }, "PR review merge gate failed to run");
-  } finally {
-    mergeGatesRunning.delete(reviewId);
+    logger.warn({ review: reviewId, detail: (err as Error).message }, "PR review merge gate could not read the review");
   }
+}
+
+async function runMergeGate(r: Review, sha: string, opts: { again?: boolean; by?: string }): Promise<void> {
+  const previous = r.mergeGate?.sha === sha ? r.mergeGate : undefined;
+  const failuresBefore = previous?.failures ?? (previous?.state === "failed" ? 1 : 0);
+  await mutateReview(r.id, (x) => {
+    x.mergeGate = {
+      sha, state: "running", at: Date.now(),
+      ...(failuresBefore ? { failures: failuresBefore } : {}), ...(previous?.conflict ? { conflict: true as const } : {}),
+    };
+  });
+  const verdict = await readMergeVerdict(r, sha);
+  if (verdict.notRun) {
+    await clearMergeGateAfterNotRun(r.id, sha, verdict, opts.by);
+    return;
+  }
+  mergeGateNotRunAt.delete(r.id);
+  const outcome = { landed: false };
+  const sameFailureKind = previous?.conflict === verdict.conflict;
+  const failures = sameFailureKind ? failuresBefore + 1 : 1;
+  const exhausted = failures > MERGE_GATE_AUTO_RETRIES || verdict.noVerifyScript === true;
+  const after = await mutateReview(r.id, (x) => {
+    if (x.phase !== "ready" || x.reviewedSha !== sha) return;
+    x.mergeGate = verdict.passed
+      ? { sha, state: "passed", at: Date.now() }
+      : {
+        sha, state: "failed", output: verdict.output, at: Date.now(), failures,
+        ...(exhausted ? { exhausted: true as const } : {}), ...(verdict.conflict ? { conflict: true as const } : {}),
+        ...(verdict.noVerifyScript ? { noVerifyScript: true as const } : {}),
+      };
+    note(x, "system", mergeVerdictNote(x, sha, verdict, exhausted), opts.by ? { by: opts.by } : {});
+    outcome.landed = true;
+  });
+  logger.info(
+    {
+      audit: true, action: "review.merge_gate", review: r.id, sha, passed: verdict.passed, landed: outcome.landed,
+      again: opts.again === true, by: opts.by,
+    },
+    verdict.passed ? "PR review merge gate passed" : "PR review merge gate failed",
+  );
+  if (!outcome.landed) return;
+  if (verdict.passed) {
+    if (autoMergeEligible(after) && (await reviewerApproved(after))) await autoMerge(after);
+    return;
+  }
+  await sendMergeGateFailure(after);
+}
+
+async function clearMergeGateAfterNotRun(reviewId: string, sha: string, verdict: MergeVerdict, by: string | undefined): Promise<void> {
+  mergeGateNotRunAt.set(reviewId, { sha, at: Date.now() });
+  const notRunText = mergeGateNotRunText(sha, verdict.output, { rerunMinutes: MERGE_GATE_REREAD_MS / 60_000 });
+  const outcome = { landed: false };
+  const after = await mutateReview(reviewId, (stored) => {
+    if (stored.phase !== "ready" || stored.reviewedSha !== sha) return;
+    delete stored.mergeGate;
+    note(stored, "system", notRunText, by ? { by } : {});
+    outcome.landed = true;
+  });
+  logger.info(
+    { audit: true, action: "review.merge_gate", review: reviewId, sha, passed: false, notRun: true, landed: outcome.landed, by },
+    "PR review merge gate did not run",
+  );
+  if (outcome.landed) {
+    await notifyBoth(after, `review:${reviewId}:merge_gate_not_run:${sha}`, `PR #${after.prNumber}: ${notRunText}`, "warning");
+  }
+}
+
+async function sendMergeGateFailure(r: Review): Promise<void> {
+  const gate = r.mergeGate;
+  await notifyBoth(r, `review:${r.id}:merge_gate_failed:${gate?.sha}:${gate?.at}`, mergeGateFailedText(r), gate?.exhausted ? "warning" : "info");
+  if (gate?.exhausted) return;
+  const authorPrompt = gate?.conflict ? authorMergeConflictPrompt(r) : authorMergeGatePrompt(r);
+  await relayReview(r, "author", authorPrompt, { unpause: true, optional: true }).catch((e: unknown) =>
+    logger.warn({ review: r.id, detail: (e as Error).message }, "could not send the merge gate failure to the author"));
+}
+
+export async function holdMergeOnConflict(reviewId: string, by: string): Promise<Review> {
+  const outcome = { held: false };
+  const after = await mutateReview(reviewId, (x) => {
+    if (x.phase !== "ready" || !x.reviewedSha) return;
+    x.mergeGate = { sha: x.reviewedSha, state: "failed", output: mergeConflictOutput(x), at: Date.now(), failures: 1, conflict: true };
+    note(x, "system", `Merge recusado: ${mergeConflictOutput(x)}. O autor recebeu a ordem de trazer ${x.base} para a branch.`, { by });
+    outcome.held = true;
+  });
+  logger.info({ audit: true, action: "review.merge_conflict", review: reviewId, held: outcome.held, by }, "PR review merge held: the PR conflicts with its base");
+  if (outcome.held) await sendMergeGateFailure(after);
+  return (await getReview(reviewId)) ?? after;
 }
 
 /**
@@ -678,6 +776,15 @@ export async function startReview(input: {
 
 /* ------------------------------------------------------------------ revisor */
 
+async function readRoundFleet(review: Review): Promise<ReviewFleetRun[]> {
+  try {
+    return (await readCardFleet(review.reviewerCardId)).map((run) => ({ ...fleetRunForReaders({ ...run, agents: stopInFlight(run.agents) }), finished: true }));
+  } catch (err) {
+    logger.warn({ review: review.id, detail: (err as Error).message }, "PR review could not read the reviewer's fleet for the history");
+    return [];
+  }
+}
+
 /**
  * The reviewer's round (`vibehub_review_submit`). Only the review's reviewer card calls it; a round that is
  * not the current one, or already submitted, returns the review with no effect. Findings go through the model
@@ -713,10 +820,15 @@ export async function submitReviewerRound(
     );
   }
 
+  const fleetRuns = await readRoundFleet(review);
   let landed = false as boolean;
   const after = await mutateReview(review.id, (r) => {
     // Again, inside the queue: another submit of the same round may have landed between the read and here.
     if (!fresh(r)) return;
+    const earlierRounds = (r.fleet ?? []).filter((entry) => entry.round !== r.round);
+    const recordedRunIds = new Set(earlierRounds.flatMap((entry) => entry.runs.map((run) => run.runId)));
+    const roundRuns = fleetRuns.filter((run) => !recordedRunIds.has(run.runId));
+    if (roundRuns.length > 0) r.fleet = [...earlierRounds, { round: r.round, runs: roundRuns }];
     // The AI's verdict never undoes a human. Accepted risk and human withdrawal are final: any verdict
     // on them is ignored. A human block (block/keep) is only protected from `dropped` (the AI does not
     // withdraw what a human ordered blocked); `open` and `fixed` count, because the reviewer has to be
@@ -736,6 +848,8 @@ export async function submitReviewerRound(
     r.prHeadSha = headSha;
     r.lastSubmitRound = r.round;
     r.nudges = 0;
+    delete r.usageLimitWait;
+    delete r.usageLimitResumes;
     note(r, "reviewer", payload.summary || `Rodada ${r.round}: ${added.length} achado(s) novo(s), ${verdicts.length} veredito(s).`, {
       items: [
         ...applied.map((v) => ({ id: v.id, status: v.status, reply: v.reviewerReply })),
@@ -750,6 +864,7 @@ export async function submitReviewerRound(
     landed = true;
   });
   if (!landed) return after;
+  cancelUsageResume(after.id);
   await announceQuestions(after);
   return await dispatch(after);
 }
@@ -888,12 +1003,16 @@ export async function submitAuthorResponse(
     if (!round) return;
     r.lastRespondRound = r.round;
     r.nudges = 0;
-    r.round += 1;
+    delete r.usageLimitWait;
+    delete r.usageLimitResumes;
+    if (r.round < MAX_ROUNDS) r.round += 1;
+    else r.lastSubmitRound = r.round - 1;
     r.phase = "reviewing";
     note(r, "system", `Rodada ${r.round} de ${MAX_ROUNDS}: o revisor confere só o diff.`);
     opened = true;
   });
   if (!opened) return after;
+  cancelUsageResume(after.id);
   await relayReview(after, "reviewer", reviewerDeltaPrompt(after));
   return (await getReview(after.id)) ?? after;
 }
@@ -981,7 +1100,9 @@ export async function requestSuggestions(reviewId: string, findingIds: string[],
  * In `impasse` with the reviewer's round delivered, for whatever reason, it moves to `ready` when the last
  * stuck item is released; without it, it only records (the way out is `retryReview`). Otherwise, it only records.
  */
-export async function decideQuestion(reviewId: string, findingId: string, decision: Decision, by: string): Promise<Review> {
+export async function decideQuestion(
+  reviewId: string, findingId: string, decision: Decision, by: string, answer?: string,
+): Promise<Review> {
   if (!["block", "drop", "keep", "accept_risk"].includes(decision)) throw new Error(`decisão inválida: ${String(decision)}`);
   let recompute = false as boolean;
   const after = await mutateReview(reviewId, (r) => {
@@ -996,12 +1117,15 @@ export async function decideQuestion(reviewId: string, findingId: string, decisi
     if (f.severity === "question" && decision === "keep") {
       throw new Error(`keep vale para bloqueante travado; na dúvida ${findingId} decida block, drop ou accept_risk`);
     }
+    if (f.humanDecision === decision && f.humanAnswer === answer) return;
     f.humanDecision = decision;
+    if (answer === undefined) delete f.humanAnswer;
+    else f.humanAnswer = answer;
     if (decision === "accept_risk") f.status = "accepted_risk";
     else if (decision === "drop") f.status = "dropped";
     else if (f.status === "dropped" || f.status === "accepted_risk") f.status = "open";
     const said: Record<Decision, string> = { block: "bloqueia", keep: "mantém o bloqueio", drop: "retira", accept_risk: "aceita o risco" };
-    note(r, "human", `Decisão humana em ${findingId}: ${said[decision]}.`, { items: [{ id: f.id, status: f.status }], by });
+    note(r, "human", `Decisão humana em ${findingId}: ${said[decision]}.`, { items: [{ id: f.id, status: f.status, reply: answer }], by });
 
     if (r.phase === "reviewing") {
       // In the middle of the reviewer's round, what closes the phase is their submit.
@@ -1015,11 +1139,16 @@ export async function decideQuestion(reviewId: string, findingId: string, decisi
       // here would ask for an Approve of code nobody looked at (and a "fixed" without a commit would merge
       // the bug). The decision stays recorded; the way out is "tentar de novo", and the reviewer's submit honours it.
       if (r.lastSubmitRound !== r.round) return;
-      // With the round checked, the impasse (for whatever reason) leaves with the last released item;
-      // "manter" holds it (the dev resolves it by hand; the rest leaves through retryReview).
-      if (phaseAfterReviewerRound(r).phase !== "ready") return;
-      r.phase = "ready";
-      r.impasseReason = undefined;
+      const authorTakesHumanOrder = answer !== undefined && (decision === "keep" || decision === "block");
+      if (authorTakesHumanOrder) {
+        r.phase = "fixing";
+        r.impasseReason = undefined;
+        r.nudges = 0;
+      } else {
+        if (phaseAfterReviewerRound(r).phase !== "ready") return;
+        r.phase = "ready";
+        r.impasseReason = undefined;
+      }
     } else {
       return;
     }
@@ -1052,7 +1181,7 @@ export async function retryReview(reviewId: string, by: string): Promise<Review>
       r.mergeGate.failures = 0;
       note(r, "human", "Tentar de novo: os testes do merge rodam de novo no commit aprovado.", { by });
       return;
-    } else if (r.phase === "impasse" && r.impasseReason !== "rodadas" && r.impasseReason !== HEAD_MOVED) {
+    } else if (r.phase === "impasse" && r.impasseReason !== IMPASSE_ROUNDS && r.impasseReason !== HEAD_MOVED) {
       // "rodadas" and "push depois do pronto" have no turn to give back (the last round is over): the human
       // reviewer decides the items, or cancels and asks for a new review.
       r.phase = r.lastSubmitRound !== r.round ? "reviewing" : "fixing";
@@ -1069,9 +1198,12 @@ export async function retryReview(reviewId: string, by: string): Promise<Review>
     }
     r.nudges = 0;
     r.impasseReason = undefined;
+    delete r.usageLimitWait;
+    delete r.usageLimitResumes;
     note(r, "human", side === "approve" ? "Tentar de novo: o pedido de Approve volta ao revisor." :
       `Tentar de novo: a vez volta ao ${side === "reviewer" ? "revisor" : "autor"} (rodada ${r.round} de ${MAX_ROUNDS}).`, { by });
   });
+  cancelUsageResume(reviewId);
   logger.info({ audit: true, action: "review.retry", review: reviewId, side, by }, "PR review retried");
   if (side === "gate") void checkMergeGate(reviewId, { again: true, by });
   else if (side === "approve") await relayReview(after, "reviewer", reviewerApprovePrompt(after), { approve: true });
@@ -1163,30 +1295,28 @@ export async function closeReviewsOfRemovedCard(cardId: string, by?: string): Pr
 
 /* ------------------------------------------------------------------ merge humano */
 
-/**
- * The PR moved after `ready`: the merge button found the PR on a commit that is not the reviewed one
- * (`cause: "merge"`), or the author's turn ended with a new push on the PR (`cause: "push"`,
- * {@link checkAuthorPush}). In a single mutation, the review goes back to `reviewing` and the reviewer gets
- * the delta (since the approved `reviewedSha`) through the same relay as the other rounds: in the next round,
- * or — with no round left — in an extra check of the last one (a blocking finding found there becomes an
- * impasse through the cap on rounds, as always). It only acts in `ready`: the merge takes
- * minutes (CI), and a review that moved or was cancelled in between stays as it is. `headSha` (the head
- * read) holds off a stale read: if the review already approved that commit, there is nothing to reopen.
- */
+function headMovedReason(cause: HeadMovedCause, from: HeadMovedFrom, reviewedSha: string | undefined, head: string | undefined): string {
+  const reviewed = reviewedSha ? ` (${reviewedSha.slice(0, 7)})` : "";
+  if (cause === "merge") return `Merge recusado: ${HEAD_MOVED}; o PR não está mais no commit aprovado${reviewed}.`;
+  const newHead = head ? ` (head ${head.slice(0, 7)})` : "";
+  if (from === "ready") return `O autor empurrou depois do pronto${newHead}: ${HEAD_MOVED}; o PR não está mais no commit aprovado${reviewed}.`;
+  return `O autor empurrou depois do impasse${newHead}: o PR não está mais no commit revisado${reviewed}.`;
+}
+
 export async function reopenAfterHeadMoved(
-  reviewId: string, by: string, opts: { cause?: "merge" | "push"; headSha?: string } = {},
+  reviewId: string, by: string, opts: { cause?: HeadMovedCause; headSha?: string } = {},
 ): Promise<Review> {
   const cause = opts.cause ?? "merge";
   const head = opts.headSha?.toLowerCase();
-  let reopened = false as boolean;
+  const outcome = { reopenedFrom: null as HeadMovedFrom | null };
   const after = await mutateReview(reviewId, (r) => {
-    if (r.phase !== "ready") return;
+    const reopens = cause === "merge" ? r.phase === "ready" : reopensOnNewHead(r);
+    if (!reopens) return;
     if (head && r.reviewedSha === head) return;
-    const approved = r.reviewedSha ? ` (${r.reviewedSha.slice(0, 7)})` : "";
-    const why = cause === "push"
-      ? `O autor empurrou depois do pronto${head ? ` (head ${head.slice(0, 7)})` : ""}: ${HEAD_MOVED}; o PR não está mais no commit aprovado${approved}.`
-      : `Merge recusado: ${HEAD_MOVED}; o PR não está mais no commit aprovado${approved}.`;
+    const from = r.phase === "ready" ? "ready" : "impasse";
+    const why = headMovedReason(cause, from, r.reviewedSha, head);
     r.approvePending = undefined;
+    r.impasseReason = undefined;
     r.nudges = 0;
     r.phase = "reviewing";
     if (r.round < MAX_ROUNDS) {
@@ -1199,10 +1329,13 @@ export async function reopenAfterHeadMoved(
       r.lastSubmitRound = r.round - 1;
       note(r, "system", `${why} Rodada ${r.round} de ${MAX_ROUNDS} (conferência extra): o revisor confere o que entrou.`);
     }
-    reopened = true;
+    outcome.reopenedFrom = from;
   });
-  logger.info({ audit: true, action: "review.head_moved", review: reviewId, cause, reopened, by }, "PR review: head moved after ready");
-  if (reopened) await relayReview(after, "reviewer", headMovedPrefix(after, cause) + reviewerDeltaPrompt(after));
+  logger.info(
+    { audit: true, action: "review.head_moved", review: reviewId, cause, reopened: outcome.reopenedFrom !== null, from: outcome.reopenedFrom, by },
+    "PR review: head moved after ready or impasse",
+  );
+  if (outcome.reopenedFrom) await relayReview(after, "reviewer", headMovedPrefix(after, cause, outcome.reopenedFrom) + reviewerDeltaPrompt(after));
   return (await getReview(reviewId)) ?? after;
 }
 
@@ -1213,9 +1346,6 @@ export async function reopenAfterHeadMoved(
  *    `markReviewMerged` as the button: a notice on both cards, the reviewer's card to `done`), the card's PR
  *    gets `mergedAt` and its branch leaves GitHub (the work is already in the base).
  *  - CLOSED without merge: the review is cancelled (there is nothing left to review or merge).
- *  - OPEN with a head different from the approved one, in `ready`: somebody told the author's AI to change
- *    the PR and it pushed — the review goes back to the reviewer right away ({@link reopenAfterHeadMoved}),
- *    without waiting for the merge click to find out. In `fixing`, a push is the answer to the list: nothing changes.
  * Only an open review goes to GitHub. Never throws: a read that fails leaves the review as it is.
  */
 export async function syncReviewWithGithub(reviewId: string, by = "conferência do GitHub"): Promise<Review | undefined> {
@@ -1242,10 +1372,28 @@ export async function syncReviewWithGithub(reviewId: string, by = "conferência 
   const seen = r.prHeadSha === pr.headSha ? r : await mutateReview(r.id, (x) => {
     if (!isReviewClosed(x.phase) && x.prHeadSha === r.prHeadSha) x.prHeadSha = pr.headSha;
   });
-  if (seen.phase === "ready" && seen.reviewedSha && pr.headSha !== seen.reviewedSha) {
+  if (reopensOnNewHead(seen) && seen.reviewedSha && pr.headSha !== seen.reviewedSha) {
+    if (await readPrDiffUnchanged(r.cardId, r.prUrl, r.base, seen.reviewedSha, pr.headSha)) {
+      return await advanceReviewedHead(r.id, seen.reviewedSha, pr.headSha, by);
+    }
     return await reopenAfterHeadMoved(r.id, by, { cause: "push", headSha: pr.headSha });
   }
   return seen;
+}
+
+async function advanceReviewedHead(reviewId: string, fromSha: string, toSha: string, by: string): Promise<Review> {
+  const outcome = { advanced: false };
+  const after = await mutateReview(reviewId, (r) => {
+    if (!reopensOnNewHead(r) || r.reviewedSha !== fromSha) return;
+    r.reviewedSha = toSha;
+    r.approvePending = undefined;
+    r.autoMergeFailedRound = undefined;
+    note(r, "system", `Merge da base ${r.base} no PR (head ${toSha.slice(0, 7)}) sem mudar o diff do PR: o commit revisado passa a ser ` +
+      `esse, sem nova conferência do revisor${r.phase === "ready" ? "; o Approve e os testes do merge valem para ele de novo" : ""}.`);
+    outcome.advanced = true;
+  });
+  logger.info({ audit: true, action: "review.head_advanced", review: reviewId, from: fromSha, to: toSha, advanced: outcome.advanced, by }, "PR review: base merged without changing the PR diff");
+  return outcome.advanced && after.phase === "ready" ? await dispatch(after) : after;
 }
 
 /** Reviews with a merge in progress (the button, or the owner's deliver): one at a time. */
@@ -1267,22 +1415,6 @@ const GITHUB_SYNC_MS = 60_000;
 const lastGithubSync = new Map<string, number>();
 
 /**
- * The panel read the review: checks the PR on GitHub in the background, at most once per
- * {@link GITHUB_SYNC_MS} per review — the panel rereads every 3 s and one `gh` per read would be
- * waste. It is what catches a merge done directly on GitHub even without any author turn.
- */
-export function syncReviewSoon(r: Review): void {
-  if (isReviewClosed(r.phase)) {
-    lastGithubSync.delete(r.id);
-    return;
-  }
-  if (!claimGithubSync(r.id)) return;
-  void syncReviewWithGithub(r.id, "painel aberto").catch((err: unknown) => {
-    logger.warn({ review: r.id, detail: (err as Error).message }, "PR review could not sync with GitHub");
-  });
-}
-
-/**
  * The review for the panel's READ, along with whether a merge of it is running now (`merging`).
  *
  * `merging: false` with the review in `ready` is what makes the panel stop waiting for a merge whose
@@ -1294,26 +1426,27 @@ export function syncReviewSoon(r: Review): void {
  *    merge running, the GitHub check runs BEFORE answering (under the same throttle of
  *    {@link GITHUB_SYNC_MS}); the new process after the deploy has no throttle, and the first read
  *    already returns `merged`.
- * The other phases go on with the background check ({@link syncReviewSoon}). Never throws.
  */
 export async function reviewForRead(r: Review): Promise<{ review: Review; merging: boolean }> {
   if (merging.has(r.id)) return { review: r, merging: true };
-  if (r.phase !== "ready") {
-    syncReviewSoon(r);
+  if (isReviewClosed(r.phase)) {
+    lastGithubSync.delete(r.id);
     return { review: r, merging: false };
   }
-  let now: Review | undefined;
-  try {
-    now = claimGithubSync(r.id) ? await syncReviewWithGithub(r.id, "painel aberto") : await getReview(r.id);
-  } catch (err) {
-    logger.warn({ review: r.id, detail: (err as Error).message }, "PR review could not sync with GitHub");
-    now = await getReview(r.id);
-  }
-  const review = now ?? r;
+  const review = (await readAfterGithubSync(r.id)) ?? r;
   // A ready review with no gate verdict on the approved commit (ready before this code, or the gate
   // died in a deploy): runs it now, in the background; the panel shows "rodando" until the end.
   void checkMergeGate(review.id);
   return { review, merging: merging.has(review.id) };
+}
+
+async function readAfterGithubSync(reviewId: string): Promise<Review | undefined> {
+  try {
+    return claimGithubSync(reviewId) ? await syncReviewWithGithub(reviewId, "painel aberto") : await getReview(reviewId);
+  } catch (err) {
+    logger.warn({ review: reviewId, detail: (err as Error).message }, "PR review could not sync with GitHub");
+    return await getReview(reviewId);
+  }
 }
 
 /** Marks the check as happening now, if the last one was more than {@link GITHUB_SYNC_MS} ago. Returns whether it may go. */
@@ -1325,15 +1458,16 @@ function claimGithubSync(reviewId: string): boolean {
 }
 
 /**
- * The end of the AUTHOR card's turn: each of its open reviews is checked on GitHub — in `ready` always
- * (a push there sends the review back to the reviewer, and that has to show up at once), in the other phases
- * at most once per {@link GITHUB_SYNC_MS} (there a push is the answer to the list; what matters is catching a
- * merge or a close done from outside). Never throws.
+ * The end of the AUTHOR card's turn: each of its open reviews is checked on GitHub — always in the phases a
+ * new head reopens ({@link reopensOnNewHead}: `ready` and the impasse of the cap on rounds; a push there sends
+ * the review back to the reviewer, and nothing else would look again), in the other phases at most once per
+ * {@link GITHUB_SYNC_MS} (there a push is the answer to the list; what matters is catching a merge or a close
+ * done from outside). Never throws.
  */
 async function checkAuthorPush(cardId: string): Promise<void> {
   for (const r of await listReviewsForCards([cardId])) {
     if (isReviewClosed(r.phase)) continue;
-    if (r.phase === "ready") lastGithubSync.set(r.id, Date.now());
+    if (reopensOnNewHead(r)) lastGithubSync.set(r.id, Date.now());
     else if (!claimGithubSync(r.id)) continue;
     await syncReviewWithGithub(r.id, "fim do turno do autor");
   }
@@ -1413,13 +1547,15 @@ function applyReviewOrders(review: Review, orders: ReviewOrders, orderingCardId:
 /**
  * Why this turn ending does NOT count as "finished without the tool", or null if it counts. The fallback only
  * demands turns the relay opened; with no origin on the event, these signals say the turn was about something
- * else: a person using the card right now, the agent that declared it needs them, or an open question/
+ * else: a person using the card right now, a background task still running (the fleet), the agent that declared it needs them, or an open question/
  * permission waiting for somebody.
  */
 async function notJudged(event: CardEvent): Promise<string | null> {
   const card = await getCard(event.cardId);
   if (!card) return "card sumiu";
   if (isHumanActive(card)) return "pessoa usando o card";
+  if (cardHoldsBackgroundWork(card.id)) return "tarefa em segundo plano rodando";
+  if (cardSwitchingAccount(card.id)) return "conta Claude trocando para a reserva";
   const declared = event.state ?? card.declaredState;
   if (declared === "needs_me" || declared === "blocked") return `agente declarou ${declared}`;
   if (card.awaitingDecisionAt || card.pendingQuestionAt) return "pergunta ou permissão em aberto";
@@ -1454,24 +1590,96 @@ async function onTurnFinished(event: CardEvent): Promise<void> {
     logger.info({ card: cardId, reviews: waiting.map((w) => w.id), reason: skip }, "PR review: finished turn not judged");
     return;
   }
+  const usageLimit = cardUsageLimit(cardId);
   for (const { id, side } of waiting) {
-    let action = null as "nudge" | "impasse" | null;
+    const outcome: { action?: "nudge" | "impasse" | "wait" } = {};
     const tool = side === "reviewer" ? TOOL_SUBMIT : TOOL_RESPOND;
+    const who = side === "reviewer" ? "revisor" : "autor";
     const after = await mutateReview(id, (r) => {
-      if (!awaitingTool(r, side)) return;
-      if (r.nudges >= 1) {
+      if (!awaitingTool(r, side) || r.usageLimitWait?.side === side) return;
+      const resetsAhead = usageLimit?.resetsAt !== undefined && usageLimit.resetsAt > Date.now();
+      const resumesLeft = (r.usageLimitResumes ?? 0) < MAX_USAGE_LIMIT_RESUMES;
+      if (usageLimit && resetsAhead && resumesLeft) {
+        r.usageLimitWait = { side, until: usageLimit.resetsAt! };
+        note(r, "system", `A conta Claude do ${who} ficou sem limite de uso: a rodada ${r.round} continua sozinha quando o limite voltar.`);
+        outcome.action = "wait";
+      } else if (usageLimit) {
+        r.phase = "impasse";
+        r.impasseReason = resumesLeft ? USAGE_LIMIT : USAGE_LIMIT_STUCK;
+        delete r.usageLimitResumes;
+        note(r, "system", resumesLeft
+          ? `Impasse: a conta Claude do ${who} ficou sem limite de uso e não disse quando volta.`
+          : `Impasse: a conta Claude do ${who} recusou de novo depois de ${MAX_USAGE_LIMIT_RESUMES} retomadas.`);
+        outcome.action = "impasse";
+      } else if (r.nudges >= 1) {
         r.phase = "impasse";
         r.impasseReason = NO_ANSWER;
         note(r, "system", `Impasse: a IA do ${side === "reviewer" ? "revisor" : "autor"} terminou o turno de novo sem chamar ${tool}.`);
-        action = "impasse";
+        outcome.action = "impasse";
       } else {
         r.nudges += 1;
         note(r, "system", `A IA do ${side === "reviewer" ? "revisor" : "autor"} terminou o turno sem chamar ${tool}: lembrete enviado.`);
-        action = "nudge";
+        outcome.action = "nudge";
       }
     });
-    if (action === "nudge") await relayReview(after, side, nudgePrefix(tool) + (await promptFor(after, side)));
-    else if (action === "impasse") await announcePhase(after);
+    if (outcome.action === "nudge") await relayReview(after, side, nudgePrefix(tool) + (await promptFor(after, side)));
+    else if (outcome.action === "impasse") await announcePhase(after);
+    else if (outcome.action === "wait") scheduleUsageResume(after);
+  }
+}
+
+const usageResume = { timers: new Map<string, NodeJS.Timeout>(), marginMs: USAGE_RESUME_MARGIN_MS };
+
+function cancelUsageResume(reviewId: string): void {
+  clearTimeout(usageResume.timers.get(reviewId));
+  usageResume.timers.delete(reviewId);
+}
+
+function scheduleUsageResume(review: Review): void {
+  if (!review.usageLimitWait) return;
+  cancelUsageResume(review.id);
+  const resumeAt = review.usageLimitWait.until + usageResume.marginMs;
+  const delay = Math.min(MAX_TIMER_DELAY_MS, Math.max(0, resumeAt - Date.now()));
+  const timer = setTimeout(() => {
+    usageResume.timers.delete(review.id);
+    if (Date.now() < resumeAt) {
+      scheduleUsageResume(review);
+      return;
+    }
+    void resumeAfterUsageLimit(review.id).catch((err: unknown) => failUsageResume(review.id, err));
+  }, delay);
+  timer.unref?.();
+  usageResume.timers.set(review.id, timer);
+}
+
+async function resumeAfterUsageLimit(reviewId: string): Promise<void> {
+  const resumed: { side?: Side } = {};
+  const after = await mutateReview(reviewId, (review) => {
+    const wait = review.usageLimitWait;
+    if (!wait) return;
+    delete review.usageLimitWait;
+    if (!awaitingTool(review, wait.side)) return;
+    review.usageLimitResumes = (review.usageLimitResumes ?? 0) + 1;
+    resumed.side = wait.side;
+    note(review, "system", `O limite da conta Claude do ${wait.side === "reviewer" ? "revisor" : "autor"} voltou: a rodada ${review.round} segue.`);
+  });
+  if (resumed.side) await relayReview(after, resumed.side, await promptFor(after, resumed.side));
+}
+
+async function failUsageResume(reviewId: string, err: unknown): Promise<void> {
+  const reason = `retomada depois do limite de uso falhou: ${(err as Error).message}`;
+  logger.warn({ review: reviewId, detail: (err as Error).message }, "PR review could not resume after the usage limit");
+  try {
+    const after = await mutateReview(reviewId, (review) => {
+      if (isReviewClosed(review.phase) || review.phase === "impasse") return;
+      review.phase = "impasse";
+      review.impasseReason = reason;
+      delete review.usageLimitWait;
+      note(review, "system", `Impasse: ${reason}.`);
+    });
+    if (after.impasseReason === reason) await announcePhase(after);
+  } catch (recordErr) {
+    logger.warn({ review: reviewId, detail: (recordErr as Error).message }, "could not record the PR review usage limit resume failure");
   }
 }
 
@@ -1481,10 +1689,29 @@ async function onTurnFinished(event: CardEvent): Promise<void> {
  * grace period — the tool call that arrived in the same turn wins — and swallows any error with a warn.
  * Returns the unsubscribe.
  */
-export function startReviewOrchestrator(opts: { graceMs?: number } = {}): () => void {
+export function startReviewOrchestrator(
+  opts: { graceMs?: number; usageResumeMarginMs?: number; usageWaitsRetryMs?: number } = {},
+): () => void {
   const graceMs = opts.graceMs ?? TURN_GRACE_MS;
+  const usageWaitsRetryMs = opts.usageWaitsRetryMs ?? USAGE_WAITS_RETRY_MS;
+  usageResume.marginMs = opts.usageResumeMarginMs ?? USAGE_RESUME_MARGIN_MS;
   const timers = new Set<NodeJS.Timeout>();
   let stopped = false;
+  const rescheduleUsageWaits = (attemptsLeft: number): void => {
+    void listReviewsWaitingUsageLimit().then((reviews) => {
+      if (!stopped) reviews.forEach(scheduleUsageResume);
+    }).catch((err: unknown) => {
+      logger.warn({ detail: (err as Error).message, attemptsLeft: attemptsLeft - 1 }, "PR review could not reschedule the usage limit waits");
+      if (stopped || attemptsLeft <= 1) return;
+      const retry = setTimeout(() => {
+        timers.delete(retry);
+        rescheduleUsageWaits(attemptsLeft - 1);
+      }, usageWaitsRetryMs);
+      retry.unref?.();
+      timers.add(retry);
+    });
+  };
+  rescheduleUsageWaits(USAGE_WAITS_READ_ATTEMPTS);
   const off = onCardEvent((event: CardEvent) => {
     if (stopped || event.kind !== "turn_finished") return;
     const timer = setTimeout(() => {
@@ -1505,6 +1732,7 @@ export function startReviewOrchestrator(opts: { graceMs?: number } = {}): () => 
     off();
     for (const t of timers) clearTimeout(t);
     timers.clear();
+    for (const reviewId of [...usageResume.timers.keys()]) cancelUsageResume(reviewId);
   };
 }
 

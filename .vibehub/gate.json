@@ -1,6 +1,0 @@
-{
-  "checks": [
-    "sh scripts/gate-changed.sh back",
-    "sh scripts/gate-changed.sh front"
-  ]
-}

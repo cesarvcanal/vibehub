@@ -23,6 +23,9 @@ import {
   assertEffort,
   sanitizeDefaultAccountLabel,
   LABEL_MAX,
+  isHumanActive,
+  HUMAN_ACTIVE_WINDOW_MS,
+  HUMAN_ACTIVE_THROTTLE_MS,
   BOARD_COLUMNS,
   columnAfterStatus,
   columnAfterOpen,
@@ -240,6 +243,33 @@ describe("derivations and validation (pure)", () => {
     expect(sanitizeDefaultAccountLabel("   ")).toBeUndefined();
     expect(sanitizeDefaultAccountLabel(null)).toBeUndefined();
     expect(sanitizeDefaultAccountLabel(undefined)).toBeUndefined();
+  });
+});
+
+describe("isHumanActive (pure)", () => {
+  const NOW = 10_000_000;
+  const TYPED = NOW - 60_000;
+
+  it.each([
+    ["nobody ever typed", {}, false],
+    ["typed inside the window, nothing asked", { humanActiveAt: TYPED }, true],
+    ["typed longer ago than the window", { humanActiveAt: NOW - HUMAN_ACTIVE_WINDOW_MS }, false],
+    ["the agent opened a decision AFTER the last keystroke", { humanActiveAt: TYPED, awaitingDecisionAt: TYPED + HUMAN_ACTIVE_THROTTLE_MS }, false],
+    ["the turn ended on a question AFTER the last keystroke", { humanActiveAt: TYPED, pendingQuestionAt: TYPED + HUMAN_ACTIVE_THROTTLE_MS }, false],
+    ["a question inside the throttle of the last stamp may hide keystrokes the throttle swallowed: still locked", { humanActiveAt: TYPED, awaitingDecisionAt: TYPED + HUMAN_ACTIVE_THROTTLE_MS - 1 }, true],
+    ["the person typed AFTER the decision opened (may be answering it)", { humanActiveAt: TYPED, awaitingDecisionAt: TYPED - 1 }, true],
+    ["the person typed AFTER the question was asked", { humanActiveAt: TYPED, pendingQuestionAt: TYPED - 1 }, true],
+    ["keystroke and question in the same millisecond stay locked", { humanActiveAt: TYPED, awaitingDecisionAt: TYPED }, true],
+  ])("%s", (_case, card, expected) => {
+    expect(isHumanActive(card, NOW)).toBe(expected);
+  });
+
+  it.each([
+    ["the answered ask was made AFTER the last keystroke", TYPED + HUMAN_ACTIVE_THROTTLE_MS, false],
+    ["the answered ask was made inside the throttle of the last stamp", TYPED + HUMAN_ACTIVE_THROTTLE_MS - 1, true],
+    ["the answered ask was made BEFORE the last keystroke", TYPED - 1, true],
+  ])("answering an ask: %s", (_case, askedAt, expected) => {
+    expect(isHumanActive({ humanActiveAt: TYPED }, NOW, askedAt)).toBe(expected);
   });
 });
 
@@ -1570,6 +1600,35 @@ describe("board registry (persisted)", () => {
       await expect(reg.renameAccount("tech", "   ")).rejects.toThrow(/name is required/);
       await expect(reg.renameAccount("ghost", "x")).rejects.toThrow(/account not found/);
       expect((await reg.listAccounts())[0].name).toBe("tech");
+    });
+
+    it("nome de conta é único entre as contas, sem diferenciar maiúscula nem espaço nas pontas", async () => {
+      await reg.createAccount({ name: "tech" });
+      await reg.createAccount({ name: "albert" });
+      await reg.renameAccount("tech", "Mussa");
+      await expect(reg.renameAccount("albert", "  mussa ")).rejects.toThrow(/account name is already in use/);
+      await expect(reg.createAccount({ name: "MUSSA" })).rejects.toThrow(/account name is already in use/);
+      expect((await reg.renameAccount("tech", "mussa")).name).toBe("mussa");
+      expect((await reg.listAccounts()).map((account) => account.name)).toEqual(["mussa", "albert"]);
+    });
+
+    it("nome de conta não repete o nome da conta padrão, e a conta padrão não repete o de uma conta", async () => {
+      await reg.createAccount({ name: "tech" });
+      await reg.setDefaultAccountLabel("César");
+      await expect(reg.renameAccount("tech", "césar")).rejects.toThrow(/account name is already in use/);
+      await expect(reg.setDefaultAccountLabel(" TECH ")).rejects.toThrow(/account name is already in use/);
+      expect((await reg.getConfig()).defaultAccountLabel).toBe("César");
+      expect((await reg.setDefaultAccountLabel("césar")).defaultAccountLabel).toBe("césar");
+    });
+
+    it("instalação que já tinha nome repetido antes da regra: manter o próprio nome passa, só trocar para um nome ocupado é recusado", async () => {
+      await reg.createAccount({ name: "tech" });
+      await writeFile(join(dir, "board.json"), JSON.stringify({ ...JSON.parse(await readFile(join(dir, "board.json"), "utf8")), config: { defaultAccountLabel: "Tech" } }));
+      const reopened = await freshRegistry();
+      expect((await reopened.setDefaultAccountLabel("tech")).defaultAccountLabel).toBe("tech");
+      expect((await reopened.renameAccount("tech", "TECH")).name).toBe("TECH");
+      await reopened.createAccount({ name: "albert" });
+      await expect(reopened.renameAccount("albert", "tech")).rejects.toThrow(/account name is already in use/);
     });
 
     it("removes an unreferenced account; an unknown one throws", async () => {
