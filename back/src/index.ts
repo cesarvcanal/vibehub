@@ -2,7 +2,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { dirname, resolve, join } from "node:path";
 import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
-import Fastify from "fastify";
+import Fastify, { type FastifyRequest } from "fastify";
 import cookie from "@fastify/cookie";
 import cors from "@fastify/cors";
 import websocket from "@fastify/websocket";
@@ -35,16 +35,21 @@ import { voiceRoutes } from "./routes/voice.js";
 import { ensurePreviewOwner } from "./auth/previewProxyAuth.js";
 import { startPauseReconciler, sweepCardUploads, sweepIdleCards } from "./services/board/workspace.js";
 import { reconcileStaleWorking } from "./services/board/status.js";
+import { clearStaleVoiceCalls } from "./services/board/registry.js";
 import { sweepOrphanCardData } from "./services/board/purge.js";
 import { sweepDoneCards, DONE_SWEEP_INTERVAL_MS } from "./services/board/retention.js";
 import { checkStatusHookReach } from "./runtime/runner.js";
 import { startOutboxFlusher } from "./services/board/outbox.js";
 import { startWebhookDispatcher } from "./services/webhooks/subscriptions.js";
 import { startReviewOrchestrator } from "./services/review/orchestrator.js";
+import { startMergeOrders } from "./services/review/mergeOrder.js";
 import { startPlatformFailureWatch } from "./services/platformFailures/watch.js";
+import { startCardWaitWatch } from "./services/waits/waits.js";
 import { startRunnerReaper } from "./services/reaper/reaper.js";
+import { startTmpSweep } from "./services/reaper/tmpSweep.js";
 import { pruneStaleInflightOwners, startInflightOwnerHeartbeat } from "./services/sdk/inflight.js";
 import { handOffSdkOnShutdown, resumeAfterDriverCrash, resumeInterruptedTurns } from "./services/sdk/resume.js";
+import { watchAccountRefusals } from "./services/sdk/backupAccountSwitch.js";
 import { backfillPendingQuestions } from "./services/sdk/pendingQuestion.js";
 import { onDriverCrashWithWork } from "./services/sdk/manager.js";
 import { restartSessionsIfSpecChanged } from "./services/board/sessionSpec.js";
@@ -56,7 +61,6 @@ import { restartSessionsIfSpecChanged } from "./services/board/sessionSpec.js";
 export async function buildServer() {
   const app = Fastify({
     logger: false,
-    // Terminal frames and image uploads: the default 1 MB body limit is too small for a paste.
     bodyLimit: 16 * 1024 * 1024,
     // Behind a gateway, `req.ip` must be the client it forwarded for — the sign-in ceilings are
     // keyed on it (routes/auth.ts). False by default: a direct install trusts no header.
@@ -76,11 +80,20 @@ export async function buildServer() {
   // `logger: false` above silences Fastify's own logger — and with it the default error handler's
   // only trace of a crashed route. A 5xx is the server's fault and lands in the app log here; the
   // response itself is untouched (still the default handler's). A 4xx is the client's and does not.
+  const requestsLoggedAsFailed = new WeakSet<FastifyRequest>();
   app.addHook("onError", async (req, _reply, err) => {
     const status = (err as { statusCode?: number }).statusCode ?? 500;
     // The route PATTERN, not req.url: the same failure groups across card ids, and whatever a query
     // string carries (a search term, a path) stays out of the log.
-    if (status >= 500) logger.error({ err, method: req.method, route: req.routeOptions.url }, "request failed");
+    if (status < 500) return;
+    requestsLoggedAsFailed.add(req);
+    logger.error({ err, method: req.method, route: req.routeOptions.url }, "request failed");
+  });
+  app.addHook("onResponse", async (req, reply) => {
+    const isUnloggedServerError = reply.statusCode >= 500 && !requestsLoggedAsFailed.has(req);
+    if (!isUnloggedServerError) return;
+    const route = req.routeOptions.url;
+    logger.error({ method: req.method, route, status: reply.statusCode, detail: `${reply.statusCode} ${req.method} ${route}` }, "request answered with a server error");
   });
 
   app.get("/api/health", async () => ({ ok: true, version: "0.1.0" }));
@@ -202,15 +215,15 @@ function startUploadSweep(): NodeJS.Timeout {
 }
 
 /**
- * How often the orphan sweep runs. ONCE A DAY, like the uploads sweep: what it collects is, by
- * definition, data nobody can reach any more — there is no version of this that needs to be prompt.
+ * How often the orphan sweep runs. HOURLY: besides data nobody can reach any more, it collects the
+ * temp files of deleted cards (`/tmp/vibehub/<id>`), and a full /tmp stops every card in the runner.
  */
-const ORPHAN_SWEEP_MS = 24 * 60 * 60_000;
+const ORPHAN_SWEEP_MS = 60 * 60_000;
 
 /**
  * The backstop of the card purge (services/board/purge.ts): artifacts of cards that NO LONGER
  * EXIST — a conversation left by a delete that could not reach the runner, and everything the
- * deletes from before the purge existed left behind. Runs once at boot and then daily.
+ * deletes from before the purge existed left behind. Runs once at boot and then hourly.
  */
 function startOrphanSweep(): NodeJS.Timeout {
   void sweepOrphanCardData();
@@ -244,7 +257,10 @@ async function main(): Promise<void> {
   // PR review: the end of a turn of a review card (or of the author's) without the round's tool becomes a
   // reminder and, the second time, an impasse. Same reason as the others: a test that starts the app does not inherit the listener.
   startReviewOrchestrator();
+  startMergeOrders();
   startPlatformFailureWatch();
+  await startCardWaitWatch();
+  await clearStaleVoiceCalls();
   await app.listen({ port: config.port, host: config.host });
   const trustWarning = trustProxyBootWarning(config.trustProxy);
   if (trustWarning) logger.warn(trustWarning);
@@ -270,6 +286,7 @@ async function main(): Promise<void> {
   // loop's stdin check — this collects whatever slips through, every ten minutes. Started HERE
   // for the same reason as the others: tests must not inherit a timer that kills processes.
   startRunnerReaper();
+  startTmpSweep();
   // A deploy that changed what a session is born with (env, flags) restarts the board's sessions,
   // staggered: idle now, working when they go idle. Fire-and-forget, after listen. See sessionSpec.ts.
   void restartSessionsIfSpecChanged();
@@ -294,6 +311,7 @@ async function main(): Promise<void> {
   // …and the driver that DIES on its own with the back still up (OOM, kill, the docker exec that died): the
   // same resume, right away — without this the turn waited for a deploy to come back. See resumeAfterDriverCrash.
   onDriverCrashWithWork((cardId, marker) => { void resumeAfterDriverCrash(cardId, marker); });
+  watchAccountRefusals();
   // Graceful shutdown (best effort): a deploy's docker stop sends SIGTERM and gives a few seconds.
   // Closing the drivers' stdin is the clean goodbye (EOF = the driver exits, it goes through the docker exec);
   // the in-flight turn markers STAY on disk — they are what tells the next boot what this shutdown

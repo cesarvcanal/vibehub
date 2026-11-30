@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient } from "@tanstack/react-query";
-import { useLocation } from "react-router-dom";
+import { RouterSearch } from "@/test/RouterSearch";
 import { CardTerminalView } from "@/features/board/components/CardTerminalView";
 import { renderApp, testQueryClient } from "@/test/render";
 import { get, patch, post } from "@/lib/api";
@@ -11,6 +11,7 @@ import { cardsKey, type BoardCard, type BoardProject } from "@/features/board/ap
 import { writeCardMode, type CardViewMode } from "@/features/board/lib/chat";
 import { MOBILE_QUERY } from "@/lib/useIsMobile";
 import { readQueue } from "@/features/board/lib/sdkQueue";
+import { cardRateLimitsKey } from "@/features/board/components/PlanUsage";
 
 vi.mock("@/lib/api", () => ({
   api: { interceptors: { response: { use: vi.fn() } } },
@@ -73,7 +74,9 @@ vi.mock("@/features/board/components/ReviewPanel", () => ({
 }));
 
 vi.mock("@/features/board/components/AnalysisPanel", () => ({
-  AnalysisPanel: ({ cardId }: { cardId: string }) => <div data-testid="analysis-panel" data-card={cardId} />,
+  AnalysisPanel: ({ cardId, cardState }: { cardId: string; cardState?: { kind: string } }) => (
+    <div data-testid="analysis-panel" data-card={cardId} data-card-state={cardState?.kind} />
+  ),
 }));
 
 // The native (SDK) chat also owns a websocket and has its own test file; here the only question is
@@ -84,17 +87,20 @@ vi.mock("@/features/board/components/SdkChatView", () => ({
   SdkChatView: ({
     cardId,
     footer,
+    accountNotice,
     onUploadImage,
     analysisCard,
   }: {
     cardId: string;
     footer?: ReactNode;
+    accountNotice?: ReactNode;
     onUploadImage?: (file: File) => Promise<string | null>;
     analysisCard?: boolean;
   }) => {
     sdkChatUpload.current = onUploadImage;
     return (
       <div data-testid="sdk-chat" data-card={cardId} data-analysis-card={String(analysisCard === true)}>
+        {accountNotice}
         {footer}
         <div data-testid="sdk-composer-stub" />
       </div>
@@ -228,6 +234,18 @@ function serveBrowser(browser: { live: boolean; busy?: boolean; control?: "agent
     }
     return (base as (u: string, ...r: unknown[]) => Promise<unknown>)(url, ...rest);
   });
+}
+
+function servePersonalWeeklyUsage() {
+  const base = mockGet.getMockImplementation();
+  mockGet.mockImplementation((url: string, ...rest: unknown[]) =>
+    url === "/cards/c1/usage"
+      ? Promise.resolve({
+          slug: "personal",
+          usage: { available: true, sevenDay: { utilization: 57, resetsAt: null }, fetchedAt: 1 },
+        })
+      : (base as (url: string, ...rest: unknown[]) => Promise<unknown>)(url, ...rest),
+  );
 }
 
 /**
@@ -392,6 +410,28 @@ describe("CardTerminalView — which chat the Chat tab mounts (the INSTALL flag,
     // The native chat takes over and finds the message in its queue — it is the one that delivers it.
     expect(await screen.findByTestId("sdk-chat")).toBeInTheDocument();
     expect(readQueue("c1").map((m) => m.text)).toEqual(["segunda"]);
+  });
+
+  it("card numa conta reserva cuja original renovou: o Voltar devolve o card à conta original", async () => {
+    serveFeaturesOn();
+    const loan = { originalCardAccountSlug: "albert", originalEffectiveAccount: "albert", renewsAt: 1, exhausted: [] };
+    mockPost.mockImplementation((url: string) => (url === "/cards/c1/account-return"
+      ? Promise.resolve({ card: card({ openedAt: 10, accountSlug: "albert" }), session: "restarted" })
+      : Promise.resolve({ card: card({ openedAt: 10, accountSlug: "cesar", accountLoan: loan }) })));
+    renderWithCache([card({ openedAt: 10, accountSlug: "cesar", accountLoan: loan })], testQueryClient(), "chat");
+
+    await userEvent.click(await screen.findByRole("button", { name: "Back to albert" }));
+
+    await waitFor(() => expect(mockPost).toHaveBeenCalledWith("/cards/c1/account-return"));
+    await waitFor(() => expect(screen.queryByTestId("account-loan-notice")).toBeNull());
+  });
+
+  it("card sem empréstimo de conta não mostra o aviso", async () => {
+    serveFeaturesOn();
+    renderWithCache([card({ openedAt: 10, accountSlug: "cesar" })], testQueryClient(), "chat");
+
+    expect(await screen.findByTestId("sdk-chat")).toBeInTheDocument();
+    expect(screen.queryByTestId("account-loan-notice")).toBeNull();
   });
 
   it("…mas na aba Terminal, onde se digita NO painel, o aviso continua", async () => {
@@ -1068,6 +1108,70 @@ describe("CardTerminalView — the card bar", () => {
     await user.click(screen.getByRole("menuitemcheckbox", { name: /Personal/ }));
     await waitFor(() => expect(mockPatch).toHaveBeenCalledWith("/cards/c1", { accountSlug: "personal" }));
   });
+
+  it("trocar de conta troca o medidor semanal na hora: nem a leitura nem o aviso ao vivo da conta anterior ficam", async () => {
+    const weeklyOf = { personal: 57, default: 3 } as const;
+    const pinned: { slug: "personal" | "default" } = { slug: "personal" };
+    const base = mockGet.getMockImplementation();
+    mockGet.mockImplementation((url: string, ...rest: unknown[]) =>
+      url === "/cards/c1/usage"
+        ? Promise.resolve({
+            slug: pinned.slug,
+            usage: { available: true, sevenDay: { utilization: weeklyOf[pinned.slug], resetsAt: null }, fetchedAt: 1 },
+          })
+        : (base as (url: string, ...rest: unknown[]) => Promise<unknown>)(url, ...rest),
+    );
+    mockPatch.mockImplementation(() => {
+      pinned.slug = "default";
+      return Promise.resolve({ card: card({ openedAt: 10 }), session: "restarted" });
+    });
+    const client = testQueryClient();
+    client.setQueryData(cardRateLimitsKey("c1"), {
+      seven_day: { status: "allowed", window: "seven_day", utilization: 57, resetsAt: Date.now() + 3 * 86_400_000 },
+    });
+    const user = userEvent.setup();
+    renderWithCache([card({ openedAt: 10, accountSlug: "personal" })], client);
+    expect(await screen.findByTestId("plan-meter-value")).toHaveTextContent("57%");
+
+    await openMenu(user, "Claude account");
+    await user.click(screen.getByRole("menuitemcheckbox", { name: /Main/ }));
+
+    await waitFor(() => expect(screen.getByTestId("plan-meter-value")).toHaveTextContent("3%"));
+  });
+
+  it("no clique, mostra a leitura da conta nova assim que ela é escolhida, sem esperar o PATCH que reinicia a sessão", async () => {
+    servePersonalWeeklyUsage();
+    mockPatch.mockImplementation(() => new Promise(() => {}));
+    const client = testQueryClient();
+    client.setQueryData(cardRateLimitsKey("c1"), {
+      seven_day: { status: "allowed", window: "seven_day", utilization: 57, resetsAt: Date.now() + 3 * 86_400_000 },
+    });
+    const user = userEvent.setup();
+    renderWithCache([card({ openedAt: 10, accountSlug: "personal" })], client);
+    expect(await screen.findByTestId("plan-meter-value")).toHaveTextContent("57%");
+
+    await openMenu(user, "Claude account");
+    await waitFor(() => expect(screen.getByRole("menuitemcheckbox", { name: /Main/ })).toHaveTextContent("31%"));
+    await user.click(screen.getByRole("menuitemcheckbox", { name: /Main/ }));
+
+    await waitFor(() => expect(screen.getByTestId("plan-meter-value")).toHaveTextContent("12%"));
+    expect(mockPatch).toHaveBeenCalledWith("/cards/c1", { accountSlug: null });
+  });
+
+  it("no clique, se a troca falha, o medidor volta a ler a conta que o card ainda usa", async () => {
+    servePersonalWeeklyUsage();
+    mockPatch.mockRejectedValue(new Error("boom"));
+    const user = userEvent.setup();
+    renderWithCache([card({ openedAt: 10, accountSlug: "personal" })], testQueryClient());
+    expect(await screen.findByTestId("plan-meter-value")).toHaveTextContent("57%");
+
+    await openMenu(user, "Claude account");
+    await waitFor(() => expect(screen.getByRole("menuitemcheckbox", { name: /Main/ })).toHaveTextContent("31%"));
+    await user.click(screen.getByRole("menuitemcheckbox", { name: /Main/ }));
+
+    await waitFor(() => expect(mockPatch).toHaveBeenCalled());
+    await waitFor(() => expect(screen.getByTestId("plan-meter-value")).toHaveTextContent("57%"));
+  });
 });
 
 describe("CardTerminalView — the account pill knows how much plan is left", () => {
@@ -1080,7 +1184,32 @@ describe("CardTerminalView — the account pill knows how much plan is left", ()
   it("appends the 5-hour utilization of the account IN USE", async () => {
     serveSession({ account: { slug: null, name: "Main" } });
     renderWithCache([card({ openedAt: 10 })]);
-    await waitFor(() => expect(screen.getByLabelText("Claude account")).toHaveTextContent("31%"));
+    await waitFor(() => expect(screen.getByLabelText("Claude account")).toHaveTextContent("31% session"));
+  });
+
+  it("conta sem janela de sessão de 5h mostra só o nome: o semanal não se repete ao lado do medidor semanal", async () => {
+    const base = mockGet.getMockImplementation();
+    mockGet.mockImplementation((url: string, ...rest: unknown[]) =>
+      url === "/accounts/usage"
+        ? Promise.resolve({
+            bySlug: {
+              default: { available: true, sevenDay: { utilization: 64, resetsAt: null }, fetchedAt: 1 },
+              personal: { available: true, fiveHour: { utilization: 46, resetsAt: null }, fetchedAt: 1 },
+            },
+            fetchedAt: 1,
+          })
+        : (base as (url: string, ...rest: unknown[]) => Promise<unknown>)(url, ...rest),
+    );
+    serveSession({ account: { slug: null, name: "Main" } });
+    const user = userEvent.setup();
+    renderWithCache([card({ openedAt: 10 })]);
+    const accountPill = await screen.findByLabelText("Claude account");
+    await user.click(accountPill);
+    const rows = within(await screen.findByRole("menu")).getAllByRole("menuitemcheckbox");
+    await waitFor(() => expect(rows[1]).toHaveTextContent("46% session"));
+    expect(rows[0].textContent).not.toMatch(/%/);
+    expect(accountPill).toHaveTextContent("Main");
+    expect(accountPill.textContent).not.toMatch(/%/);
   });
 
   it("shows the percentage of each account in the menu, so the choice is informed", async () => {
@@ -1608,6 +1737,18 @@ describe("CardTerminalView — the PR blocks above the composer", () => {
     expect(screen.queryByTestId("review-panel")).toBeNull();
   });
 
+  it("o painel da análise recebe o estado do card, para dizer se a IA corrige, espera uma decisão ou parou", async () => {
+    const base = mockGet.getMockImplementation();
+    mockGet.mockImplementation((url: string, ...rest: unknown[]) =>
+      url === "/cards/c1/analysis" ? Promise.resolve({ analysis: null }) : (base as (url: string, ...rest: unknown[]) => Promise<unknown>)(url, ...rest),
+    );
+    renderWithCache([card({ openedAt: 10, prs: [PR], pushBranch: PR.branch, status: "working", awaitingDecisionAt: 20 })]);
+
+    await userEvent.click(within(await screen.findByTestId("pr-review-block")).getByRole("button", { name: /PR #553/ }));
+
+    expect(await screen.findByTestId("analysis-panel")).toHaveAttribute("data-card-state", "needs_me");
+  });
+
   it.each([
     ["card de análise liga", { pushBranch: PR.branch }, "true"],
     ["card comum não liga", {}, "false"],
@@ -1721,19 +1862,13 @@ describe("CardTerminalView — ?review=1 opens the panel", () => {
   });
   afterEach(() => localStorage.clear());
 
-  /** The URL the router holds, so a test can see what the card view did to it. */
-  function Url() {
-    const { search } = useLocation();
-    return <output data-testid="url">{search}</output>;
-  }
-
   function renderAt(route: string) {
     const client = testQueryClient();
     client.setQueryData(cardsKey(project.id), [withReview]);
     writeCardMode("c1", "terminal");
     return renderApp(
       <>
-        <Url />
+        <RouterSearch />
         <CardTerminalView project={project} cardId="c1" onBack={vi.fn()} />
       </>,
       { queryClient: client, route },

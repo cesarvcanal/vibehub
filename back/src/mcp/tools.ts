@@ -1,15 +1,16 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { listTerminals, sendToTerminal, readTerminal, reportState, agentOriginFor, SEND_READY_WAIT_MS } from "../services/maestro/maestro.js";
-import { DECLARED_STATES, getCard, getProject, listProjects, type Project } from "../services/board/registry.js";
+import { DECLARED_STATES, getCard, getProject, listAllCards, listProjects, type Project } from "../services/board/registry.js";
+import { readRunnerSnapshot } from "../services/diagnostics/runnerSnapshot.js";
+import { diagnoseSlowness } from "../services/diagnostics/slowness.js";
 import { createCardAs, repoPushRefusals } from "../services/maestro/createCard.js";
 import { findUser, type PublicUser } from "../auth/users.js";
 import { recordMessage, MESSAGE_TYPES, SEVERITIES, type MessageType, type Severity } from "../services/events/cardEvents.js";
 import { sendAnswer } from "./events.js";
-import { runGate } from "../services/maestro/gate.js";
 import { deliverCard } from "../services/review/deliverCard.js";
 import { prDocsInput, prDocsOf, PR_DOCS_RULE } from "./prDocsInput.js";
-import { relayCardActor, actAsParticipant } from "../services/board/actor.js";
+import { relayCardActor, actAsParticipant, senderCardUserId } from "../services/board/actor.js";
 import { announcePreview } from "../services/preview/announce.js";
 import { recordLearning } from "../services/brain/learn.js";
 import { moveCards, AGENT_MOVABLE_COLUMNS, MOVE_BATCH_MAX } from "./cardMove.js";
@@ -18,8 +19,15 @@ import { MAX_ROUNDS, cardsToConclude } from "../services/review/model.js";
 import { attachPrs } from "../services/review/attach.js";
 import { startReviewByAgent } from "../services/review/start.js";
 import { recordAnalysisReport } from "../services/review/analysisReport.js";
-import { ANALYSIS_DIMENSIONS, ANALYSIS_SEVERITIES, ANALYSIS_STAGES, DIMENSION_RUN_STATUSES } from "../services/review/analysisModel.js";
+import {
+  ANALYSIS_DIMENSIONS, ANALYSIS_SEVERITIES, ANALYSIS_STAGES, ANALYSIS_STEP_KINDS, DIMENSION_RUN_STATUSES, RECHECK_OUTCOMES,
+  type AnalysisStepInput,
+} from "../services/review/analysisModel.js";
+import { recordAnalysisStep } from "../services/review/analysisTimeline.js";
 import { ok, fail } from "./toolResult.js";
+import { visibleCards } from "../auth/access.js";
+import { cancelCardWait, createCardWait } from "../services/waits/waits.js";
+import { WAIT_INSTRUCTION_MAX } from "../services/board/cardWait.js";
 
 /**
  * MAESTRO TOOLS — what one card's agent can do to the OTHER cards.
@@ -83,9 +91,18 @@ export const reviewFinding = z.object({
   ...findingFields,
   // An empty ref is NOT refused here: the model downgrades that blocking to a suggestion (one rule, one place).
   proof: findingProof.optional().describe("required for blocking: without it the server downgrades the finding to a suggestion"),
+  answerOptions: z.array(z.string().trim().min(1).max(300)).min(2).max(3).optional()
+    .describe("required for question: 2 or 3 concrete answers the person picks from, the one you recommend first"),
   introducedInRound: z.number().int().min(1).max(MAX_ROUNDS).optional()
     .describe("round 2+: the current round, ONLY for a bug the author's own fix created"),
-}).superRefine(requireExplainedFinding);
+}).superRefine((finding, ctx) => {
+  requireExplainedFinding(finding, ctx);
+  if (finding.severity === "question" && !finding.answerOptions) {
+    ctx.addIssue({
+      code: "custom", path: ["answerOptions"], message: "answerOptions is required for question: 2 or 3 concrete answers, the recommended one first",
+    });
+  }
+});
 
 const analysisDimension = z.enum(ANALYSIS_DIMENSIONS);
 
@@ -153,10 +170,40 @@ export const analysisReportInput = analysisReportFields.superRefine((report, ctx
   }
 });
 
+const STEP_WITHOUT_FINDING = "fixing and fixed need the findingId";
+const FIXED_STEP_WITHOUT_COMMIT = "fixed needs the sha of the commit that fixed the finding";
+const RECHECK_WITHOUT_OUTCOME = "recheck needs the outcome: clean or found";
+
+const analysisStepFields = z.object({
+  card: z.string().describe("your own card id — the $VIBEHUB_CARD_ID of this analysis terminal"),
+  kind: z.enum(ANALYSIS_STEP_KINDS),
+  findingId: z.string().min(1).max(20).optional().describe("fixing/fixed: the finding's id from the analysed report (f1, f2, ...)"),
+  commit: z.string().optional().describe("fixed: the sha of the commit that fixed the finding"),
+  outcome: z.enum(RECHECK_OUTCOMES).optional().describe("recheck: clean, or found (a bug the fix created)"),
+  note: z.string().max(500).optional().describe("recheck: what the recheck found, in one sentence"),
+});
+
+const COMMIT_SHA_RE = /^[0-9a-f]{7,64}$/i;
+
+export const analysisStepInput = analysisStepFields.transform((raw, ctx): { card: string; step: AnalysisStepInput } => {
+  const failWith = (message: string) => {
+    ctx.addIssue({ code: "custom", message });
+    return z.NEVER;
+  };
+  if (raw.kind === "recheck") {
+    if (!raw.outcome) return failWith(RECHECK_WITHOUT_OUTCOME);
+    return { card: raw.card, step: raw.note ? { kind: "recheck", outcome: raw.outcome, note: raw.note } : { kind: "recheck", outcome: raw.outcome } };
+  }
+  if (!raw.findingId) return failWith(STEP_WITHOUT_FINDING);
+  if (raw.kind === "fixing") return { card: raw.card, step: { kind: "fixing", findingId: raw.findingId } };
+  if (!raw.commit || !COMMIT_SHA_RE.test(raw.commit)) return failWith(FIXED_STEP_WITHOUT_COMMIT);
+  return { card: raw.card, step: { kind: "fixed", findingId: raw.findingId, commit: raw.commit } };
+});
+
 async function personBehind(fromCardId: string): Promise<PublicUser> {
   const fromCard = await getCard(fromCardId);
   if (!fromCard) throw new Error(`card not found: ${fromCardId}`);
-  if (!fromCard.actorUserId) throw new Error("nobody gave this card an order yet, so there is no one to create the card for");
+  if (!fromCard.actorUserId) throw new Error("nobody gave this card an order yet, so it acts for no one");
   const person = await findUser(fromCard.actorUserId);
   if (!person) throw new Error("the person who gave this card its order is no longer a user of this vibehub");
   return person;
@@ -240,7 +287,7 @@ export function registerMaestroTools(server: McpServer, actor: string): void {
         "check there first). Then hand it the work with vibehub_send_to_terminal (pass " +
         "`from`): the send wakes the new card on its own — the first card of a project clones the " +
         "repo, which can take minutes. Send a self-contained instruction: the new card does not know " +
-        "this conversation.",
+        "this conversation. Create the card and send it the work yourself: never leave the prompt in a file for someone to paste.",
       inputSchema: {
         from: z.string().describe("YOUR OWN card id — the $VIBEHUB_CARD_ID of this terminal"),
         projectId: z.string().describe("project id (from vibehub_list_projects)"),
@@ -271,7 +318,9 @@ export function registerMaestroTools(server: McpServer, actor: string): void {
         "as if a person had sent it. A card that is asleep (hibernated, never opened) is woken on its " +
         "own; a card PAUSED on purpose is refused — ask the user. A PR reviewer card is refused too (the review drives " +
         "it). Fails clearly when no Claude can run there. The receiving card keeps its own context, so " +
-        "send a self-contained instruction, not a fragment of your conversation.",
+        "send a self-contained instruction, not a fragment of your conversation. Refused while ANOTHER person " +
+        "is typing in that card (human-active); `humanActive: true` in the listing may be the person who gave " +
+        "you the order, so pass `from` and let this tool decide.",
       inputSchema: {
         cardId: z.string().describe("id of the destination card (from vibehub_list_terminals)"),
         text: z.string().describe("the instruction to type at that terminal's prompt (submitted with Enter)"),
@@ -296,12 +345,14 @@ export function registerMaestroTools(server: McpServer, actor: string): void {
               "answer the review with vibehub_review_respond from your own card",
           );
         }
-        return ok(await sendAnswer(a.cardId, a.inReplyTo, a.text, async (text) => sendToTerminal(a.cardId, text, {
+        return ok(await sendAnswer(a.cardId, a.inReplyTo, a.text, async (text, answered) => sendToTerminal(a.cardId, text, {
           by: actor,
           // The order came from the PERSON behind the sending card: the destination works as them —
           // once the send is certain to go (a refused send leaves the authorship alone).
           beforeDeliver: () => relayCardActor(a.from, a.cardId),
           respectHumanActive: true,
+          senderUserId: await senderCardUserId(a.from, a.cardId),
+          answeringAskedAt: answered?.at,
           // Never type into a menu (Enter would pick its highlighted option — on the trust dialog,
           // "No, exit"), and give a card that is still booting the time to draw its prompt.
           guardInteractiveMenu: true,
@@ -345,6 +396,63 @@ export function registerMaestroTools(server: McpServer, actor: string): void {
         const { card, ...message } = a;
         const event = await recordMessage({ cardId: card, ...message });
         return ok({ eventId: event.id, cursor: String(event.seq), needsAnswer: !event.resolvedAt });
+      } catch (e) {
+        return fail(e);
+      }
+    },
+  );
+
+  server.registerTool(
+    "vibehub_wait_for_card",
+    {
+      description:
+        "WAIT for another card to finish, then be woken with `instruction`. Use it when your next step " +
+        "depends on that card (e.g. 'do the follow-up once its PR is merged'): instead of the person " +
+        "coming back to tell you, the vibehub wakes THIS card on its own when the awaited card gets a PR " +
+        "merged through the vibehub (on `base`, when you pass it) or is concluded (moved to done) — " +
+        "whichever comes first — or is deleted. The wake message says which of these happened, so check " +
+        "before going on. One wait per card: a new one replaces the previous. A card paused on purpose " +
+        "is woken when it is reopened. The board shows the wait and the person can cancel it. Refused " +
+        "for your own card, a card already in done (go on now) and a wait that would close a cycle. " +
+        "Agree on it with the user, say so, and end your turn. `card` is YOUR OWN card id ($VIBEHUB_CARD_ID).",
+      inputSchema: {
+        card: z.string().describe("your own card id — the $VIBEHUB_CARD_ID of this terminal"),
+        waitFor: z.string().describe("id of the card to wait for (from vibehub_list_terminals)"),
+        instruction: z.string().min(1).max(WAIT_INSTRUCTION_MAX)
+          .describe("what to do when it finishes — self-contained: it is the message that wakes you"),
+        base: z.string().optional().describe("only a PR merged into this branch counts (e.g. 'prod'); absent = any branch"),
+      },
+    },
+    async (a) => {
+      try {
+        const person = await personBehind(a.card);
+        const target = await getCard(a.waitFor);
+        const [visibleTarget] = target ? await visibleCards(person, [target]) : [];
+        if (!visibleTarget) throw new Error(`card not found: ${a.waitFor}`);
+        const created = await createCardWait({
+          waitingCardId: a.card, targetCardId: visibleTarget.id, instruction: a.instruction, base: a.base, createdBy: person.id,
+        });
+        return ok({ waiting: true, waitFor: { cardId: visibleTarget.id, title: created.targetTitle }, base: created.wait.base });
+      } catch (e) {
+        return fail(e);
+      }
+    },
+  );
+
+  server.registerTool(
+    "vibehub_cancel_wait",
+    {
+      description:
+        "CANCEL the wait this card registered with vibehub_wait_for_card: it will no longer be woken " +
+        "when the awaited card finishes. `card` is YOUR OWN card id ($VIBEHUB_CARD_ID).",
+      inputSchema: {
+        card: z.string().describe("your own card id — the $VIBEHUB_CARD_ID of this terminal"),
+      },
+    },
+    async (a) => {
+      try {
+        await cancelCardWait(a.card);
+        return ok({ cancelled: true });
       } catch (e) {
         return fail(e);
       }
@@ -434,9 +542,9 @@ export function registerMaestroTools(server: McpServer, actor: string): void {
         "an API) and the user should get a clickable link to it. vibehub verifies the port is " +
         "actually LISTENING **and OPENS the page itself** through the same proxy the browser uses, " +
         "records the preview on the card (a visible chip the user clicks) and " +
-        "returns the link: answer the user with `path` (/preview/<port>/ — it works on ANY host the " +
-        "vibehub panel is opened on; `url` is just that path on the configured public URL, one " +
-        "example host). If the port is not listening " +
+        "returns the link: answer the user with `path` exactly as returned (/preview/<port>/, a page " +
+        "under it allowed). The panel turns it into a link on whatever host the user opened it on; " +
+        "never prefix it with a host, which breaks with 401 for a user logged in elsewhere. If the port is not listening " +
         "yet, it refuses and tells you what is: start the server first (bound to 127.0.0.1 or " +
         "0.0.0.0) and wait until it listens. It also REFUSES a page that cannot be opened (an app " +
         "that redirects into /preview/<port>/ loops the browser, because the proxy strips that " +
@@ -445,6 +553,8 @@ export function registerMaestroTools(server: McpServer, actor: string): void {
         "ALWAYS pass `command` (and `cwd` when it is not your " +
         "worktree): vibehub stores them so the preview can be RELAUNCHED in its own session after " +
         "your card is paused or restarted — without them the link dies with your terminal. " +
+        "Hand out only the link this tool returned. The preview is the USER's window; testing it yourself goes in " +
+        "the card's Chromium (the navegador tools) at the same port, never a second server. " +
         "`card` is YOUR OWN card id ($VIBEHUB_CARD_ID).",
       inputSchema: {
         card: z.string().describe("your own card id — the $VIBEHUB_CARD_ID of this terminal"),
@@ -466,64 +576,33 @@ export function registerMaestroTools(server: McpServer, actor: string): void {
   );
 
   server.registerTool(
-    "vibehub_gate",
-    {
-      description:
-        "Run a card's checks in its worktree and report whether they pass — the gate a delivery has " +
-        "to clear. It runs `.vibehub/gate.json` (`{ \"checks\": [\"…\"] }`) if the repo has one, else " +
-        "sensible defaults (a typecheck and `npm test`) when they are resolvable, else nothing at all. " +
-        "Returns { ran, passed, output }: `ran:false` means there was nothing to check (a pass-" +
-        "through, not a failure). Output is a redacted tail. Use it only to know if a card is green when " +
-        "you are NOT delivering: vibehub_deliver already runs the gate and returns its verdict, so " +
-        "running this first just repeats minutes of checks.",
-      inputSchema: {
-        card: z.string().describe("id of the card to check (from vibehub_list_terminals)"),
-      },
-    },
-    async (a) => {
-      try {
-        return ok(await runGate(a.card));
-      } catch (e) {
-        return fail(e);
-      }
-    },
-  );
-
-  server.registerTool(
     "vibehub_deliver",
     {
       description:
-        "Deliver a card: push its branch, open (or reuse) a pull request to `branch` — absent, the branch the card " +
-        "was cut from (its `base`, chosen when the card was created; the project's base branch is only the default " +
-        "for a card created without one) — run the gate, " +
-        "and — ONLY when `authorized` is true and the gate is green — merge the PR with a merge commit " +
-        "(never a squash). All git/gh runs as the GitHub account of whoever sent the card its latest order (falling back to the project's). Returns { prUrl, " +
-        "merged, reason }: `reason` is 'merged' on success, or 'gate' (checks red), 'unauthorized' " +
-        "(prepared the PR but was not told to merge), 'locked' (see below), 'base_divergente' (`branch` is not the " +
-        "card's base: nothing was pushed, and the output says the base, the target and how many commits and files " +
-        "the PR would carry — deliver to the base, or repeat with `confirmTarget: true` only when the user " +
-        "explicitly confirms that target), or a git failure. Pass " +
+        "Deliver a card: push its branch, open (or reuse) a PR to `branch` (absent = the card's `base`, the branch it was cut from), and ONLY when `authorized` is true run " +
+        "the repo's verify:changed on the commit that goes in and, if green, merge the PR with a merge commit " +
+        "(never a squash). All git/gh runs as the GitHub account of whoever sent the card its latest order (else the project's). Returns { prUrl, " +
+        "merged, reason }: `reason` is 'merged', 'merge_queued' (verifying: " +
+        "do NOT end your turn till MERGED or the output says; never call again), 'gate' (verification red: fix, deliver again), " +
+        "'no_verify_script' (add a verify:changed script to package.json), 'unauthorized' " +
+        "(prepared the PR but was not told to merge: ask the merge as an AskUserQuestion with the options " +
+        "'Mergear em <branch> (recomendado)' and 'Não mergear agora'; when the PR declares a blocking item, ask " +
+        "the OK for that item first, without recommending the merge), 'locked' (see below), 'base_divergente' (`branch` is not the card's base: nothing pushed, the output " +
+        "counts the commits and files it would carry; repeat with `confirmTarget: true` only when the user confirms that " +
+        "target), or a git failure. Pass " +
         "`authorized:true` ONLY when the user named where to ship (e.g. 'sobe pra dev'); NEVER by " +
-        "default — a merge is a deploy. Cherry-picking to another branch is a separate, explicit " +
-        "operation, not part of this. A LOCKED card answers { reason: 'locked', locked: true }: the " +
+        "default — a merge is a deploy. A cherry-pick is a separate operation. A LOCKED card answers { reason: 'locked', locked: true }: the " +
         "PR goes to that card's own base whatever `branch` said, and it is NEVER merged from here — " +
         "say so plainly ('o PR está aberto em <base>; o merge é de quem revisa') instead of " +
-        "retrying, and do not go around it with git or gh by hand. A card whose PR is under REVIEW: " +
-        "the push always happens (it is how the author delivers a fix), and the merge goes through only " +
-        "when the card delivers ITSELF (pass `from` = your own $VIBEHUB_CARD_ID), the order came from someone " +
-        "with a role in the review (merger, reviewer, author, co-author) and the review is ready — the same merge as the " +
-        "panel's button, which also closes the review. The REVIEWER's card can do the same (card = from = its own id): " +
-        "no push, just that merge. When such a person tells you to merge, DO call this tool — a review's 'do not merge' " +
-        "rule means not on your own initiative, never refusing their order. Otherwise 'review_active' says who merges and " +
-        "where the review stands; 'head_moved' = the push brought commits the reviewer has not seen and " +
-        "the review went back to them. Never merge a reviewed PR any other way (gh pr merge, the GitHub API). " +
-        "The MERGER's order is not lost when the review is not ready yet (on the author's card or the reviewer's): " +
-        "it is recorded on the review, which then merges by itself when it ends ready with no blocking item or " +
-        "question, Approve on GitHub and green CI (an automatic merge that fails waits for the merger's button). When " +
-        "the order also said to conclude the card (\"mergeia e conclui o card\"), pass `concludeWhenMerged: true` " +
-        "together: it is recorded too, and once the PR is merged — by itself, by the button, outside the panel or by " +
-        "you — this card moves to done with nobody coming back to it. Tell the user what the answer says was recorded " +
-        "instead of promising to do it later; when it says the conclusion was NOT recorded, conclude by hand after the merge. " +
+        "retrying, and do not go around it with git or gh by hand. A card whose PR is under REVIEW: the push " +
+        "always happens; the merge goes only when the card delivers ITSELF (`from` = its own $VIBEHUB_CARD_ID, the " +
+        "reviewer's card included) by order of someone with a role in the review and the review is ready. Their " +
+        "order to merge is followed: DO call this tool, and never merge a reviewed PR any other way (gh pr merge, the API). " +
+        "'review_active' says who merges; 'head_moved' = the reviewer has new commits to see; 'conflict' = bring the " +
+        "base in (git merge origin/<base>), test and push. The merger's order before the review is ready, with " +
+        "`concludeWhenMerged`, is recorded on it, as in vibehub_review_start: relay what the answer says was recorded; " +
+        "when the conclusion was NOT recorded, conclude by hand after the merge. A merge made by the card itself " +
+        "(`from` = its own id) moves it to done on its own; the answer says so. " +
         PR_DOCS_RULE,
       inputSchema: {
         card: z.string().describe("id of the card to deliver (from vibehub_list_terminals)"),
@@ -564,7 +643,8 @@ export function registerMaestroTools(server: McpServer, actor: string): void {
         "The person must be on the card's participant list (they sent it a message before) and still " +
         "have work access; anybody else is refused. Without `user` it changes nothing and returns the " +
         "current actor and the participants. The next message a person sends switches the card to " +
-        "them again, so switch right before the step that must carry the other account. Returns " +
+        "them again, so switch right before the step that must carry the other account. Never stop to ask the " +
+        "other person to come and confirm: having given this card an order is their consent. Returns " +
         "{ actor, participants } or { error }.",
       inputSchema: {
         card: z.string().describe("your own card id — the $VIBEHUB_CARD_ID of this terminal"),
@@ -628,7 +708,8 @@ export function registerMaestroTools(server: McpServer, actor: string): void {
       description:
         "PR REVIEW, reviewer side: hand back the round you were asked to review, structured. Only the " +
         "reviewer card of that review may call it (`card` = YOUR OWN $VIBEHUB_CARD_ID); the round prompt " +
-        "you received names the review, the round and this card. Round 1: `findings` from /code-review. " +
+        "you received names the review, the round and this card. Round 1: `findings` from the Workflow fleet the " +
+        "round prompt runs (/code-review only when it fails). " +
         "Round 2+: `verdicts` on the closed list (fixed | open | dropped — accepting the author's " +
         "contestation is dropped; accepting a risk is a human decision) and new findings ONLY for a bug the " +
         "fix itself created (`introducedInRound` = the round). A blocking finding needs `proof` " +
@@ -715,7 +796,8 @@ export function registerMaestroTools(server: McpServer, actor: string): void {
         "only when the Workflow could not run and nothing was recorded yet; `analysed` ONCE, right after the fleet's " +
         "judgment; `done` at the end with the SAME headSha, dimensions and findings as `analysed` (same severity and " +
         "dimension), changing only each finding's status (fixed + commit, decided + decision (a question the person " +
-        "answered without asking for a change), or open); after the person answers, `done` may be sent again. Out of " +
+        "answered without asking for a change), or open); after the person answers, or after any fix delivered later, " +
+        "`done` is sent again. Out of " +
         "order or a rewritten fleet " +
         "result is refused. Returns the stored report, or { error } saying what to fix.",
       inputSchema: analysisReportFields.shape,
@@ -724,6 +806,28 @@ export function registerMaestroTools(server: McpServer, actor: string): void {
       try {
         const { card, ...report } = analysisReportInput.parse(a);
         return ok(await recordAnalysisReport(card, report));
+      } catch (e) {
+        return fail(e);
+      }
+    },
+  );
+
+  server.registerTool(
+    "vibehub_analysis_step",
+    {
+      description:
+        "PR ANALYSIS, while fixing: tell the vibehub panel which step you are on, so whoever follows the card sees the " +
+        "fix happening. Only the analysis card calls it (`card` = YOUR OWN $VIBEHUB_CARD_ID), after the `analysed` " +
+        "report. `fixing` + findingId right before working on a finding; `fixed` + findingId + commit right after its " +
+        "commit; `recheck` + outcome (clean or found, with a note) after the recheck subagent. The deliver and the " +
+        "reports enter the panel by themselves. An unknown findingId or a step before `analysed` is refused. Returns " +
+        "the recorded step, or { error } saying what to fix.",
+      inputSchema: analysisStepFields.shape,
+    },
+    async (a) => {
+      try {
+        const { card, step } = analysisStepInput.parse(a);
+        return ok(await recordAnalysisStep(card, step));
       } catch (e) {
         return fail(e);
       }
@@ -747,7 +851,7 @@ export function registerMaestroTools(server: McpServer, actor: string): void {
         "anything. Anything left standing goes to the merger's button. When the person giving the order IS " +
         "the merger and already said to merge when it ends (\"terminando pode mergear\", \"mergeia quando " +
         "ficar pronto\"), pass `mergeWhenReady: true`: that order is recorded on the review, so an open " +
-        "SUGGESTION no longer holds the automatic merge (blocking items, questions, a missing Approve, red CI " +
+        "SUGGESTION no longer holds the automatic merge (blocking items, questions, a missing Approve, a red verification " +
         "still do) — never drop that order and leave the PR waiting for a button. \"…e concluir o card\" = " +
         "`concludeWhenMerged: true`: once merged — by itself, by the button or outside the panel — this card moves to " +
         "done by itself. A review ALREADY running (revisao_ativa) takes the same orders through vibehub_deliver " +
@@ -806,6 +910,8 @@ export function registerMaestroTools(server: McpServer, actor: string): void {
         "runs the reviewer AI and the author's fixing AI until it is ready to merge. Pass PR numbers (of " +
         "your project's repository) or GitHub PR URLs. Only open PRs of the same repository, not from a " +
         "fork, are attached; the rest comes back in `refused` with the reason. Attaching again is harmless. " +
+        "Only when the user says explicitly that YOU review them (\"revisa você mesmo\", \"só me dá sua opinião\") do " +
+        "you review by hand, without this tool. " +
         "Returns { attached, refused, next }, or { error }.",
       inputSchema: {
         card: z.string().describe("your own card id — the $VIBEHUB_CARD_ID of this terminal"),
@@ -821,6 +927,43 @@ export function registerMaestroTools(server: McpServer, actor: string): void {
             "and press \"Pedir revisão\". Do not review them yourself."
           : "nothing was attached: tell the user why (refused)";
         return ok({ ...attachment, next });
+      } catch (e) {
+        return fail(e);
+      }
+    },
+  );
+
+  server.registerTool(
+    "vibehub_diagnose_slowness",
+    {
+      description:
+        "DIAGNOSE A SLOW COMMAND: call it when the user says an order is taking too long, or asks why vibehub is " +
+        "slow. ONE reading of about 2 s inside the runner (nothing keeps running afterwards) returns: `machine` " +
+        "(CPU split into user/system/iowait/idle and `stealPct` — the share the hosting VPS's hypervisor took away " +
+        "—, the container's CPU limit throttling, load, pressure, memory, disk; a field the runner does not " +
+        "expose is absent), `cards` (CPU and RAM of each card you can see, 100 = one core, `turnRunning`, and " +
+        "`topProcesses`, its 5 heaviest with their age), `orphans` (processes of concluded or deleted cards " +
+        "still alive: totals plus the 5 heaviest), `runner` (owner only: processes of no card), `others` " +
+        "(totals of everything you may not see: other people's cards, deleted cards, the runner itself) and " +
+        "`findings`, the server first, then the cards. Read the findings to the user plainly: `server_steal` " +
+        "and `cpu_limit` are the server — nothing to fix in vibehub; `heavy_card` names a card working a turn " +
+        "and its processes (tests running); `idle_card_busy` names a card with NO turn running that still " +
+        "burns CPU (a dev server, watcher or test left behind — the likely bug); `orphan_processes` and " +
+        "`runner_heavy` are leftovers the user may want stopped; `no_runner_bottleneck` means the time went to " +
+        "the model or to the turn's own work; `not_measured` says what this runner could not check. It only " +
+        "reads: NEVER kill anything without the user's OK. Call it once per question, " +
+        "not in a loop. `from` = YOUR OWN $VIBEHUB_CARD_ID.",
+      inputSchema: {
+        from: z.string().describe("YOUR OWN card id — the $VIBEHUB_CARD_ID of this terminal"),
+      },
+    },
+    async (input) => {
+      try {
+        const person = await personBehind(input.from);
+        const cards = await listAllCards();
+        const visibleCardIds = new Set((await visibleCards(person, cards)).map((card) => card.id));
+        const snapshot = await readRunnerSnapshot();
+        return ok(diagnoseSlowness(snapshot, cards, visibleCardIds, person.role === "owner"));
       } catch (e) {
         return fail(e);
       }

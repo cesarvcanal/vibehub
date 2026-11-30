@@ -1,5 +1,6 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { mkdtemp, rm } from "node:fs/promises";
+import { describe, it, expect, beforeEach, afterEach, onTestFinished, vi } from "vitest";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { PassThrough, Readable } from "node:stream";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { cardCdpEndpoint } from "../browser/ports.js";
@@ -8,6 +9,7 @@ import { carryTranscriptsCommand } from "../accounts/carryTranscripts.js";
 import { oauthTokenGuard } from "../accounts/profiles.js";
 import { shQuote } from "../../runtime/host.js";
 import { runnerSettingsJson } from "../../runtime/runner.js";
+import type { DriverActivity } from "./agentState.js";
 
 /**
  * A card's workspace in the runner (open + terminal + pause + restart + drop). The INVARIANTS the
@@ -37,6 +39,7 @@ const CONTAINER = "vibehub-runner";
  * which is what keeps a session from opening on Claude's setup wizard or trust dialog.
  */
 const guard = (dir = "/root/.claude") =>
+  `mkdir -p "$TMPDIR" 2>/dev/null; ` +
   `export IS_SANDBOX=1; ` +
   `export CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=60; ` +
   oauthTokenGuard(dir) +
@@ -51,6 +54,8 @@ const CLAUDE_C = `${guard()}claude -c || claude; exec bash`;
 const gitEnvFor = (cardId: string) => [
   "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=include.path", `GIT_CONFIG_VALUE_0=/root/.vibehub/git/${cardId}.gitconfig`,
 ];
+const tmpEnvFor = (cardId: string) =>
+  ["TMPDIR", "TMP", "TEMP", "CLAUDE_CODE_TMPDIR"].map((name) => `${name}=/tmp/vibehub/${cardId}`);
 /** The session command as it appears INSIDE a script: one shell-quoted argument (it contains quotes of its own). */
 const sq = shQuote;
 
@@ -565,6 +570,7 @@ describe("terminalRemoteArgs / cardAttachArgs (the websocket's COMPLETE attach-o
       "-e", `PW_CDP_ENDPOINT=${cardCdpEndpoint("id-1")}`,
       "-e", "LANG=C.UTF-8", "-e", "LC_ALL=C.UTF-8",
       ...gitEnvFor("id-1").flatMap((v) => ["-e", v]),
+      ...tmpEnvFor("id-1").flatMap((assignment) => ["-e", assignment]),
       // test runners share the runner's cores with every card: worker cap
       "-e", "VITEST_MAX_THREADS=2", "-e", "VITEST_MIN_THREADS=1", "-e", "VITEST_MAX_FORKS=2", "-e", "VITEST_MIN_FORKS=1",
       CLAUDE,
@@ -583,7 +589,7 @@ describe("terminalRemoteArgs / cardAttachArgs (the websocket's COMPLETE attach-o
     const args = ws.terminalRemoteArgs("c", "card-a1b2c3d4", "/work/x-worktrees/y", { ...base, shell: true });
     expect(args[args.indexOf("-s") + 1]).toBe("card-a1b2c3d4-sh");
     expect(args[args.indexOf("-c") + 1]).toBe("/work/x-worktrees/y");
-    expect(args.at(-1)).toBe("exec bash");
+    expect(args.at(-1)).toBe(`mkdir -p "$TMPDIR" 2>/dev/null; exec bash`);
     expect(args.join(" ")).not.toContain("claude");
     // still attach-or-create (-A) — reopening the shell returns to the same session
     expect(args).toContain("-A");
@@ -610,7 +616,7 @@ describe("terminalRemoteArgs / cardAttachArgs (the websocket's COMPLETE attach-o
 
     const sh = ws.cardAttachArgs(CONTAINER, p2, c2, { shell: true });
     expect(sh).toContain(`${card.tmuxSession}-sh`);
-    expect(sh.at(-1)).toBe("exec bash");
+    expect(sh.at(-1)).toBe(`mkdir -p "$TMPDIR" 2>/dev/null; exec bash`);
   });
 
   it("the attach carries the card's git include — the PATH, never the token — and never exports GH_TOKEN", async () => {
@@ -749,7 +755,7 @@ describe("pause / resume (the session dies; reopening returns to the SAME conver
     const base = { cardId: "id-1", statusUrl: STATUS_URL };
     expect(ws.terminalRemoteArgs("c", "card-1", "/w", base).at(-1)).toBe(CLAUDE);
     expect(ws.terminalRemoteArgs("c", "card-1", "/w", { ...base, resume: true }).at(-1)).toBe(CLAUDE_C);
-    expect(ws.terminalRemoteArgs("c", "card-1", "/w", { ...base, resume: true, shell: true }).at(-1)).toBe("exec bash");
+    expect(ws.terminalRemoteArgs("c", "card-1", "/w", { ...base, resume: true, shell: true }).at(-1)).toBe(`mkdir -p "$TMPDIR" 2>/dev/null; exec bash`);
 
     const { project, card } = await seed();
     expect(ws.cardAttachArgs(CONTAINER, project, card).at(-1)).toBe(CLAUDE);
@@ -767,7 +773,7 @@ describe("pause / resume (the session dies; reopening returns to the SAME conver
     await ws.openCard(c.id);
     expect(scriptAt(0)).toContain(sq(`${guard()}claude --resume ${SID} || claude -c || claude; exec bash`));
     expect(ws.cardAttachArgs(CONTAINER, project, c).at(-1)).toBe(`${guard()}claude --resume ${SID} || claude -c || claude; exec bash`);
-    expect(ws.cardAttachArgs(CONTAINER, project, c, { shell: true }).at(-1)).toBe("exec bash");
+    expect(ws.cardAttachArgs(CONTAINER, project, c, { shell: true }).at(-1)).toBe(`mkdir -p "$TMPDIR" 2>/dev/null; exec bash`);
 
     const cleared = await reg.updateCard(card.id, { resumeSessionId: null });
     expect(ws.cardAttachArgs(CONTAINER, project, cleared).at(-1)).toBe(CLAUDE_C);
@@ -843,6 +849,37 @@ describe("pause / resume (the session dies; reopening returns to the SAME conver
     expect(scriptAt(1)).toContain(`tmux kill-session -t '${card.tmuxSession}-sh'`);
   });
 
+  it("pauseCard: o turno do chat nativo vale antes de o board marcar o card como trabalhando", async () => {
+    const { card } = await seed();
+    await ws.openCard(card.id);
+    await reg.applyCardStatus(card.id, "waiting");
+    const agentState = await import("./agentState.js");
+    onTestFinished(agentState.onCardDriverProbe((cardId) => (cardId === card.id ? "turn" : "none")));
+    runScript.mockClear();
+    runScript.mockResolvedValue({ stdout: `${card.tmuxSession} idle\n`, stderr: "" });
+
+    const pending = await ws.pauseCard(card.id, "tester");
+
+    expect(pending.column).toBe("paused");
+    expect(pending.pausedAt ?? null).toBeNull();
+    expect(runScript).not.toHaveBeenCalled();
+  });
+
+  it("pauseCard: o turno que termina enquanto o runner é sondado deixa a pausa valer na hora", async () => {
+    const { card } = await seed();
+    await ws.openCard(card.id);
+    await reg.applyCardStatus(card.id, "working");
+    runScript.mockClear();
+    runScript.mockImplementation(async (script: string) => {
+      await reg.applyCardStatus(card.id, "waiting");
+      return probeAnswer(script, "busy") ?? { stdout: "", stderr: "" };
+    });
+
+    const paused = await ws.pauseCard(card.id, "tester");
+
+    expect(paused.pausedAt).toBeTypeOf("number");
+  });
+
   it("pauseCard: a session that is GONE pauses for real; an unreachable runner keeps the pause pending", async () => {
     const { card } = await seed();
     await ws.openCard(card.id);
@@ -862,6 +899,44 @@ describe("pause / resume (the session dies; reopening returns to the SAME conver
     const pending = await ws.pauseCard(other.id);
     expect(pending.pausedAt ?? null).toBeNull();
     expect(pending.column).toBe("paused");
+  });
+
+  it("pauseCard: com um turno do chat nativo em andamento, a pausa fica pendente mesmo com o painel do tmux ocioso", async () => {
+    const { card } = await seed();
+    await ws.openCard(card.id);
+    await reg.applyCardStatus(card.id, "working");
+    const agent = await import("./agentState.js");
+    onTestFinished(agent.onCardDriverProbe((cardId) => (cardId === card.id ? "turn" : "none")));
+    runScript.mockClear();
+    runScript.mockResolvedValue({ stdout: `${card.tmuxSession} idle\n`, stderr: "" });
+
+    const pending = await ws.pauseCard(card.id, "tester");
+
+    expect(pending.column).toBe("paused");
+    expect(pending.pausedAt ?? null).toBeNull();
+    expect(pending.status).toBe("working");
+    const killScripts = runScript.mock.calls.map(([script]) => String(script)).filter((script) => script.includes("kill-session"));
+    expect(killScripts).toEqual([]);
+  });
+
+  it("pauseCard: um turno do chat nativo que começa enquanto o runner é sondado também deixa a pausa pendente", async () => {
+    const { card } = await seed();
+    await ws.openCard(card.id);
+    await reg.applyCardStatus(card.id, "working");
+    const driver: { activity: DriverActivity } = { activity: "idle" };
+    const agent = await import("./agentState.js");
+    onTestFinished(agent.onCardDriverProbe((cardId) => (cardId === card.id ? driver.activity : "none")));
+    runScript.mockClear();
+    runScript.mockImplementation(async (script: string) => {
+      driver.activity = "turn";
+      return probeAnswer(script) ?? { stdout: "", stderr: "" };
+    });
+
+    const pending = await ws.pauseCard(card.id, "tester");
+
+    expect(pending.pausedAt ?? null).toBeNull();
+    const killScripts = runScript.mock.calls.map(([script]) => String(script)).filter((script) => script.includes("kill-session"));
+    expect(killScripts).toEqual([]);
   });
 
   it("pauseCard: a card never opened / unknown THROWS and nothing runs; a dead host does not undo the pause", async () => {
@@ -1694,40 +1769,96 @@ describe("image upload into the card", () => {
     expect(ws.uploadContentType("1731000000000-foto.jpg")).toBe("image/jpeg");
   });
 
+  async function uploadHost(runnerLine: string) {
+    const scratch = await mkdtemp(join(tmpdir(), "vh-upload-"));
+    onTestFinished(() => rm(scratch, { recursive: true, force: true }));
+    const pipeCommand = vi.fn(() => ({ file: "bash", args: ["-c", runnerLine.replaceAll("$SCRATCH", scratch)] }));
+    vi.mocked(host.hostExecutor).mockReturnValue({
+      kind: "local", label: "this machine", runScript, ptyCommand, pipeCommand,
+    } as unknown as import("../../runtime/host.js").HostExecutor);
+    return { pipeCommand, received: join(scratch, "received") };
+  }
+
   it("an upload named without an extension is written under a name the read accepts", async () => {
     const { card } = await seed();
-    const { path } = await ws.uploadCardImage(card.id, "README", Buffer.from("hello").toString("base64"));
+    await uploadHost("cat > /dev/null");
+    const { path } = await ws.uploadCardFile(card.id, "README", Readable.from([Buffer.from("hello")]), 5);
     const file = path.split("/").pop()!;
     expect(file).toMatch(/^\d+-readme\.bin$/);
     expect(ws.uploadContentType(file)).toBe("application/octet-stream");
   });
 
-  it("the base64 rides on the script's stdin, after one exec line — never in argv nor in a heredoc; the path comes back", async () => {
+  it("o arquivo cru vai pelo stdin do processo do runner, nunca em argv; o caminho volta", async () => {
     const { card } = await seed();
-    const b64 = Buffer.from("image-content").toString("base64");
-    const { path } = await ws.uploadCardImage(card.id, "Screen Area (1).PNG", b64, "local:tester");
+    const { pipeCommand, received } = await uploadHost("cat > $SCRATCH/received");
+    const content = Buffer.from("PK\x03\x04 $(reboot) `id`");
+    const { path } = await ws.uploadCardFile(card.id, "Notas Fiscais (1).ZIP", Readable.from([content]), content.length, "local:tester");
 
-    expect(path).toMatch(new RegExp(`^/work/\\.uploads/${card.id}/\\d+-screen-area-1-\\.png$`));
-    expect(runScript).toHaveBeenCalledTimes(1);
-    const script = scriptAt(0);
-    const [command, payload, rest] = script.split("\n");
-    // bash parses ONE line and hands the stream to docker: the payload is read by base64, not bash
-    expect(command).toMatch(new RegExp(`^exec docker exec -i '${CONTAINER}' sh -c `));
-    expect(command).toContain(`mkdir -p '\\''/work/.uploads/${card.id}'\\''`);
-    expect(command).toContain(`base64 -d > '\\''${path}'\\''`);
-    expect(payload).toBe(b64);
-    expect(rest).toBe("");
-    expect(script).not.toContain("<<");
+    expect(path).toMatch(new RegExp(`^/work/\\.uploads/${card.id}/\\d+-notas-fiscais-1-\\.zip$`));
+    expect(await readFile(received)).toEqual(content);
+    expect(pipeCommand).toHaveBeenCalledTimes(1);
+    expect(pipeCommand).toHaveBeenCalledWith(
+      ws.buildUploadCommand({ containerName: CONTAINER, destDir: `/work/.uploads/${card.id}`, destPath: path, bytes: content.length }),
+    );
+    expect(JSON.stringify(pipeCommand.mock.calls)).not.toContain("reboot");
+    expect(runScript).not.toHaveBeenCalled();
   });
 
-  it("refuses: over 10 MB, invalid base64 (injection) and an unknown card — nothing runs on the host", async () => {
+  it("recusa sem nome, sem tamanho, acima de 1 GB e card desconhecido — nada roda no host", async () => {
     const { card } = await seed();
-    const big = "A".repeat(Math.ceil(((ws.UPLOAD_MAX_BYTES + 3) * 4) / 3 / 4) * 4);
-    await expect(ws.uploadCardImage(card.id, "g.png", big)).rejects.toThrow(/10 MB/);
-    await expect(ws.uploadCardImage(card.id, "x.png", "abc'; rm -rf /; '")).rejects.toThrow(/invalid base64/);
-    await expect(ws.uploadCardImage(card.id, "x.png", "$(reboot)")).rejects.toThrow(/invalid base64/);
-    await expect(ws.uploadCardImage("nope", "x.png", "aGk=")).rejects.toThrow(/card not found/);
-    expect(runScript).not.toHaveBeenCalled();
+    const { pipeCommand } = await uploadHost("cat > /dev/null");
+    const body = () => Readable.from([Buffer.from("x")]);
+    await expect(ws.uploadCardFile(card.id, undefined, body(), 1)).rejects.toThrow(/file name is required/);
+    await expect(ws.uploadCardFile(card.id, "", body(), 1)).rejects.toThrow(/file name is required/);
+    await expect(ws.uploadCardFile(card.id, "a.zip", body(), Number.NaN)).rejects.toThrow(/file size is required/);
+    await expect(ws.uploadCardFile(card.id, "a.zip", body(), 0)).rejects.toThrow(/file size is required/);
+    await expect(ws.uploadCardFile(card.id, "a.zip", body(), ws.UPLOAD_MAX_BYTES + 1)).rejects.toThrow(/larger than 1 GB/);
+    await expect(ws.uploadCardFile("nope", "a.zip", body(), 1)).rejects.toThrow(/card not found/);
+    expect(pipeCommand).not.toHaveBeenCalled();
+  });
+
+  it("1 GB exato passa da validação de tamanho: o teto é inclusivo", async () => {
+    const { card } = await seed();
+    const { pipeCommand } = await uploadHost("cat > /dev/null");
+    await expect(ws.uploadCardFile(card.id, "a.zip", Readable.from([Buffer.from("x")]), ws.UPLOAD_MAX_BYTES)).rejects.toThrow(/ended before the whole file/);
+    expect(pipeCommand).toHaveBeenCalledTimes(1);
+  });
+
+  it("o navegador que larga o envio no meio recebe a falha", async () => {
+    const { card } = await seed();
+    await uploadHost("cat > /dev/null");
+    const body = new PassThrough();
+    const upload = ws.uploadCardFile(card.id, "a.zip", body, 1_000);
+    body.write(Buffer.from("metade"));
+    body.destroy(new Error("aborted"));
+    await expect(upload).rejects.toThrow(/aborted/);
+  });
+
+  it("um envio parado por UPLOAD_STALL_MS é abandonado", async () => {
+    const { card } = await seed();
+    await uploadHost("cat > /dev/null");
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => { vi.useRealTimers(); });
+    const body = new PassThrough();
+    const upload = ws.uploadCardFile(card.id, "a.zip", body, 1_000);
+    const outcome = expect(upload).rejects.toThrow(/upload stalled/);
+    await vi.advanceTimersByTimeAsync(ws.UPLOAD_STALL_MS);
+    await outcome;
+  });
+
+  it("um runner que morre sem ler o arquivo dá o erro do runner, não o EPIPE do pipe", async () => {
+    const { card } = await seed();
+    await uploadHost("echo 'no such container' >&2; exit 1");
+    const big = Buffer.alloc(8 * 1024 * 1024);
+    await expect(ws.uploadCardFile(card.id, "a.zip", Readable.from([big]), big.length))
+      .rejects.toThrow(/the runner on this machine could not run the command: no such container/);
+  });
+
+  it("a host failure during the upload surfaces the clear runner error", async () => {
+    const { card } = await seed();
+    await uploadHost("cat > /dev/null; echo 'no such container' >&2; exit 1");
+    await expect(ws.uploadCardFile(card.id, "x.png", Readable.from([Buffer.from("hi")]), 2))
+      .rejects.toThrow(/the runner on this machine could not run the command: no such container/);
   });
 
   it("reads an upload back out of the runner, as the bytes plus what they are", async () => {
@@ -1888,17 +2019,6 @@ describe("image upload into the card", () => {
   it("um runner fora do ar não derruba a faxina — ela espera a próxima passada", async () => {
     runScript.mockRejectedValueOnce(new Error("runner unreachable"));
     await expect(ws.sweepCardUploads()).resolves.toBeUndefined();
-  });
-
-  it("buildUploadScript refuses a payload that is not strict base64", () => {
-    expect(() => ws.buildUploadScript({ containerName: "c", destDir: "/d", destPath: "/d/f", base64: "VIBEHUB_B64" }))
-      .toThrow(/invalid base64/);
-  });
-
-  it("a host failure during the upload surfaces the clear runner error", async () => {
-    const { card } = await seed();
-    runScript.mockRejectedValue(new host.HostExecError("no such container"));
-    await expect(ws.uploadCardImage(card.id, "x.png", "aGk=")).rejects.toThrow(/the runner on this machine could not run the command: no such container/);
   });
 });
 
@@ -2350,6 +2470,42 @@ describe("session probe (busy / idle / gone) and the pending-pause reconciler", 
     expect(runScript).not.toHaveBeenCalled();
   });
 
+  it("reconcilePausedCards: a pausa pendente espera o turno do chat nativo acabar, mesmo com o painel do tmux ocioso", async () => {
+    const { card } = await seed();
+    await ws.openCard(card.id);
+    await reg.applyCardStatus(card.id, "working");
+    const driver: { activity: DriverActivity } = { activity: "turn" };
+    const agent = await import("./agentState.js");
+    onTestFinished(agent.onCardDriverProbe((cardId) => (cardId === card.id ? driver.activity : "none")));
+    runScript.mockResolvedValue({ stdout: `${card.tmuxSession} idle\n`, stderr: "" });
+    await ws.pauseCard(card.id);
+
+    expect(await ws.reconcilePausedCards()).toBe(0);
+    expect((await reg.getCard(card.id))?.pausedAt ?? null).toBeNull();
+
+    driver.activity = "idle";
+    expect(await ws.reconcilePausedCards()).toBe(1);
+    expect((await reg.getCard(card.id))?.pausedAt).toBeTypeOf("number");
+  });
+
+  it("reconcilePausedCards: um turno do chat nativo que começa enquanto o runner é sondado segura a pausa pendente", async () => {
+    const { card } = await seed();
+    await ws.openCard(card.id);
+    await reg.applyCardStatus(card.id, "working");
+    const driver: { activity: DriverActivity } = { activity: "turn" };
+    const agent = await import("./agentState.js");
+    onTestFinished(agent.onCardDriverProbe((cardId) => (cardId === card.id ? driver.activity : "none")));
+    await ws.pauseCard(card.id);
+    driver.activity = "idle";
+    runScript.mockImplementation(async (script: string) => {
+      driver.activity = "turn";
+      return probeAnswer(script) ?? { stdout: "", stderr: "" };
+    });
+
+    expect(await ws.reconcilePausedCards()).toBe(0);
+    expect((await reg.getCard(card.id))?.pausedAt ?? null).toBeNull();
+  });
+
   it("reconcilePausedCards: a card that is really working is NOT cut off, and cards outside Paused are never touched", async () => {
     const { project, card } = await seed();
     await ws.openCard(card.id);
@@ -2457,6 +2613,11 @@ describe("card push as the project's GitHub connection (GH_TOKEN)", () => {
   it("the session the open creates includes the card's git config — every git of the card, any repository", () => {
     const tmux = ws.buildOpenScript(openOpts).split("\n").find((l) => l.includes("tmux new-session"))!;
     for (const v of gitEnvFor("id-1")) expect(tmux).toContain(`-e ${sq(v)}`);
+  });
+
+  it("a sessão do card nasce com o /tmp DELE: TMPDIR/TMP/TEMP/CLAUDE_CODE_TMPDIR em /tmp/vibehub/<cardId>", () => {
+    const tmux = ws.buildOpenScript(openOpts).split("\n").find((line) => line.includes("tmux new-session"))!;
+    for (const assignment of tmpEnvFor("id-1")) expect(tmux).toContain(`-e ${sq(assignment)}`);
   });
 
   it("openCard resolves the token even WITHOUT an explicit connection (first-account fallback) — gh in the card never acts as the ambient login", async () => {
@@ -2567,6 +2728,27 @@ describe("buildCardPurgeScript (everything the card left on the runner's disk)",
     expect(s).toContain(`rm -f '/root/.vibehub/git/${CARD_ID}.gitconfig' '/root/.vibehub/git/${CARD_ID}.gitconfig'.*`);
     // Cookies and logged-in sessions of the card's browser.
     expect(s).toContain(`rm -rf '/work/.browser/card-e3f1ab5a'`);
+  });
+
+  it("apaga o /tmp do card e as saídas de tarefa do Claude Code gravadas antes do TMPDIR por card", () => {
+    const purgeScript = script();
+    expect(purgeScript).toContain(`rm -rf '/tmp/vibehub/${CARD_ID}' 2>/dev/null || true`);
+    expect(purgeScript).toContain(`rm -rf /tmp/claude-[0-9]*/'-work-acme--erp-aux-worktrees-deletar-card' 2>/dev/null || true`);
+  });
+
+  it("mata pelo ambiente todo processo do card, inclusive o que saiu da árvore do tmux (setsid, nohup)", () => {
+    const purgeScript = script();
+    expect(purgeScript).toContain(`grep -lsxzF 'VIBEHUB_CARD_ID=${CARD_ID}' /proc/[0-9]*/environ`);
+    expect(purgeScript.indexOf("VIBEHUB_CARD_ID=")).toBeLessThan(purgeScript.indexOf(`rm -rf '${CWD}'`));
+  });
+
+  it("mede o que vai liberar antes de apagar e informa numa linha própria", () => {
+    const purgeScript = script();
+    expect(purgeScript.indexOf("VIBEHUB_PURGE_FREED_KB")).toBeLessThan(purgeScript.indexOf(`rm -rf '${CWD}'`));
+    expect(ws.parsePurgeFreedBytes("x\nVIBEHUB_PURGE_FREED_KB 2048\n")).toBe(2048 * 1024);
+    expect(ws.parsePurgeFreedBytes("sem marcador")).toBeUndefined();
+    expect(purgeScript).toContain("FREED_KB=$(timeout 60 du ");
+    expect(purgeScript).toContain(`[ -n "$FREED_KB" ] && echo "VIBEHUB_PURGE_FREED_KB $FREED_KB" || true`);
   });
 
   it("erases the CONVERSATION: the transcripts of every account profile, their todos and the prompt history", () => {

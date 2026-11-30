@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Finding, Review } from "./model.js";
 import {
-  authorFixPrompt, authorSuggestionsPrompt, phaseNoticeText, reviewerApprovePrompt, reviewerDeltaPrompt, reviewerRoundPrompt,
+  authorFixPrompt, authorMergeGatePrompt, authorSuggestionsPrompt, phaseNoticeText, reviewerApprovePrompt, reviewerDeltaPrompt, reviewerRoundPrompt,
 } from "./prompts.js";
 
 function review(findings: Finding[] = []): Review {
@@ -11,6 +11,62 @@ function review(findings: Finding[] = []): Review {
     round: 1, phase: "reviewing", findings, log: [], nudges: 0, createdAt: 0, updatedAt: 0,
   };
 }
+
+describe("verificação do merge vermelha: o que o autor recebe", () => {
+  it("diz o comando que falhou com a base do PR, traz o fim da saída e lembra que a verificação roda na worktree dele", () => {
+    const text = authorMergeGatePrompt({
+      ...review(), phase: "ready", reviewedSha: "a".repeat(40),
+      mergeGate: { sha: "a".repeat(40), state: "failed", output: "FAIL back/src/x.test.ts", at: 1 },
+    });
+    expect(text).toContain("npm run verify:changed -- origin/main");
+    expect(text).toContain("FAIL back/src/x.test.ts");
+    expect(text).toMatch(/deixe-a no commit que subiu, sem mudança não commitada/);
+    expect(text).toMatch(/ao fim do seu turno o vibehub roda a verificação de novo/);
+    expect(text).not.toMatch(/gh run rerun|GitHub Actions/);
+  });
+});
+
+describe("rodada 1 do revisor: a frota de agentes", () => {
+  it("roda a frota pelo script plantado no runner, com os args da PR, e espera o resultado antes de submeter", () => {
+    const text = reviewerRoundPrompt(review());
+    expect(text).toContain('Workflow({ scriptPath: "/root/.vibehub-workflows/pr-analysis.js"');
+    expect(text).toContain('"prNumber":7');
+    expect(text).toContain('"branch":"b"');
+    expect(text).toContain('"base":"main"');
+    expect(text).toMatch(/espere a notificação/i);
+    expect(text.indexOf("Workflow({")).toBeLessThan(text.indexOf("/code-review high"));
+  });
+});
+
+describe("rodadas 2 e 3 do revisor: a frota só no que mudou", () => {
+  it("o comentário que virou commit volta ao revisor, que roda a frota só no diff desde o sha revisado e confere a lista fechada com ela", () => {
+    const text = reviewerDeltaPrompt({ ...review(), round: 2, reviewedSha: "a".repeat(40) });
+    expect(text).toContain('Workflow({ scriptPath: "/root/.vibehub-workflows/pr-analysis.js"');
+    expect(text).toContain(`"sinceSha":"${"a".repeat(40)}"`);
+    expect(text).toContain(`git diff ${"a".repeat(40)}..HEAD`);
+  });
+
+  it("com merge da base desde o sha revisado, o revisor tira o sinceSha e a frota lê o PR inteiro, sem o código da base", () => {
+    const text = reviewerDeltaPrompt({ ...review(), round: 2, reviewedSha: "a".repeat(40) });
+    expect(text).toMatch(new RegExp(`git rev-list --merges ${"a".repeat(40)}\\.\\.HEAD[^\\n]*tire o sinceSha do args`));
+  });
+
+  it("rodada 1, e rodada sem sha revisado, rodam a frota no PR inteiro, sem sinceSha", () => {
+    expect(reviewerRoundPrompt(review())).not.toContain("sinceSha");
+    expect(reviewerDeltaPrompt({ ...review(), round: 2 })).not.toContain("sinceSha");
+  });
+});
+
+describe("frota do revisor interrompida por um deploy", () => {
+  it.each([
+    ["rodada 1", reviewerRoundPrompt(review())],
+    ["rodada 2", reviewerDeltaPrompt({ ...review(), round: 2, reviewedSha: "a".repeat(40) })],
+  ])("na %s, a frota que parou sem resultado é relançada pelo runId, com os agentes já concluídos no cache", (_round, text) => {
+    expect(text).toMatch(
+      /parar sem resultado[^\n]*relance uma vez[^\n]*resumeFromRunId: "<runId do lançamento>"[^\n]*os agentes que já terminaram voltam do cache/,
+    );
+  });
+});
 
 describe("prompts da revisão: achado explicado", () => {
   it("o revisor é instruído a mandar o problema e como resolver, não só o título", () => {
@@ -47,6 +103,24 @@ describe("prompts da revisão: achado explicado", () => {
     expect(authorSuggestionsPrompt(review([f]), [f], { by: "cesar" })).not.toContain("problema:");
   });
 
+  it("o revisor é instruído a dar 2 ou 3 respostas concretas a cada dúvida, a recomendada primeiro", () => {
+    const text = reviewerRoundPrompt(review());
+    expect(text).toMatch(/answerOptions\?/);
+    expect(text).toMatch(/- answerOptions: obrigatório em question: 2 ou 3 respostas concretas/);
+    expect(text).toMatch(/a primeira é a que você recomenda/);
+  });
+
+  it("a IA do autor e o revisor leem o que a pessoa respondeu à dúvida, como a ordem a cumprir", () => {
+    const answeredDoubt: Finding = {
+      id: "f1", severity: "question", title: "CPF repetido", status: "open", introducedInRound: 1, problem: "p",
+      answerOptions: ["Recusar o CPF repetido agora", "Registrar como pendência"], humanDecision: "block",
+      humanAnswer: "Recusar o CPF repetido agora",
+    };
+    const said = "resposta de quem decidiu (faça o que ela diz): Recusar o CPF repetido agora";
+    expect(authorFixPrompt(review([answeredDoubt]))).toContain(said);
+    expect(reviewerDeltaPrompt({ ...review([answeredDoubt]), round: 2 })).toContain(said);
+  });
+
   it("sugestão já pedida ao autor sai marcada no texto, com quem pediu", () => {
     const f: Finding = {
       id: "f1", severity: "suggestion", title: "t", status: "open", introducedInRound: 1, requested: { by: "mussa", at: 1 },
@@ -61,7 +135,7 @@ describe("autonomia corretiva: bug no que o PR fez se corrige, melhoria fora do 
   it("o revisor classifica bug ou incongruência no que o PR fez como bloqueante ou dúvida, nunca como sugestão", () => {
     const text = reviewerRoundPrompt(review());
     expect(text).toContain("Bug ou incongruência no que o PR fez não é sugestão");
-    expect(text).toMatch(/volta desnecessária, o que fica fora do escopo do PR/);
+    expect(text).toMatch(/melhoria opcional, o que fica fora do escopo do PR/);
   });
 
   it("o autor corrige sem perguntar o que é bug, não amplia escopo, e na dúvida de intenção explica em vez de aplicar", () => {
@@ -110,11 +184,18 @@ describe("prompts da revisão: o merge por ordem", () => {
 });
 
 describe("prompts da revisão: tempo de cada rodada", () => {
-  it("revisor e autor testam por recorte e deixam a suíte inteira com o CI", () => {
+  it("revisor e autor testam por recorte e sabem que antes do merge o vibehub roda o verify:changed, sem mandar ler o CI", () => {
     const delta = { ...review(), round: 2, reviewedSha: "a".repeat(40) };
     for (const text of [reviewerRoundPrompt(review()), reviewerDeltaPrompt(delta), authorFixPrompt(review())]) {
       expect(text).toMatch(/rode só os testes do que o PR tocou/);
-      expect(text).toMatch(/A suíte inteira é do CI: confira com `gh pr checks`/);
+      expect(text).toMatch(/antes do merge o vibehub roda o verify:changed do repositório/);
+      expect(text).not.toMatch(/gh pr checks|do CI/);
+    }
+  });
+
+  it("comando de teste longo troca por recorte no mesmo limite do AGENTS.md, uns 2 minutos", () => {
+    for (const text of [reviewerRoundPrompt(review()), authorFixPrompt(review())]) {
+      expect(text).toContain("Comando que passaria de uns 2 minutos troca por um recorte menor");
     }
   });
 
@@ -154,17 +235,43 @@ describe("quem age em cada achado: revisor e autor leem as mesmas classes", () =
   const improvement: Finding = {
     id: "f1", severity: "improvement", title: "tira a duplicação", status: "open", introducedInRound: 1, file: "src/a.ts", fix: "x",
   };
+  const delta = { ...review([improvement]), round: 2, reviewedSha: "a".repeat(40) };
+  const texts = [
+    reviewerRoundPrompt(review()), reviewerDeltaPrompt(delta), authorFixPrompt(review([improvement])),
+    authorSuggestionsPrompt(review([improvement]), [improvement], { by: "cesar" }),
+  ];
 
   it("o mesmo bloco de classes chega ao revisor (rodada e delta) e ao autor (correção e sugestões)", () => {
-    const delta = { ...review([improvement]), round: 2, reviewedSha: "a".repeat(40) };
-    const texts = [
-      reviewerRoundPrompt(review()), reviewerDeltaPrompt(delta), authorFixPrompt(review([improvement])),
-      authorSuggestionsPrompt(review([improvement]), [improvement], { by: "cesar" }),
-    ];
     for (const text of texts) {
       expect(text).toContain("Autonomia técnica não é autonomia de produto");
       expect(text).toMatch(/- improvement — a IA do autor aplica sozinha/);
       expect(text).toMatch(/- question — espera a decisão de uma pessoa/);
+    }
+  });
+
+  it("revisor e autor leem que estilo, nome, comentário ou volta que viola regra escrita é blocking com proof.kind = rule", () => {
+    for (const text of texts) {
+      expect(text).toMatch(/Linha do PR que viola uma regra escrita do repo \(AGENTS\.md, CLAUDE\.md ou equivalente\) é blocking com proof\.kind = rule, mesmo quando é de estilo, nome, comentário, duplicação ou volta desnecessária/);
+      expect(text).toMatch(/se uma regra escrita exige a melhoria, é blocking/);
+      expect(text).not.toMatch(/fugir do padrão estabelecido do repo;/);
+    }
+  });
+
+  it("estilo e nome sem regra escrita que os decida continuam sugestão", () => {
+    for (const text of texts) {
+      expect(text).toContain("automática (estilo, nome ou refatoração que nenhuma regra escrita decide, o que fica fora do escopo do PR");
+    }
+  });
+
+  it("o autor corrige bug com o teste que falha sem a correção, visto vermelho antes do verde", () => {
+    for (const text of [authorFixPrompt(review([improvement])), authorSuggestionsPrompt(review([improvement]), [improvement], { by: "cesar" })]) {
+      expect(text).toContain("com commit e com um teste que falha sem a correção (o vermelho visto antes do verde)");
+    }
+  });
+
+  it("o autor não recebe ordem de recusar volta desnecessária que o revisor bloqueou por regra escrita", () => {
+    for (const text of [authorFixPrompt(review([improvement])), authorSuggestionsPrompt(review([improvement]), [improvement], { by: "cesar" })]) {
+      expect(text).toContain("- Fora do escopo, feature nova ou mudança de uma decisão intencional: não faça; responda explicando.");
     }
   });
 
@@ -214,6 +321,19 @@ describe("prompt da análise de PR", () => {
     expect(proofRule).toBeLessThan(text.indexOf("Precisa de prova (regras acima)"));
   });
 
+  it("a correção de cada achado e a reconferência avisam o painel pela vibehub_analysis_step, com o card certo", async () => {
+    const { analysisPrompt } = await import("./prompts.js");
+    const text = analysisPrompt(input);
+    expect(text).toContain('vibehub_analysis_step com card: "card-9", kind: "fixing" e findingId');
+    expect(text).toContain('kind: "fixed", findingId e commit');
+    expect(text).toContain('vibehub_analysis_step com card: "card-9", kind: "recheck"');
+  });
+
+  it("correção entregue depois do done grava o done de novo, para o selo acompanhar", async () => {
+    const { analysisPrompt } = await import("./prompts.js");
+    expect(analysisPrompt(input)).toContain("toda correção entregue depois do done (verificação vermelha, reconferência) grava o done de novo");
+  });
+
   it("parte do código atual da PR e lê as regras do repositório antes de julgar", async () => {
     const { analysisPrompt } = await import("./prompts.js");
     const text = analysisPrompt(input);
@@ -249,6 +369,14 @@ describe("prompt da análise de PR", () => {
   it("o relatório done leva o headSha do passo 1, não o das correções, como o servidor exige", async () => {
     const { analysisPrompt } = await import("./prompts.js");
     expect(analysisPrompt(input)).toMatch(/stage: "done"[^\n]*o mesmo headSha do passo 1/);
+  });
+
+  it("entrega sem authorized por conta própria, e mergeia com authorized e from = o próprio card quando a pessoa manda", async () => {
+    const { analysisPrompt } = await import("./prompts.js");
+    const text = analysisPrompt(input);
+    expect(text).toMatch(/Entregue as correções[^\n]*sem authorized/);
+    expect(text).toMatch(/Se a pessoa mandar mergear[^\n]*vibehub_deliver com card = "card-9", from = "card-9", branch = "dev" e authorized: true/);
+    expect(text).not.toContain("o merge é de uma pessoa");
   });
 
   it("o relatório analysed vai uma vez só, como o servidor exige", async () => {
@@ -296,6 +424,24 @@ describe("prompt da análise de PR", () => {
     expect(text).toContain("git diff <sha analisado>..HEAD");
   });
 
+  it("as questions só são perguntadas depois que os bloqueantes foram corrigidos e entregues, todas numa pergunta só", async () => {
+    const { analysisPrompt } = await import("./prompts.js");
+    const text = analysisPrompt(input);
+    const askStep = text.indexOf("Pergunte as questions");
+    expect(askStep).toBeGreaterThan(text.indexOf("Entregue as correções"));
+    expect(text).toMatch(/question: não pergunte agora/);
+    expect(text).toMatch(/Pergunte as questions[^\n]*uma chamada só da AskUserQuestion/);
+  });
+
+  it("testes do achado filtrados durante a correção e uma rodada só do recorte no fim, sem repetir o que já passou", async () => {
+    const { analysisPrompt } = await import("./prompts.js");
+    const text = analysisPrompt(input);
+    expect(text).toMatch(/Durante a correção, rode só o teste do achado, filtrado pelo caso/);
+    expect(text).toMatch(/uma rodada só dos testes dos arquivos que você mexeu/);
+    expect(text).toMatch(/nunca a suíte inteira/);
+    expect(text).toMatch(/não rode de novo o teste que já passou/);
+  });
+
   it("classifica com o mesmo critério da revisão e só pergunta o que é de intenção", async () => {
     const { analysisPrompt, reviewerRoundPrompt: round } = await import("./prompts.js");
     const text = analysisPrompt(input);
@@ -304,16 +450,30 @@ describe("prompt da análise de PR", () => {
     expect(text).toContain(classes!);
   });
 
-  it("corrige com teste primeiro, comenta tudo na PR e entrega sem merge nem reescrever a descrição", async () => {
+  it("corrige com teste primeiro, comenta tudo na PR e entrega sem merge próprio nem reescrever a descrição", async () => {
     const { analysisPrompt } = await import("./prompts.js");
     const text = analysisPrompt(input);
     expect(text).toMatch(/teste que reproduz/);
-    expect(text).toContain("pulls/636/comments");
     expect(text).not.toContain("${");
-    expect(text).toContain("gh pr review 636 --comment");
     expect(text).toContain('vibehub_deliver com card = "card-9" e branch = "dev"');
-    expect(text).not.toMatch(/authorized: true/);
+    expect(text.split("\n").find((line) => line.startsWith("7."))).not.toContain("authorized: true");
     expect(text).toMatch(/sem title nem body/);
+  });
+
+  it("publica os comentários dos achados e o resumo numa única revisão COMMENT, como pede o AGENTS.md", async () => {
+    const { analysisPrompt } = await import("./prompts.js");
+    const publishStep = analysisPrompt(input).split("\n").find((line) => line.startsWith("9.")) ?? "";
+    expect(publishStep).toContain("pulls/636/reviews --method POST");
+    expect(publishStep).toContain('"event": "COMMENT"');
+    expect(publishStep).not.toContain("pulls/636/comments");
+    expect(publishStep).not.toContain("gh pr review 636 --comment");
+  });
+
+  it("revisão recusada por um comentário fora do diff: o achado vai para o resumo e a revisão sai de novo", async () => {
+    const { analysisPrompt } = await import("./prompts.js");
+    const publishStep = analysisPrompt(input).split("\n").find((line) => line.startsWith("9.")) ?? "";
+    expect(publishStep).toContain("422");
+    expect(publishStep).toContain("PENDING");
   });
 
   it("push recusado porque a PR andou: rebase sobre o código novo, nunca o reset que apagaria as correções", async () => {

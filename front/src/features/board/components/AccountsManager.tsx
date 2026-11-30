@@ -24,6 +24,7 @@ import {
 } from "@/features/board/api";
 import { AccountUsageBars, useMinuteTick } from "@/features/board/components/AccountUsageBars";
 import { AccountLoginDialog } from "@/features/board/components/AccountLoginDialog";
+import { AccountBackupSelect } from "@/features/accounts/components/AccountBackupSelect";
 import { t as translate, useT } from "@/i18n";
 
 /**
@@ -92,8 +93,16 @@ export function AccountsManager({ trigger = "icon" }: { trigger?: "icon" | "row"
   // The default profile's display name lives in settings; the input only syncs from the server
   // while it is not being typed in.
   const savedLabel = data?.defaultLabel ?? "";
+  const backupOptions = [
+    { slug: DEFAULT_ACCOUNT_SLUG, label: defaultAccountLabelOr(savedLabel) },
+    ...accounts.map((account) => ({ slug: account.slug, label: accountLabel(account) })),
+  ];
   const [labelDraft, setLabelDraft] = React.useState<string | null>(null);
   const labelValue = labelDraft ?? savedLabel;
+
+  const [nameDrafts, setNameDrafts] = React.useState<Record<string, string>>({});
+  const dropNameDraft = (slug: string) =>
+    setNameDrafts(({ [slug]: _dropped, ...rest }) => rest);
 
   const invalidate = () => {
     void queryClient.invalidateQueries({ queryKey: ACCOUNTS_KEY });
@@ -107,6 +116,24 @@ export function AccountsManager({ trigger = "icon" }: { trigger?: "icon" | "row"
       toast.success(translate("toast.defaultAccountRenamed"));
     },
     onError: (error) => toast.error(apiErrorMessage(error, translate("toast.defaultAccountRenameError"))),
+  });
+
+  const renameMutation = useMutation({
+    mutationFn: ({ slug, newName }: { slug: string; newName: string }) => boardApi.renameAccount(slug, newName),
+    onSuccess: (account) => {
+      queryClient.setQueryData<Awaited<ReturnType<typeof boardApi.listAccounts>>>(ACCOUNTS_KEY, (listed) =>
+        listed
+          ? { ...listed, accounts: listed.accounts.map((row) => (row.slug === account.slug ? account : row)) }
+          : listed,
+      );
+      dropNameDraft(account.slug);
+      invalidate();
+      toast.success(translate("toast.accountRenamed"));
+    },
+    onError: (error, { slug }) => {
+      dropNameDraft(slug);
+      toast.error(apiErrorMessage(error, translate("toast.accountRenameError")));
+    },
   });
 
   const createMutation = useMutation({
@@ -157,6 +184,15 @@ export function AccountsManager({ trigger = "icon" }: { trigger?: "icon" | "row"
       return;
     }
     labelMutation.mutate(labelDraft.trim());
+  }
+
+  function saveAccountName(account: { slug: string; name: string }) {
+    const typed = nameDrafts[account.slug]?.trim();
+    if (!typed || typed === account.name) {
+      dropNameDraft(account.slug);
+      return;
+    }
+    renameMutation.mutate({ slug: account.slug, newName: typed });
   }
 
   function submitAccount(event: React.FormEvent) {
@@ -299,6 +335,12 @@ export function AccountsManager({ trigger = "icon" }: { trigger?: "icon" | "row"
                     usage={usage?.bySlug?.[DEFAULT_ACCOUNT_SLUG]}
                     now={now}
                   />
+                  <AccountBackupSelect
+                    accountSlug={DEFAULT_ACCOUNT_SLUG}
+                    accountLabel={defaultAccountLabelOr(savedLabel)}
+                    value={data?.defaultBackup ?? null}
+                    options={backupOptions}
+                  />
                 </div>
                 {loginButton(
                   {
@@ -321,14 +363,32 @@ export function AccountsManager({ trigger = "icon" }: { trigger?: "icon" | "row"
                 return (
                   <div key={account.slug} className="flex items-center gap-2.5 px-3 py-2">
                     <div className="min-w-0 flex-1 space-y-1.5">
-                      <div title={label} className="truncate text-sm font-medium">
-                        {label}
-                      </div>
+                      <Input
+                        aria-label={t("accounts.accountName", { slug: account.slug })}
+                        title={label}
+                        className="h-7 text-sm font-medium"
+                        value={nameDrafts[account.slug] ?? account.name}
+                        disabled={renameMutation.isPending && renameMutation.variables?.slug === account.slug}
+                        onChange={(event) =>
+                          setNameDrafts((drafts) => ({ ...drafts, [account.slug]: event.target.value }))
+                        }
+                        onBlur={() => saveAccountName(account)}
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter") event.currentTarget.blur();
+                          else if (event.key === "Escape") dropNameDraft(account.slug);
+                        }}
+                      />
                       <div className="truncate font-mono text-[11px] text-muted-foreground">
                         {account.slug}
                         {hasToken ? t("accounts.tokenStoredSuffix") : ""}
                       </div>
                       <AccountUsageBars slug={account.slug} usage={usage?.bySlug?.[account.slug]} now={now} />
+                      <AccountBackupSelect
+                        accountSlug={account.slug}
+                        accountLabel={label}
+                        value={account.backupAccountSlug ?? null}
+                        options={backupOptions}
+                      />
                     </div>
                     {loginButton({ slug: account.slug, name: label, hasToken }, needsLogin(account.slug))}
                     {tokenButton({ slug: account.slug, name: label, hasToken })}

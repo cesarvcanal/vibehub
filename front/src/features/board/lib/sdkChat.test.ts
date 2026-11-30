@@ -10,6 +10,8 @@ import {
   expireBtwRows,
   BTW_EXPIRE_MS,
   currentActivity,
+  findLongToolWait,
+  LONG_TOOL_WAIT_SECONDS,
   decidePermission,
   deliveredUserTexts,
   dropRewoundRows,
@@ -141,6 +143,16 @@ describe("applySdkEvent", () => {
 
     const bad = feed([{ type: "result", isError: true, result: "boom" }]);
     expect(bad.rows[0]).toMatchObject({ kind: "error", text: "boom" });
+  });
+
+  it("o result do turno cortado por um envio urgente mantém o turno aceso quando o back diz que outro segue em voo", () => {
+    const cut = feed([
+      { type: "ready" },
+      { type: "tool_use", id: "t1", name: "Bash", input: { command: "npm test" } },
+      { type: "result", isError: false, turnActive: true },
+    ]);
+    expect(cut.turnActive).toBe(true);
+    expect(applySdkEvent(cut, { type: "result", isError: false, turnActive: false }).turnActive).toBe(false);
   });
 
   /**
@@ -2079,23 +2091,21 @@ describe("compactação — o medidor de contexto", () => {
   });
 });
 
-/**
- * THE ACCOUNT'S LOGIN DIED: state of the session, not a row — what the chat's reconnect warning reads. It comes
- * and goes with the back's frames, and a `ready` (a new driver) zeroes it: the back resends it right behind if
- * the login is still dead.
- */
-describe("login_failed — o login da conta do card morreu", () => {
-  it("liga com login_failed e desliga com login_restored, sem virar linha da conversa", () => {
-    const failed = feed([{ type: "ready" }, { type: "login_failed" }]);
-    expect(failed.loginFailed).toBe(true);
-    expect(failed.rows).toEqual([]);
-    expect(feed([{ type: "login_restored" }], failed).loginFailed).toBe(false);
+describe.each([
+  { accessLossType: "login_failed", scenario: "o login da conta do card morreu" },
+  { accessLossType: "subscription_disabled", scenario: "a organização da conta desativou o acesso por assinatura" },
+] as const)("$accessLossType — $scenario", ({ accessLossType }) => {
+  it("liga com o evento e desliga com login_restored, sem virar linha da conversa", () => {
+    const lost = feed([{ type: "ready" }, { type: accessLossType }]);
+    expect(lost.accountAccessLoss).toBe(accessLossType);
+    expect(lost.rows).toEqual([]);
+    expect(feed([{ type: "login_restored" }], lost).accountAccessLoss).toBeNull();
   });
 
   it("um driver novo (ready) começa sem o aviso", () => {
-    const failed = feed([{ type: "ready" }, { type: "login_failed" }]);
-    expect(feed([{ type: "ready" }], failed).loginFailed).toBe(false);
-    expect(INITIAL_SDK_STATE.loginFailed).toBe(false);
+    const lost = feed([{ type: "ready" }, { type: accessLossType }]);
+    expect(feed([{ type: "ready" }], lost).accountAccessLoss).toBeNull();
+    expect(INITIAL_SDK_STATE.accountAccessLoss).toBeNull();
   });
 });
 
@@ -2141,5 +2151,100 @@ describe("lastLiveToolResult — o resultado de ferramenta que chegou ao vivo", 
     ]);
     const streaming = feed([{ type: "assistant_delta", text: "Relatório " }, { type: "assistant_delta", text: "gravado." }], settled);
     expect(streaming.lastLiveToolResult).toBe(settled.lastLiveToolResult);
+  });
+});
+
+describe("avisos de falha do vibehub no chat do card", () => {
+  const notice = (id: string, status: string, firstSeenAt = 1_000) => ({
+    id, source: "agent_report", status, explanation: `explicação ${id}`, occurrences: 1, firstSeenAt, lastSeenAt: firstSeenAt,
+  });
+
+  it("o retrato do attach substitui os avisos que a aba tinha", () => {
+    const before = feed([{ type: "platform_failures", notices: [notice("velho", "open")] }]);
+    const after = feed([{ type: "platform_failures", notices: [notice("novo", "open")] }], before);
+    expect(after.platformFailures.map((failure) => failure.id)).toEqual(["novo"]);
+    expect(after.rows).toEqual([]);
+  });
+
+  it("a mudança de status atualiza o aviso, e falha resolvida ou descartada sai", () => {
+    const shown = feed([{ type: "platform_failures", notices: [notice("f1", "open"), notice("f2", "open")] }]);
+    const investigating = feed([{ type: "platform_failure", notice: notice("f1", "investigating") }], shown);
+    expect(investigating.platformFailures.find((failure) => failure.id === "f1")?.status).toBe("investigating");
+    const settled = feed([
+      { type: "platform_failure", notice: notice("f1", "resolved") },
+      { type: "platform_failure", notice: notice("f2", "dismissed") },
+    ], investigating);
+    expect(settled.platformFailures).toEqual([]);
+  });
+
+  it("falha nova para o card entra na lista", () => {
+    const state = feed([{ type: "platform_failure", notice: notice("f9", "open") }]);
+    expect(state.platformFailures).toEqual([expect.objectContaining({ id: "f9", explanation: "explicação f9" })]);
+  });
+
+  it("o ready de um driver que sobe depois do retrato não apaga os avisos", () => {
+    const shown = feed([{ type: "platform_failures", notices: [notice("f1", "open")] }]);
+    expect(feed([{ type: "ready" }], shown).platformFailures).toHaveLength(1);
+  });
+
+  it("aviso malformado não entra nem apaga os que valem", () => {
+    const shown = feed([{ type: "platform_failures", notices: [notice("f1", "open")] }]);
+    expect(feed([{ type: "platform_failure", notice: { id: 3 } }], shown).platformFailures).toHaveLength(1);
+    expect(feed([{ type: "platform_failures", notices: [{ id: "x" }, notice("f2", "open")] }]).platformFailures.map((failure) => failure.id)).toEqual(["f2"]);
+  });
+});
+
+describe("findLongToolWait (o agente preso esperando um comando)", () => {
+  function turnRunning(tool: { name: string; input: unknown; parentToolUseId?: string }, elapsedSeconds: number): SdkChatState {
+    const turnStarted = appendUserRow(applySdkEvent(INITIAL_SDK_STATE, { type: "ready" }), "checa os testes", undefined, { awaiting: true });
+    return feed([
+      { type: "tool_use", id: "t1", ...tool },
+      { type: "tool_progress", id: "t1", elapsedSeconds },
+    ], turnStarted);
+  }
+
+  it("avisa quando o comando do agente principal roda há mais que o limite, com a descrição dele", () => {
+    const state = turnRunning({ name: "Bash", input: { command: "timeout 400 sh -c 'until grep -q EXIT x.log; do sleep 5; done'", description: "Espera o fim da bateria" } }, LONG_TOOL_WAIT_SECONDS);
+    expect(findLongToolWait(state)).toEqual({ rowId: "t1", what: "Espera o fim da bateria", elapsedSeconds: LONG_TOOL_WAIT_SECONDS });
+  });
+
+  it("sem descrição, nomeia o comando", () => {
+    const state = turnRunning({ name: "Bash", input: { command: "sleep 300; echo done" } }, LONG_TOOL_WAIT_SECONDS + 5);
+    expect(findLongToolWait(state)?.what).toBe("sleep 300; echo done");
+  });
+
+  it("abaixo do limite não avisa", () => {
+    expect(findLongToolWait(turnRunning({ name: "Bash", input: { command: "npm test" } }, LONG_TOOL_WAIT_SECONDS - 1))).toBeNull();
+  });
+
+  it("comando que já devolveu resultado não avisa", () => {
+    const state = applySdkEvent(turnRunning({ name: "Bash", input: { command: "npm test" } }, LONG_TOOL_WAIT_SECONDS), { type: "tool_result", id: "t1", toolResult: {} });
+    expect(findLongToolWait(state)).toBeNull();
+  });
+
+  it.each([
+    ["subagente", { name: "Agent", input: { description: "revisa", prompt: "p" } }],
+    ["skill em segundo plano", { name: "Skill", input: { skill: "code-review" } }],
+  ])("delegação para %s não é comando preso: ela tem o próprio progresso", (_case, tool) => {
+    expect(findLongToolWait(turnRunning(tool, 10 * LONG_TOOL_WAIT_SECONDS))).toBeNull();
+  });
+
+  it("comando preso continua avisado quando um comando paralelo mais novo já terminou", () => {
+    const state = feed([
+      { type: "tool_use", id: "t2", name: "Read", input: { file_path: "a/b.ts" } },
+      { type: "tool_result", id: "t2", toolResult: {} },
+    ], turnRunning({ name: "Bash", input: { command: "sleep 300; echo done" } }, LONG_TOOL_WAIT_SECONDS));
+    expect(findLongToolWait(state)).toEqual({ rowId: "t1", what: "sleep 300; echo done", elapsedSeconds: LONG_TOOL_WAIT_SECONDS });
+  });
+
+  it("mensagem absorvida no turno não esconde o comando preso", () => {
+    const withMessage = appendUserRow(turnRunning({ name: "Bash", input: { command: "npm test" } }, LONG_TOOL_WAIT_SECONDS), "e aí?", undefined, { awaiting: true });
+    const state = applySdkEvent(withMessage, { type: "turn_absorbed" });
+    expect(findLongToolWait(state)?.rowId).toBe("t1");
+  });
+
+  it("comando de um turno que já acabou não avisa", () => {
+    const state = appendUserRow(turnRunning({ name: "Bash", input: { command: "npm test" } }, LONG_TOOL_WAIT_SECONDS), "outra coisa", undefined, { awaiting: true });
+    expect(findLongToolWait(state)).toBeNull();
   });
 });

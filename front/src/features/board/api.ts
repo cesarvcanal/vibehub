@@ -11,6 +11,7 @@ import type {
   BrainApplyResult,
   BrainWriteResult,
   Card,
+  AnalysisConversationResponse,
   CardAnalysisResponse,
   CardBrowserStatus,
   CardCapture,
@@ -278,6 +279,18 @@ export const boardApi = {
 
   readCardAnalysis: (cardId: string) => get<CardAnalysisResponse>(`/cards/${encodeURIComponent(cardId)}/analysis`),
 
+  readAnalysisConversation: (cardId: string) =>
+    get<AnalysisConversationResponse>(`/cards/${encodeURIComponent(cardId)}/analysis/conversation`).then((body) => body.conversation),
+
+  readReviewConversation: (cardId: string, runId: string, pr?: number) => {
+    const path = `/cards/${encodeURIComponent(cardId)}/review/conversation/${encodeURIComponent(runId)}`;
+    return get<AnalysisConversationResponse>(pr === undefined ? path : `${path}?pr=${pr}`).then((body) => body.conversation);
+  },
+
+  mergeCardAnalysis: (cardId: string) => post<unknown>(`/cards/${encodeURIComponent(cardId)}/analysis/merge`),
+
+  rerunCardAnalysisMergeGate: (cardId: string) => post<unknown>(`/cards/${encodeURIComponent(cardId)}/analysis/merge-gate`),
+
   /** Opens the analysis card of a PR (or answers with the active one). */
   startPrAnalysis: (id: string, prNumber: number, roles: AnalysisRoles) =>
     post<PrAnalysisStart>(`/projects/${encodeURIComponent(id)}/prs/${prNumber}/analysis`, roles),
@@ -364,28 +377,15 @@ export const boardApi = {
   readAttachmentPreview: (cardId: string, file: string) =>
     get<AttachmentPreview>(`/cards/${encodeURIComponent(cardId)}/uploads/${encodeURIComponent(file)}/preview`),
 
-  /**
-   * Uploads an image so the agent can read it. The running server takes JSON `{ name, content }`
-   * with base64 content (the doc says multipart); it answers with the path INSIDE the runner, which
-   * is what gets typed into the prompt.
-   *
-   * Under the upload watchdog: a request on a dead connection used to spin the chip forever (see
-   * `uploadWatchdog`). Silence is abandoned and the image sent again; past the last try it rejects,
-   * and the chip turns into an error with Retry.
-   */
-  uploadCardImage: (id: string, file: File): Promise<UploadResult> =>
-    uploadWithWatchdog(async ({ signal, onProgress }) => {
-      const content = await blobToBase64(file);
-      onProgress(false);
-      return await post<UploadResult>(
-        `/cards/${encodeURIComponent(id)}/upload`,
-        { name: file.name, content },
-        {
-          signal,
-          onUploadProgress: (e) => onProgress(e.total !== undefined && e.total > 0 && e.loaded >= e.total),
-        },
-      );
-    }),
+  uploadCardFile: (id: string, file: File): Promise<UploadResult> =>
+    uploadWithWatchdog(({ signal, onProgress }) =>
+      post<UploadResult>(`/cards/${encodeURIComponent(id)}/upload`, file, {
+        signal,
+        params: { name: file.name },
+        headers: { "content-type": "application/octet-stream" },
+        onUploadProgress: (e) => onProgress(e.total !== undefined && e.total > 0 && e.loaded >= e.total),
+      }),
+    ),
 
   /**
    * Sends a chat message: the server types it at the prompt of the SAME tmux session the terminal
@@ -420,6 +420,9 @@ export const boardApi = {
         agent: r?.agent ?? "none",
       }),
     ),
+
+  cancelCardWait: (id: string) => del<{ ok: true }>(`/cards/${encodeURIComponent(id)}/wait`),
+  fireCardWait: (id: string) => post<{ fired: true }>(`/cards/${encodeURIComponent(id)}/wait/fire`),
 
   cancelCardMessage: (id: string, messageId: string) =>
     del<{ ok: true }>(`/cards/${encodeURIComponent(id)}/messages/${encodeURIComponent(messageId)}`),
@@ -473,6 +476,7 @@ export const boardApi = {
     get<AccountsResponse & { accounts: BoardAccount[] }>("/accounts").then((r) => ({
       accounts: Array.isArray(r?.accounts) ? r.accounts : [],
       defaultLabel: r?.defaultLabel ?? "",
+      defaultBackup: r?.defaultBackup ?? null,
     })),
 
   accountTokens: () =>
@@ -492,6 +496,9 @@ export const boardApi = {
 
   createAccount: (label: string) =>
     post<{ account: BoardAccount }>("/accounts", { name: label }).then((r) => r.account),
+
+  renameAccount: (slug: string, name: string) =>
+    patch<{ account: BoardAccount }>(`/accounts/${encodeURIComponent(slug)}`, { name }).then((r) => r.account),
 
   deleteAccount: (slug: string) => del<unknown>(`/accounts/${encodeURIComponent(slug)}`),
 
@@ -643,8 +650,7 @@ export function blobToBase64(blob: Blob): Promise<string> {
   });
 }
 
-/** The runner rejects an image over 10 MB; catching it here saves a pointless round trip. */
-export const UPLOAD_MAX_BYTES = 10 * 1024 * 1024;
+export const UPLOAD_MAX_BYTES = 1024 ** 3;
 
 /** And a recording over 20 MB — about 40 minutes of Opus, far past the recorder's own 5-minute cap. */
 export const AUDIO_MAX_BYTES = 20 * 1024 * 1024;

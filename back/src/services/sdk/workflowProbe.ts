@@ -26,10 +26,11 @@ export interface WorkflowAgent {
   label: string;
   /** The script phase it runs in (the journal's `phase` / the meta's `workflowPhase`). "" = no phase. */
   phase: string;
-  /** `stopped` = it was in flight when the round ended (killed, or the probe gave up): it will never answer. */
+  model?: string;
   status: "running" | "done" | "stopped";
   /** What it returned, trimmed — only on the ones that finished. */
   result?: string;
+  error?: string;
   /** First and last `timestamp` of the transcript, in ms. Absent when the file has none. */
   startedAt?: number;
   lastAt?: number;
@@ -97,6 +98,8 @@ export interface WorkflowFeedItem {
 
 /** How many rounds the probe looks at (the most recent). Two cover "I ran it again to iterate". */
 export const RUNS_PROBED = 2;
+export const AGENT_RESULT_MAX = 4_000;
+export const AGENT_ERROR_MAX = 300;
 /** Cap on subagents LISTED per round — the count (`total`/`done`) is always from the whole journal. */
 const AGENTS_MAX = 200;
 /**
@@ -131,6 +134,24 @@ function readAt(file,start,bytes){
   finally{if(fd!==null)try{fs.closeSync(fd)}catch(e){}}
 }
 function statOf(file){try{return fs.statSync(file)}catch(e){return null}}
+function snapshotOf(file){
+  const none={status:'',errorById:new Map(),agentIds:null};
+  try{
+    const st=statOf(file);if(!st||st.size>8388608)return none;
+    const o=JSON.parse(fs.readFileSync(file,'utf8'));
+    if(!o||typeof o.status!=='string')return none;
+    const errorById=new Map(),agentIds=new Set();
+    for(const step of Array.isArray(o.workflowProgress)?o.workflowProgress:[]){
+      if(!step||!str(step.agentId))continue;
+      agentIds.add(step.agentId);
+      if(str(step.error))errorById.set(step.agentId,step.error.slice(0,${AGENT_ERROR_MAX}));
+    }
+    return {status:o.status.slice(0,32),errorById:errorById,agentIds:agentIds.size>0?agentIds:null};
+  }catch(e){return none}
+}
+function agentsOfAttempt(agents,snapshot){
+  return snapshot.agentIds?agents.filter(function(agent){return snapshot.agentIds.has(agent.id)}):agents;
+}
 function linesOf(text,cutHead,cutTail){const l=text.split('\n');if(cutTail)l.pop();if(cutHead)l.shift();return l}
 function parse(l){if(!l)return null;try{const o=JSON.parse(l);return o&&typeof o==='object'?o:null}catch(e){return null}}
 function ts(o){const t=typeof o.timestamp==='string'?Date.parse(o.timestamp):NaN;return Number.isFinite(t)?t:0}
@@ -189,7 +210,7 @@ function taskOf(lines,raw){
   return fallback;
 }
 function inspect(file){
-  const out={startedAt:0,lastAt:0,mtime:0,toolCount:0,partial:false,activity:null,task:''};
+  const out={startedAt:0,lastAt:0,mtime:0,toolCount:0,partial:false,activity:null,task:'',model:''};
   const st=statOf(file);if(!st||st.size<=0)return out;
   out.mtime=Math.round(st.mtimeMs);
   const size=st.size,whole=size<=${AGENT_HEAD_BYTES + AGENT_TAIL_BYTES};
@@ -202,6 +223,7 @@ function inspect(file){
   const counted=whole?[head]:[head,tail];
   for(const part of counted)for(const l of part){
     const o=parse(l);if(!o||o.type!=='assistant')continue;
+    if(o.message&&str(o.message.model)&&o.message.model.charAt(0)!=='<')out.model=o.message.model;
     for(const b of blocks(o))if(b&&b.type==='tool_use')out.toolCount++;
   }
   for(let i=tail.length-1;i>=0;i--){
@@ -253,26 +275,19 @@ function scriptOf(scriptsDir,runId){
   }catch(e){return {name:'',phases:[]}}
 }
 function agentOf(dir,a){
-  const meta=a.label&&a.phase?{}:metaOf(dir,a.id);
+  const meta=metaOf(dir,a.id);
   const info=inspect(p.join(dir,'agent-'+a.id+'.jsonl'));
   const out={id:a.id,status:a.status,label:a.label||str(meta.description)||info.task,phase:a.phase||str(meta.workflowPhase),toolCount:info.toolCount};
+  const model=info.model||str(meta.model);
+  if(model)out.model=model;
   if(a.result!==undefined)out.result=a.result;
+  if(a.error)out.error=a.error;
   if(info.startedAt)out.startedAt=info.startedAt;
   if(info.lastAt)out.lastAt=info.lastAt;
   if(a.status==='done'&&info.lastAt)out.endedAt=info.lastAt;
   if(info.partial)out.toolCountPartial=true;
   if(info.activity)out.activity=info.activity;
   return {agent:out,mtime:info.mtime};
-}
-// O snapshot que o harness grava ao lado de scripts/ quando a rodada ACABA. Só o status interessa;
-// o resto (resultado, progresso) pode ser grande — snapshot grande demais fica sem desfecho.
-function outcomeOf(scriptsDir,runId){
-  try{
-    const f=p.join(p.dirname(scriptsDir),runId+'.json');
-    const st=statOf(f);if(!st||st.size>8388608)return '';
-    const o=JSON.parse(fs.readFileSync(f,'utf8'));
-    return o&&typeof o.status==='string'?o.status.slice(0,32):'';
-  }catch(e){return ''}
 }
 function main(dir,scriptsDir,settled){
   let names=[];
@@ -295,14 +310,21 @@ function main(dir,scriptsDir,settled){
       if(!o||!o.agentId)continue;
       const a=agents.get(o.agentId)||{id:o.agentId,status:'running',label:'',phase:''};
       if(o.type==='started'){if(!a.label)a.label=str(o.label);if(!a.phase)a.phase=str(o.phase)}
+      if(o.type==='failed')a.status='stopped';
       if(o.type==='result'){
         a.status='done';
         const v=o.result;
-        a.result=(typeof v==='string'?v:JSON.stringify(v==null?'':v)).replace(/\s+/g,' ').slice(0,400);
+        a.result=(typeof v==='string'?v:JSON.stringify(v==null?'':v)).slice(0,${AGENT_RESULT_MAX});
       }
       agents.set(o.agentId,a);
     }
-    const all=Array.from(agents.values());
+    const snapshot=snapshotOf(p.join(p.dirname(scriptsDir),r.runId+'.json'));
+    const all=agentsOfAttempt(Array.from(agents.values()),snapshot);
+    for(const a of all){
+      if(a.status==='done'||!snapshot.errorById.has(a.id))continue;
+      a.status='stopped';
+      a.error=snapshot.errorById.get(a.id);
+    }
     const done=all.filter(function(a){return a.status==='done'}).length;
     const list=[];let first=0,oldest=0;
     for(const a of all.slice(0,${AGENTS_MAX})){
@@ -316,8 +338,7 @@ function main(dir,scriptsDir,settled){
     const script=scriptOf(scriptsDir,r.runId);
     const run={runId:r.runId,name:script.name,phases:script.phases,at:r.at,total:all.length,done:done,agents:list};
     if(first||oldest)run.startedAt=first||oldest;
-    const outcome=outcomeOf(scriptsDir,r.runId);
-    if(outcome)run.outcome=outcome;
+    if(snapshot.status)run.outcome=snapshot.status;
     out.push(run);
   }
   return out;
@@ -407,6 +428,115 @@ export function buildAgentFeedProbeScript(
   );
 }
 
+export interface FleetConversationAgent {
+  id: string;
+  label: string;
+  phase: string;
+  status: "running" | "done";
+  model?: string;
+}
+
+export interface FleetConversationItem extends WorkflowFeedItem {
+  agentId: string;
+}
+
+export interface FleetConversation {
+  runId: string;
+  finished: boolean;
+  agents: FleetConversationAgent[];
+  items: FleetConversationItem[];
+}
+
+const CONVERSATION_TEXT_MAX = 2_000;
+const CONVERSATION_ITEMS_PER_AGENT = 80;
+const STRUCTURED_OUTPUT_MAX = 8_000;
+
+export const FLEET_CONVERSATION_PROBE_JS = PROBE_COMMON_JS + String.raw`
+function str(v){return typeof v==='string'?v:''}
+function speech(b){const t=String(b.text==null?'':b.text).trim().slice(0,${CONVERSATION_TEXT_MAX});return t?{kind:'text',text:t}:null}
+function resultText(c){
+  if(typeof c==='string')return c;
+  return Array.isArray(c)?c.map(function(b){return b&&b.type==='text'&&b.text||''}).join(' '):'';
+}
+function runsOf(base){
+  let sessions=[];
+  try{sessions=fs.readdirSync(base)}catch(e){return []}
+  const runs=[];
+  for(const session of sessions){
+    const dir=p.join(base,session,'subagents','workflows');
+    let names=[];
+    try{names=fs.readdirSync(dir)}catch(e){continue}
+    for(const name of names){
+      if(!${RUN_ID_RE}.test(name))continue;
+      const st=statOf(p.join(dir,name,'journal.jsonl'));
+      if(st)runs.push({runId:name,dir:p.join(dir,name),at:st.mtimeMs});
+    }
+  }
+  return runs.sort(function(a,b){return b.at-a.at});
+}
+function metaOf(dir,id){
+  try{const o=JSON.parse(fs.readFileSync(p.join(dir,'agent-'+id+'.meta.json'),'utf8'));return o&&typeof o==='object'?o:{}}
+  catch(e){return {}}
+}
+function talkOf(dir,agent){
+  const file=p.join(dir,'agent-'+agent.id+'.jsonl');
+  const st=statOf(file);if(!st||st.size<=0)return {items:[],model:''};
+  const whole=st.size<=${FEED_TAIL_BYTES};
+  const lines=linesOf(readAt(file,whole?0:st.size-${FEED_TAIL_BYTES},whole?st.size:${FEED_TAIL_BYTES}),!whole,false);
+  const items=[];let model='';
+  for(const l of lines){
+    const o=parse(l);if(!o)continue;
+    const at=ts(o);
+    if(o.type==='assistant'){
+      if(o.message&&str(o.message.model)&&o.message.model.charAt(0)!=='<')model=o.message.model;
+      for(const b of blocks(o)){
+        const said=b&&b.type==='tool_use'&&b.name==='StructuredOutput';
+        const s=said?{kind:'text',text:flat(JSON.stringify(b.input==null?'':b.input),${STRUCTURED_OUTPUT_MAX})}:b&&b.type==='text'?speech(b):step(b,${CONVERSATION_TEXT_MAX});
+        if(s){s.at=at;s.agentId=agent.id;items.push(s)}
+      }
+    }else if(o.type==='user'){
+      for(const b of blocks(o))if(b&&b.type==='tool_result')items.push({agentId:agent.id,at:at,kind:'result',text:flat(resultText(b.content),300)});
+    }
+  }
+  return {items:items.slice(-${CONVERSATION_ITEMS_PER_AGENT}),model:model};
+}
+function main(base,runId){
+  const runs=runsOf(base);
+  const run=runId?runs.find(function(candidate){return candidate.runId===runId}):runs[0];if(!run)return null;
+  let lines=[];
+  try{lines=fs.readFileSync(p.join(run.dir,'journal.jsonl'),'utf8').split('\n')}catch(e){}
+  const agents=new Map();
+  for(const l of lines){
+    const o=parse(l);
+    if(!o||!${AGENT_ID_RE}.test(str(o.agentId)))continue;
+    const a=agents.get(o.agentId)||{id:o.agentId,label:'',phase:'',status:'running'};
+    if(o.type==='started'){if(!a.label)a.label=str(o.label);if(!a.phase)a.phase=str(o.phase)}
+    if(o.type==='result')a.status='done';
+    agents.set(o.agentId,a);
+  }
+  const list=[],items=[];
+  const snapshot=snapshotOf(p.join(run.dir,'..','..','..','workflows',run.runId+'.json'));
+  for(const a of agentsOfAttempt(Array.from(agents.values()),snapshot).slice(0,${AGENTS_MAX})){
+    const meta=metaOf(run.dir,a.id);
+    const talk=talkOf(run.dir,a);
+    const agent={id:a.id,label:a.label||str(meta.description),phase:a.phase||str(meta.workflowPhase),status:a.status};
+    const model=talk.model||str(meta.model);
+    if(model)agent.model=model;
+    list.push(agent);
+    for(const item of talk.items)items.push(item);
+  }
+  items.sort(function(x,y){return x.at-y.at});
+  return {runId:run.runId,agents:list,items:items};
+}
+console.log(JSON.stringify(main(process.argv[1]||'',process.argv[2]||'')));
+`.trim();
+
+export function buildFleetConversationProbeScript(containerName: string, transcriptDir: string, runId?: string): string {
+  if (runId !== undefined && !RUN_ID_RE.test(runId)) throw new InvalidWorkflowIdError(`invalid workflow run id: ${JSON.stringify(runId)}`);
+  const command = `docker exec ${shQuote(containerName)} node -e ${shQuote(FLEET_CONVERSATION_PROBE_JS)} ${shQuote(transcriptDir)}`;
+  return runId === undefined ? command : `${command} ${shQuote(runId)}`;
+}
+
 /**
  * Strips from the label the header EVERY workflow subagent carries — "Trabalhe em /work/…/x." is the
  * same sentence in all of them and pushes off the line the only part that tells one from another.
@@ -448,6 +578,7 @@ function parseAgent(value: unknown): WorkflowAgent | null {
   const id = asString(a?.id);
   if (!a || !id) return null;
   const done = a.status === "done";
+  const stopped = a.status === "stopped";
   const toolCount = typeof a.toolCount === "number" && Number.isFinite(a.toolCount) && a.toolCount > 0
     ? Math.floor(a.toolCount)
     : 0;
@@ -456,12 +587,16 @@ function parseAgent(value: unknown): WorkflowAgent | null {
   const endedAt = done ? asInstant(a.endedAt) : undefined;
   const activity = parseActivity(a.activity);
   const result = done ? asString(a.result) : "";
+  const error = stopped ? asString(a.error).slice(0, AGENT_ERROR_MAX) : "";
+  const model = asString(a.model);
   return {
     id,
     label: trimAgentLabel(asString(a.label)),
     phase: asString(a.phase),
-    status: done ? "done" : "running",
+    ...(model ? { model } : {}),
+    status: done ? "done" : stopped ? "stopped" : "running",
     ...(result ? { result } : {}),
+    ...(error ? { error } : {}),
     toolCount,
     ...(a.toolCountPartial === true ? { toolCountPartial: true } : {}),
     ...(startedAt !== undefined ? { startedAt } : {}),
@@ -561,4 +696,38 @@ export function parseAgentFeed(stdout: string): WorkflowFeedItem[] {
   const parsed = lastJsonLine(stdout);
   if (!Array.isArray(parsed)) return [];
   return parsed.map(parseFeedItem).filter((item): item is WorkflowFeedItem => item !== null);
+}
+
+function parseConversationAgent(value: unknown): FleetConversationAgent | null {
+  const fields = asFields(value);
+  const id = asString(fields?.id);
+  if (!fields || !id) return null;
+  const model = asString(fields.model);
+  return {
+    id,
+    label: trimAgentLabel(asString(fields.label)),
+    phase: asString(fields.phase),
+    status: fields.status === "done" ? "done" : "running",
+    ...(model ? { model } : {}),
+  };
+}
+
+function parseConversationItem(value: unknown): FleetConversationItem | null {
+  const agentId = asString(asFields(value)?.agentId);
+  const item = parseFeedItem(value);
+  return agentId && item ? { agentId, ...item } : null;
+}
+
+export function parseFleetConversation(stdout: string): FleetConversation | null {
+  const fields = asFields(lastJsonLine(stdout));
+  const runId = asString(fields?.runId);
+  if (!fields || !runId) return null;
+  const agents = (Array.isArray(fields.agents) ? fields.agents : [])
+    .map(parseConversationAgent)
+    .filter((agent): agent is FleetConversationAgent => agent !== null);
+  const items = (Array.isArray(fields.items) ? fields.items : [])
+    .map(parseConversationItem)
+    .filter((item): item is FleetConversationItem => item !== null);
+  const finished = agents.length > 0 && agents.every((agent) => agent.status === "done");
+  return { runId, finished, agents, items };
 }

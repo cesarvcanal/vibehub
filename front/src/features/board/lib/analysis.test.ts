@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { analysisPill } from "./analysis";
+import { analysisPill, analysisProgress } from "./analysis";
+import type { CardStateKind } from "./board";
 import {
   ANALYSIS_DIMENSIONS, type AnalysisFinding, type AnalysisReadModel, type AnalysisReport, type AnalysisVerdict, type CardAnalysisResponse,
 } from "@/api/types";
@@ -17,6 +18,9 @@ const readModel = (
   health: { correctness: "ok", security: "ok", performance: "ok", contracts: "ok", tests: "ok", repoRules: "ok", ...healthOver },
   verdict,
   uncheckedDimensions,
+  canMerge: false,
+  merging: false,
+  timeline: [],
 });
 
 const loaded = (data: CardAnalysisResponse) => ({ status: "success" as const, data });
@@ -46,6 +50,16 @@ describe("pílula da análise na linha da PR", () => {
     const pill = analysisPill(loaded(readModel({ findings: [openFinding(), openFinding({ id: "f2" })] }, "pending", { tests: "problem" })), { cardWorking: true });
     expect(pill).toMatchObject({ key: "analysis.pill.fixing", vars: { n: 2 }, tone: "info" });
   });
+  it("apta com merge rodando: diz que está mergeando em verde, com o ícone do merge, não um apto parado", () => {
+    expect(analysisPill(loaded({ ...readModel({ stage: "done" }, "apt"), merging: true }), { cardWorking: false }))
+      .toMatchObject({ key: "analysis.pill.merging", tone: "ok", icon: "merging" });
+  });
+
+  it("apta com o último merge barrado no commit analisado: diz que o merge foi barrado, nunca só apto", () => {
+    const refused = { ...readModel({ stage: "done" }, "apt"), lastMergeRefusal: { cardId: "c", analysedSha: "a".repeat(40), reason: "gate", output: "vermelho", by: "mussa", at: 1 } };
+    expect(analysisPill(loaded(refused), { cardWorking: false })).toMatchObject({ key: "analysis.pill.mergeRefused", tone: "critical" });
+  });
+
   it("concluída e apta: conta os corrigidos", () => {
     const pill = analysisPill(loaded(readModel({ stage: "done", findings: [fixedFinding()] }, "apt")), { cardWorking: false });
     expect(pill).toMatchObject({ key: "analysis.pill.apt", vars: { n: 1 }, tone: "ok" });
@@ -78,5 +92,23 @@ describe("pílula da análise na linha da PR", () => {
     }, [...ANALYSIS_DIMENSIONS]);
     const pill = analysisPill(loaded(read), { cardWorking: false });
     expect(pill).toMatchObject({ key: "analysis.pill.fleetUnavailable", tone: "critical" });
+  });
+});
+
+describe("andamento da análise pelo estado do card", () => {
+  it.each<[CardStateKind, ReturnType<typeof analysisProgress>, ReturnType<typeof analysisProgress>]>([
+    ["working", "working", "workingAfterReport"],
+    ["needs_me", "needsMe", "needsMe"],
+    ["blocked", "stopped", null],
+    ["ready", "stopped", null],
+    ["your_turn", "stopped", null],
+    ["idle", "stopped", null],
+    ["hibernated", "stopped", null],
+    ["paused", null, null],
+    ["done", null, null],
+  ])("card em %s: %s com a correção aberta, %s depois do relatório final", (kind, whilePending, afterReport) => {
+    expect(analysisProgress("pending", kind)).toBe(whilePending);
+    expect(analysisProgress("not_apt", kind)).toBe(afterReport);
+    expect(analysisProgress("apt", kind)).toBe(afterReport);
   });
 });

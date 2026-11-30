@@ -25,9 +25,11 @@ const h = vi.hoisted(() => ({
   externalSubscriptions: 0,
   /** Who the route stamped as the card's author, in order. */
   stamps: [] as string[],
+  humanActiveStamps: [] as { cardId: string; userId: string | undefined }[],
   /** The `--resume` target the spawn command carries, and the context reading on disk. */
   resumeId: undefined as string | undefined,
   rememberedContext: null as null | { sessionId: string; info: { usedTokens: number; maxTokens: number; percent: number } },
+  noticeStreams: [] as { cardId: string; viewerIsOwner: boolean; stopped: boolean }[],
 }));
 
 // The route reads the author with `requestUser` (the user the gate already resolved); with no gate here, nobody.
@@ -48,7 +50,10 @@ vi.mock("../services/board/registry.js", async (importOriginal) => {
     getProject: () => Promise.resolve({ id: "p1" }),
     effectiveAccountSlug: () => undefined,
     updateCard: () => Promise.resolve(undefined),
-    markCardHumanActive: () => Promise.resolve(undefined),
+    markCardHumanActive: (cardId: string, userId?: string) => {
+      h.humanActiveStamps.push({ cardId, userId });
+      return Promise.resolve(undefined);
+    },
   };
 });
 vi.mock("../services/sdk/driver.js", () => ({
@@ -94,6 +99,15 @@ vi.mock("../services/sdk/mirror.js", async (importOriginal) => {
     acquireTranscriptMirror: () => { h.acquireCalls += 1; return Promise.resolve(() => { h.acquireCalls -= 1; }); },
   };
 });
+
+vi.mock("../services/platformFailures/cardNotice.js", () => ({
+  streamCardFailureNotices: (cardId: string, viewerIsOwner: boolean, send: (frame: object) => void) => {
+    const stream = { cardId, viewerIsOwner, stopped: false };
+    h.noticeStreams.push(stream);
+    send({ type: "platform_failures", notices: [] });
+    return () => { stream.stopped = true; };
+  },
+}));
 
 const { cardSdkRoutes } = await import("./cardSdk.js");
 const { hasDriverSession, isCardChatInUse, resetSdkSessionsForTesting, setDriverSpawnerForTesting } =
@@ -152,8 +166,10 @@ beforeEach(() => {
   h.acquireCalls = 0;
   h.externalSubscriptions = 0;
   h.stamps = [];
+  h.humanActiveStamps = [];
   h.resumeId = undefined;
   h.rememberedContext = null;
+  h.noticeStreams = [];
   let resolve: () => void = () => undefined;
   const promise = new Promise<void>((r) => { resolve = r; });
   h.install = { promise, resolve };
@@ -182,6 +198,7 @@ describe("/api/cards/:id/sdk — a aba que fecha no meio do setup", () => {
     expect(isCardChatInUse(CARD)).toBe(false);
     expect(h.acquireCalls).toBe(0);
     expect(h.externalSubscriptions).toBe(0);
+    expect(h.noticeStreams).toEqual([]);
   });
 
   it("o caminho feliz segue igual: socket aberto liga no driver, e o close solta tudo", async () => {
@@ -221,6 +238,23 @@ describe("/api/cards/:id/sdk — só a ORDEM troca o autor do card", () => {
   });
 });
 
+describe("/api/cards/:id/sdk — a marca human-active guarda quem escreveu", () => {
+  it.each([
+    ["a mensagem", `{"type":"user","text":"corrige o que o review apontou"}`],
+    ["o /btw, que não troca o autor do card", `{"type":"btw","id":"b1","question":"o que falta?"}`],
+    ["a edição de uma mensagem", `{"type":"edit_user","original":"corrige","text":"corrige o review"}`],
+  ])("%s carimba a marca com a pessoa do socket", async (_frame, raw) => {
+    const handler = await captureHandler();
+    const socket = fakeSocket();
+    h.install?.resolve();
+    await handler(socket as unknown as WebSocket, { params: { id: CARD } });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    socket.emit("message", Buffer.from(raw));
+    await vi.waitFor(() => expect(h.humanActiveStamps).toEqual([{ cardId: CARD, userId: "u-mussa" }]));
+    socket.close();
+  });
+});
+
 /**
  * "O contexto não aparece… eu preciso mandar mensagem para aparecer" (production, 2026-11-16): the reading lived
  * only in the back's memory, and the deploy (the merge of the card's own PR included) wiped it. The route reads the
@@ -253,5 +287,19 @@ describe("/api/cards/:id/sdk — o medidor de contexto depois do deploy", () => 
 
     expect(meterFrames(socket)).toEqual([]);
     socket.close();
+  });
+});
+
+describe("/api/cards/:id/sdk — avisos de falha do vibehub no chat do card", () => {
+  it("o chat abre o stream de avisos do card com o papel de quem conectou e fecha junto com o socket", async () => {
+    const handler = await captureHandler();
+    const socket = fakeSocket();
+    h.install?.resolve();
+    await handler(socket as unknown as WebSocket, { params: { id: CARD } });
+
+    expect(h.noticeStreams).toEqual([{ cardId: CARD, viewerIsOwner: false, stopped: false }]);
+    expect(socket.sent.map((s) => JSON.parse(s) as { type: string }).filter((e) => e.type === "platform_failures")).toHaveLength(1);
+    socket.close();
+    expect(h.noticeStreams[0]!.stopped).toBe(true);
   });
 });

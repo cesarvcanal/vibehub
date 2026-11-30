@@ -1,8 +1,10 @@
 import * as React from "react";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { ReviewPanelView, type ReviewPanelViewProps } from "@/features/board/components/ReviewPanelView";
-import type { Finding, Review, ReviewEvent, ReviewWorking } from "@/api/types";
+import type { AnalysisConversation, Finding, Review, ReviewEvent, ReviewFleetRun, ReviewWorking } from "@/api/types";
 import type { ReviewActions } from "@/features/board/lib/review";
+import { FeedBody } from "@/features/board/components/WorkflowPanel";
+import type { FeedLine } from "@/features/board/lib/workflowPanel";
 
 /**
  * The PR review's panel in every state it can be in, from fixtures — and one story ("Ao vivo") that
@@ -50,7 +52,14 @@ const FINDINGS: Finding[] = [
     problem: "Quem lê o composer precisa abrir a função para entender que ela drena a fila de uploads; o nome não ajuda na próxima manutenção.",
     fix: "Renomear `pump` para `drainUploadQueue` e ajustar as três chamadas no mesmo arquivo.",
   }),
-  f({ id: "f6", severity: "question", title: "Trocar de card no meio do upload deveria cancelar o envio?" }),
+  f({
+    id: "f6", severity: "question", title: "Trocar de card no meio do upload deveria cancelar o envio?",
+    problem: "Hoje o upload continua em segundo plano e o anexo cai no card de origem. Quem troca de card pode achar que o envio sumiu.",
+    answerOptions: [
+      "Continuar o envio e avisar no card de origem quando terminar",
+      "Cancelar o envio ao trocar de card, com um aviso antes",
+    ],
+  }),
 ];
 
 const line = (o: Omit<ReviewEvent, "at"> & { min: number }): ReviewEvent => {
@@ -130,7 +139,7 @@ const meta = {
   component: ReviewPanelView,
   args: base,
   // The panel is the column at the right of the card: its real width and the height of a screen.
-  decorators: [(Story) => <div className="flex h-[820px] w-[460px]"><Story /></div>],
+  decorators: [(Story) => <div className="flex h-[820px] w-full max-w-[40rem]"><Story /></div>],
 } satisfies Meta<typeof ReviewPanelView>;
 export default meta;
 type Story = StoryObj<typeof meta>;
@@ -138,6 +147,149 @@ type Story = StoryObj<typeof meta>;
 export const RevisorLendo: Story = {
   name: "1. Revisor lendo o PR (rodada 1)",
   args: { working: { author: false, reviewer: true } },
+};
+
+const AGENT_STEPS: FeedLine[] = [
+  { kind: "tool", tool: "Read", target: "back/src/services/maestro/deliverCard.ts" },
+  { kind: "thought", ms: 12_000 },
+  { kind: "tool", tool: "Grep", target: "blocking" },
+  { kind: "text", text: "A linha 72 já recusa com blocking aberto; confiro se o segundo clique passa antes dela." },
+  { kind: "thinking", ms: 4_000 },
+];
+
+const CONTEXT_SUMMARY = [
+  "- O botão Mergear da análise passa a mergear quando a pessoa autoriza, preso ao commit conferido.",
+  "- `deliverCard` recusa o merge com bloqueante aberto antes de chamar o GitHub.",
+  "- A revisão em rodadas enxerga o merge feito direto no GitHub e fecha sozinha.",
+].join("\n");
+
+export const RodadaInteiraNaAbaAgentes: Story = {
+  name: "Rodada inteira: agentes, revisor e autor (aba Agentes)",
+  args: {
+    review: review({
+      phase: "reviewing", round: 2, lastSubmitRound: 1, findings: FINDINGS, log: ROUND1,
+      fleet: [{
+        round: 1,
+        runs: [{
+          runId: "wf_r1", name: "vibehub-pr-analysis", phases: ["Contexto", "Revisão", "Verificação", "Julgamento"],
+          total: 4, done: 4, at: at(11), finished: true, outcome: "completed",
+          agents: [
+            { id: "b01f", label: "contexto", phase: "Contexto", model: "claude-opus-5-5", modelLabel: "Opus 5.5", status: "done", endedAt: at(3),
+              result: JSON.stringify({ summary: CONTEXT_SUMMARY }) },
+            { id: "b02f", label: "revisão: correctness", phase: "Revisão", model: "claude-sonnet-5-5", modelLabel: "Sonnet 5.5", status: "done", endedAt: at(7),
+              result: '{"findings":[{"title":"Chips em erro nunca saem do stash e reenviam a cada F5"}]}' },
+            { id: "b03f", label: "verificação: correctness · Chips em erro nunca saem do stash e reenviam a cada F5", phase: "Verificação",
+              model: "claude-sonnet-5-5", modelLabel: "Sonnet 5.5", status: "done", endedAt: at(9),
+              result: JSON.stringify({ confirmed: true, evidence: "- `TerminalComposer.tsx:514` grava o chip em erro no stash.\n- Depois do F5 o restore o reenvia." }) },
+            { id: "b04f", label: "juiz", phase: "Julgamento", model: "claude-opus-5-5", modelLabel: "Opus 5.5", status: "done", endedAt: at(11),
+              result: '{"findings":[{"title":"Chips em erro nunca saem do stash e reenviam a cada F5"}]}' },
+          ],
+        }],
+      }],
+    }),
+    working: { author: false, reviewer: true },
+  },
+};
+
+export const FrotaDeAgentesTrabalhando: Story = {
+  name: "Frota de agentes trabalhando (aba Agentes)",
+  args: {
+    initialTab: "agents",
+    agentDetail: () => (
+      <div className="mt-1 rounded border border-border/60 bg-background/70 px-2 py-1.5 text-[11px] text-muted-foreground">
+        <FeedBody status="read" lines={AGENT_STEPS} />
+      </div>
+    ),
+    working: { author: false, reviewer: true },
+    fleet: [{
+      runId: "wf_abc12", name: "vibehub-pr-analysis", phases: ["Contexto", "Revisão", "Verificação", "Julgamento"],
+      total: 7, done: 5, at: Date.now(), finished: false,
+      agents: [
+        { id: "a01f", label: "contexto", phase: "Contexto", model: "claude-opus-5-5", modelLabel: "Opus 5.5", status: "done", endedAt: 1,
+          result: JSON.stringify({ summary: CONTEXT_SUMMARY }) },
+        { id: "a02f", label: "revisão: correctness", phase: "Revisão", model: "claude-sonnet-5-5", modelLabel: "Sonnet 5.5", status: "done", endedAt: 2,
+          result: '{"findings":[{"title":"deliverCard.ts:88 deixa o merge passar com bloqueio aberto"},{"title":"corrida entre dois cliques no merge"}]}' },
+        { id: "a03f", label: "revisão: repoRules", phase: "Revisão", model: "claude-sonnet-5-5", modelLabel: "Sonnet 5.5", status: "done", endedAt: 3,
+          result: '{"findings":[{"title":"comentário novo em back/src/services/review/prompts.ts:641 narra o que a linha faz"}]}' },
+        { id: "a04f", label: "verificação: correctness · deliverCard.ts:88 deixa o merge passar com bloqueio aberto", phase: "Verificação", model: "claude-sonnet-5-5", modelLabel: "Sonnet 5.5",
+          status: "done", endedAt: 4, result: '{"confirmed":false,"evidence":"deliverCard.ts:72 já recusa com blocking aberto, antes da linha 88."}' },
+        { id: "a05f", label: "verificação: repoRules · comentário novo em back/src/services/review/prompts.ts:641 narra o que a linha faz", phase: "Verificação",
+          model: "claude-sonnet-5-5", modelLabel: "Sonnet 5.5", status: "done", endedAt: 5, result: '{"confirmed":true,"evidence":"A linha narra o fluxo, fora das exceções da §3."}' },
+        { id: "a06f", label: "verificação: correctness · corrida entre dois cliques no merge", phase: "Verificação", model: "claude-sonnet-5-5", modelLabel: "Sonnet 5.5", status: "running" },
+        { id: "a07f", label: "juiz", phase: "Julgamento", model: "claude-opus-5-5", modelLabel: "Opus 5.5", status: "running" },
+      ],
+    }],
+  },
+};
+
+const SPEAKING_FLEET: ReviewFleetRun = {
+  runId: "wf_fala1", name: "vibehub-pr-analysis", phases: ["Contexto", "Revisão", "Verificação", "Julgamento"],
+  total: 5, done: 3, at: Date.now(), finished: false,
+  agents: [
+    { id: "c01f", label: "contexto", phase: "Contexto", model: "claude-haiku-4-5", modelLabel: "Haiku 4.5", status: "done", endedAt: at(2),
+      result: JSON.stringify({ summary: CONTEXT_SUMMARY }) },
+    { id: "c02f", label: "revisão: security", phase: "Revisão", model: "claude-opus-5-5", modelLabel: "Opus 5.5", status: "done", endedAt: at(6),
+      result: '{"findings":[]}' },
+    { id: "c03f", label: "revisão: correctness", phase: "Revisão", model: "claude-sonnet-5-5", modelLabel: "Sonnet 5.5", status: "done", endedAt: at(7),
+      result: '{"findings":[{"title":"Falas no mesmo milissegundo geram id duplicado e uma bolha some"}]}' },
+    { id: "c04f", label: "verificação: correctness · Falas no mesmo milissegundo geram id duplicado e uma bolha some", phase: "Verificação",
+      model: "claude-haiku-4-5", modelLabel: "Haiku 4.5", status: "running" },
+    { id: "c05f", label: "juiz", phase: "Julgamento", model: "claude-opus-5-5", modelLabel: "Opus 5.5", status: "running" },
+  ],
+};
+
+const SPEAKING_CONVERSATION: AnalysisConversation = {
+  runId: "wf_fala1", finished: false, agents: [],
+  items: [
+    { agentId: "c01f", at: at(1), kind: "text", text: "O PR troca a aba Agentes da revisão por um chat com uma bolha por fala. São 9 arquivos, 3 no back." },
+    { agentId: "c01f", at: at(2), kind: "text", text: JSON.stringify({ summary: CONTEXT_SUMMARY }) },
+    { agentId: "c03f", at: at(3), kind: "text", text: "Acho que a ordem das mensagens pode embaralhar: duas falas no mesmo milissegundo ficam com o mesmo id." },
+    { agentId: "c02f", at: at(4), kind: "text", text: "A rota nova recebe o `runId` pela URL e ele vai parar no caminho de um arquivo dentro do container. Vou conferir se é validado antes." },
+    { agentId: "c03f", at: at(5), kind: "text", text: "Confirmei no teste: com duas falas no mesmo instante, o React acusa chave duplicada e uma das bolhas some." },
+    { agentId: "c02f", at: at(6), kind: "text", text: "Validado: passa por `assertWorkflowId` antes de chegar ao shell. Daqui não sai achado." },
+    { agentId: "c02f", at: at(6), kind: "text", text: '{"findings":[]}' },
+    { agentId: "c03f", at: at(7), kind: "text", text: '{"findings":[{"title":"Falas no mesmo milissegundo geram id duplicado e uma bolha some"}]}' },
+  ],
+};
+
+export const FalasDosAgentesChegando: Story = {
+  name: "Falas dos agentes chegando uma a uma (aba Agentes)",
+  args: {
+    initialTab: "agents",
+    working: { author: false, reviewer: true },
+    fleet: [SPEAKING_FLEET],
+    conversations: new Map([["wf_fala1", { conversation: SPEAKING_CONVERSATION, lastReadFailed: false }]]),
+  },
+};
+
+export const FalasDosAgentesSemLeitura: Story = {
+  name: "Falas dos agentes que não puderam ser lidas (aba Agentes)",
+  args: {
+    initialTab: "agents",
+    working: { author: false, reviewer: true },
+    fleet: [SPEAKING_FLEET],
+    conversations: new Map([["wf_fala1", { conversation: null, lastReadFailed: true }]]),
+  },
+};
+
+export const FrotaInterrompidaPeloLimiteDeUso: Story = {
+  name: "Frota interrompida pelo limite de uso (aba Agentes)",
+  args: {
+    initialTab: "agents",
+    fleet: [{
+      runId: "wf_lim01", name: "vibehub-pr-analysis", phases: ["Contexto", "Revisão", "Verificação", "Julgamento"],
+      total: 4, done: 2, at: Date.now(), finished: true, outcome: "failed",
+      agents: [
+        { id: "a11f", label: "contexto", phase: "Contexto", model: "claude-opus-5-5", modelLabel: "Opus 5.5", status: "done", endedAt: 1,
+          result: '{"summary":"O PR mantém a chamada de voz viva durante o deploy."}' },
+        { id: "a12f", label: "revisão: tests", phase: "Revisão", model: "claude-sonnet-5-5", modelLabel: "Sonnet 5.5", status: "done", endedAt: 2,
+          result: '{"findings":[{"title":"Teste de queda afirma logo após startCall, sem esperar o efeito"}]}' },
+        { id: "a13f", label: "verificação: tests · Teste de queda afirma logo após startCall, sem esperar o efeito", phase: "Verificação",
+          model: "claude-sonnet-5-5", modelLabel: "Sonnet 5.5", status: "stopped", error: "You've hit your session limit · resets 1:10am (UTC)" },
+        { id: "a14f", label: "juiz", phase: "Julgamento", model: "claude-opus-5-5", modelLabel: "Opus 5.5", status: "stopped", error: "You've hit your session limit · resets 1:10am (UTC)" },
+      ],
+    }],
+  },
 };
 
 export const DuvidaEsperandoDecisao: Story = {
@@ -171,6 +323,44 @@ export const RevisorConferindoRodada2: Story = {
 export const ProntoPraMerge: Story = {
   name: "5. Pronto pra merge (visto por quem mergeia)",
   args: { review: READY, actions: { ...NO_ACTIONS, merge: true, cancel: true, request: true } },
+};
+
+export const ProntoEmConflitoComABase: Story = {
+  name: "5b. Pronto, mas o PR entrou em conflito com a base",
+  args: {
+    review: {
+      ...READY,
+      mergeGate: { sha: "a".repeat(40), state: "failed", output: "o PR tem conflito com dev: o merge commit não sai limpo", at: 1, failures: 1, conflict: true },
+    },
+    actions: { ...NO_ACTIONS, merge: true, cancel: true, request: true },
+  },
+};
+
+export const ConflitoQueAIaNaoResolveu: Story = {
+  name: "5c. Pronto, mas o conflito com a base seguiu depois das ordens à IA do autor",
+  args: {
+    review: {
+      ...READY,
+      mergeGate: {
+        sha: "a".repeat(40), state: "failed", output: "o PR tem conflito com dev: o merge commit não sai limpo", at: 1, failures: 4, conflict: true, exhausted: true,
+      },
+    },
+    actions: { ...NO_ACTIONS, merge: true, retry: true, cancel: true, request: true },
+  },
+};
+
+export const ProntoSemVerifyScript: Story = {
+  name: "5d. Pronto, mas o repo não tem o script verify:changed",
+  args: {
+    review: {
+      ...READY,
+      mergeGate: {
+        sha: "a".repeat(40), state: "failed", at: 1, failures: 1, exhausted: true, noVerifyScript: true,
+        output: "o repositório não tem o script verify:changed: adicione o script verify:changed ao package.json da raiz.",
+      },
+    },
+    actions: { ...NO_ACTIONS, merge: true, retry: true, cancel: true, request: true },
+  },
 };
 
 export const IaTrabalhandoDepoisDoPronto: Story = {

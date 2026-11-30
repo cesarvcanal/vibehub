@@ -33,7 +33,7 @@ export function setUnauthorizedHandler(handler: UnauthorizedHandler | null): voi
  * Routes that are allowed to 401 without kicking the user out: they are how we *discover*
  * whether there is a session at all.
  */
-const SILENT_401 = ["/auth/me", "/auth/login", "/setup/state", "/setup/owner"];
+const SILENT_401 = ["/auth/me", "/auth/login", "/setup/state", "/setup/owner", "/platform-failures/screen-errors"];
 
 function isSilent(url: string | undefined): boolean {
   if (!url) return false;
@@ -67,6 +67,10 @@ export function post<T>(url: string, body?: unknown, config?: AxiosRequestConfig
 
 export function patch<T>(url: string, body?: unknown, config?: AxiosRequestConfig): Promise<T> {
   return api.patch<T>(url, body, config).then((r) => r.data);
+}
+
+export function put<T>(url: string, body?: unknown, config?: AxiosRequestConfig): Promise<T> {
+  return api.put<T>(url, body, config).then((r) => r.data);
 }
 
 export function del<T>(url: string, config?: AxiosRequestConfig): Promise<T> {

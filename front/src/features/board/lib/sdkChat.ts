@@ -18,6 +18,9 @@ import { parseContextUsage, type ContextUsageInfo } from "@/features/board/lib/c
 import { t as translate, type Translate } from "@/i18n";
 import { peerDisplayName } from "@/features/board/lib/peerTyping";
 import type { LocalVoiceTurn } from "@/features/voice/voiceTurns";
+import { isActiveFailureStatus, parsePlatformFailureNotice } from "@/features/platformFailures/lib/notice";
+import { readSkillName } from "@/features/sdk/lib/skillName";
+import type { PlatformFailureNotice } from "@/api/types";
 
 /* ----------------------------------------------------------------- events */
 
@@ -36,10 +39,11 @@ export type WorkflowActivity =
 export interface WorkflowAgentFrame {
   id: string;
   label: string;
-  /** `stopped` = it was in flight when the run ended (killed, or the back gave up): it will not answer. */
   status: "running" | "done" | "stopped";
   result?: string;
+  error?: string;
   phase?: string;
+  model?: string;
   startedAt?: number;
   lastAt?: number;
   endedAt?: number;
@@ -87,8 +91,10 @@ export interface SdkEvent {
     | "compaction"
     | "background_tasks"
     | "rate_limit"
-    | "login_failed"
+    | AccountAccessLoss
     | "login_restored"
+    | "platform_failures"
+    | "platform_failure"
     | "context_usage"
     | "keyword_effort_replaced"
     | "conversation_reset"
@@ -98,6 +104,7 @@ export interface SdkEvent {
     | "user_ack"
     | "user_nack"
     | "peer_typing"
+    | "peer_queued"
     | "peer_question_draft"
     | "voice_turn"
     | "error"
@@ -105,7 +112,6 @@ export interface SdkEvent {
   text?: string;
   sessionId?: string;
   resume?: string;
-  /** On `ready`: the back's live turn count says a turn is ALREADY running (reattach mid-turn). */
   turnActive?: boolean;
   id?: string;
   name?: string;
@@ -173,6 +179,8 @@ export interface SdkEvent {
   maxTokens?: number;
   percent?: number;
   model?: string;
+  notices?: unknown[];
+  notice?: unknown;
   /** On `catalog`: every skill/command this session can run — what the composer's "/" offers. */
   commands?: SlashCommandInfo[];
   /** On `user_question`: the questions with their selectable options. */
@@ -531,6 +539,8 @@ export type SdkRow =
 export type WorkflowOutcome = "completed" | "killed" | "failed";
 const WORKFLOW_OUTCOMES: ReadonlySet<unknown> = new Set<WorkflowOutcome>(["completed", "killed", "failed"]);
 
+export type AccountAccessLoss = "login_failed" | "subscription_disabled";
+
 export interface SdkChatState {
   rows: SdkRow[];
   /** The conversation's resume key, as soon as the driver reports it. */
@@ -604,11 +614,8 @@ export interface SdkChatState {
    * becomes the colored strip next to the "está digitando" (see lib/planUsage.ts).
    */
   rateLimits: Record<string, RateLimitInfo>;
-  /**
-   * THE ACCOUNT'S LOGIN DIED (`login_failed`, until `login_restored`): the CLI could not authenticate — the OAuth
-   * stopped renewing, the token was revoked. State, not conversation: it becomes the reconnect warning above the input.
-   */
-  loginFailed: boolean;
+  accountAccessLoss: AccountAccessLoss | null;
+  platformFailures: PlatformFailureNotice[];
   /**
    * HOW MUCH OF THE CONTEXT WINDOW the conversation takes up, the latest reading (the `/context`).
    * State, not conversation: it becomes the colored meter in the bottom right corner of the log (see
@@ -626,7 +633,8 @@ export const INITIAL_SDK_STATE: SdkChatState = {
   backgroundTasks: [],
   agentTasks: {},
   rateLimits: {},
-  loginFailed: false,
+  accountAccessLoss: null,
+  platformFailures: [],
   contextUsage: null,
   ready: false,
   turnActive: false,
@@ -871,7 +879,7 @@ export function formatAgentResult(raw: string): string {
   try {
     parsed = JSON.parse(text);
   } catch {
-    return text; // cut at 400 characters by the probe, for example
+    return text;
   }
   const one = (value: unknown): string => {
     if (value === null || value === undefined) return "";
@@ -972,7 +980,7 @@ export function toolHeadline(name: string, input: unknown): ToolHeadline {
       };
     }
     case "Skill": {
-      const skill = field(o, "skill") || field(o, "name") || field(o, "command");
+      const skill = readSkillName(o);
       return {
         title: skill ? `Skill(${line(skill, 60)})` : tool,
         ...(field(o, "args") ? { detail: line(field(o, "args")) } : {}),
@@ -1033,11 +1041,14 @@ export function toolLiveLabel(row: SdkRow): string | null {
     return bytes > 0 ? `${label} ${translate("sdk.toolLive.kb", { n: Math.max(1, Math.round(bytes / 1024)) })}` : label;
   }
   if (typeof row.elapsedSeconds !== "number") return null;
-  const o = (row.input && typeof row.input === "object" ? row.input : {}) as Record<string, unknown>;
-  const what = row.name === "Bash"
-    ? field(o, "description") || line(field(o, "command"), 60) || row.name
+  return `${translate("sdk.toolLive.running", { what: describeRunningTool(row) })} ${formatTurnElapsed(row.elapsedSeconds)}`;
+}
+
+function describeRunningTool(row: Extract<SdkRow, { kind: "tool" }>): string {
+  const input = (row.input && typeof row.input === "object" ? row.input : {}) as Record<string, unknown>;
+  return row.name === "Bash"
+    ? field(input, "description") || line(field(input, "command"), 60) || row.name
     : toolHeadline(row.name, row.input).title;
-  return `${translate("sdk.toolLive.running", { what })} ${formatTurnElapsed(row.elapsedSeconds)}`;
 }
 
 /**
@@ -1084,6 +1095,35 @@ export function currentActivity(state: SdkChatState): SdkActivity | null {
     if (row.kind === "assistant") return row.streaming ? { kind: "answering", label: "", rowId: row.id } : null;
   }
   return null;
+}
+
+export const LONG_TOOL_WAIT_SECONDS = 180;
+
+export interface LongToolWait {
+  rowId: string;
+  what: string;
+  elapsedSeconds: number;
+}
+
+function isLongRunningCommand(row: SdkRow): row is Extract<SdkRow, { kind: "tool" }> & { elapsedSeconds: number } {
+  return row.kind === "tool" && !row.parent && !row.result && !SUBAGENT_TOOL_NAMES.has(row.name)
+    && !toolHeadline(row.name, row.input).background
+    && typeof row.elapsedSeconds === "number" && row.elapsedSeconds >= LONG_TOOL_WAIT_SECONDS;
+}
+
+export function opensTurn(row: SdkRow): boolean {
+  return row.kind === "user" && row.absorbed !== true;
+}
+
+export function listCurrentTurnRows(rows: readonly SdkRow[]): SdkRow[] {
+  const turnStartIndex = rows.findLastIndex(opensTurn);
+  return rows.slice(turnStartIndex + 1);
+}
+
+export function findLongToolWait(state: SdkChatState): LongToolWait | null {
+  const stuckCommand = listCurrentTurnRows(state.rows).findLast(isLongRunningCommand);
+  if (!stuckCommand) return null;
+  return { rowId: stuckCommand.id, what: describeRunningTool(stuckCommand), elapsedSeconds: stuckCommand.elapsedSeconds };
 }
 
 /**
@@ -1440,9 +1480,22 @@ export function applySdkEvent(state: SdkChatState, event: SdkEvent): SdkChatStat
       return { ...state, rateLimits: { ...state.rateLimits, [info.window]: info } };
     }
     case "login_failed":
-      return state.loginFailed ? state : { ...state, loginFailed: true };
+    case "subscription_disabled":
+      return state.accountAccessLoss === event.type ? state : { ...state, accountAccessLoss: event.type };
     case "login_restored":
-      return state.loginFailed ? { ...state, loginFailed: false } : state;
+      return state.accountAccessLoss === null ? state : { ...state, accountAccessLoss: null };
+    case "platform_failures": {
+      const notices = (event.notices ?? [])
+        .map(parsePlatformFailureNotice)
+        .filter((notice): notice is PlatformFailureNotice => notice !== null && isActiveFailureStatus(notice.status));
+      return { ...state, platformFailures: notices };
+    }
+    case "platform_failure": {
+      const notice = parsePlatformFailureNotice(event.notice);
+      if (!notice) return state;
+      const otherNotices = state.platformFailures.filter((shownNotice) => shownNotice.id !== notice.id);
+      return { ...state, platformFailures: isActiveFailureStatus(notice.status) ? [...otherNotices, notice] : otherNotices };
+    }
     case "context_usage": {
       // Replaces the previous reading. A malformed one does not erase the one that holds.
       const info = parseContextUsage(event);
@@ -1554,8 +1607,7 @@ export function applySdkEvent(state: SdkChatState, event: SdkEvent): SdkChatStat
         // Same for the limit warning: the back resends the current one behind the `ready`; a new driver
         // (a switched account, included) does not inherit the previous account's warning.
         rateLimits: {},
-        // Same for the dead login: the back resends it behind the `ready` while the account is still out.
-        loginFailed: false,
+        accountAccessLoss: null,
         // Same for the context meter: the back resends the session's latest reading behind the `ready`.
         contextUsage: null,
         rows: event.turnActive === true ? settleStreaming(state.rows) : settleLiveTools(dropProvisionalTools(settleStreaming(state.rows))),
@@ -1848,7 +1900,7 @@ export function applySdkEvent(state: SdkChatState, event: SdkEvent): SdkChatStat
     case "result": {
       const next: SdkChatState = {
         ...state,
-        turnActive: false,
+        turnActive: event.turnActive === true,
         awaiting: false,
         interruptRequested: false,
         rows: settleCompaction(settleLiveTools(dropProvisionalTools(settleStreaming(state.rows)))),
@@ -2221,8 +2273,10 @@ export type SdkRenderRow =
   | { kind: "agents"; id: string; rows: SdkRow[] };
 
 /** The tools that start a subagent: `Agent` (current name in Claude Code) and `Task` (the old one). */
+const SUBAGENT_TOOL_NAMES: ReadonlySet<string> = new Set(["Agent", "Task"]);
+
 function isAgentCall(row: SdkRow): boolean {
-  return row.kind === "tool" && !row.pending && (row.name === "Agent" || row.name === "Task");
+  return row.kind === "tool" && !row.pending && SUBAGENT_TOOL_NAMES.has(row.name);
 }
 
 export const SDK_TOOL_FOLD_MIN = 3;

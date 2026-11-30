@@ -110,12 +110,7 @@ export function usageRows(usage: AccountUsage): { key: string; label: string; wi
   return rows.filter((r): r is { key: string; label: string; window: UsageWindow } => Boolean(r.window));
 }
 
-/**
- * The number the collapsed pill shows: the 5-hour window, which is the one that actually stops a
- * card mid-turn. Null when there is nothing to show — the pill then renders the account name alone
- * rather than a placeholder. PURE.
- */
 export function pillPercent(usage: AccountUsage | undefined): string | null {
   if (!usage?.available || !usage.fiveHour) return null;
-  return formatPercent(usage.fiveHour.utilization);
+  return `${formatPercent(usage.fiveHour.utilization)} ${t("plan.sessionShort")}`;
 }

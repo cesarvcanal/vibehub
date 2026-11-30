@@ -1,12 +1,6 @@
 import { config } from "../../config/env.js";
 import { hostExecutor, shQuote, HostExecError, CONTAINER_DEADLINE_MARGIN_MS } from "../../runtime/host.js";
 
-/**
- * Apt packages the runner needs to open attachments: PDF (poppler), spreadsheets (openpyxl/xlrd), Word
- * (python-docx, catdoc for old .doc/.ppt) and audio beyond what Whisper accepts (ffmpeg). Provisioning
- * already installs them; each tool still checks before running, because a runner provisioned before this
- * list existed would only get the packages in a manual reprovisioning.
- */
 export const DOCUMENT_READER_PACKAGES = ["poppler-utils", "python3-openpyxl", "python3-xlrd", "python3-docx", "catdoc"];
 export const AUDIO_CONVERTER_PACKAGES = ["ffmpeg"];
 export const ATTACHMENT_PACKAGES = [...DOCUMENT_READER_PACKAGES, ...AUDIO_CONVERTER_PACKAGES];
@@ -45,10 +39,6 @@ export function extensionOf(path: string): string {
 }
 
 /**
- * Host script that hands the rest of stdin to a command inside the runner. Same transport as the upload
- * (`buildUploadScript`): the host's bash reads only the first line and `exec` passes stdin along, so the
- * payload is never interpreted as shell. `args` reach `sh -c` as $0, $1…
- *
  * `timeoutMs` is the SAME deadline passed to `runOnRunner`. Node's timeout kills only the `docker exec`
  * client, not what it started in the container (docs/runner-processes.md): an ffmpeg that went past the
  * deadline kept on converting, and each new attempt stacked another one on the runner. The `timeout -s KILL`
