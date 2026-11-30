@@ -1035,14 +1035,14 @@ describe("a branch do card sai do GitHub depois do merge (o trabalho já está n
 describe("buildDeleteBranchScript / parseDeleteBranch", () => {
   it("guarda a branch padrão e a que ainda tem PR aberto; apaga pela API com o token do stdin", async () => {
     const { deliver } = await load();
-    const script = deliver.buildDeleteBranchScript("vibehub-runner", TOKEN, "/work/x", PR, "card/the-fix-ab12");
+    const script = deliver.buildDeleteBranchScript("vibehub-runner", TOKEN, PR, "card/the-fix-ab12");
     expect(script).toContain("defaultBranchRef");
     // unable to read the default branch, it deletes nothing (the guard must not fail open)
     expect(script).toContain('if [ -z "$DEF" ]; then');
     expect(script).toContain("gh pr list --repo 'acme/repo' --head 'card/the-fix-ab12' --state open");
     expect(script).toContain("gh api -X DELETE 'repos/acme/repo/git/refs/heads/card/the-fix-ab12'");
     for (const line of script.split("\n").filter((l) => l.startsWith("docker exec"))) expect(line).not.toContain(TOKEN);
-    expect(() => deliver.buildDeleteBranchScript("vibehub-runner", TOKEN, "/work/x", "https://example.com/x", "b")).toThrow(/PR/);
+    expect(() => deliver.buildDeleteBranchScript("vibehub-runner", TOKEN, "https://example.com/x", "b")).toThrow(/PR/);
   });
 
   it("lê o resultado: apagada, mantida ou falha (uma branch que já não existe conta como apagada)", async () => {
@@ -1057,7 +1057,7 @@ describe("buildDeleteBranchScript / parseDeleteBranch", () => {
 describe("buildPrStateScript / parsePrState", () => {
   it("lê o estado e o head do PR pela URL, com o token do stdin", async () => {
     const { deliver } = await load();
-    const script = deliver.buildPrStateScript("vibehub-runner", TOKEN, "/work/x", PR);
+    const script = deliver.buildPrStateScript("vibehub-runner", TOKEN, PR);
     expect(script).toContain(`gh pr view '${PR}' --json state,headRefOid,mergeable`);
     for (const line of script.split("\n").filter((l) => l.startsWith("docker exec"))) expect(line).not.toContain(TOKEN);
     const sha = "b".repeat(40);
@@ -1112,7 +1112,7 @@ describe("buildPrDiffScript / parsePrDiff / readPrDiffUnchanged: o diff líquido
 
   it("lê base...commit dos dois commits e o passo revisado...head pela API do GitHub, com o token do stdin", async () => {
     const { deliver } = await load();
-    const script = deliver.buildPrDiffScript("vibehub-runner", TOKEN, "/work/x", PR, "main", FROM, TO);
+    const script = deliver.buildPrDiffScript("vibehub-runner", TOKEN, PR, "main", FROM, TO);
     expect(script).toContain(`pr_side from 'repos/acme/repo/compare/main...${FROM}'`);
     expect(script).toContain(`pr_side to 'repos/acme/repo/compare/main...${TO}'`);
     expect(script).toContain(`pr_side step 'repos/acme/repo/compare/${FROM}...${TO}'`);
@@ -1145,7 +1145,7 @@ describe("buildPrDiffScript / parsePrDiff / readPrDiffUnchanged: o diff líquido
     ["sha abreviado", "main", "abc1234"],
   ])("recusa entrada que não pode virar comando: %s", async (_name, base, sha) => {
     const { deliver } = await load();
-    expect(() => deliver.buildPrDiffScript("vibehub-runner", TOKEN, "/work/x", PR, base, sha, TO)).toThrow();
+    expect(() => deliver.buildPrDiffScript("vibehub-runner", TOKEN, PR, base, sha, TO)).toThrow();
   });
 
   it.each([
@@ -1174,7 +1174,7 @@ describe("reviews do PR: o Approve que o merge automático exige", () => {
 
   it("lê as reviews com o commit de cada uma, com o token do stdin", async () => {
     const { deliver } = await load();
-    const script = deliver.buildPrReviewsScript("vibehub-runner", TOKEN, "/work/x", PR);
+    const script = deliver.buildPrReviewsScript("vibehub-runner", TOKEN, PR);
     expect(script).toContain(`gh pr view '${PR}' --json reviews`);
     for (const line of script.split("\n").filter((l) => l.startsWith("docker exec"))) expect(line).not.toContain(TOKEN);
     expect(deliver.parsePrReviews(`__VIBEHUB_DELIVER__ prreviews ${enc([{ a: "albert", s: "APPROVED", c: SHA.toUpperCase() }])}`))
@@ -1292,15 +1292,15 @@ describe("gateAtCommit (a verificação do merge da revisão e da análise, no c
 describe("buildPrPeopleScript / parsePrPeople (assignee e reviewer do PR)", () => {
   it("marca o assignee e pede o reviewer em chamadas separadas, com o token do stdin", async () => {
     const { deliver } = await load();
-    const script = deliver.buildPrPeopleScript("vibehub-runner", TOKEN, "/work/x", PR, { assignee: "wellesley-mussolini", reviewer: "albert-gh" });
+    const script = deliver.buildPrPeopleScript("vibehub-runner", TOKEN, PR, { assignee: "wellesley-mussolini", reviewer: "albert-gh" });
     expect(script).toContain(`gh pr edit '${PR}' --add-assignee 'wellesley-mussolini'`);
     expect(script).toContain(`gh pr edit '${PR}' --add-reviewer 'albert-gh'`);
     for (const line of script.split("\n").filter((l) => l.startsWith("docker exec"))) expect(line).not.toContain(TOKEN);
     // a single one, when only one is known
-    const onlyReviewer = deliver.buildPrPeopleScript("vibehub-runner", TOKEN, "/work/x", PR, { reviewer: "albert-gh" });
+    const onlyReviewer = deliver.buildPrPeopleScript("vibehub-runner", TOKEN, PR, { reviewer: "albert-gh" });
     expect(onlyReviewer).not.toContain("--add-assignee");
     // a login with a character outside GitHub's pattern is refused before it becomes shell
-    expect(() => deliver.buildPrPeopleScript("vibehub-runner", TOKEN, "/work/x", PR, { reviewer: "a b;rm" })).toThrow(/login/);
+    expect(() => deliver.buildPrPeopleScript("vibehub-runner", TOKEN, PR, { reviewer: "a b;rm" })).toThrow(/login/);
   });
 
   it("lê o resultado de cada um", async () => {
@@ -1308,6 +1308,59 @@ describe("buildPrPeopleScript / parsePrPeople (assignee e reviewer do PR)", () =
     expect(deliver.parsePrPeople("__VIBEHUB_DELIVER__ people assignee ok\nnope\n__VIBEHUB_DELIVER__ people reviewer error"))
       .toEqual({ assignee: "ok", reviewer: "failed" });
     expect(deliver.parsePrPeople("")).toEqual({});
+  });
+});
+
+type Deliver = typeof import("./deliver.js");
+
+describe("leituras e marcações do PR pela URL num card que ainda não abriu (sem worktree)", { timeout: 30_000 }, () => {
+  const REVIEWED = "a".repeat(40);
+  const HEAD = "b".repeat(40);
+  const PR_COMMIT = { sha: "c".repeat(40), parents: 1 };
+  const BASE_MERGE = { sha: "e".repeat(40), parents: 2 };
+  const side = (commits: object[], files: string[]) => JSON.stringify({ unknown: false, commits, files });
+
+  async function cardWithoutWorktreeAndFakeGh() {
+    const made = await makeCard();
+    const root = await mkdtemp(join(tmpdir(), "vibehub-pr-by-url-"));
+    onTestFinished(() => rm(root, { recursive: true, force: true }));
+    await mkdir(join(root, "bin"));
+    await writeFile(join(root, "bin", "gh"), [
+      "#!/bin/bash",
+      'case "$*" in',
+      `  "pr view ${PR} --json state,headRefOid,mergeable"*) echo "OPEN ${HEAD} MERGEABLE" ;;`,
+      `  "pr view ${PR} --json reviews"*) echo "[]" ;;`,
+      `  "pr edit ${PR} --add-assignee"*) ;;`,
+      `  "repo view acme/repo"*) echo main ;;`,
+      `  "pr list --repo acme/repo"*) echo 0 ;;`,
+      `  "api -X DELETE repos/acme/repo/git/refs/heads/"*) ;;`,
+      `  "api repos/acme/repo/compare/main...${REVIEWED} "*) echo '${side([PR_COMMIT], ["src/auth.ts"])}' ;;`,
+      `  "api repos/acme/repo/compare/main...${HEAD} "*) echo '${side([PR_COMMIT, BASE_MERGE], ["src/auth.ts"])}' ;;`,
+      `  "api repos/acme/repo/compare/${REVIEWED}...${HEAD} "*) echo '${side([BASE_MERGE], ["src/billing.ts"])}' ;;`,
+      "  *) echo \"gh falso não conhece: $*\"; exit 1 ;;",
+      "esac",
+    ].join("\n"), { mode: 0o755 });
+    const PATH = `${join(root, "bin")}:${await pathWithFakeDocker()}`;
+    runScript.mockImplementation(async (script: string) => ({
+      stdout: execFileSync("bash", ["-c", script], { env: { PATH }, encoding: "utf8" }),
+      stderr: "",
+    }));
+    return made;
+  }
+
+  it("lê o estado do PR pela URL num card cuja worktree não existe", async () => {
+    const { deliver, card } = await cardWithoutWorktreeAndFakeGh();
+    expect(await deliver.readPrState(card.id, PR)).toEqual({ state: "OPEN", headSha: HEAD, mergeable: "MERGEABLE" });
+  });
+
+  it.each([
+    ["marca o assignee do PR", (deliver: Deliver, cardId: string) => deliver.setPrPeople(cardId, PR, { assignee: "wellesley-mussolini" }), { assignee: "ok" }],
+    ["lê as reviews do PR", (deliver: Deliver, cardId: string) => deliver.readPrApproval(cardId, PR, HEAD), false],
+    ["compara o diff do PR entre dois commits", (deliver: Deliver, cardId: string) => deliver.readPrDiffUnchanged(cardId, PR, "main", REVIEWED, HEAD), true],
+    ["apaga a branch do PR mergeado", (deliver: Deliver, cardId: string) => deliver.deleteMergedBranch(cardId, PR, "card/the-fix-ab12"), "deleted"],
+  ])("%s mesmo sem a worktree do card", async (_what, run, expected) => {
+    const { deliver, card } = await cardWithoutWorktreeAndFakeGh();
+    expect(await run(deliver, card.id)).toEqual(expected);
   });
 });
 

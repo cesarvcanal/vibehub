@@ -499,7 +499,7 @@ export function parsePrUrl(prUrl: string): { repo: string; number: number } | nu
 }
 
 /**
- * Runs one `gh` script for a card, in its worktree, with a token — the connection given, or the
+ * Runs one `gh` script for a card with a token — the connection given, or the
  * card's own (the actor's). Null when the card or its project is gone, or the run itself failed
  * (logged with `what`): the callers here are all best-effort, and none of them may throw.
  */
@@ -528,11 +528,9 @@ async function runCardGhScript(
  * happened on GitHub outside the panel (a merge by hand, a closed PR, a push after ready, a base that moved into a
  * conflict). PURE.
  */
-export function buildPrStateScript(containerName: string, token: string, cwd: string, prUrl: string): string {
-  assertSafeRemotePath(cwd);
+export function buildPrStateScript(containerName: string, token: string, prUrl: string): string {
   const body = [
     ...ghTokenPreamble(token),
-    `cd ${shQuote(cwd)} || { echo "${MARKER} error cwd"; exit 0; }`,
     `if ! J=$(gh pr view ${shQuote(prUrl)} --json state,headRefOid,mergeable --jq '.state + " " + .headRefOid + " " + .mergeable' 2>&1); then`,
     `  printf '%s\\n' "$J"; echo "${MARKER} error view"; exit 0;`,
     `fi`,
@@ -561,7 +559,7 @@ export function parsePrState(
  * Null when the lookup failed (logged): the caller leaves things as they are.
  */
 export async function readPrState(cardId: string, prUrl: string): Promise<{ state: PrState; headSha: string; mergeable: PrMergeable } | null> {
-  const out = await runCardGhScript(cardId, "read the PR state", (c) => buildPrStateScript(c.container, c.token, c.cwd, prUrl));
+  const out = await runCardGhScript(cardId, "read the PR state", (c) => buildPrStateScript(c.container, c.token, prUrl));
   if (!out) return null;
   const found = parsePrState(out.stdout);
   if (found.ok) return { state: found.state, headSha: found.headSha, mergeable: found.mergeable };
@@ -577,9 +575,8 @@ export const PR_SIDE_JQ =
   'map(select(startswith("+") or startswith("-"))) | join("\\n")) else ("blob " + (.sha // "none")) end)] | join("\\n"))';
 
 export function buildPrDiffScript(
-  containerName: string, token: string, cwd: string, prUrl: string, base: string, fromSha: string, toSha: string,
+  containerName: string, token: string, prUrl: string, base: string, fromSha: string, toSha: string,
 ): string {
-  assertSafeRemotePath(cwd);
   const repo = parsePrUrl(prUrl)?.repo;
   if (!repo) throw new Error(`not a GitHub pull request URL: ${prUrl}`);
   for (const sha of [fromSha, toSha]) {
@@ -589,7 +586,6 @@ export function buildPrDiffScript(
   const safeBase = assertBranchName(base);
   const body = [
     ...ghTokenPreamble(token),
-    `cd ${shQuote(cwd)} || { echo "${MARKER} error cwd"; exit 0; }`,
     `PR_SIDE_JQ=${shQuote(PR_SIDE_JQ)}`,
     "pr_side() {",
     `  if ! OUT=$(gh api "$2" --jq "$PR_SIDE_JQ" 2>&1); then printf '%s\\n' "$OUT"; echo "${MARKER} error compare"; exit 0; fi`,
@@ -644,7 +640,7 @@ export function parsePrDiff(stdout: string): PrDiffVerdict | null {
 }
 
 export async function readPrDiffUnchanged(cardId: string, prUrl: string, base: string, fromSha: string, toSha: string): Promise<boolean> {
-  const out = await runCardGhScript(cardId, "compare the PR diff", (c) => buildPrDiffScript(c.container, c.token, c.cwd, prUrl, base, fromSha, toSha));
+  const out = await runCardGhScript(cardId, "compare the PR diff", (c) => buildPrDiffScript(c.container, c.token, prUrl, base, fromSha, toSha));
   if (!out) return false;
   const verdict = parsePrDiff(out.stdout);
   if (verdict === null) logger.warn({ card: out.slug, detail: cleanOutput(out.stdout) }, "could not compare the PR diff");
@@ -663,11 +659,9 @@ export interface PrReview {
  * `__VIBEHUB_DELIVER__ error view`. `reviews` (not `latestReviews`) because only it carries the commit
  * each verdict was given on. PURE.
  */
-export function buildPrReviewsScript(containerName: string, token: string, cwd: string, prUrl: string): string {
-  assertSafeRemotePath(cwd);
+export function buildPrReviewsScript(containerName: string, token: string, prUrl: string): string {
   const body = [
     ...ghTokenPreamble(token),
-    `cd ${shQuote(cwd)} || { echo "${MARKER} error cwd"; exit 0; }`,
     `if ! J=$(gh pr view ${shQuote(prUrl)} --json reviews --jq '[.reviews[] | {a: .author.login, s: .state, c: .commit.oid}]' 2>&1); then`,
     `  printf '%s\\n' "$J"; echo "${MARKER} error view"; exit 0;`,
     `fi`,
@@ -719,7 +713,7 @@ export function prApprovedAt(reviews: PrReview[], sha: string): boolean {
  * connection. Null when the lookup failed (logged): the auto-merge treats that as "no".
  */
 export async function readPrApproval(cardId: string, prUrl: string, sha: string): Promise<boolean | null> {
-  const out = await runCardGhScript(cardId, "read the PR reviews", (c) => buildPrReviewsScript(c.container, c.token, c.cwd, prUrl));
+  const out = await runCardGhScript(cardId, "read the PR reviews", (c) => buildPrReviewsScript(c.container, c.token, prUrl));
   if (!out) return null;
   const found = parsePrReviews(out.stdout);
   if (found.ok) return prApprovedAt(found.reviews, sha);
@@ -825,16 +819,12 @@ const oneLineOf = (s: string): string => s.replace(/\s+/g, " ").trim().slice(0, 
  * `__VIBEHUB_DELIVER__ branch deleted|kept`, or `__VIBEHUB_DELIVER__ error <stage>`. A branch that
  * is already gone (GitHub's own auto-delete) counts as deleted. PURE.
  */
-export function buildDeleteBranchScript(
-  containerName: string, token: string, cwd: string, prUrl: string, branch: string,
-): string {
-  assertSafeRemotePath(cwd);
+export function buildDeleteBranchScript(containerName: string, token: string, prUrl: string, branch: string): string {
   const repo = parsePrUrl(prUrl)?.repo;
   if (!repo) throw new Error(`not a GitHub PR url: ${prUrl}`);
   const ref = shQuote(`repos/${repo}/git/refs/heads/${assertBranchName(branch)}`);
   const body = [
     ...ghTokenPreamble(token),
-    `cd ${shQuote(cwd)} || { echo "${MARKER} error cwd"; exit 0; }`,
     `DEF=$(gh repo view ${shQuote(repo)} --json defaultBranchRef --jq .defaultBranchRef.name 2>/dev/null)`,
     // Without the default branch in hand the guard cannot be checked: nothing is deleted.
     `if [ -z "$DEF" ]; then echo "${MARKER} error repo"; exit 0; fi`,
@@ -864,7 +854,7 @@ export async function deleteMergedBranch(
   cardId: string, prUrl: string, branch: string, connectionId?: string,
 ): Promise<"deleted" | "kept" | "failed"> {
   const out = await runCardGhScript(
-    cardId, "delete the merged branch", (c) => buildDeleteBranchScript(c.container, c.token, c.cwd, prUrl, branch), connectionId,
+    cardId, "delete the merged branch", (c) => buildDeleteBranchScript(c.container, c.token, prUrl, branch), connectionId,
   );
   if (!out) return "failed";
   const result = parseDeleteBranch(out.stdout);
@@ -890,10 +880,7 @@ export type PrPeopleResult = Partial<Record<keyof PrPeople, "ok" | "failed">>;
  * GitHub refuses (a reviewer who is the PR's own author, a login without access) does not take the
  * other with it. Emits `__VIBEHUB_DELIVER__ people <assignee|reviewer> <ok|error>`. PURE.
  */
-export function buildPrPeopleScript(
-  containerName: string, token: string, cwd: string, prUrl: string, people: PrPeople,
-): string {
-  assertSafeRemotePath(cwd);
+export function buildPrPeopleScript(containerName: string, token: string, prUrl: string, people: PrPeople): string {
   const steps: string[] = [];
   for (const [role, flag] of [["assignee", "--add-assignee"], ["reviewer", "--add-reviewer"]] as const) {
     const login = people[role];
@@ -904,7 +891,7 @@ export function buildPrPeopleScript(
         ` else printf '%s\\n' "$OUT"; echo "${MARKER} people ${role} error"; fi`,
     );
   }
-  const body = [...ghTokenPreamble(token), `cd ${shQuote(cwd)} || { echo "${MARKER} error cwd"; exit 0; }`, ...steps];
+  const body = [...ghTokenPreamble(token), ...steps];
   return dockerBashScript(containerName, body);
 }
 
@@ -924,7 +911,7 @@ export function parsePrPeople(stdout: string): PrPeopleResult {
 export async function setPrPeople(cardId: string, prUrl: string, people: PrPeople): Promise<PrPeopleResult> {
   if (!people.assignee && !people.reviewer) return {};
   const out = await runCardGhScript(
-    cardId, "name the PR's people on GitHub", (c) => buildPrPeopleScript(c.container, c.token, c.cwd, prUrl, people),
+    cardId, "name the PR's people on GitHub", (c) => buildPrPeopleScript(c.container, c.token, prUrl, people),
   );
   if (!out) return {};
   const result = parsePrPeople(out.stdout);

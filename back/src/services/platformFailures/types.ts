@@ -38,6 +38,7 @@ export interface PlatformFailureReport {
   reproduction?: string;
   hypothesis?: string;
   explanation?: string;
+  logAction?: string;
   cardId?: string;
 }
 
@@ -52,6 +53,7 @@ export interface PlatformFailure {
   reproduction?: string;
   hypothesis?: string;
   explanation?: string;
+  logAction?: string;
   originCardId?: string;
   occurrences: number;
   affectedCardIds: string[];
@@ -59,6 +61,7 @@ export interface PlatformFailure {
   lastSeenAt: number;
   investigationCardId?: string;
   resolvedAt?: number;
+  recoveredAt?: number;
   dismissedAt?: number;
   narrative?: FailureNarrative;
   narrativeUnavailable?: FailureNarrativeUnavailableReason;
