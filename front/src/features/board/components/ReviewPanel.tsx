@@ -10,30 +10,11 @@ import { ReviewAgentFeed } from "@/features/board/components/ReviewAgentFeed";
 import { PanelFrame, ReviewPanelView, type PanelNotice } from "@/features/board/components/ReviewPanelView";
 import { MERGE_CONFIRM_MS, cardPeopleKey, cardReviewKey, mergeFailure, reviewActions } from "@/features/board/lib/review";
 import { reviewReadsStarted, useLiveReview } from "@/features/board/lib/useLiveReview";
+import { fleetsByRound } from "@/features/board/lib/reviewFleet";
+import { useReviewConversations } from "@/features/board/lib/useReviewConversations";
 import { useAuth } from "@/providers/auth";
 import { t as translate, useT } from "@/i18n";
 
-/**
- * The follow-up panel of a PR's review, the column to the right of the card (like the browser's).
- * This half READS and ACTS; what it looks like is {@link ReviewPanelView}.
- *
- * It READS one thing — the card's review (`GET /api/cards/:id/review`, the active one or the last)
- * — and offers the human moves the server allows, to the people the server lets make them:
- *
- *  - **merge**: the merger and nobody else, only in `ready`. The request waits for CI (up to ~15 min),
- *    so while it is open the button reads "Mergeando…" and the panel KEEPS READING: a proxy that
- *    gives up on the long request is not a refusal, and if the review turns `merged` meanwhile that
- *    is the success;
- *  - **decide** (a doubt: block/drop; a stuck item: keep/accept risk): the reviewer or an owner;
- *  - **try again** (an impasse that is a failure, an Approve that never got out, or an AI's turn that
- *    stalled) and **cancel**.
- *
- * Who may do what is `reviewActions` (the server's own rules), so no button answers 403. While the
- * review is open it is re-read ({@link useLiveReview}) whatever the phase — every 3 s while something
- * moves, every 10 s while it sits still: it moves on its own (an AI's turn, a push after `ready`, a
- * merge done on GitHub), and the panel follows. With the author's AI working on a
- * `ready` PR, the pill reads "IA trabalhando" and the merge waits for it to finish.
- */
 
 /** Where the review stood when a banner was raised: the banner is about THAT state and goes with it. */
 type Stamp = { phase: ReviewPhase; round: number };
@@ -89,6 +70,9 @@ export function ReviewPanel({ cardId, prNumber: pr, onClose }: {
   const mergeBusy = mergeWait || unconfirmed;
 
   const { query: reviewQuery, review, working, fleet, merging, readSeq, apply } = useLiveReview(cardId, { fast: mergeBusy, pr });
+  const fleetRuns = review ? [...fleetsByRound(review, fleet).values()].flat() : [];
+  const [agentsTabShown, setAgentsTabShown] = React.useState(false);
+  const conversations = useReviewConversations(cardId, pr, fleetRuns, agentsTabShown);
 
   // The review carries user ids; the roles read better as names. Same key and shape as the request dialog's.
   const people = useQuery({
@@ -102,7 +86,7 @@ export function ReviewPanel({ cardId, prNumber: pr, onClose }: {
   const act = useMutation({
     mutationFn: ({ path, body }: {
       path: string;
-      body?: { findingId: string; decision: FindingDecision } | { apply: string[]; skip: string[] };
+      body?: { findingId: string; decision: FindingDecision; answer?: string } | { apply: string[]; skip: string[] };
     }) => {
       const url = `/reviews/${encodeURIComponent(review!.id)}/${path}`;
       return body === undefined ? post<{ review: Review }>(url) : post<{ review: Review }>(url, body);
@@ -228,6 +212,8 @@ export function ReviewPanel({ cardId, prNumber: pr, onClose }: {
       review={review}
       working={working}
       fleet={fleet}
+      conversations={conversations}
+      onAgentsTabShown={setAgentsTabShown}
       agentDetail={(runId, agent) => <ReviewAgentFeed agent={{ ...agent, cardId, pr, runId }} />}
       nameOf={nameOf}
       actions={reviewActions(review, user ? { id: user.id, isOwner } : null)}
@@ -237,7 +223,7 @@ export function ReviewPanel({ cardId, prNumber: pr, onClose }: {
       onMerge={() => merge.mutate()}
       onRetry={() => act.mutate({ path: "retry" })}
       onCancel={cancel}
-      onDecide={(finding, decision) => act.mutate({ path: "decide", body: { findingId: finding.id, decision } })}
+      onDecide={(finding, decision, answer) => act.mutate({ path: "decide", body: { findingId: finding.id, decision, answer } })}
       onDecideSuggestions={(choice, done) => act.mutate({ path: "suggestions", body: choice }, { onSuccess: done })}
       onClose={onClose}
     />
@@ -266,5 +252,6 @@ function noticeOf(note: MergeNote | null, t: typeof translate): PanelNotice | nu
 function refusalText(reason: string | undefined, message: string, error: unknown): string {
   if (reason === "merger_sem_github") return translate("review.merge.error.merger_sem_github");
   if (reason === "not_ready") return translate("review.merge.error.not_ready");
+  if (reason === "conflict") return translate("review.merge.error.conflict");
   return message ? apiErrorMessage(error) : translate("error.generic");
 }

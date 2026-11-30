@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { GitMerge, Loader2, X } from "lucide-react";
+import { CircleCheck, CirclePause, GitMerge, Loader2, MessageCircleQuestion, RotateCcw, X } from "lucide-react";
 import { Badge, BADGE_TEXT, type BadgeTone } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -8,11 +8,14 @@ import {
 } from "@/api/types";
 import * as React from "react";
 import { AnalysisConversation } from "@/features/board/components/AnalysisConversation";
+import { Markdown } from "@/features/board/components/ChatView";
 import { PanelFrame, TabButton } from "@/features/board/components/ReviewPanelView";
 import { boardApi } from "@/features/board/api";
-import { cardAnalysisKey } from "@/features/board/lib/analysis";
+import { analysisProgress, cardAnalysisKey, cardMayRunFleet, type AnalysisProgress } from "@/features/board/lib/analysis";
+import type { CardState } from "@/features/board/lib/board";
 import { mergeFailure } from "@/features/board/lib/review";
 import { useCardAnalysis } from "@/features/board/lib/useCardAnalysis";
+import { AnalysisReportLoading, AnalysisReportPending } from "@/features/review/components/AnalysisReportPlaceholder";
 import { apiErrorMessage } from "@/lib/apiError";
 import { useT, type Translate } from "@/i18n";
 import { cn } from "@/lib/utils";
@@ -29,11 +32,19 @@ const HEALTH_TONE: Record<DimensionHealth, BadgeTone> = {
 
 const VERDICT_TONE: Record<AnalysisVerdict, BadgeTone> = { apt: "ok", not_apt: "critical", pending: "info" };
 
-export function AnalysisPanel({ cardId, onClose }: { cardId: string; onClose: () => void }) {
+function mergeRefusalTitle(reason: string, t: Translate): string {
+  if (reason === "gate") return t("analysis.merge.refused.gate");
+  if (reason === "no_verify_script") return t("analysis.merge.refused.noVerifyScript");
+  if (reason === "conflict") return t("analysis.merge.refused.conflict");
+  return t("analysis.merge.refused.other");
+}
+
+export function AnalysisPanel({ cardId, cardState, onClose }: { cardId: string; cardState?: CardState; onClose: () => void }) {
   const t = useT();
   const analysisQuery = useCardAnalysis(cardId, { enabled: true });
-  const [tab, setTab] = React.useState<"report" | "conversation">("report");
+  const [tab, setTab] = React.useState<"report" | "conversation">("conversation");
   const read = analysisQuery.data;
+  const progress = read?.analysis && cardState ? analysisProgress(read.verdict, cardState.kind) : null;
   const header = (
     <div className="flex shrink-0 items-start gap-2">
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -53,23 +64,70 @@ export function AnalysisPanel({ cardId, onClose }: { cardId: string; onClose: ()
 
   return (
     <PanelFrame label={t("analysis.panel.label")} header={header}>
+      {progress ? <FixProgress progress={progress} summary={cardState?.summary} /> : null}
       {read?.analysis ? <AnalysisMerge cardId={cardId} read={read} rereading={analysisQuery.isFetching} /> : null}
       <div role="tablist" aria-label={t("analysis.panel.label")} className="flex shrink-0 gap-1 rounded-md border border-border/60 bg-background/40 p-0.5">
-        <TabButton active={tab === "report"} onClick={() => setTab("report")}>{t("analysis.tab.report")}</TabButton>
         <TabButton active={tab === "conversation"} onClick={() => setTab("conversation")}>{t("analysis.tab.conversation")}</TabButton>
+        <TabButton active={tab === "report"} onClick={() => setTab("report")}>{t("analysis.tab.report")}</TabButton>
       </div>
       <div role="tabpanel" hidden={tab !== "report"} className={cn("min-h-0 flex-1 flex-col gap-3", tab === "report" ? "flex" : "hidden")}>
-        {analysisQuery.isPending ? <p className="text-xs text-muted-foreground">{t("common.loading")}</p> : null}
+        {analysisQuery.isPending ? <AnalysisReportLoading /> : null}
         {analysisQuery.isError ? <p className="text-xs text-destructive">{apiErrorMessage(analysisQuery.error)}</p> : null}
-        {read && !read.analysis ? <p className="text-xs text-muted-foreground">{t("analysis.panel.empty")}</p> : null}
+        {read && !read.analysis ? (
+          cardMayRunFleet(cardState?.kind)
+            ? <AnalysisReportPending />
+            : <p className="text-xs text-muted-foreground">{t("analysis.conversation.empty")}</p>
+        ) : null}
         {read?.analysis ? <AnalysisBody read={read} /> : null}
       </div>
       {tab === "conversation" ? (
         <div role="tabpanel" className="flex min-h-0 flex-1 flex-col">
-          <AnalysisConversation cardId={cardId} />
+          <AnalysisConversation cardId={cardId} read={read?.analysis ? read : undefined} cardState={cardState?.kind} />
         </div>
       ) : null}
     </PanelFrame>
+  );
+}
+
+const FIX_PROGRESS_ICON_CLASS = "h-3.5 w-3.5 shrink-0";
+
+const WORKING_TONE = "border-sky-500/30 bg-sky-500/10 text-sky-300";
+
+const FIX_PROGRESS: Record<AnalysisProgress, { icon: React.ReactNode; tone: string; textKey: string }> = {
+  working: {
+    icon: <Loader2 aria-hidden className={cn(FIX_PROGRESS_ICON_CLASS, "animate-spin")} />,
+    tone: WORKING_TONE,
+    textKey: "analysis.progress.working",
+  },
+  workingAfterReport: {
+    icon: <Loader2 aria-hidden className={cn(FIX_PROGRESS_ICON_CLASS, "animate-spin")} />,
+    tone: WORKING_TONE,
+    textKey: "analysis.progress.workingAfterReport",
+  },
+  needsMe: {
+    icon: <MessageCircleQuestion aria-hidden className={FIX_PROGRESS_ICON_CLASS} />,
+    tone: "border-amber-500/40 bg-amber-500/10 text-amber-300",
+    textKey: "analysis.progress.needsMe",
+  },
+  stopped: {
+    icon: <CirclePause aria-hidden className={FIX_PROGRESS_ICON_CLASS} />,
+    tone: "border-border/60 bg-background/40 text-muted-foreground",
+    textKey: "analysis.progress.stopped",
+  },
+};
+
+function FixProgress({ progress, summary }: { progress: AnalysisProgress; summary?: string }) {
+  const t = useT();
+  const { icon, tone, textKey } = FIX_PROGRESS[progress];
+  return (
+    <div
+      role="status"
+      aria-label={t("analysis.progress.label")}
+      className={cn("flex shrink-0 flex-col gap-0.5 rounded-md border px-2.5 py-1.5 text-xs", tone)}
+    >
+      <p className="flex items-center gap-1.5">{icon} {t(textKey)}</p>
+      {summary ? <p className="pl-5 text-foreground/80">{summary}</p> : null}
+    </div>
   );
 }
 
@@ -82,37 +140,76 @@ function VerdictBadge({ read }: { read: AnalysisReadModel }) {
 function AnalysisMerge({ cardId, read, rereading }: { cardId: string; read: AnalysisReadModel; rereading: boolean }) {
   const t = useT();
   const queryClient = useQueryClient();
-  const merge = useMutation({
-    mutationFn: () => boardApi.mergeCardAnalysis(cardId),
-    onSettled: () => queryClient.invalidateQueries({ queryKey: cardAnalysisKey(cardId) }),
-  });
+  const rereadAnalysis = () => queryClient.invalidateQueries({ queryKey: cardAnalysisKey(cardId) });
+  const merge = useMutation({ mutationFn: () => boardApi.mergeCardAnalysis(cardId), onSettled: rereadAnalysis });
+  const rerunGate = useMutation({ mutationFn: () => boardApi.rerunCardAnalysisMergeGate(cardId), onSettled: rereadAnalysis });
   const prNumber = read.analysis.prNumber;
   if (merge.isSuccess) return <p className={`text-xs ${BADGE_TEXT.ok}`}>{t("analysis.merge.done", { n: prNumber })}</p>;
   if (read.mergedAt !== undefined) return <p className={`text-xs ${BADGE_TEXT.ok}`}>{t("analysis.merge.merged", { n: prNumber })}</p>;
   if (!read.canMerge) return null;
+  const merging = merge.isPending || read.merging;
+  const gateState = read.mergeGate?.state;
+  if (gateState === "failed" && !merging) {
+    return (
+      <div role="alert" className="flex shrink-0 flex-col gap-1.5 rounded-md border border-destructive/40 bg-destructive/5 p-2 text-xs">
+        <p className="font-medium text-destructive">{t(read.mergeGate?.noVerifyScript ? "analysis.mergeGate.noVerifyScript" : "analysis.mergeGate.failed")}</p>
+        {read.mergeGate?.output ? (
+          <pre className="max-h-32 overflow-y-auto whitespace-pre-wrap break-words font-mono text-[11px] text-muted-foreground">{read.mergeGate.output}</pre>
+        ) : null}
+        <Button type="button" size="sm" variant="outline" className="self-start" disabled={rerunGate.isPending} onClick={() => rerunGate.mutate()}>
+          {rerunGate.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RotateCcw className="h-3.5 w-3.5" />}
+          {t("analysis.mergeGate.rerun")}
+        </Button>
+        {rerunGate.isError ? <p className="whitespace-pre-wrap text-destructive">{apiErrorMessage(rerunGate.error)}</p> : null}
+      </div>
+    );
+  }
+  const gateRunning = gateState === "running" && !merging;
   const failure = merge.isError ? mergeFailure(merge.error) : undefined;
   const refusedByClick = failure?.kind === "refused" ? apiErrorMessage(merge.error) : undefined;
-  const merging = merge.isPending || read.merging;
   const refusal = merging || refusedByClick ? undefined : read.lastMergeRefusal;
   const answerLost = failure?.kind === "lost" || failure?.kind === "running";
   const unconfirmed = answerLost && !merging && !rereading && !refusal;
+  const mergeBlocked = merging || gateRunning;
+  const mergeLabel = (): string => {
+    if (merging) return t("analysis.merge.pending");
+    if (gateRunning) return t("analysis.mergeGate.runningButton");
+    return t(refusal ? "analysis.merge.retry" : "analysis.merge", { n: prNumber });
+  };
+  const passedSha = gateState === "passed" && !merging ? read.mergeGate?.sha : undefined;
   return (
     <div className="flex shrink-0 flex-col gap-1.5">
       {refusal ? (
         <div role="alert" className="flex flex-col gap-1 rounded-md border border-destructive/40 bg-destructive/5 p-2 text-xs">
-          <p className="font-medium text-destructive">
-            {refusal.reason === "gate" ? t("analysis.merge.refused.gate") : t("analysis.merge.refused.other")}
-          </p>
-          {refusal.output ? (
+          <p className="font-medium text-destructive">{mergeRefusalTitle(refusal.reason, t)}</p>
+          {refusal.output && refusal.reason !== "conflict" ? (
             <pre className="max-h-32 overflow-y-auto whitespace-pre-wrap break-words font-mono text-[11px] text-muted-foreground">{refusal.output}</pre>
           ) : null}
         </div>
       ) : null}
-      <Button type="button" size="sm" className="self-start" disabled={merging} onClick={() => merge.mutate()}>
-        {merging ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <GitMerge className="h-3.5 w-3.5" />}
-        {merging ? t("analysis.merge.pending") : t(refusal ? "analysis.merge.retry" : "analysis.merge", { n: prNumber })}
-      </Button>
-      {merging ? <p className="text-xs text-muted-foreground">{t("analysis.merge.running")}</p> : null}
+      <div
+        className={cn(
+          "flex flex-wrap items-center justify-end gap-x-3 gap-y-1.5 text-xs",
+          (passedSha || gateRunning || merging) && "rounded-md border border-border/60 bg-background/40 px-2.5 py-1.5",
+          passedSha && "border-emerald-500/30 bg-emerald-500/5",
+        )}
+      >
+        {gateRunning ? (
+          <p role="status" className="flex min-w-0 flex-1 basis-48 items-center gap-1.5 text-sky-300">
+            <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" /> {t("analysis.mergeGate.running")}
+          </p>
+        ) : null}
+        {passedSha ? (
+          <p className={cn("flex min-w-0 flex-1 basis-48 items-center gap-1.5", BADGE_TEXT.ok)}>
+            <CircleCheck aria-hidden className="h-3.5 w-3.5 shrink-0" /> {t("analysis.mergeGate.passed", { sha: passedSha.slice(0, 7) })}
+          </p>
+        ) : null}
+        {merging ? <p className="min-w-0 flex-1 basis-48 text-muted-foreground">{t("analysis.merge.running")}</p> : null}
+        <Button type="button" size="sm" className="h-7 shrink-0 gap-1.5 px-2.5 text-xs [&_svg]:size-3.5" disabled={mergeBlocked} onClick={() => merge.mutate()}>
+          {mergeBlocked ? <Loader2 className="animate-spin" /> : <GitMerge />}
+          {mergeLabel()}
+        </Button>
+      </div>
       {refusedByClick ? <p className="whitespace-pre-wrap text-xs text-destructive">{refusedByClick}</p> : null}
       {unconfirmed ? <p role="alert" className="text-xs text-destructive">{t("analysis.merge.unconfirmed")}</p> : null}
     </div>
@@ -149,7 +246,9 @@ function AnalysisBody({ read }: { read: AnalysisReadModel }) {
     .filter((group) => group.findings.length > 0);
   return (
     <div className="flex min-h-0 min-w-0 flex-col gap-3 overflow-y-auto overflow-x-hidden [overflow-wrap:anywhere]">
-      <p className="text-xs leading-relaxed text-foreground/90">{analysis.summary}</p>
+      <div className="text-xs leading-relaxed text-foreground/90">
+        <Markdown text={analysis.summary} />
+      </div>
       {visibleCounts.length > 0 ? (
         <div className="flex flex-wrap gap-1.5 text-[11px]">
           {visibleCounts.map((count) => (

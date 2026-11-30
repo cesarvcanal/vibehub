@@ -7,6 +7,7 @@ import { AUTO_RESEND_DELAYS_MS, AUTO_RESEND_MAX_AGE_MS, OUTBOX_ACK_TIMEOUT_MS } 
 import { RECONNECT_MAX_MS } from "@/features/board/lib/reconnect";
 import { PEER_TYPING_TTL_MS } from "@/features/board/lib/peerTyping";
 import { renderApp } from "@/test/render";
+import { MOBILE_QUERY } from "@/lib/useIsMobile";
 import type { SdkEvent, SdkRow } from "@/features/board/lib/sdkChat";
 import { resetLanguage, setLanguage } from "@/i18n";
 import { resetReasoningTranslatorForTesting } from "@/features/board/lib/reasoningTranslation";
@@ -16,6 +17,7 @@ import { resetDraftsForTesting } from "@/features/board/components/TerminalCompo
 import { ME_KEY } from "@/providers/auth";
 import { ACTION_POLL_MS, fleetPropsEqual } from "@/features/board/components/SdkDetail";
 import { useCardAnalysis } from "@/features/board/lib/useCardAnalysis";
+import type { TimelineItem } from "@/features/board/lib/sdkDetail";
 
 vi.mock("@/lib/api", () => ({
   api: { interceptors: { response: { use: vi.fn() } } },
@@ -85,7 +87,7 @@ class FakeSocket {
     return this.rawSent.filter((raw) => {
       try {
         const type = (JSON.parse(raw) as { type?: string }).type;
-        return type !== "typing";
+        return type !== "typing" && type !== "queued_note";
       } catch { return true; }
     });
   }
@@ -253,6 +255,56 @@ describe("SdkChatView", () => {
     expect(JSON.parse(ws.sent[0]!)).toMatchObject({ type: "user", text: "roda os testes" });
     expect((JSON.parse(ws.sent[0]!) as { cid?: string }).cid).toBeTruthy();
     expect(screen.getByTestId("sdk-user")).toHaveTextContent("roda os testes");
+  });
+
+  it("o comentário na imagem aberta segue pela conversa como qualquer mensagem, com a imagem junto", async () => {
+    renderSdkChat();
+    const ws = await socket();
+    ws.accept();
+    ws.deliver({ type: "ready" });
+    const path = "/work/.uploads/2f76af45-3e76-4e32-a49d-bc30b799713d/1792422236057-image.png";
+    ws.deliver({ type: "user", text: `olha esse erro ${path}` });
+
+    await userEvent.click(await screen.findByTestId("chat-image"));
+    await userEvent.type(await screen.findByTestId("image-viewer-comment"), "e esse rodapé?{Enter}");
+
+    await waitFor(() => expect(ws.sent.length).toBe(1));
+    expect(JSON.parse(ws.sent[0]!)).toMatchObject({ type: "user", text: `e esse rodapé? ${path}` });
+    await waitFor(() => expect(screen.queryByTestId("image-viewer")).not.toBeInTheDocument());
+  });
+
+  it("comentário na imagem com uma mensagem em edição no composer sai como mensagem nova, sem mexer na edição", async () => {
+    renderSdkChat();
+    const ws = await socket();
+    ws.accept();
+    ws.deliver({ type: "ready" });
+    const path = "/work/.uploads/2f76af45-3e76-4e32-a49d-bc30b799713d/1792422236057-image.png";
+    ws.deliver({ type: "user", text: `olha esse erro ${path}` });
+    await userEvent.click(screen.getByTestId("sdk-edit"));
+
+    await userEvent.click(await screen.findByTestId("chat-image"));
+    await userEvent.type(await screen.findByTestId("image-viewer-comment"), "e o rodapé?{Enter}");
+
+    await waitFor(() => expect(ws.sent.length).toBe(1));
+    expect(JSON.parse(ws.sent[0]!)).toMatchObject({ type: "user", text: `e o rodapé? ${path}` });
+    expect(screen.getByTestId("composer-editing")).toBeInTheDocument();
+  });
+
+  it("comentário na imagem com o agente trabalhando espera na fila como qualquer mensagem", async () => {
+    renderSdkChat();
+    const ws = await socket();
+    ws.accept();
+    ws.deliver({ type: "ready" });
+    const path = "/work/.uploads/2f76af45-3e76-4e32-a49d-bc30b799713d/1792422236057-image.png";
+    await userEvent.type(screen.getByRole("textbox"), `olha esse erro ${path}{Enter}`);
+    await waitFor(() => expect(ws.sent.length).toBe(1));
+    ws.deliver({ type: "assistant_delta", text: "trabalhando…" });
+
+    await userEvent.click(await screen.findByTestId("chat-image"));
+    await userEvent.type(await screen.findByTestId("image-viewer-comment"), "e o rodapé?{Enter}");
+
+    expect(await screen.findByTestId("sdk-queued-text")).toHaveTextContent("e o rodapé?");
+    expect(ws.sent.length).toBe(1);
   });
 
   it("a URL in a user message is clickable; javascript: never becomes a link", async () => {
@@ -542,6 +594,18 @@ describe("SdkChatView — perguntas com opções (AskUserQuestion)", () => {
     expect(screen.getByTestId("sdk-question")).toHaveAttribute("data-outcome", "answered");
   });
 
+  it("a explicação de cada opção aparece embaixo do título, dentro do botão", async () => {
+    renderSdkChat();
+    const ws = await socket();
+    ws.accept();
+    ws.deliver({ type: "ready" });
+    ws.deliver(QUESTION);
+
+    const option = screen.getByRole("button", { name: "Detalhado" });
+    expect(within(option).getByText("Explicação completa")).toBeVisible();
+    expect(option).toHaveAccessibleDescription("Explicação completa");
+  });
+
   it("multiSelect collects the picks and sends them together on 'Answer'", async () => {
     renderSdkChat();
     const ws = await socket();
@@ -587,6 +651,70 @@ describe("SdkChatView — perguntas com opções (AskUserQuestion)", () => {
       id: "q_1",
       answers: [{ selected: ["nenhum dos dois, faz em tabela"] }],
     });
+  });
+
+  it("a resposta livre é uma caixa de texto de várias linhas: Shift+Enter quebra a linha e Enter envia", async () => {
+    renderSdkChat();
+    const ws = await socket();
+    ws.accept();
+    ws.deliver({ type: "ready" });
+    ws.deliver(QUESTION);
+
+    const findAnswerFrame = () =>
+      ws.sent.map((sentText) => JSON.parse(sentText)).find((sentFrame) => sentFrame.type === "question_answer");
+    const field = screen.getByTestId("sdk-question-other");
+    expect(field.tagName).toBe("TEXTAREA");
+    await userEvent.type(field, "primeiro faz a tabela{Shift>}{Enter}{/Shift}depois o gráfico");
+    expect(findAnswerFrame()).toBeUndefined();
+    await userEvent.type(field, "{Enter}");
+
+    expect(findAnswerFrame()).toEqual({
+      type: "question_answer",
+      id: "q_1",
+      answers: [{ selected: ["primeiro faz a tabela\ndepois o gráfico"] }],
+    });
+  });
+
+  it("no celular, sem Shift no teclado, Enter quebra a linha da resposta livre e quem envia é o botão Responder", async () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query === MOBILE_QUERY,
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }));
+    renderSdkChat();
+    const ws = await socket();
+    ws.accept();
+    ws.deliver({ type: "ready" });
+    ws.deliver(QUESTION);
+
+    const findAnswerFrame = () =>
+      ws.sent.map((sentText) => JSON.parse(sentText)).find((sentFrame) => sentFrame.type === "question_answer");
+    const field = screen.getByTestId("sdk-question-other");
+    await userEvent.type(field, "primeiro a tabela{Enter}depois o gráfico");
+    expect(findAnswerFrame()).toBeUndefined();
+    expect(field).toHaveValue("primeiro a tabela\ndepois o gráfico");
+    await userEvent.click(screen.getByTestId("sdk-question-send"));
+
+    expect(findAnswerFrame()).toEqual({
+      type: "question_answer",
+      id: "q_1",
+      answers: [{ selected: ["primeiro a tabela\ndepois o gráfico"] }],
+    });
+  });
+
+  it("o Enter que confirma a composição do IME não envia a resposta livre", async () => {
+    renderSdkChat();
+    const ws = await socket();
+    ws.accept();
+    ws.deliver({ type: "ready" });
+    ws.deliver(QUESTION);
+
+    const field = screen.getByTestId("sdk-question-other");
+    await userEvent.type(field, "表で");
+    fireEvent.keyDown(field, { key: "Enter", isComposing: true });
+
+    expect(ws.sent.map((sentText) => JSON.parse(sentText)).find((sentFrame) => sentFrame.type === "question_answer")).toBeUndefined();
   });
 
   it("REPLAY: a pending question replayed before `ready` comes back CLICKABLE (survives F5)", async () => {
@@ -1403,6 +1531,52 @@ describe("SdkChatView — responder A decisão (não um recado solto)", () => {
     expect(screen.getByTestId("sdk-user-reply")).toHaveTextContent("Qual dos dois você prefere?");
   });
 
+  it("pedido por voz mostra só o pedido, com o contexto enviado ao agente recolhido", async () => {
+    renderSdkChat();
+    const ws = await socket();
+    ws.accept();
+    ws.deliver({
+      type: "user",
+      text: "[pedido por voz]\nFaça uma revisão completa.\n\nTranscrição recente da chamada de voz (pode ter erros de transcrição):\nPessoa: faz um review\n\nUrgente: a pessoa está esperando na chamada.",
+      from: { kind: "user", name: "albert" },
+    });
+    ws.deliver({ type: "ready" });
+
+    const bubble = screen.getByTestId("sdk-user");
+    expect(within(bubble).getByTestId("sdk-user-voice")).toHaveTextContent("Voice request");
+    expect(bubble).toHaveTextContent("Faça uma revisão completa.");
+    expect(bubble).not.toHaveTextContent("[pedido por voz]");
+    const context = within(bubble).getByTestId("sdk-user-voice-context");
+    expect(context).not.toHaveAttribute("open");
+    expect(context).toHaveTextContent("Pessoa: faz um review");
+  });
+
+  it("pedido por voz de quem está na tela não oferece editar, que poria o texto cru no campo", async () => {
+    renderSdkChat();
+    const ws = await socket();
+    ws.accept();
+    ws.deliver({ type: "user", text: "uma mensagem comum" });
+    ws.deliver({ type: "user", text: "[pedido por voz]\nroda os testes" });
+    ws.deliver({ type: "ready" });
+
+    expect(screen.getByTestId("sdk-user-voice")).toBeInTheDocument();
+    expect(screen.getAllByTestId("sdk-edit")).toHaveLength(1);
+  });
+
+  it("Esc no campo vazio pula o pedido por voz e edita a última mensagem escrita", async () => {
+    renderSdkChat();
+    const ws = await socket();
+    ws.accept();
+    ws.deliver({ type: "user", text: "uma mensagem comum" });
+    ws.deliver({ type: "user", text: "[pedido por voz]\nroda os testes" });
+    ws.deliver({ type: "ready" });
+
+    const box = (await screen.findByLabelText(/Enter/)) as HTMLTextAreaElement;
+    fireEvent.keyDown(box, { key: "Escape" });
+
+    await waitFor(() => expect(box.value).toBe("uma mensagem comum"));
+  });
+
   it("decisão ESTRUTURADA: o que se digita responde a pergunta (vai como question_answer)", async () => {
     renderSdkChat();
     const ws = await socket();
@@ -1470,6 +1644,41 @@ describe("SdkChatView — responder A decisão (não um recado solto)", () => {
 
     await userEvent.click(screen.getByTestId("pending-tray-item"));
     expect(screen.queryByTestId("sdk-reply-banner")).toBeNull();
+  });
+
+  it("pergunta em prosa com lista: cada item vira botão com título e explicação, e o clique responde", async () => {
+    renderSdkChat();
+    const ws = await socket();
+    ws.accept();
+    ws.deliver({ type: "ready" });
+    ws.deliver({
+      type: "assistant_text",
+      text: "Revisei o PR.\n\nDecisão sua:\n1. **Crio o PR de teste (recomendado)** — confiro o conflito de ponta a ponta antes do merge.\n2. **Merge agora** — você aceita a pendência.",
+    });
+    ws.deliver({ type: "result", isError: false });
+
+    const options = screen.getAllByTestId("sdk-prose-option");
+    expect(options).toHaveLength(2);
+    expect(within(options[0]!).getByText("confiro o conflito de ponta a ponta antes do merge.")).toBeVisible();
+    expect(screen.getByTestId("sdk-prose-question")).not.toHaveTextContent("1.");
+
+    await userEvent.click(screen.getByRole("button", { name: "Merge agora" }));
+    await waitFor(() => expect(ws.sent.length).toBe(1));
+    const frame = JSON.parse(ws.sent[0]!);
+    expect(frame.type).toBe("user");
+    expect(frame.text).toContain("Decisão sua:");
+    expect(frame.text).toMatch(/\n\nMerge agora$/);
+    expect(screen.getByTestId("sdk-prose-question")).toHaveAttribute("data-answered", "true");
+    expect(screen.getByTestId("sdk-prose-answered")).toHaveTextContent("Merge agora");
+    expect(screen.queryByTestId("sdk-prose-option")).toBeNull();
+  });
+
+  it("a pergunta com opções que o agente deixou para trás não oferece mais os botões", async () => {
+    const ws = await chatWithProseQuestion();
+    ws.deliver({ type: "assistant_text", text: "Qual você prefere?\n1. A\n2. B" });
+    ws.deliver({ type: "assistant_text", text: "Fui de A." });
+    await waitFor(() => expect(screen.queryByTestId("pending-tray")).toBeNull());
+    expect(screen.queryByTestId("sdk-prose-option")).toBeNull();
   });
 
   it("o AGENTE seguiu sozinho: a pergunta antiga sai da bandeja e o alvo cai junto", async () => {
@@ -2838,7 +3047,7 @@ describe("SdkChatView — subagentes", () => {
       ws.deliver(agentCall);
       // the runner's clock does not come in: a startedAt from another clock does not change what the screen shows
       ws.deliver({ type: "agent_task", toolUseId: "t1", taskId: "k1", status: "running", toolUses: 18, durationMs: 186_000, startedAt: 1 });
-      const agent = within(screen.getByTestId("sdk-fleet")).getByTestId("sdk-fleet-agent");
+      const agent = within(screen.getByTestId("sdk-running-tasks")).getByTestId("sdk-fleet-agent");
       // the real clock also moves with `shouldAdvanceTime`: a slow runner may add a second
       expect(agent).toHaveTextContent(/3m 0[67]s/);
 
@@ -2847,7 +3056,7 @@ describe("SdkChatView — subagentes", () => {
 
       // the background strip shows the same clock
       ws.deliver({ type: "background_tasks", tasks: [{ id: "b1", type: "local_agent", description: "explora o chat", toolUseId: "t1" }] });
-      expect(screen.getByTestId("sdk-background-task")).toHaveTextContent(/4m 0[678]s/);
+      expect(screen.getByTestId("sdk-fleet-agent")).toHaveTextContent(/4m 0[678]s/);
 
       // the subagent modal counts along with the fleet row
       fireEvent.click(agent);
@@ -2858,11 +3067,40 @@ describe("SdkChatView — subagentes", () => {
       // finished, the clock stops at the final duration
       ws.deliver({ type: "agent_task", toolUseId: "t1", taskId: "k1", status: "completed", toolUses: 20, durationMs: 250_000 });
       await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
-      expect(agent).toHaveTextContent("4m 10s");
+      expect(within(screen.getByTestId("sdk-fleet")).getByTestId("sdk-fleet-agent")).toHaveTextContent("4m 10s");
       expect(screen.getByTestId("sdk-agent-elapsed")).toHaveTextContent("4m 10s");
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("o selo do subagente mostra a skill que o despachou ao lado do tipo do agente", async () => {
+    renderSdkChat();
+    const ws = await socket();
+    ws.accept();
+    ws.deliver({ type: "ready" });
+    ws.deliver({ type: "tool_use", id: "s1", name: "Skill", input: { skill: "mattpocock-skills:code-review" } });
+    ws.deliver(agentCall);
+    ws.deliver({ type: "agent_task", toolUseId: "t1", taskId: "k1", status: "running", subagentType: "Explore" });
+
+    fireEvent.click(within(screen.getByTestId("sdk-running-tasks")).getByTestId("sdk-fleet-agent"));
+    const dialog = await screen.findByTestId("sdk-detail");
+    expect(within(dialog).getByTestId("sdk-agent-skill")).toHaveTextContent("mattpocock-skills:code-review");
+    expect(within(dialog).getByTestId("sdk-agent-type")).toHaveTextContent("Explore");
+  });
+
+  it("subagente despachado sem skill no turno mostra só o tipo do agente no selo", async () => {
+    renderSdkChat();
+    const ws = await socket();
+    ws.accept();
+    ws.deliver({ type: "ready" });
+    ws.deliver(agentCall);
+    ws.deliver({ type: "agent_task", toolUseId: "t1", taskId: "k1", status: "running", subagentType: "Explore" });
+
+    fireEvent.click(within(screen.getByTestId("sdk-running-tasks")).getByTestId("sdk-fleet-agent"));
+    const dialog = await screen.findByTestId("sdk-detail");
+    expect(within(dialog).queryByTestId("sdk-agent-skill")).toBeNull();
+    expect(within(dialog).getByTestId("sdk-agent-type")).toHaveTextContent("Explore");
   });
 
   it("o subagente vira uma linha da frota; o clique abre a linha do tempo dele, pedida ao back", async () => {
@@ -2876,8 +3114,8 @@ describe("SdkChatView — subagentes", () => {
     ws.deliver({ type: "tool_use", id: "c2", name: "Grep", input: { pattern: "toolHeadline" }, parentToolUseId: "t1" });
     ws.deliver({ type: "agent_task", toolUseId: "t1", taskId: "k1", status: "running", toolUses: 2, summary: "Lendo o reducer" });
 
-    const fleet = screen.getByTestId("sdk-fleet");
-    const agent = within(fleet).getByTestId("sdk-fleet-agent");
+    const pinnedFleet = screen.getByTestId("sdk-running-tasks");
+    const agent = within(pinnedFleet).getByTestId("sdk-fleet-agent");
     expect(agent).toHaveAttribute("data-status", "running");
     expect(agent).toHaveTextContent("explora o chat");
     expect(agent).toHaveTextContent("Lendo o reducer");
@@ -2905,6 +3143,74 @@ describe("SdkChatView — subagentes", () => {
     expect(within(dialog).getByTestId("sdk-agent-now")).toHaveTextContent("Lendo o reducer");
   });
 
+  async function openFinishedSubagent(prompt: string, items: readonly TimelineItem[]): Promise<HTMLElement> {
+    renderSdkChat();
+    const ws = await socket();
+    ws.accept();
+    ws.deliver({ type: "ready" });
+    ws.deliver(agentCall);
+    ws.deliver({ type: "agent_task", toolUseId: "t1", taskId: "k1", status: "completed", toolUses: 3 });
+    fireEvent.click(within(screen.getByTestId("sdk-fleet")).getByTestId("sdk-fleet-agent"));
+    const dialog = await screen.findByTestId("sdk-detail");
+    await waitFor(() => expect(ws.sent.some((frame) => (JSON.parse(frame) as { req?: string }).req === "agent")).toBe(true));
+    const ask = ws.sent.map((frame) => JSON.parse(frame) as { req?: string; nonce?: string }).find((frame) => frame.req === "agent")!;
+    ws.deliver({
+      type: "detail", req: "agent", id: "t1", nonce: ask.nonce,
+      data: { found: true, prompt, items },
+    } as never);
+    await within(dialog).findAllByTestId("sdk-timeline-text");
+    return dialog;
+  }
+
+  it("a linha do tempo mostra as falas do subagente em balão com o nome dele e as ações seguidas numa caixa com resumo", async () => {
+    const dialog = await openFinishedSubagent("Explore", [
+      { kind: "text", at: 1, text: "vou ler o reducer" },
+      { kind: "tool", at: 2, endedAt: 3, id: "c1", name: "Read", input: { file_path: "/w/sdkChat.ts" }, result: { lines: 40 } },
+      { kind: "tool", at: 4, endedAt: 5, id: "c2", name: "Bash", input: { command: "ls", description: "Listando" } },
+      { kind: "thinking", at: 6, text: "achei o ponto" },
+      { kind: "text", at: 7, text: "achei o reducer" },
+    ]);
+    const messages = within(dialog).getAllByTestId("sdk-timeline-text");
+    expect(messages).toHaveLength(2);
+    expect(messages[0]).toHaveTextContent("explora o chat");
+    expect(messages[0]).toHaveTextContent("vou ler o reducer");
+    const work = within(dialog).getByTestId("sdk-timeline-work");
+    expect(within(work).getByTestId("sdk-timeline-work-summary")).toHaveTextContent("Read 1, Ran 1");
+    expect(within(work).getAllByTestId("sdk-timeline-tool")).toHaveLength(2);
+    expect(within(dialog).getByTestId("sdk-timeline-thinking")).toHaveTextContent("achei o ponto");
+  });
+
+  it("a aba Tarefa mostra as entregas do subagente marcadas pelo relatório, e o contexto à parte", async () => {
+    const dialog = await openFinishedSubagent(
+      "Explore o **chat**.\n\n- [ ] Achar o reducer\n- [ ] Medir o render",
+      [{ kind: "text", at: 3, text: "- [x] Achar o reducer\n- [ ] Medir o render — sem tempo\n\n### O que achei" }],
+    );
+
+    fireEvent.click(within(dialog).getByTestId("sdk-agent-tab-task"));
+    const deliverables = within(dialog).getAllByTestId("sdk-agent-deliverable");
+    expect(deliverables.map((row) => [row.textContent, row.getAttribute("data-state")])).toEqual([
+      [expect.stringContaining("Achar o reducer"), "done"],
+      [expect.stringContaining("Medir o render"), "missed"],
+    ]);
+    expect(within(dialog).getByTestId("sdk-agent-deliverables-progress")).toHaveTextContent("1 of 2 done");
+    const context = within(dialog).getByTestId("sdk-agent-task-context");
+    expect(within(context).getByText("chat").tagName).toBe("STRONG");
+    expect(context).not.toHaveTextContent("Achar o reducer");
+  });
+
+  it("a aba Relatório lê como documento: títulos de seção de verdade e a lista de entregas com ícone de feito", async () => {
+    const dialog = await openFinishedSubagent(
+      "Explore",
+      [{ kind: "text", at: 3, text: "- [x] Achar o reducer\n- [ ] Medir o render\n\n## Veredito: não apto\n\n### 1. O reducer duplica a linha\n\nTexto." }],
+    );
+
+    fireEvent.click(within(dialog).getByTestId("sdk-agent-tab-report"));
+    const report = within(dialog).getByTestId("sdk-agent-report");
+    expect(within(report).getByRole("heading", { level: 2 })).toHaveTextContent("Veredito: não apto");
+    expect(within(report).getByRole("heading", { level: 3 })).toHaveTextContent("1. O reducer duplica a linha");
+    expect(within(report).getAllByTestId("markdown-task-mark").map((mark) => mark.getAttribute("data-checked"))).toEqual(["true", "false"]);
+  });
+
   it("o texto do subagente não vira resposta do agente principal", async () => {
     renderSdkChat();
     const ws = await socket();
@@ -2928,6 +3234,15 @@ describe("SdkChatView — subagentes", () => {
     expect(fleetPropsEqual(before, { rows: [row], tasks, children: new Map([["t1", kids]]) })).toBe(true);
     expect(fleetPropsEqual(before, { rows: [row], tasks, children: new Map([["t1", [...kids]]]) })).toBe(false);
     expect(fleetPropsEqual(before, { rows: [row], tasks: {}, children })).toBe(false);
+  });
+
+  it("a frota presa acima do campo redesenha quando as tarefas soltas dela mudam", () => {
+    const row: SdkRow = { kind: "tool", id: "t1", name: "Agent", summary: "", input: {} };
+    const children = new Map<string, SdkRow[]>();
+    const tasks = {};
+    const pinned = { className: "", looseTaskRows: [] };
+    expect(fleetPropsEqual({ rows: [row], tasks, children, pinned }, { rows: [row], tasks, children, pinned })).toBe(true);
+    expect(fleetPropsEqual({ rows: [row], tasks, children, pinned }, { rows: [row], tasks, children, pinned: { className: "", looseTaskRows: ["Roda test:changed"] } })).toBe(false);
   });
 
   it("a barra de atividade diz que é o subagente trabalhando", async () => {
@@ -3346,7 +3661,7 @@ describe("SdkChatView — a fila não rouba a tela da conversa", () => {
     expect(image).toHaveAttribute("src", `/api/cards/${CARD}/uploads/1792422236057-image.png`);
     // FIXED height (not max): the image arriving later does not stretch the tray nor hide the conversation
     expect(image.className).toMatch(/\bh-16\b/);
-    expect(image.closest("a")!.className).toMatch(/inline-block/); // two side by side, not stacked
+    expect(image.closest("button")!.className).toMatch(/inline-block/);
     expect(body).toHaveTextContent("olha esse erro");
     expect(body).not.toHaveTextContent("/work/.uploads");
   });
@@ -4366,12 +4681,12 @@ describe("SdkChatView — tarefas em segundo plano", () => {
     ws.deliver({ type: "assistant_text", text: "Vou aguardar o deploy." });
     ws.deliver({ type: "result", isError: false });
 
-    const tray = await screen.findByTestId("sdk-background-tasks");
+    const tray = await screen.findByTestId("sdk-running-tasks");
     expect(tray).toHaveTextContent("Aguarda o self-deploy");
-    expect(tray).toHaveTextContent(/background/i);
+    expect(tray).toHaveTextContent("1 task running");
 
     ws.deliver({ type: "background_tasks", tasks: [] });
-    await waitFor(() => expect(screen.queryByTestId("sdk-background-tasks")).toBeNull());
+    await waitFor(() => expect(screen.queryByTestId("sdk-running-tasks")).toBeNull());
   });
 
   it("uma tarefa sem descrição não derruba o chat: aparece com um nome genérico", async () => {
@@ -4380,11 +4695,11 @@ describe("SdkChatView — tarefas em segundo plano", () => {
     ws.accept();
     ws.deliver({ type: "ready" });
     ws.deliver({ type: "background_tasks", tasks: [{ id: "b1" } as never] });
-    const tray = await screen.findByTestId("sdk-background-tasks");
+    const tray = await screen.findByTestId("sdk-running-tasks");
     expect(tray).toHaveTextContent(/background task/i);
   });
 
-  it("a faixa tem o desenho do painel de subagentes: cada tarefa é uma linha rodando; sem ligação, não é clicável", async () => {
+  it("o subagente vai preso na frota e a tarefa que não é subagente vira linha solta, sem clique", async () => {
     renderSdkChat();
     const ws = await socket();
     ws.accept();
@@ -4394,14 +4709,176 @@ describe("SdkChatView — tarefas em segundo plano", () => {
       { id: "k9", type: "local_agent", description: "Review backend", toolUseId: "t9" },
       { id: "k1", type: "local_bash", description: "Wait for jest" },
     ] });
-    const tray = await screen.findByTestId("sdk-background-tasks");
+    const tray = await screen.findByTestId("sdk-running-tasks");
     expect(tray).toHaveAttribute("data-count", "2");
-    const [linked, loose] = within(tray).getAllByTestId("sdk-background-task");
+    const linked = within(tray).getByTestId("sdk-fleet-agent");
+    const loose = within(tray).getByTestId("sdk-running-task");
     expect(linked).toHaveAttribute("data-status", "running");
     expect(linked.tagName).toBe("BUTTON");
+    expect(loose).toHaveTextContent("Wait for jest");
     expect(loose).toHaveAttribute("data-status", "running");
     expect(loose.tagName).toBe("DIV");
     expect(loose).not.toHaveAttribute("data-clickable");
+  });
+
+  it("com um subagente rodando, a frota inteira fica presa acima do campo, com o robô, os concluídos e a barra, e sai da conversa", async () => {
+    renderSdkChat();
+    const ws = await socket();
+    ws.accept();
+    ws.deliver({ type: "ready" });
+    ws.deliver({ type: "tool_use", id: "a1", name: "Agent", input: { description: "Code review · padrões" } });
+    ws.deliver({ type: "tool_use", id: "a2", name: "Agent", input: { description: "Code review · spec" } });
+    ws.deliver({ type: "agent_task", toolUseId: "a1", taskId: "k1", status: "completed" });
+    ws.deliver({ type: "agent_task", toolUseId: "a2", taskId: "k2", status: "running", summary: "Reading manager.ts" });
+
+    const tray = await screen.findByTestId("sdk-running-tasks");
+    expect(tray).toHaveTextContent("2 subagents");
+    expect(tray).toHaveTextContent("1 done · 1 running");
+    expect(within(tray).getByTestId("sdk-fleet-progress")).toHaveStyle({ width: "50%" });
+    expect(within(tray).getAllByTestId("sdk-fleet-agent").map((row) => row.textContent)).toEqual([
+      expect.stringContaining("Code review · padrões"),
+      expect.stringContaining("Reading manager.ts"),
+    ]);
+    expect(screen.queryByTestId("sdk-fleet")).toBeNull();
+
+    ws.deliver({ type: "agent_task", toolUseId: "a2", taskId: "k2", status: "completed" });
+    await waitFor(() => expect(screen.queryByTestId("sdk-running-tasks")).toBeNull());
+    expect(screen.getByTestId("sdk-fleet")).toHaveTextContent("2 done · 0 running");
+  });
+
+  it("a frota presa acima do campo não deixa um item vazio no lugar dela na conversa", async () => {
+    renderSdkChat();
+    const ws = await socket();
+    ws.accept();
+    ws.deliver({ type: "ready" });
+    ws.deliver({ type: "assistant_text", text: "Vou revisar." });
+    ws.deliver({ type: "tool_use", id: "a1", name: "Agent", input: { description: "Code review · padrões" } });
+    ws.deliver({ type: "agent_task", toolUseId: "a1", taskId: "k1", status: "running" });
+    await screen.findByTestId("sdk-running-tasks");
+
+    const conversationItems = [...screen.getByTestId("sdk-chat-scroller").querySelectorAll(":scope > div")];
+    expect(conversationItems.filter((item) => item.childElementCount === 0 && item.textContent === "")).toEqual([]);
+  });
+
+  it("um subagente em primeiro plano fica fixo acima do campo enquanto roda, e abre a linha do tempo dele", async () => {
+    renderSdkChat();
+    const ws = await socket();
+    ws.accept();
+    ws.deliver({ type: "ready" });
+    ws.deliver({ type: "tool_use", id: "a1", name: "Agent", input: { description: "Analisar transcripts de cards", prompt: "..." } });
+    ws.deliver({ type: "agent_task", toolUseId: "a1", taskId: "k1", status: "running", lastTool: "Bash", toolUses: 5 });
+
+    const tray = await screen.findByTestId("sdk-running-tasks");
+    const pinned = within(tray).getByTestId("sdk-fleet-agent");
+    expect(pinned).toHaveTextContent("Analisar transcripts de cards");
+    expect(pinned).toHaveAttribute("data-status", "running");
+
+    fireEvent.click(pinned);
+    expect(await screen.findByRole("dialog")).toHaveTextContent("Analisar transcripts de cards");
+  });
+
+  it("a linha presa do subagente diz o que ele faz e quantas ações fez, mesmo antes do progresso do CLI, e não se repete na conversa", async () => {
+    renderSdkChat();
+    const ws = await socket();
+    ws.accept();
+    ws.deliver({ type: "ready" });
+    ws.deliver({ type: "tool_use", id: "a1", name: "Agent", input: { description: "Analisar transcripts de cards" } });
+    ws.deliver({ type: "tool_use", id: "c1", name: "Bash", input: { command: "ls", description: "Lista os transcripts" }, parentToolUseId: "a1" });
+
+    const pinned = within(await screen.findByTestId("sdk-running-tasks")).getByTestId("sdk-fleet-agent");
+    expect(pinned).toHaveTextContent("Lista os transcripts");
+    expect(pinned).toHaveTextContent("1 action");
+    expect(screen.getAllByTestId("sdk-fleet-agent")).toHaveLength(1);
+  });
+
+  it("a linha fixa do subagente em segundo plano também diz o que ele faz e quantas ações fez, como o painel da conversa", async () => {
+    renderSdkChat();
+    const ws = await socket();
+    ws.accept();
+    ws.deliver({ type: "ready" });
+    ws.deliver({ type: "tool_use", id: "t9", name: "Agent", input: { description: "Review backend", run_in_background: true } });
+    ws.deliver({ type: "tool_result", id: "t9", toolResult: { background: true } });
+    ws.deliver({ type: "background_tasks", tasks: [{ id: "k9", type: "local_agent", description: "Review backend", toolUseId: "t9" }] });
+    ws.deliver({ type: "tool_use", id: "c1", name: "Bash", input: { command: "ls", description: "Lista os transcripts" }, parentToolUseId: "t9" });
+
+    const pinned = within(await screen.findByTestId("sdk-running-tasks")).getByTestId("sdk-fleet-agent");
+    expect(pinned).toHaveTextContent("Lista os transcripts");
+    expect(pinned).toHaveTextContent("1");
+  });
+
+  it.each(["completed", "failed", "stopped"])("o subagente sai da faixa fixa quando termina como %s", async (status) => {
+    renderSdkChat();
+    const ws = await socket();
+    ws.accept();
+    ws.deliver({ type: "ready" });
+    ws.deliver({ type: "tool_use", id: "a1", name: "Agent", input: { description: "Analisar transcripts de cards" } });
+    ws.deliver({ type: "agent_task", toolUseId: "a1", taskId: "k1", status: "running" });
+    await screen.findByTestId("sdk-running-tasks");
+
+    ws.deliver({ type: "agent_task", toolUseId: "a1", taskId: "k1", status });
+
+    await waitFor(() => expect(screen.queryByTestId("sdk-running-tasks")).toBeNull());
+    expect(screen.getByTestId("sdk-fleet")).toHaveTextContent("Analisar transcripts de cards");
+  });
+
+  it("um subagente em primeiro plano sem aviso de fim não fica preso na faixa depois que o turno acaba", async () => {
+    renderSdkChat();
+    const ws = await socket();
+    ws.accept();
+    ws.deliver({ type: "ready" });
+    ws.deliver({ type: "tool_use", id: "a1", name: "Agent", input: { description: "Analisar transcripts de cards" } });
+    ws.deliver({ type: "agent_task", toolUseId: "a1", taskId: "k1", status: "running" });
+    await screen.findByTestId("sdk-running-tasks");
+
+    ws.deliver({ type: "result", isError: false });
+
+    await waitFor(() => expect(screen.queryByTestId("sdk-running-tasks")).toBeNull());
+  });
+
+  it("um subagente que morreu sem aviso de fim não volta à faixa no turno seguinte", async () => {
+    renderSdkChat();
+    const ws = await socket();
+    ws.accept();
+    ws.deliver({ type: "ready" });
+    ws.deliver({ type: "user", text: "analisa os transcripts" });
+    ws.deliver({ type: "tool_use", id: "a1", name: "Agent", input: { description: "Analisar transcripts de cards" } });
+    ws.deliver({ type: "agent_task", toolUseId: "a1", taskId: "k1", status: "running" });
+    await screen.findByTestId("sdk-running-tasks");
+
+    ws.deliver({ type: "ready" });
+    ws.deliver({ type: "agent_task", toolUseId: "a1", taskId: "k1", status: "running" });
+    ws.deliver({ type: "user", text: "e agora?" });
+    ws.deliver({ type: "assistant_text", text: "Vou olhar." });
+
+    expect(screen.getByTestId("sdk-working-status")).not.toBeEmptyDOMElement();
+    expect(screen.queryByTestId("sdk-running-tasks")).toBeNull();
+  });
+
+  it("um subagente em segundo plano de um CLI que não liga a tarefa à chamada aparece uma vez só", async () => {
+    renderSdkChat();
+    const ws = await socket();
+    ws.accept();
+    ws.deliver({ type: "ready" });
+    ws.deliver({ type: "tool_use", id: "t9", name: "Agent", input: { description: "Review backend", run_in_background: true } });
+    ws.deliver({ type: "tool_result", id: "t9", toolResult: { background: true } });
+    ws.deliver({ type: "agent_task", toolUseId: "t9", taskId: "k9", status: "running" });
+    ws.deliver({ type: "background_tasks", tasks: [{ id: "k9", type: "local_agent", description: "Review backend" }] });
+
+    const tray = await screen.findByTestId("sdk-running-tasks");
+    expect(tray).toHaveAttribute("data-count", "1");
+  });
+
+  it("o subagente em segundo plano aparece uma vez só na faixa, pela tarefa do CLI", async () => {
+    renderSdkChat();
+    const ws = await socket();
+    ws.accept();
+    ws.deliver({ type: "ready" });
+    ws.deliver({ type: "tool_use", id: "t9", name: "Agent", input: { description: "Review backend", run_in_background: true } });
+    ws.deliver({ type: "agent_task", toolUseId: "t9", taskId: "k9", status: "running" });
+    ws.deliver({ type: "background_tasks", tasks: [{ id: "k9", type: "local_agent", description: "Review backend", toolUseId: "t9" }] });
+
+    const tray = await screen.findByTestId("sdk-running-tasks");
+    expect(tray).toHaveAttribute("data-count", "1");
   });
 });
 
@@ -5243,6 +5720,26 @@ describe("SdkChatView — o detalhe de cada ação", () => {
     await waitFor(() => expect(detailAsks(ws).some((f) => f.req === "tool" && f.id === "b2")).toBe(true));
   });
 
+  it.each([
+    ["comando que terminou bem mostra o stderr como mensagem, não como erro", false, "Command messages (stderr)", "Errors (stderr)"],
+    ["comando que falhou mostra o stderr como erro", true, "Errors (stderr)", "Command messages (stderr)"],
+  ])("%s", async (_caseName, isError, label, absentLabel) => {
+    renderSdkChat();
+    const ws = await socket();
+    ws.accept();
+    ws.deliver({ type: "ready" });
+    ws.deliver({ type: "tool_use", id: "s1", name: "Bash", input: { command: "cd /tmp && ls" } });
+    ws.deliver({ type: "tool_result", id: "s1", toolResult: { lines: 2 } });
+    fireEvent.click(screen.getByTestId("sdk-tool"));
+    const dialog = await screen.findByTestId("sdk-detail");
+    await waitFor(() => expect(detailAsks(ws).some((frame) => frame.id === "s1")).toBe(true));
+    const ask = detailAsks(ws).find((frame) => frame.id === "s1")!;
+    const structured = { stdout: "a.txt\n", stderr: "\nShell cwd was reset to /work/card\n" };
+    ws.deliver({ type: "detail", req: "tool", id: "s1", nonce: ask.nonce, data: { found: true, by: "main", name: "Bash", input: { command: "cd /tmp && ls" }, structured, isError, result: { lines: 2 } } } as never);
+    expect(await within(dialog).findByText(label)).toBeInTheDocument();
+    expect(within(dialog).queryByText(absentLabel)).toBeNull();
+  });
+
   it("comando ainda rodando: diz que roda (não 'terminou sem imprimir'), pede de novo e mostra a saída quando termina", async () => {
     renderSdkChat();
     const ws = await socket();
@@ -5385,7 +5882,7 @@ describe("SdkChatView — o detalhe de cada ação", () => {
     ws.deliver({ type: "ready" });
     ws.deliver({ type: "tool_use", id: "t9", name: "Agent", input: { description: "Review PR 510", run_in_background: true } });
     ws.deliver({ type: "background_tasks", tasks: [{ id: "k9", type: "local_agent", description: "Review PR 510", toolUseId: "t9" }] });
-    const task = screen.getByTestId("sdk-background-task");
+    const task = screen.getByTestId("sdk-fleet-agent");
     expect(task).toHaveAttribute("data-clickable", "true");
     fireEvent.click(task);
     expect(await screen.findByTestId("sdk-detail")).toHaveAttribute("data-view", "agent");
@@ -5716,6 +6213,36 @@ describe("SdkChatView — o login da conta morreu", () => {
     expect(screen.queryByTestId("login-alert")).toBeNull();
   });
 
+  it("conta cuja organização desativou o acesso por assinatura: o aviso diz isso, não login expirado, e o dono tem o Reconectar", async () => {
+    renderSdkChat({ account: { slug: "tech", name: "Tech" } });
+    const ws = await socket();
+    ws.accept();
+    await signedIn();
+    ws.deliver({ type: "ready" });
+
+    ws.deliver({ type: "subscription_disabled" });
+    const alert = screen.getByTestId("login-alert");
+    expect(alert).toHaveTextContent("The organization of the Claude account “Tech” disabled subscription access to Claude Code");
+    expect(alert).not.toHaveTextContent("lost its login");
+    expect(within(alert).getByRole("button", { name: "Reconnect" })).toBeInTheDocument();
+
+    ws.deliver({ type: "login_restored" });
+    expect(screen.queryByTestId("login-alert")).toBeNull();
+  });
+
+  it("quem não é dono, com o acesso desativado pela organização, é mandado pedir a liberação ou a troca de conta, não a reconexão", async () => {
+    me = MEMBER;
+    renderSdkChat({ account: { slug: "tech", name: "Tech" } });
+    const ws = await socket();
+    ws.accept();
+    await signedIn();
+    ws.deliver({ type: "ready" });
+    ws.deliver({ type: "subscription_disabled" });
+    const alert = screen.getByTestId("login-alert");
+    expect(alert).toHaveTextContent("Ask the panel owner to enable access or switch this card's account.");
+    expect(alert).not.toHaveTextContent("reconnect it");
+  });
+
   it("quem não é dono vê o aviso, sem o botão (o login é rota do dono), e sabe a quem pedir", async () => {
     me = MEMBER;
     renderSdkChat({ account: { slug: "tech", name: "Tech" } });
@@ -5738,7 +6265,7 @@ describe("SdkChatView — aviso de falha do vibehub no card", () => {
     ws.deliver({ type: "ready" });
     expect(screen.queryByTestId("platform-failure-notice")).toBeNull();
 
-    const notice = { id: "f1", source: "agent_report", status: "open", explanation: "The usage meter showed the previous Claude account.", occurrences: 1, firstSeenAt: 1 };
+    const notice = { id: "f1", source: "agent_report", status: "open", explanation: "The usage meter showed the previous Claude account.", occurrences: 1, firstSeenAt: 1, lastSeenAt: 1 };
     ws.deliver({ type: "platform_failures", notices: [notice] });
     expect(screen.getByTestId("platform-failure-notice")).toHaveTextContent("The usage meter showed the previous Claude account.");
 

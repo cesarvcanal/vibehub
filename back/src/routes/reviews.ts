@@ -13,11 +13,13 @@ import { isBusy } from "../services/maestro/maestro.js";
 import { readCardAgentFeed, watchCardFleet } from "../services/sdk/manager.js";
 import { activeReviewFor, getReview, listReviewsFollowedBy, listReviewsForCards, newest } from "../services/review/store.js";
 import { canMergeReview, fleetRunForReaders, isReviewClosed, type Review } from "../services/review/model.js";
-import { getAnalysis, getAnalysisMergeRefusal } from "../services/review/analysisStore.js";
+import { getAnalysis, getAnalysisMergeGate, getAnalysisMergeRefusal, listAnalysisTimeline } from "../services/review/analysisStore.js";
 import {
-  analysedPr, currentMergeRefusal, isAnalysisMergeable, isAnalysisMerging, mergeAnalysedPr,
+  analysedPr, currentMergeGate, currentMergeRefusal, isAnalysisMergeable, isAnalysisMerging, mergeAnalysedPr, startAnalysisMergeGate,
+  syncAnalysisWithGithub,
 } from "../services/review/analysisMerge.js";
-import { readAnalysisConversation } from "../services/review/analysisConversation.js";
+import { readCardFleetConversation } from "../services/review/analysisConversation.js";
+import { InvalidWorkflowIdError } from "../services/sdk/workflowProbe.js";
 import { ANALYSIS_DIMENSIONS, analysisVerdict, dimensionHealth, uncheckedDimensions } from "../services/review/analysisModel.js";
 import { sendError, type ErrorStatusRule } from "./httpError.js";
 
@@ -39,6 +41,7 @@ import { sendError, type ErrorStatusRule } from "./httpError.js";
 
 type Decision = "block" | "drop" | "keep" | "accept_risk";
 const DECISIONS: ReadonlySet<string> = new Set<Decision>(["block", "drop", "keep", "accept_risk"]);
+const ANSWER_MAX_CHARS = 2000;
 
 interface StartBody {
   prNumber?: unknown;
@@ -150,21 +153,44 @@ export async function reviewRoutes(app: FastifyInstance): Promise<void> {
     },
   );
 
+  app.get<{ Params: { id: string; runId: string }; Querystring: { pr?: string } }>(
+    "/api/cards/:id/review/conversation/:runId", { preHandler: requireCardAccess }, async (req, reply) => {
+      const pr = parsePrQuery(req.query?.pr);
+      if (pr === null) return await reply.code(400).send({ error: "pr inválido" });
+      const review = await findCardReview(req.params.id, pr);
+      if (!review) return await reply.code(404).send({ error: "review not found" });
+      const reviewerCard = await registry.getCard(review.reviewerCardId);
+      if (!reviewerCard) return await reply.code(404).send({ error: "reviewer card not found" });
+      try {
+        return await reply.send({ conversation: await readCardFleetConversation(reviewerCard, req.params.runId) });
+      } catch (err) {
+        if (err instanceof InvalidWorkflowIdError) return await reply.code(400).send({ error: "invalid workflow id" });
+        return await sendError(reply, err, { fallback: 502 });
+      }
+    },
+  );
+
   app.get<{ Params: { id: string } }>("/api/cards/:id/analysis", { preHandler: requireCardAccess }, async (req, reply) => {
+    await syncAnalysisWithGithub(req.params.id);
     const analysis = await getAnalysis(req.params.id);
     if (!analysis) return await reply.send({ analysis: null });
     const health = Object.fromEntries(ANALYSIS_DIMENSIONS.map((dimension) => [dimension, dimensionHealth(analysis, dimension)]));
     const card = await registry.getCard(req.params.id);
     const pr = card && analysedPr(card, analysis);
-    const canMerge = requestCardLevel(req) === "work" && pr !== undefined && isAnalysisMergeable(analysis, pr);
+    const mergeable = pr !== undefined && isAnalysisMergeable(analysis, pr);
+    const canMerge = requestCardLevel(req) === "work" && mergeable;
     const lastMergeRefusal = pr?.mergedAt === undefined
       ? currentMergeRefusal(analysis, await getAnalysisMergeRefusal(req.params.id))
       : undefined;
+    if (mergeable) await startAnalysisMergeGate(req.params.id);
+    const mergeGate = mergeable ? currentMergeGate(analysis, await getAnalysisMergeGate(req.params.id)) : undefined;
     return await reply.send({
       analysis, health, verdict: analysisVerdict(analysis), uncheckedDimensions: uncheckedDimensions(analysis), canMerge,
+      timeline: await listAnalysisTimeline(req.params.id),
       merging: isAnalysisMerging(req.params.id),
       ...(pr?.mergedAt !== undefined ? { mergedAt: pr.mergedAt } : {}),
       ...(lastMergeRefusal ? { lastMergeRefusal } : {}),
+      ...(mergeGate ? { mergeGate } : {}),
     });
   });
 
@@ -172,9 +198,20 @@ export async function reviewRoutes(app: FastifyInstance): Promise<void> {
     const card = await registry.getCard(req.params.id);
     if (!card) return await reply.code(404).send({ error: "card not found" });
     try {
-      return await reply.send({ conversation: await readAnalysisConversation(card) });
+      return await reply.send({ conversation: await readCardFleetConversation(card) });
     } catch (err) {
       return await sendError(reply, err, { fallback: 502 });
+    }
+  });
+
+  app.post<{ Params: { id: string } }>("/api/cards/:id/analysis/merge-gate", { preHandler: requireCardWork }, async (req, reply) => {
+    try {
+      const outcome = await startAnalysisMergeGate(req.params.id, { again: true });
+      if (outcome.kind !== "refused") return await reply.send({ mergeGate: outcome.mergeGate });
+      const { kind: _refused, status, ...body } = outcome;
+      return await reply.code(status).send(body);
+    } catch (err) {
+      return await sendError(reply, err, { fallback: 500 });
     }
   });
 
@@ -242,7 +279,7 @@ export async function reviewRoutes(app: FastifyInstance): Promise<void> {
   }
   const isOwner = (u: PublicUser) => u.role === "owner";
 
-  app.post<{ Params: { id: string }; Body: { findingId?: unknown; decision?: unknown } }>(
+  app.post<{ Params: { id: string }; Body: { findingId?: unknown; decision?: unknown; answer?: unknown } }>(
     "/api/reviews/:id/decide", { preHandler: requireSession },
     async (req, reply) => {
       const found = await reviewFor(req.params.id, await requestUser(req), (r, u) => u.id === r.reviewerUserId || isOwner(u), reply);
@@ -251,8 +288,15 @@ export async function reviewRoutes(app: FastifyInstance): Promise<void> {
       const decision = str(req.body?.decision);
       if (!findingId) return await reply.code(400).send({ error: "findingId obrigatório" });
       if (!DECISIONS.has(decision)) return await reply.code(400).send({ error: "decision deve ser block, drop, keep ou accept_risk" });
+      const answer = req.body?.answer === undefined ? undefined : str(req.body.answer);
+      const answerIsValid = answer === undefined || (answer !== "" && answer.length <= ANSWER_MAX_CHARS);
+      if (!answerIsValid) return await reply.code(400).send({ error: `answer deve ser um texto de 1 a ${ANSWER_MAX_CHARS} caracteres` });
+      const answerGivesOrder = decision === "block" || decision === "keep";
+      if (answer !== undefined && !answerGivesOrder) return await reply.code(400).send({ error: "answer só vale com block ou keep" });
       try {
-        return await reply.send({ review: await decideQuestion(found.review.id, findingId, decision as Decision, found.user.username) });
+        return await reply.send({
+          review: await decideQuestion(found.review.id, findingId, decision as Decision, found.user.username, answer),
+        });
       } catch (err) {
         return await sendError(reply, err, { rules: [REVIEW_NOT_FOUND, [/não há decisão pendente/, 409]] });
       }

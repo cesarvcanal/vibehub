@@ -3,7 +3,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Link } from "react-router-dom";
 import {
-  AudioLines, Bell, Bot, Check, ChevronRight, Copy, Download, File, FileSpreadsheet, FileText, Loader2, MessageSquare,
+  AudioLines, Bell, Bot, Check, ChevronRight, Circle, CircleCheck, Copy, Download, File, FileSpreadsheet, FileText, Loader2, MessageSquare,
   Presentation, TerminalSquare, UserRound, Wrench, type LucideIcon,
 } from "lucide-react";
 import ReactMarkdown from "react-markdown";
@@ -48,6 +48,7 @@ import {
   type UploadKind,
 } from "@/features/board/lib/markdown";
 import { AudioAttachment } from "@/features/board/components/AudioAttachment";
+import { ImageCommentContext, ImageViewerDialog } from "@/features/attachments/components/ImageViewerDialog";
 import { UltraText } from "@/features/board/components/UltraText";
 import { copyText } from "@/features/board/lib/terminalZoom";
 import { t as translate, useT } from "@/i18n";
@@ -331,6 +332,7 @@ export function ChatView({
   const rows = React.useMemo(() => groupChatRows(events), [events]);
 
   return (
+    <ImageCommentContext.Provider value={send}>
     <div className={cn("flex min-h-0 min-w-0 flex-1 flex-col", className)}>
       <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
       <div
@@ -426,6 +428,7 @@ export function ChatView({
         }}
       />
     </div>
+    </ImageCommentContext.Provider>
   );
 }
 
@@ -714,7 +717,15 @@ function renderUserToken(token: MdToken, i: number, compact: boolean): React.Rea
   if (token.type === "image") {
     // Keyed by the path too: a queued row is rewritten IN PLACE (same id) when it is edited,
     // and a new image at the same index must not inherit the old one's `broken`.
-    return <UploadedImage key={`${i}:${token.value}`} cardId={token.cardId} file={token.file} compact={compact} />;
+    return (
+      <UploadedImage
+        key={`${i}:${token.value}`}
+        cardId={token.cardId}
+        file={token.file}
+        runnerPath={token.value}
+        compact={compact}
+      />
+    );
   }
   if (token.type === "file") {
     return <UploadedFile key={`${i}:${token.value}`} cardId={token.cardId} file={token.file} compact={compact} />;
@@ -728,8 +739,7 @@ function renderUserToken(token: MdToken, i: number, compact: boolean): React.Rea
  *
  * What went into the message is a runner path — the only form Claude can open — so the bubble used
  * to come back as `/work/.uploads/…/1790375978854-image.png` and you could not see what you had
- * just attached. The thumbnail is a link to the full file: same route, opened in a tab, which is
- * the cheapest "bigger, please" there is.
+ * just attached.
  *
  * `onError` is the case that matters: the card was deleted, the runner is down, the file was
  * cleaned up. The path comes back as text then — still the truth, never a broken-image icon.
@@ -740,31 +750,51 @@ function renderUserToken(token: MdToken, i: number, compact: boolean): React.Rea
  * it on arrival would push the agent's latest lines below the fold. Inline, so two screenshots sit
  * side by side instead of stacking past the row's own cap.
  */
-function UploadedImage({ cardId, file, compact = false }: { cardId: string; file: string; compact?: boolean }) {
+function UploadedImage({
+  cardId,
+  file,
+  runnerPath,
+  compact = false,
+}: {
+  cardId: string;
+  file: string;
+  runnerPath: string;
+  compact?: boolean;
+}) {
   const t = useT();
   const [broken, setBroken] = React.useState(false);
+  const [viewerOpen, setViewerOpen] = React.useState(false);
   const src = uploadImageUrl(cardId, file);
-  if (broken) return <>{`/work/.uploads/${cardId}/${file}`}</>;
+  if (broken) return <>{runnerPath}</>;
   return (
-    <a
-      href={src}
-      target="_blank"
-      rel="noreferrer noopener"
-      className={cn("w-fit", compact ? "mr-1 mt-1 inline-block align-top" : "block")}
-    >
-      <img
+    <>
+      <button
+        type="button"
+        onClick={() => setViewerOpen(true)}
+        title={t("chat.viewAttachedImage")}
+        className={cn("w-fit cursor-zoom-in", compact ? "mr-1 mt-1 inline-block align-top" : "block")}
+      >
+        <img
+          src={src}
+          alt={t("chat.attachedImage")}
+          title={file}
+          data-testid="chat-image"
+          loading="lazy"
+          onError={() => setBroken(true)}
+          className={cn(
+            "max-w-full rounded-md border border-border/70 object-contain",
+            compact ? "h-16 w-auto" : "max-h-64",
+          )}
+        />
+      </button>
+      <ImageViewerDialog
+        open={viewerOpen}
+        onOpenChange={setViewerOpen}
         src={src}
-        alt={t("chat.attachedImage")}
-        title={file}
-        data-testid="chat-image"
-        loading="lazy"
-        onError={() => setBroken(true)}
-        className={cn(
-          "max-w-full rounded-md border border-border/70 object-contain",
-          compact ? "h-16 w-auto" : "max-h-64",
-        )}
+        displayName={uploadDisplayName(file)}
+        runnerPath={runnerPath}
       />
-    </a>
+    </>
   );
 }
 
@@ -934,10 +964,11 @@ const MD_PLUGINS = [remarkGfm, remarkBreaks, remarkEscapeHtml, remarkPreviewPath
  * plus the whole plugin chain) is the expensive part of a row — a message that did not change has
  * nothing new to parse.
  */
-export const Markdown = React.memo(function Markdown({ text }: { text: string }) {
+export const Markdown = React.memo(function Markdown({ text, variant = "chat" }: { text: string; variant?: "chat" | "document" }) {
+  const isDocument = variant === "document";
   return (
-    <div className="space-y-2" data-testid="chat-markdown">
-      <ReactMarkdown remarkPlugins={MD_PLUGINS} urlTransform={safeUrl} components={MD_COMPONENTS}>
+    <div className={isDocument ? "space-y-2.5 leading-relaxed" : "space-y-2"} data-testid="chat-markdown">
+      <ReactMarkdown remarkPlugins={MD_PLUGINS} urlTransform={safeUrl} components={isDocument ? MD_DOCUMENT_COMPONENTS : MD_COMPONENTS}>
         {String(text ?? "")}
       </ReactMarkdown>
     </div>
@@ -1157,4 +1188,29 @@ const MD_COMPONENTS: React.ComponentProps<typeof ReactMarkdown>["components"] = 
       {children}
     </td>
   ),
+};
+
+const MD_DOCUMENT_COMPONENTS: React.ComponentProps<typeof ReactMarkdown>["components"] = {
+  ...MD_COMPONENTS,
+  h1: ({ children }) => <h1 className="border-b border-border/60 pb-1.5 pt-4 text-[15px] font-semibold first:pt-0">{children}</h1>,
+  h2: ({ children }) => <h2 className="border-b border-border/60 pb-1.5 pt-4 text-[15px] font-semibold first:pt-0">{children}</h2>,
+  h3: ({ children }) => <h3 className="pt-3 text-sm font-semibold first:pt-0">{children}</h3>,
+  h4: ({ children }) => <h4 className="pt-2 text-[13px] font-semibold first:pt-0">{children}</h4>,
+  ul: ({ className, children }) =>
+    className?.includes("contains-task-list") ? (
+      <ul className="space-y-1.5 rounded-md border border-border/60 bg-muted/30 px-3 py-2.5">{children}</ul>
+    ) : (
+      <ul className="ml-4 list-disc space-y-1.5 marker:text-muted-foreground">{children}</ul>
+    ),
+  li: ({ className, children }) => (
+    <li className={cn("break-words", className?.includes("task-list-item") && "flex items-start gap-2")}>{children}</li>
+  ),
+  input: ({ checked }) => {
+    const Mark = checked ? CircleCheck : Circle;
+    return (
+      <span data-testid="markdown-task-mark" data-checked={checked ? "true" : "false"} className="mt-0.5 inline-flex shrink-0">
+        <Mark aria-hidden className={cn("h-4 w-4", checked ? "text-emerald-400" : "text-muted-foreground/60")} />
+      </span>
+    );
+  },
 };

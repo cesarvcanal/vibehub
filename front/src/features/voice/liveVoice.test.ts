@@ -1,6 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { CLOSE_TIMEOUT_MS, CONTEXT_MAX_CHARS, LiveVoiceSession, START_TIMEOUT_MS, STATS_INTERVAL_MS, errorMessage } from "./liveVoice";
+import {
+  CLOSE_TIMEOUT_MS, CONTEXT_MAX_CHARS, LiveVoiceSession, RECONNECT_DELAYS_MS, RECONNECT_STEADY_DELAY_MS, START_TIMEOUT_MS, STATS_INTERVAL_MS,
+  UNCONFIRMED_SESSIONS_MAX, errorMessage,
+} from "./liveVoice";
 import { fakeRig, FakeStream } from "./fakeWebRtc";
+import type { VoiceDropReport } from "../../api/types";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -236,13 +240,12 @@ describe("LiveVoiceSession — while live", () => {
     expect(closed).toEqual(["ok"]);
   });
 
-  it("a failure mid-sentence still saves what was said", async () => {
+  it("a connection lost mid-sentence still saves what was said", async () => {
     const { session, rig } = await liveSession();
     const closed: string[] = [];
     session.onFinalTurn((turn) => closed.push(turn.text));
     rig.peer().channel!.emit({ type: "session.input_transcript.delta", delta: "estava falando" });
     rig.peer().fail();
-    expect(session.snapshot().state).toBe("error");
     expect(closed).toEqual(["estava falando"]);
   });
 
@@ -268,28 +271,6 @@ describe("LiveVoiceSession — while live", () => {
     expect(ch.sent).toContainEqual({ type: "session.commentary.append", delegation_id: null, content: "Chegou uma mensagem" });
     session.dispose();
     expect(session.announceContext("depois")).toBe(false);
-  });
-
-  it("a delegation goes to whoever took it, and its updates carry its id: progress silent, the result spoken", async () => {
-    const { session, rig } = await liveSession();
-    const ch = rig.peer().channel!;
-    const taken: { id: string; said: string[] }[] = [];
-    session.onDelegation((id, turns) => taken.push({ id, said: turns.map((t) => t.text) }));
-    ch.emit({ type: "session.input_transcript.delta", delta: "roda os testes" });
-    ch.emit({ type: "session.delegation.created", offset_ms: 900, delegation: { id: "item_1", type: "delegation", target: "client" } });
-    // The task is what was just said — the event carries none.
-    expect(taken).toEqual([{ id: "item_1", said: ["roda os testes"] }]);
-
-    expect(session.answerDelegation("item_1", "Pedido   passado ao agente.", "progress")).toBe(true);
-    expect(ch.sent).toContainEqual({ type: "session.thinking.append", delegation_id: "item_1", content: "Pedido passado ao agente." });
-    expect(session.answerDelegation("item_1", "y".repeat(5_000), "result")).toBe(true);
-    const result = ch.sent[ch.sent.length - 1] as { type: string; delegation_id: string; content: string };
-    expect(result).toMatchObject({ type: "session.commentary.append", delegation_id: "item_1" });
-    expect(result.content.length).toBe(CONTEXT_MAX_CHARS);
-    ch.emit({ type: "session.commentary.appended", client_event_id: "e2" });
-    expect(session.snapshot().diag).toMatchObject({ contextSent: 2, contextAcked: 1 });
-    session.dispose();
-    expect(session.answerDelegation("item_1", "tarde demais", "result")).toBe(false);
   });
 
   it("a delegation nobody can take is answered at once — GPT-Live would otherwise wait for it forever", async () => {
@@ -326,20 +307,6 @@ describe("LiveVoiceSession — while live", () => {
     expect(session.snapshot()).toMatchObject({ state: "live", notice: "moderation cut the reply" });
   });
 
-  it("a failed connection ends in error and releases everything", async () => {
-    const { session, rig } = await liveSession();
-    rig.peer().fail();
-    expect(session.snapshot()).toMatchObject({ state: "error", error: "voice.err.connectionLost" });
-    expect(released(rig)).toBe(true);
-  });
-
-  it("the channel closing without session.closed is a disconnect", async () => {
-    const { session, rig } = await liveSession();
-    rig.peer().channel!.close();
-    expect(session.snapshot()).toMatchObject({ state: "error", error: "voice.err.disconnected" });
-    expect(released(rig)).toBe(true);
-  });
-
   it("the server ending the session says why", async () => {
     const { session, rig } = await liveSession();
     rig.peer().channel!.emit({ type: "session.closed", reason: "expired" });
@@ -350,6 +317,230 @@ describe("LiveVoiceSession — while live", () => {
     const { session, rig } = await liveSession();
     rig.peer().channel!.dispatchEvent(Object.assign(new Event("message"), { data: "{not json" }));
     expect(session.snapshot().state).toBe("live");
+  });
+});
+
+describe("LiveVoiceSession — dropped connection", () => {
+  it("a connection lost mid-call reconnects on its own with a new session", async () => {
+    vi.useFakeTimers();
+    const { session, rig } = await liveSession();
+    const droppedPeer = rig.peer();
+    const droppedMic = rig.mic();
+    droppedPeer.fail();
+    expect(session.snapshot()).toMatchObject({ state: "connecting", error: null, notice: "voice.notice.reconnecting" });
+    expect(droppedPeer.closed).toBe(true);
+    expect(droppedMic.tracks.every((track) => track.stopped)).toBe(true);
+
+    await vi.advanceTimersByTimeAsync(RECONNECT_DELAYS_MS[0]!);
+    expect(rig.exchanges).toHaveLength(2);
+    expect(rig.peer()).not.toBe(droppedPeer);
+    rig.peer().channel!.emit({ type: "session.started", session: { id: "live_2" } });
+    expect(session.snapshot()).toMatchObject({ state: "live", error: null, notice: null });
+  });
+
+  it("the channel closing without session.closed reconnects too", async () => {
+    vi.useFakeTimers();
+    const { session, rig } = await liveSession();
+    rig.peer().channel!.close();
+    expect(session.snapshot()).toMatchObject({ state: "connecting", notice: "voice.notice.reconnecting" });
+    await vi.advanceTimersByTimeAsync(RECONNECT_DELAYS_MS[0]!);
+    expect(rig.exchanges).toHaveLength(2);
+  });
+
+  it("with the network down for minutes, keeps trying until it comes back, never ending the call on its own", async () => {
+    vi.useFakeTimers();
+    const network = { up: true };
+    const rig = fakeRig({
+      exchangeOffer: async () => {
+        if (!network.up) throw new Error("Network Error");
+        return { sessionId: "live_n", sdp: "v=0 answer" };
+      },
+    });
+    const { session } = await liveSession(rig);
+    network.up = false;
+    rig.peer().fail();
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(session.snapshot()).toMatchObject({ state: "connecting", error: null, notice: "voice.notice.reconnecting" });
+
+    network.up = true;
+    const triesWhileDown = rig.exchanges.length;
+    const advanceUntilNextTry = async (secondsLeft: number): Promise<void> => {
+      if (rig.exchanges.length > triesWhileDown || secondsLeft === 0) return;
+      await vi.advanceTimersByTimeAsync(1_000);
+      await advanceUntilNextTry(secondsLeft - 1);
+    };
+    await advanceUntilNextTry(RECONNECT_STEADY_DELAY_MS / 1_000);
+    expect(rig.exchanges.length).toBeGreaterThan(triesWhileDown);
+    rig.peer().channel!.emit({ type: "session.started", session: { id: "live_n" } });
+    expect(session.snapshot()).toMatchObject({ state: "live", notice: null });
+  });
+
+  it("the waits grow, then hold at the last one", async () => {
+    vi.useFakeTimers();
+    const network = { up: true };
+    const rig = fakeRig({
+      exchangeOffer: async () => {
+        if (!network.up) throw new Error("Network Error");
+        return { sessionId: "live_1", sdp: "v=0 answer" };
+      },
+    });
+    await liveSession(rig);
+    network.up = false;
+    rig.peer().fail();
+    const waits = [...RECONNECT_DELAYS_MS, RECONNECT_STEADY_DELAY_MS, RECONNECT_STEADY_DELAY_MS];
+    for (const [index, wait] of waits.entries()) {
+      await vi.advanceTimersByTimeAsync(wait - 1);
+      expect(rig.exchanges).toHaveLength(1 + index);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(rig.exchanges).toHaveLength(2 + index);
+    }
+  });
+
+  it("a server that answers with a refusal during the reconnect ends the call with its message", async () => {
+    vi.useFakeTimers();
+    const answers = [{ sessionId: "live_1", sdp: "v=0 answer" }];
+    const rig = fakeRig({
+      exchangeOffer: async () => {
+        const answer = answers.shift();
+        if (!answer) throw { response: { data: { error: "OpenAI rejected the API key" } } };
+        return answer;
+      },
+    });
+    const { session } = await liveSession(rig);
+    rig.peer().fail();
+    await vi.advanceTimersByTimeAsync(RECONNECT_DELAYS_MS[0]!);
+    expect(session.snapshot()).toMatchObject({ state: "error", error: "OpenAI rejected the API key", notice: null });
+    expect(rig.exchanges).toHaveLength(2);
+  });
+
+  it("a microphone refused during the reconnect ends the call saying so", async () => {
+    vi.useFakeTimers();
+    const microphone = { allowed: true };
+    const rig = fakeRig({
+      getUserMedia: async () => {
+        if (!microphone.allowed) throw Object.assign(new Error("denied"), { name: "NotAllowedError" });
+        return new FakeStream();
+      },
+    });
+    const { session } = await liveSession(rig);
+    microphone.allowed = false;
+    rig.peer().fail();
+    await vi.advanceTimersByTimeAsync(RECONNECT_DELAYS_MS[0]!);
+    expect(session.snapshot()).toMatchObject({ state: "error", error: "voice.err.micDenied" });
+  });
+
+  it("sessions the server created but that never come up stop after a few, so they are not billed forever", async () => {
+    vi.useFakeTimers();
+    const { session, rig } = await liveSession();
+    rig.peer().fail();
+    await vi.advanceTimersByTimeAsync(60 * 60_000);
+    expect(rig.exchanges).toHaveLength(1 + UNCONFIRMED_SESSIONS_MAX);
+    expect(session.snapshot()).toMatchObject({ state: "error", error: "voice.err.startTimeout" });
+  });
+
+  it("a reconnect that never confirms the session counts as a failed attempt", async () => {
+    vi.useFakeTimers();
+    const { session, rig } = await liveSession();
+    rig.peer().fail();
+    await vi.advanceTimersByTimeAsync(RECONNECT_DELAYS_MS[0]! + START_TIMEOUT_MS);
+    expect(session.snapshot()).toMatchObject({ state: "connecting", notice: "voice.notice.reconnecting" });
+    await vi.advanceTimersByTimeAsync(RECONNECT_DELAYS_MS[1]!);
+    expect(rig.exchanges).toHaveLength(3);
+  });
+
+  it("a call that came back gets every reconnect attempt again on the next drop", async () => {
+    vi.useFakeTimers();
+    const { session, rig } = await liveSession();
+    for (const round of [2, 3, 4]) {
+      rig.peer().fail();
+      await vi.advanceTimersByTimeAsync(RECONNECT_DELAYS_MS[0]!);
+      expect(rig.exchanges).toHaveLength(round);
+      rig.peer().channel!.emit({ type: "session.started", session: { id: `live_${round}` } });
+      expect(session.snapshot().state).toBe("live");
+    }
+  });
+
+  it("a muted call stays muted across the reconnect: the new mic track is off and the model is told", async () => {
+    vi.useFakeTimers();
+    const { session, rig } = await liveSession();
+    session.setMuted(true);
+    rig.peer().fail();
+    await vi.advanceTimersByTimeAsync(RECONNECT_DELAYS_MS[0]!);
+    expect(rig.mic().tracks.every((track) => !track.enabled)).toBe(true);
+    rig.peer().channel!.emit({ type: "session.started", session: { id: "live_2" } });
+    expect(session.snapshot().muted).toBe(true);
+    expect(rig.peer().channel!.sent).toContainEqual({ type: "session.input_audio.mute" });
+  });
+
+  it("the turns said before the drop stay in the call while it reconnects and after it is back", async () => {
+    vi.useFakeTimers();
+    const { session, rig } = await liveSession();
+    rig.peer().channel!.emit({ type: "session.input_transcript.delta", delta: "antes da queda" });
+    rig.peer().fail();
+    await vi.advanceTimersByTimeAsync(RECONNECT_DELAYS_MS[0]!);
+    expect(session.snapshot().turns.map((turn) => turn.text)).toEqual(["antes da queda"]);
+    rig.peer().channel!.emit({ type: "session.started", session: { id: "live_2" } });
+    rig.peer().channel!.emit({ type: "session.input_transcript.delta", delta: "depois da volta" });
+    expect(session.snapshot().turns.map((turn) => turn.text)).toEqual(["antes da queda", "depois da volta"]);
+  });
+
+  it("a new call starts with no turns from the previous one", async () => {
+    const { session, rig } = await liveSession();
+    rig.peer().channel!.emit({ type: "session.input_transcript.delta", delta: "chamada anterior" });
+    rig.peer().channel!.emit({ type: "session.closed", reason: "close_requested" });
+    await session.start();
+    expect(session.snapshot().turns).toEqual([]);
+  });
+
+  it("ending the call while it waits to reconnect opens no new session", async () => {
+    vi.useFakeTimers();
+    const { session, rig } = await liveSession();
+    rig.peer().fail();
+    session.stop();
+    await vi.advanceTimersByTimeAsync(RECONNECT_DELAYS_MS[0]!);
+    expect(rig.exchanges).toHaveLength(1);
+    expect(session.snapshot()).toMatchObject({ state: "idle", notice: null });
+  });
+
+  it("the connection failing before session.started is a startup error, not a reconnect", async () => {
+    const rig = fakeRig();
+    const session = new LiveVoiceSession(rig.deps);
+    await session.start();
+    rig.peer().fail();
+    expect(session.snapshot()).toMatchObject({ state: "error", error: "voice.err.connectionLost" });
+  });
+
+  it("each drop is reported with what the connection looked like when it went", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1_000_000);
+    const { session, rig } = await liveSession();
+    const reports: VoiceDropReport[] = [];
+    session.onDrop((report) => reports.push(report));
+    const peer = rig.peer();
+    peer.stats = [
+      { type: "outbound-rtp", kind: "audio", bytesSent: 5_000 },
+      { type: "inbound-rtp", kind: "audio", bytesReceived: 9_000, audioLevel: 0 },
+    ];
+    peer.channel!.emit({ type: "session.input_transcript.delta", delta: "oi" });
+    await vi.advanceTimersByTimeAsync(60_000);
+    peer.iceConnectionState = "disconnected";
+    peer.dispatchEvent(new Event("iceconnectionstatechange"));
+    await vi.advanceTimersByTimeAsync(30_000);
+    peer.fail();
+
+    expect(reports).toEqual([{
+      cause: "peer_failed",
+      sessionId: "live_1",
+      liveForMs: 90_000,
+      peer: "failed",
+      ice: "disconnected",
+      channel: "open",
+      iceDisconnectedForMs: 30_000,
+      sentBytes: 5_000,
+      receivedBytes: 9_000,
+      lastInputAgoMs: 90_000,
+      lastOutputAgoMs: null,
+    }]);
   });
 });
 
@@ -418,5 +609,64 @@ describe("errorMessage", () => {
     expect(errorMessage({ response: { data: { error: "too many voice sessions" } } })).toBe("too many voice sessions");
     expect(errorMessage(Object.assign(new Error("x"), { name: "NotFoundError" }))).toBe("voice.err.noMic");
     expect(errorMessage("weird")).toBe("voice.err.generic");
+  });
+});
+
+function functionCallEvent(callId: string, name: string, args: string) {
+  return {
+    type: "response.event",
+    delegation_id: "item_9",
+    event: { type: "response.output_item.done", item: { id: "fc_1", type: "function_call", status: "completed", call_id: callId, name, arguments: args } },
+  };
+}
+
+describe("LiveVoiceSession — chamadas de ferramenta do backend", () => {
+  it("entrega a chamada de função ao ouvinte com callId, nome, argumentos e o que já foi dito", async () => {
+    const { session, rig } = await liveSession();
+    const ch = rig.peer().channel!;
+    const calls: unknown[] = [];
+    session.onToolCall((call) => calls.push({ ...call, turns: call.turns.map((turn) => turn.text) }));
+    ch.emit({ type: "session.input_transcript.delta", delta: "cria o card X" });
+    ch.emit({ type: "response.event", delegation_id: "item_9", event: { type: "response.output_item.done", item: { type: "reasoning", id: "rs_1" } } });
+    ch.emit(functionCallEvent("call_1", "create_card", '{"projectId":"p1","title":"X"}'));
+    expect(calls).toEqual([{ callId: "call_1", name: "create_card", argumentsJson: '{"projectId":"p1","title":"X"}', turns: ["cria o card X"] }]);
+  });
+
+  it("responde com function_call_output seguido de response.create", async () => {
+    const { session, rig } = await liveSession();
+    const ch = rig.peer().channel!;
+    expect(session.answerToolCall("call_1", { cardId: "c1" })).toBe(true);
+    expect(ch.sent.slice(-2)).toEqual([
+      { type: "response.item.create", item: { type: "function_call_output", call_id: "call_1", output: '{"cardId":"c1"}' } },
+      { type: "response.create" },
+    ]);
+  });
+
+  it("sem ouvinte, responde na hora com erro", async () => {
+    const { rig } = await liveSession();
+    const ch = rig.peer().channel!;
+    ch.emit(functionCallEvent("call_2", "create_card", "{}"));
+    const output = ch.sent.find((event) => (event as { type: string }).type === "response.item.create") as { item: { call_id: string; output: string } };
+    expect(output.item.call_id).toBe("call_2");
+    expect(JSON.parse(output.item.output)).toHaveProperty("error");
+    expect(ch.sent[ch.sent.length - 1]).toEqual({ type: "response.create" });
+  });
+
+  it("delegação responses não recebe resposta de delegação client", async () => {
+    const { session, rig } = await liveSession();
+    const ch = rig.peer().channel!;
+    const sentBefore = ch.sent.length;
+    ch.emit({ type: "session.delegation.created", delegation: { id: "item_9", type: "delegation", target: "responses", response_id: "resp_1" } });
+    expect(ch.sent.length).toBe(sentBefore);
+    expect(session.snapshot().state).toBe("live");
+  });
+
+  it("depois do fim da chamada, responder não envia nada e devolve false", async () => {
+    const { session, rig } = await liveSession();
+    const ch = rig.peer().channel!;
+    session.dispose();
+    const sentBefore = ch.sent.length;
+    expect(session.answerToolCall("call_3", { ok: true })).toBe(false);
+    expect(ch.sent.length).toBe(sentBefore);
   });
 });

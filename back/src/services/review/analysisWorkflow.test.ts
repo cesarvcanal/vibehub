@@ -5,7 +5,6 @@ import { analysisFindingFields, analysisReportInput } from "../../mcp/tools.js";
 
 type AgentOpts = { label?: string; phase?: string; model?: string; effort?: string; schema?: object };
 type AgentFake = (prompt: string, opts: AgentOpts) => Promise<unknown>;
-type PipelineStage = (previous: unknown, item: unknown, index: number) => unknown;
 
 const AsyncFunction = Object.getPrototypeOf(async () => undefined).constructor as new (
   ...params: string[]
@@ -28,18 +27,10 @@ async function runFleet(agentFake: AgentFake, fleetArgs: unknown = VALID_ARGS) {
         return null;
       }
     }));
-  const pipeline = async (items: unknown[], ...stages: PipelineStage[]) =>
-    await Promise.all(items.map(async (item, index) => {
-      try {
-        return await stages.reduce<Promise<unknown>>(async (previous, stage) => await stage(await previous, item, index), Promise.resolve(item));
-      } catch {
-        return null;
-      }
-    }));
   const scriptBody = readPrAnalysisWorkflowSource().replace("export const meta =", "const meta =");
-  const script = new AsyncFunction("agent", "parallel", "pipeline", "phase", "log", "args", scriptBody);
+  const script = new AsyncFunction("agent", "parallel", "phase", "log", "args", scriptBody);
   const fleetResult = await script(
-    agent, parallel, pipeline, () => undefined, (message: string) => logs.push(message),
+    agent, parallel, () => undefined, (message: string) => logs.push(message),
     fleetArgs,
   );
   return { fleetResult: fleetResult as Record<string, unknown>, calls, logs };
@@ -88,18 +79,61 @@ describe("frota da análise de PR", () => {
     expect(judgedFinding.proof.properties.kind.enum).toEqual([...toolProof.kind.options]);
   });
 
-  it("contexto e juiz em Opus; revisão e verificação em Sonnet", async () => {
+  it("a revisão mistura modelos: correção, segurança e contratos em Opus; performance, testes e regras do repo em Sonnet", async () => {
+    const { calls } = await runFleet(async (_prompt, opts) => (opts.phase === "Contexto" ? brief(ALL_APPLY) : { findings: [] }));
+    const reviewModels = Object.fromEntries(calls
+      .filter((call) => call.opts.phase === "Revisão")
+      .map((call) => [call.opts.label?.replace("revisão: ", ""), `${call.opts.model}/${call.opts.effort}`]));
+    expect(reviewModels).toEqual({
+      correctness: "opus/high",
+      security: "opus/high",
+      contracts: "opus/high",
+      performance: "sonnet/high",
+      tests: "sonnet/high",
+      repoRules: "sonnet/high",
+    });
+  });
+
+  it("o contexto descreve o PR pelo código, sem herdar a versão do autor: a descrição do PR é afirmação a conferir e a divergência vai para o resumo", async () => {
+    const { calls } = await runFleet(async (_prompt, opts) => (opts.phase === "Contexto" ? brief(ALL_APPLY) : { findings: [] }));
+    const contextPrompt = calls.find((call) => call.opts.phase === "Contexto")!.prompt;
+    expect(contextPrompt).toContain("o que o diff faz, lido no código");
+    expect(contextPrompt).toContain("não é fonte do resumo");
+    expect(contextPrompt).toContain("onde ela diverge do código");
+  });
+
+  it("contexto, consolidação e juiz rodam em Opus, com esforço alto; a verificação em Sonnet", async () => {
     const { calls } = await runFleet(async (_prompt, opts) => {
       if (opts.phase === "Contexto") return brief(ALL_APPLY);
       if (opts.phase === "Revisão") return { findings: [scenarioFinding("bug")] };
+      if (opts.phase === "Consolidação") return null;
       if (opts.phase === "Verificação") return { confirmed: true, evidence: "reproduzido" };
       return { findings: [{ ...scenarioFinding("bug"), dimension: "correctness", severity: "blocking" }] };
     });
-    const modelsOf = (phase: string) => new Set(calls.filter((call) => call.opts.phase === phase).map((call) => call.opts.model));
-    expect(modelsOf("Contexto")).toEqual(new Set(["opus"]));
-    expect(modelsOf("Revisão")).toEqual(new Set(["sonnet"]));
-    expect(modelsOf("Verificação")).toEqual(new Set(["sonnet"]));
-    expect(modelsOf("Julgamento")).toEqual(new Set(["opus"]));
+    const settingsOf = (phase: string) => new Set(calls.filter((call) => call.opts.phase === phase).map((call) => `${call.opts.model}/${call.opts.effort}`));
+    expect(settingsOf("Contexto")).toEqual(new Set(["opus/high"]));
+    expect(settingsOf("Consolidação")).toEqual(new Set(["opus/high"]));
+    expect(settingsOf("Verificação")).toEqual(new Set(["sonnet/high"]));
+    expect(settingsOf("Julgamento")).toEqual(new Set(["opus/high"]));
+  });
+
+  it("sem sinceSha, contexto e revisores leem o diff do PR inteiro contra a base", async () => {
+    const { calls } = await runFleet(async (_prompt, opts) => (opts.phase === "Contexto" ? brief(ONLY_CORRECTNESS) : { findings: [] }));
+    const fullRange = `git diff origin/dev...${"d".repeat(40)}`;
+    expect(calls.find((call) => call.opts.phase === "Contexto")!.prompt).toContain(fullRange);
+    expect(calls.find((call) => call.opts.phase === "Revisão")!.prompt).toContain(fullRange);
+  });
+
+  it("com sinceSha (rodada 2 em diante), contexto, revisores e juiz conferem só o que mudou desde a rodada anterior, sem revisar o que veio da base", async () => {
+    const sinceSha = "c".repeat(40);
+    const { calls } = await runFleet(confirmOneFindingUpToJudge, { ...VALID_ARGS, sinceSha });
+    const deltaRange = `git diff ${sinceSha}..${"d".repeat(40)}`;
+    for (const phase of ["Contexto", "Revisão", "Julgamento"]) {
+      const prompt = calls.find((call) => call.opts.phase === phase)!.prompt;
+      expect(prompt).toContain(deltaRange);
+      expect(prompt).toMatch(/só o que mudou desde a rodada anterior/);
+      expect(prompt).toMatch(/o que entrou por merge da base[^\n]*fica fora/);
+    }
   });
 
   it("dimensão fora do diff não roda, sai como pulada e aparece no log", async () => {
@@ -241,6 +275,29 @@ describe("frota da análise de PR", () => {
     );
   });
 
+  it("o contexto escreve o resumo e o verificador a evidência em tópicos, uma frase curta cada: o painel mostra lista, não um bloco corrido", async () => {
+    const { calls } = await runFleet(confirmOneFindingUpToJudge);
+    const contextPrompt = calls.find((call) => call.opts.phase === "Contexto")!.prompt;
+    expect(contextPrompt).toContain('No summary, um tópico markdown ("- ") por mudança do PR');
+    expect(contextPrompt).toContain('nunca um parágrafo corrido nem "(1) … (2) …" na mesma linha');
+    const verifyPrompt = calls.find((call) => call.opts.phase === "Verificação")!.prompt;
+    expect(verifyPrompt).toContain('Em evidence, o que você conferiu, um tópico markdown ("- ") por conferência');
+  });
+
+  it("a evidência em tópicos fica dentro do achado no pedido do juiz, e o resumo em tópicos abre seu próprio bloco: nenhum tópico solto vira achado", async () => {
+    const { calls } = await runFleet(async (_prompt, opts) => {
+      if (opts.phase === "Contexto") return { ...brief(ONLY_CORRECTNESS), summary: "- muda o login\n- troca a sessão" };
+      if (opts.phase === "Revisão") return { findings: [scenarioFinding("x")] };
+      if (opts.phase === "Verificação") return { confirmed: true, evidence: "- a linha existe\n- o teste falha" };
+      return { findings: [] };
+    });
+    const judgePrompt = calls.find((call) => call.opts.phase === "Julgamento")!.prompt;
+    const confirmedList = judgePrompt.split("Achados confirmados pela verificação, de todas as dimensões:\n")[1]!.split("\nJunte os repetidos")[0]!;
+    expect(confirmedList.split("\n").filter((line) => line.startsWith("- "))).toHaveLength(1);
+    expect(confirmedList).toContain("    - o teste falha");
+    expect(judgePrompt).toContain("Resumo do PR:\n- muda o login\n- troca a sessão\nÁreas tocadas:");
+  });
+
   it("o verificador roda só o teste filtrado pelo caso, nunca o arquivo inteiro nem a suíte", async () => {
     const { calls } = await runFleet(async (_prompt, opts) => {
       if (opts.phase === "Contexto") return brief(ONLY_CORRECTNESS);
@@ -344,6 +401,7 @@ describe("frota da análise de PR", () => {
     ["sha ainda com o marcador do prompt", { ...VALID_ARGS, headSha: "<sha do passo 1>" }],
     ["sem a base", { ...VALID_ARGS, base: "" }],
     ["número da PR que não é inteiro", { ...VALID_ARGS, prNumber: "7" }],
+    ["sinceSha que não é um sha completo", { ...VALID_ARGS, sinceSha: "abc1234" }],
   ])("args inválido (%s) derruba a frota antes de chamar qualquer agente", async (_case, fleetArgs) => {
     const agentCalls: string[] = [];
     await expect(runFleet(async (prompt) => {
@@ -351,6 +409,134 @@ describe("frota da análise de PR", () => {
       return null;
     }, fleetArgs)).rejects.toThrow(/args/);
     expect(agentCalls).toEqual([]);
+  });
+
+  describe("consolidação dos achados antes da verificação", () => {
+    const lockedPackaging = (dimension: string, line: number) => ({
+      ...scenarioFinding(`embalagem travada só na tela (visto por ${dimension})`),
+      file: "service.js", line, proof: { kind: "scenario", ref: `service.js:${line}`, detail: `cenário de ${dimension}` },
+    });
+    const sameLineDistinct = [
+      { ...scenarioFinding("histórico conta entrada estornada"), file: "service.js", line: 880 },
+      { ...scenarioFinding("histórico perdeu as pernas de transferência"), file: "service.js", line: 880 },
+    ];
+    const reviewByDimension: Record<string, object[]> = {
+      "revisão: correctness": [lockedPackaging("correctness", 2090), sameLineDistinct[0]!],
+      "revisão: security": [lockedPackaging("security", 2060)],
+      "revisão: tests": [sameLineDistinct[1]!],
+    };
+    const threeDimensions = { ...ONLY_CORRECTNESS, security: true, tests: true };
+    const groupsOf = (groups: { title: string; members: string[] }[]) => ({ findings: groups });
+    const packagingMerged = groupsOf([
+      { title: "embalagem e fator travados só na tela", members: ["c1", "c3"] },
+      { title: "histórico conta entrada estornada", members: ["c2"] },
+      { title: "histórico perdeu as pernas de transferência", members: ["c4"] },
+    ]);
+    const fleetWithConsolidation = (consolidation: unknown, verdictFor: (prompt: string) => unknown = () => ({ confirmed: true, evidence: "- conferido" })) =>
+      runFleet(async (prompt, opts) => {
+        if (opts.phase === "Contexto") return brief(threeDimensions);
+        if (opts.phase === "Revisão") return { findings: reviewByDimension[opts.label!] ?? [] };
+        if (opts.phase === "Consolidação") return consolidation;
+        if (opts.phase === "Verificação") return verdictFor(prompt);
+        return { findings: [] };
+      });
+    const callsIn = (calls: { prompt: string; opts: AgentOpts }[], phase: string) => calls.filter((call) => call.opts.phase === phase);
+
+    it("a consolidação roda uma vez, depois de todas as revisões, com cada achado de cada dimensão identificado", async () => {
+      const { calls } = await fleetWithConsolidation(groupsOf([
+        { title: "a", members: ["c1"] }, { title: "b", members: ["c2"] }, { title: "c", members: ["c3"] }, { title: "d", members: ["c4"] },
+      ]));
+      const consolidationCalls = callsIn(calls, "Consolidação");
+      expect(consolidationCalls).toHaveLength(1);
+      const consolidationIndex = calls.indexOf(consolidationCalls[0]!);
+      expect(calls.slice(consolidationIndex).some((call) => call.opts.phase === "Revisão")).toBe(false);
+      for (const id of ["c1", "c2", "c3", "c4"]) expect(consolidationCalls[0]!.prompt).toContain(`${id} [revisão: `);
+      expect(consolidationCalls[0]!.prompt).toContain("embalagem travada só na tela (visto por security)");
+      expect(consolidationCalls[0]!.prompt).toContain("histórico perdeu as pernas de transferência");
+    });
+
+    it("o mesmo defeito visto por duas dimensões, em linhas diferentes, é verificado uma vez só, com o achado de cada revisor no pedido", async () => {
+      const { calls } = await fleetWithConsolidation(packagingMerged);
+      const verifications = callsIn(calls, "Verificação");
+      expect(verifications).toHaveLength(3);
+      const packagingVerification = verifications.find((call) => call.opts.label === "verificação: correctness · embalagem e fator travados só na tela")!;
+      expect(packagingVerification.prompt).toContain("cenário de correctness");
+      expect(packagingVerification.prompt).toContain("cenário de security");
+      expect(packagingVerification.prompt).toContain("service.js:2090");
+      expect(packagingVerification.prompt).toContain("service.js:2060");
+    });
+
+    it("achados parecidos mas distintos, no mesmo arquivo e linha, que a consolidação separa, são verificados cada um", async () => {
+      const { calls } = await fleetWithConsolidation(packagingMerged);
+      const historyVerifications = callsIn(calls, "Verificação").filter((call) => call.opts.label!.includes("histórico"));
+      expect(historyVerifications.map((call) => call.opts.label)).toEqual([
+        "verificação: correctness · histórico conta entrada estornada",
+        "verificação: tests · histórico perdeu as pernas de transferência",
+      ]);
+      expect(historyVerifications[0]!.prompt).not.toContain("pernas de transferência");
+    });
+
+    it("o juiz recebe o grupo confirmado como um achado, com o achado de cada revisor e a evidência da verificação", async () => {
+      const { calls } = await fleetWithConsolidation(packagingMerged, (prompt) => ({ confirmed: prompt.includes("embalagem"), evidence: "- a linha 2060 só confere o produto" }));
+      const judgePrompt = callsIn(calls, "Julgamento")[0]!.prompt;
+      const confirmedList = judgePrompt.split("Achados confirmados pela verificação, de todas as dimensões:\n")[1]!.split("\nJunte os repetidos")[0]!;
+      expect(confirmedList.split("\n").filter((line) => line.startsWith("- "))).toHaveLength(1);
+      expect(confirmedList).toContain("embalagem e fator travados só na tela");
+      expect(confirmedList).toContain("[revisão: correctness]");
+      expect(confirmedList).toContain("[revisão: security]");
+      expect(confirmedList).toContain("cenário de correctness");
+      expect(confirmedList).toContain("cenário de security");
+      expect(confirmedList).toContain("    - a linha 2060 só confere o produto");
+    });
+
+    it("grupo derrubado conta como um derrubado, e grupo sem veredito deixa cada achado dele como não verificado na sua dimensão", async () => {
+      const { fleetResult } = await fleetWithConsolidation(groupsOf([
+        { title: "embalagem e fator travados só na tela", members: ["c1", "c3"] },
+        { title: "histórico unificado", members: ["c2", "c4"] },
+      ]), (prompt) => (prompt.includes("embalagem") ? { confirmed: false, evidence: "- o servidor barra" } : null));
+      expect(fleetResult.refutedCount).toBe(1);
+      expect(fleetResult.dimensions).toContainEqual(expect.objectContaining({ key: "correctness", unverifiedCount: 1 }));
+      expect(fleetResult.dimensions).toContainEqual(expect.objectContaining({ key: "tests", unverifiedCount: 1 }));
+      expect(fleetResult.dimensions).toContainEqual({ key: "security", status: "ran" });
+    });
+
+    it.each([
+      ["não responde", null, "o agente de consolidação não respondeu"],
+      ["deixa um achado de fora", groupsOf([{ title: "a", members: ["c1", "c3"] }, { title: "b", members: ["c2"] }]), "deixou achado de fora (c4)"],
+      [
+        "põe um achado em dois grupos",
+        groupsOf([{ title: "a", members: ["c1", "c3"] }, { title: "b", members: ["c2", "c3"] }, { title: "c", members: ["c4"] }]),
+        "pôs achado em mais de um grupo (c3)",
+      ],
+      [
+        "cita um achado que não existe",
+        groupsOf([{ title: "a", members: ["c1", "c3", "c9"] }, { title: "b", members: ["c2"] }, { title: "c", members: ["c4"] }]),
+        "citou achado que não existe (c9)",
+      ],
+      [
+        "devolve um grupo vazio",
+        groupsOf([{ title: "a", members: ["c1", "c3"] }, { title: "vazio", members: [] }, { title: "b", members: ["c2"] }, { title: "c", members: ["c4"] }]),
+        "devolveu grupo sem achado (vazio)",
+      ],
+    ])("consolidação que %s não perde achado: cada um é verificado sozinho e o log diz o motivo", async (_case, consolidation, expectedReason) => {
+      const { calls, logs } = await fleetWithConsolidation(consolidation);
+      expect(callsIn(calls, "Verificação")).toHaveLength(4);
+      expect(logs).toContain(`consolidação: ${expectedReason}; cada achado é verificado sozinho`);
+    });
+
+    it("a consolidação só junta o mesmo defeito: no mesmo arquivo e linha, causa ou correção diferente fica separada, e na dúvida também", async () => {
+      const { calls } = await fleetWithConsolidation(packagingMerged);
+      const consolidationPrompt = callsIn(calls, "Consolidação")[0]!.prompt;
+      expect(consolidationPrompt).toContain("Junte dois achados só quando são o mesmo defeito: a mesma causa, e a mesma correção resolve os dois");
+      expect(consolidationPrompt).toContain("mesmo arquivo e linha com causa ou correção diferente ficam separados; na dúvida, separados");
+      expect(consolidationPrompt).toContain("Não julgue se os achados procedem");
+    });
+
+    it("com um achado só, não há o que consolidar e a consolidação não roda", async () => {
+      const { calls } = await runFleet(confirmOneFindingUpToJudge);
+      expect(callsIn(calls, "Consolidação")).toEqual([]);
+      expect(callsIn(calls, "Verificação")).toHaveLength(1);
+    });
   });
 
   it("contexto que não responde derruba a frota com erro", async () => {

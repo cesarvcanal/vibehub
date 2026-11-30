@@ -6,7 +6,9 @@ import type { FastifyInstance } from "fastify";
 import type { SendOpts, SendResult } from "../services/maestro/maestro.js";
 import type { DeliverOpts, DeliverResult } from "../services/maestro/deliver.js";
 import type { FleetConversation } from "../services/sdk/workflowProbe.js";
-import { ANALYSIS_DIMENSIONS, type AnalysisFinding, type AnalysisReport, type AnalysisSeverity } from "../services/review/analysisModel.js";
+import {
+  ANALYSIS_DIMENSIONS, reportTimelineEntry, type AnalysisFinding, type AnalysisReport, type AnalysisSeverity,
+} from "../services/review/analysisModel.js";
 
 /**
  * PR REVIEW ROUTES — who may start, decide, retry, cancel and, above all, merge. The server, the board,
@@ -36,10 +38,10 @@ let prState: { state: "OPEN" | "MERGED" | "CLOSED"; headSha: string } | null = n
 const readPrState = vi.fn(async () => prState);
 const afterPrMerged = vi.fn(async () => "deleted" as const);
 /** The merge gate on the approved commit (run when the review becomes ready). */
-let gateAnswer = { ran: true, passed: true, output: "" };
-const gateAtCommit = vi.fn(async (_cardId: string, _prUrl: string, _sha: string) => gateAnswer);
+const mergeGateVerdict: { answer: { passed: boolean; output: string; noVerifyScript?: true } } = { answer: { passed: true, output: "" } };
+const gateAtCommit = vi.fn<(cardId: string, prUrl: string, sha: string, base: string) => Promise<typeof mergeGateVerdict.answer>>(async () => mergeGateVerdict.answer);
 const fleetConversation = { answer: null as FleetConversation | null };
-const readFleetConversation = vi.fn<(transcriptDir: string) => Promise<FleetConversation | null>>(async () => fleetConversation.answer);
+const readFleetConversation = vi.fn<(transcriptDir: string, runId?: string) => Promise<FleetConversation | null>>(async () => fleetConversation.answer);
 const deliver = vi.fn(async (cardId: string, _opts: DeliverOpts = {}): Promise<DeliverResult> => {
   actorAtDeliver = (await (await import("../services/board/registry.js")).getCard(cardId))?.actorUserId;
   return deliverResult;
@@ -222,7 +224,7 @@ beforeEach(async () => {
   runScript.mockResolvedValue({ stdout: "[]", stderr: "" });
   deliver.mockClear();
   gateAtCommit.mockClear();
-  gateAnswer = { ran: true, passed: true, output: "" };
+  mergeGateVerdict.answer = { passed: true, output: "" };
   readPrState.mockClear();
   afterPrMerged.mockClear();
   prState = null;
@@ -693,7 +695,7 @@ describe("GET da revisão: a frota de agentes do revisor", () => {
       stdout: `${JSON.stringify([{
         runId: "wf_abc12", name: "vibehub-pr-analysis", phases: ["Contexto", "Revisão"], total: 1, done: 0,
         agents: [{
-          id: "a01f", status: "running", label: "revisão: correctness", phase: "Revisão", model: "sonnet", toolCount: 2,
+          id: "a01f", status: "running", label: "revisão: correctness", phase: "Revisão", model: "claude-sonnet-5-5", toolCount: 2,
           activity: { kind: "tool", tool: "Bash", target: "cat .env" },
         }],
       }])}\n`,
@@ -727,9 +729,9 @@ describe("GET da revisão: a frota de agentes do revisor", () => {
       expect((await read()).fleet).toHaveLength(1);
       expect((await read()).fleet[0]).toMatchObject({
         runId: "wf_abc12", phases: ["Contexto", "Revisão"],
-        agents: [{ label: "revisão: correctness", phase: "Revisão", model: "sonnet", status: "running" }],
+        agents: [{ label: "revisão: correctness", phase: "Revisão", model: "claude-sonnet-5-5", status: "running" }],
       });
-      expect((await read()).fleet[0].agents[0]).toEqual({ id: "a01f", label: "revisão: correctness", phase: "Revisão", model: "sonnet", status: "running" });
+      expect((await read()).fleet[0].agents[0]).toEqual({ id: "a01f", label: "revisão: correctness", phase: "Revisão", model: "claude-sonnet-5-5", modelLabel: "Sonnet 5.5", status: "running" });
     } finally {
       cleanup();
     }
@@ -902,6 +904,8 @@ describe("GET da revisão confere o PR no GitHub (merge feito fora do painel)", 
   it("o PR mergeado direto no GitHub aparece mergeado já na leitura em ready, e o freio segura o gh por um minuto", async () => {
     const w = await world();
     const ready = await readyReview(w);
+    await vi.waitFor(async () => expect((await (await store()).getReview(ready.id))?.mergeGate?.state).toBe("passed"));
+    readPrState.mockClear();
     prState = { state: "MERGED", headSha: SHA1 };
     const read = async () =>
       (await app.inject({ method: "GET", url: `/api/cards/${w.cardId}/review`, headers: { cookie: w.autor.cookie } })).json();
@@ -914,6 +918,18 @@ describe("GET da revisão confere o PR no GitHub (merge feito fora do painel)", 
     // Several reads in a row: a single trip to GitHub.
     expect(readPrState).toHaveBeenCalledTimes(1);
     expect(ready.id).toBeTruthy();
+  });
+
+  it("caso real (PR #342): em impasse, o PR mergeado direto no GitHub aparece mergeado já na leitura que foi conferir", async () => {
+    const w = await world();
+    const ready = await readyReview(w);
+    await (await store()).mutateReview(ready.id, (r) => {
+      r.phase = "impasse";
+      r.impasseReason = "rodadas";
+    });
+    prState = { state: "MERGED", headSha: SHA1 };
+    const read = await app.inject({ method: "GET", url: `/api/cards/${w.cardId}/review`, headers: { cookie: w.autor.cookie } });
+    expect(read.json().review.phase).toBe("merged");
   });
 
   it("sem revisão, ou revisão encerrada, a leitura não vai ao GitHub", async () => {
@@ -1089,9 +1105,21 @@ describe("merge", () => {
     expect(gateAtCommit).toHaveBeenCalledTimes(1);
   });
 
+  it("repo sem verify:changed: o clique em mergear responde no_verify_script na hora, sem deliver e sem mandar 'tentar de novo'", async () => {
+    const w = await world();
+    mergeGateVerdict.answer = { passed: false, output: "o repositório não tem o script verify:changed", noVerifyScript: true };
+    const review = await readyReview(w);
+    const res = await merge(review.id, w.merger);
+    expect(res.statusCode).toBe(409);
+    expect(res.json()).toMatchObject({ reason: "no_verify_script" });
+    expect(res.json().error).toMatch(/adicione o script verify:changed ao package.json/);
+    expect(res.json().error).not.toMatch(/Tentar de novo/);
+    expect(deliver).not.toHaveBeenCalled();
+  });
+
   it("caso real (PR #215): gate vermelho no commit aprovado — o clique responde NA HORA com a falha, sem deliver", async () => {
     const w = await world();
-    gateAnswer = { ran: true, passed: false, output: "FAIL src/services/secrets/audit.test.ts > Test timed out in 5000ms." };
+    mergeGateVerdict.answer = { passed: false, output: "FAIL src/services/secrets/audit.test.ts > Test timed out in 5000ms." };
     const review = await readyReview(w);
     const res = await merge(review.id, w.merger);
     expect(res.statusCode).toBe(409);
@@ -1106,7 +1134,7 @@ describe("merge", () => {
     const w = await world();
     let release!: () => void;
     const held = new Promise<void>((r) => { release = r; });
-    gateAtCommit.mockImplementationOnce(async () => { await held; return gateAnswer; });
+    gateAtCommit.mockImplementationOnce(async () => { await held; return mergeGateVerdict.answer; });
     const started = await startReview(w);
     const id = started.json().review.id as string;
     await (await orchestrator()).submitReviewerRound(started.json().review.reviewerCardId, {
@@ -1146,6 +1174,25 @@ describe("merge", () => {
     expect(send).toHaveBeenCalledTimes(1);
     expect(send.mock.calls[0]![0]).toBe(review.reviewerCardId);
     expect(String(send.mock.calls[0]![1])).toContain(`git diff ${SHA1}..HEAD`);
+  });
+
+  it("merge recusado porque a base andou e o PR ficou em conflito depois do pronto: o botão volta a ficar preso e o autor recebe a ordem de trazer a base", async () => {
+    const w = await world();
+    const review = await readyReview(w);
+    await vi.waitFor(async () => expect((await (await store()).getReview(review.id))?.mergeGate?.state).toBe("passed"));
+    deliverResult = {
+      prUrl: PR.url, merged: false, reason: "conflict", branch: "dev", cardBranch: PR.branch, output: "o PR tem conflito com dev",
+    };
+    const res = await merge(review.id, w.merger);
+    expect(res.statusCode).toBe(409);
+    expect(res.json()).toMatchObject({ reason: "conflict", review: { phase: "ready", mergeGate: { state: "failed", conflict: true } } });
+    await vi.waitFor(() => expect(send.mock.calls.some(([card]) => card === w.cardId)).toBe(true));
+    const toAuthor = String(send.mock.calls.find(([card]) => card === w.cardId)?.[1]);
+    expect(toAuthor).toContain("git merge origin/dev");
+    const again = await merge(review.id, w.merger);
+    expect(again.statusCode).toBe(409);
+    expect(again.json()).toMatchObject({ reason: "conflict" });
+    expect(deliver).toHaveBeenCalledTimes(1);
   });
 
   it("merge só acontece em ready", async () => {
@@ -1265,6 +1312,35 @@ describe("decidir, tentar de novo e cancelar", () => {
     expect((await decide("nao-existe", w.revisor, { findingId: "f1", decision: "drop" })).statusCode).toBe(404);
   });
 
+  it("a resposta de quem decide vai junto e chega gravada no achado", async () => {
+    const people = await world();
+    const review = await withQuestion(people);
+    const response = await decide(review.id, people.revisor, { findingId: "f1", decision: "block", answer: "  Renovar a sessão a cada passo  " });
+    expect(response.statusCode).toBe(200);
+    expect(response.json().review.findings[0]).toMatchObject({ humanDecision: "block", humanAnswer: "Renovar a sessão a cada passo" });
+  });
+
+  it.each([
+    ["em branco", "   "],
+    ["que não é texto", 42],
+    ["longa demais", "x".repeat(2001)],
+  ])("resposta %s é 400 e nada é decidido", async (_case, answer) => {
+    const people = await world();
+    const review = await withQuestion(people);
+    const response = await decide(review.id, people.revisor, { findingId: "f1", decision: "block", answer });
+    expect(response.statusCode).toBe(400);
+    expect(response.json()).toEqual({ error: "answer deve ser um texto de 1 a 2000 caracteres" });
+    expect((await (await store()).getReview(review.id))?.findings[0]?.humanDecision).toBeUndefined();
+  });
+
+  it.each(["drop", "accept_risk"])("resposta junto de %s é 400: só bloquear ou manter levam ordem ao autor", async (decision) => {
+    const people = await world();
+    const review = await withQuestion(people);
+    const response = await decide(review.id, people.revisor, { findingId: "f1", decision, answer: "faça X" });
+    expect(response.statusCode).toBe(400);
+    expect(response.json()).toEqual({ error: "answer só vale com block ou keep" });
+  });
+
   it("owner também decide", async () => {
     const w = await world();
     const review = await withQuestion(w);
@@ -1330,7 +1406,7 @@ describe("relatório da análise pela rota", () => {
     dimensions: [{ key: "correctness" as const, status: "ran" as const }], findings: [], refutedCount: 2, updatedAt: 1,
   });
   const saveReport = async (cardId: string) =>
-    await (await import("../services/review/analysisStore.js")).saveAnalysis(savedReport(cardId), () => undefined);
+    await (await import("../services/review/analysisStore.js")).saveAnalysis(savedReport(cardId), () => undefined, reportTimelineEntry(savedReport(cardId)));
 
   it("quem só vê o card lê a análise, com o estado por dimensão e o veredito já calculados", async () => {
     const w = await world();
@@ -1341,6 +1417,17 @@ describe("relatório da análise pela rota", () => {
     expect(got.json().verdict).toBe("pending");
     expect(got.json().health).toMatchObject({ correctness: "ok", security: "not_run" });
     expect(got.json().uncheckedDimensions).toEqual(["security", "performance", "contracts", "tests", "repoRules"]);
+  });
+
+  it("quem só vê o card lê a linha do tempo da correção junto com a análise, em ordem", async () => {
+    const w = await world();
+    await saveReport(w.cardId);
+    const analysisStore = await import("../services/review/analysisStore.js");
+    await analysisStore.appendAnalysisTimeline(w.cardId, "keepRepeated", (saved) => saved && {
+      kind: "delivered", reason: "pushed", stopped: false, cardId: w.cardId, analysedSha: saved.analysedSha, at: 2,
+    });
+    const got = await app.inject({ method: "GET", url: `/api/cards/${w.cardId}/analysis`, headers: { cookie: w.leitor.cookie } });
+    expect(got.json().timeline.map((entry: { kind: string }) => entry.kind)).toEqual(["report", "delivered"]);
   });
 
   it("quem não alcança o card não lê a análise", async () => {
@@ -1360,29 +1447,48 @@ describe("relatório da análise pela rota", () => {
 });
 
 describe("merge da análise pela rota", () => {
+  const ANALYSED = "e".repeat(40);
+  const worktree = { head: ANALYSED };
+  beforeEach(() => {
+    worktree.head = ANALYSED;
+    prState = { state: "OPEN", headSha: ANALYSED };
+    runScript.mockImplementation(async (script: string) => ({
+      stdout: script.includes("rev-parse HEAD") ? `${worktree.head}\n` : "[]",
+      stderr: "",
+    }));
+  });
   const RAN_EVERYWHERE = ANALYSIS_DIMENSIONS.map((key) => ({ key, status: "ran" as const }));
   const aptReport = (cardId: string, over: Partial<AnalysisReport> = {}): AnalysisReport => ({
     cardId, prUrl: PR.url, prNumber: 7, analysedSha: "e".repeat(40), stage: "done", summary: "s",
     dimensions: RAN_EVERYWHERE, findings: [], refutedCount: 0, updatedAt: 1, ...over,
   });
   const saveReport = async (report: AnalysisReport) =>
-    await (await import("../services/review/analysisStore.js")).saveAnalysis(report, () => undefined);
+    await (await import("../services/review/analysisStore.js")).saveAnalysis(report, () => undefined, reportTimelineEntry(report));
+  const saveAptWithGreenGate = async (report: AnalysisReport) => {
+    await saveReport(report);
+    const landed = await (await import("../services/review/analysisStore.js")).saveAnalysisMergeGate({
+      cardId: report.cardId, analysedSha: report.analysedSha, sha: report.analysedSha, state: "passed", at: 1,
+    });
+    expect(landed).toBe(true);
+  };
   const merge = async (w: World, as: Person) =>
     await app.inject({ method: "POST", url: `/api/cards/${w.cardId}/analysis/merge`, headers: { cookie: as.cookie } });
   const readAnalysis = async (w: World, as: Person) =>
     (await app.inject({ method: "GET", url: `/api/cards/${w.cardId}/analysis`, headers: { cookie: as.cookie } })).json();
   const openFinding = (severity: AnalysisSeverity): AnalysisFinding => ({ id: "f1", severity, dimension: "correctness", status: "open", title: "t" });
 
-  it("quem trabalha no card mergeia a análise apta com a própria conexão GitHub, e o card vai para Concluído", async () => {
+  it("quem trabalha no card mergeia a análise apta com a própria conexão GitHub, preso ao commit analisado e sem push, e o card vai para Concluído", async () => {
     const w = await world();
-    await saveReport(aptReport(w.cardId));
+    await saveAptWithGreenGate(aptReport(w.cardId));
     deliver.mockClear();
     const res = await merge(w, w.merger);
     expect(res.statusCode).toBe(200);
     expect(deliver).toHaveBeenCalledTimes(1);
     expect(deliver.mock.calls[0]![0]).toBe(w.cardId);
-    expect(deliver.mock.calls[0]![1]).toMatchObject({ authorized: true, branch: PR.base, connectionId: w.gh.merger, by: "merger" });
-    expect(deliver.mock.calls[0]![1]?.mergeOnly).toBeUndefined();
+    expect(deliver.mock.calls[0]![1]).toEqual({
+      authorized: true, branch: PR.base, connectionId: w.gh.merger, by: "merger",
+      mergeOnly: true, expectedHeadSha: "e".repeat(40), gatePassed: true,
+    });
     expect((await (await registry()).getCard(w.cardId))?.column).toBe("done");
   });
 
@@ -1445,7 +1551,7 @@ describe("merge da análise pela rota", () => {
 
   it("merge recusado pelo deliver volta 409 com o motivo e a saída, e o card fica onde estava", async () => {
     const w = await world();
-    await saveReport(aptReport(w.cardId));
+    await saveAptWithGreenGate(aptReport(w.cardId));
     deliverResult = { merged: false, reason: "gate", branch: "dev", cardBranch: PR.branch, output: "CI vermelho" };
     onTestFinished(() => {
       deliverResult = { merged: true, reason: "merged", branch: "dev", cardBranch: "card/x" };
@@ -1469,7 +1575,7 @@ describe("merge da análise pela rota", () => {
 
   it("dois cliques ao mesmo tempo disparam um merge só: o segundo recebe 409 merging", async () => {
     const w = await world();
-    await saveReport(aptReport(w.cardId));
+    await saveAptWithGreenGate(aptReport(w.cardId));
     deliver.mockClear();
     const firstDeliver = Promise.withResolvers<void>();
     deliver.mockImplementationOnce(async () => {
@@ -1488,7 +1594,7 @@ describe("merge da análise pela rota", () => {
 
   it("enquanto o merge roda o GET diz merging true, para o painel mostrar o andamento mesmo sem a resposta do clique", async () => {
     const w = await world();
-    await saveReport(aptReport(w.cardId));
+    await saveAptWithGreenGate(aptReport(w.cardId));
     const deliverGate = Promise.withResolvers<void>();
     deliver.mockImplementationOnce(async () => {
       await deliverGate.promise;
@@ -1504,7 +1610,7 @@ describe("merge da análise pela rota", () => {
 
   it("enquanto o merge roda o card do board diz analysisMerging, para o sidebar mostrar o merge fora do painel", async () => {
     const w = await world();
-    await saveReport(aptReport(w.cardId));
+    await saveAptWithGreenGate(aptReport(w.cardId));
     const deliverGate = Promise.withResolvers<void>();
     deliver.mockImplementationOnce(async () => {
       await deliverGate.promise;
@@ -1522,7 +1628,7 @@ describe("merge da análise pela rota", () => {
 
   it("merge recusado pelo deliver fica gravado no commit analisado: o GET diz o motivo e a saída antes do próximo clique", async () => {
     const w = await world();
-    await saveReport(aptReport(w.cardId));
+    await saveAptWithGreenGate(aptReport(w.cardId));
     deliverResult = { merged: false, reason: "gate", branch: "dev", cardBranch: PR.branch, output: "npm test estourou 585 s" };
     onTestFinished(() => {
       deliverResult = { merged: true, reason: "merged", branch: "dev", cardBranch: "card/x" };
@@ -1533,7 +1639,7 @@ describe("merge da análise pela rota", () => {
 
   it("PR mergeado fora do vibehub não carrega a recusa gravada antes: o GET não diz merge barrado de PR mergeado", async () => {
     const w = await world();
-    await saveReport(aptReport(w.cardId));
+    await saveAptWithGreenGate(aptReport(w.cardId));
     deliverResult = { merged: false, reason: "gate", branch: "dev", cardBranch: PR.branch, output: "vermelho" };
     onTestFinished(() => {
       deliverResult = { merged: true, reason: "merged", branch: "dev", cardBranch: "card/x" };
@@ -1547,19 +1653,203 @@ describe("merge da análise pela rota", () => {
 
   it("a recusa gravada some quando a análise passa a outro commit ou quando o merge sai", async () => {
     const w = await world();
-    await saveReport(aptReport(w.cardId));
+    await saveAptWithGreenGate(aptReport(w.cardId));
     deliverResult = { merged: false, reason: "gate", branch: "dev", cardBranch: PR.branch, output: "vermelho" };
     onTestFinished(() => {
       deliverResult = { merged: true, reason: "merged", branch: "dev", cardBranch: "card/x" };
     });
     await merge(w, w.merger);
-    await saveReport(aptReport(w.cardId, { analysedSha: "f".repeat(40) }));
+    await saveAptWithGreenGate(aptReport(w.cardId, { analysedSha: "f".repeat(40) }));
     expect((await readAnalysis(w, w.leitor)).lastMergeRefusal).toBeUndefined();
     await merge(w, w.merger);
     expect((await readAnalysis(w, w.leitor)).lastMergeRefusal).toMatchObject({ reason: "gate" });
     deliverResult = { merged: true, reason: "merged", branch: "dev", cardBranch: "card/x" };
     await merge(w, w.merger);
     expect((await readAnalysis(w, w.leitor)).lastMergeRefusal).toBeUndefined();
+  });
+
+  it("caso real (PR #649): o PR mergeado direto no GitHub aparece mergeado já na leitura da análise, sem recusa antiga, e o freio segura o gh por um minuto", async () => {
+    const w = await world();
+    await saveAptWithGreenGate(aptReport(w.cardId));
+    deliverResult = { merged: false, reason: "gate", branch: "dev", cardBranch: PR.branch, output: "gate timed out" };
+    await merge(w, w.merger);
+    prState = { state: "MERGED", headSha: "e".repeat(40) };
+    afterPrMerged.mockImplementationOnce(async (cardId: string) => {
+      await (await registry()).markCardPrMerged(cardId, PR.base, PR.number, 5678);
+      return "kept" as unknown as "deleted";
+    });
+    readPrState.mockClear();
+    const read = await readAnalysis(w, w.merger);
+    expect(read).toMatchObject({ canMerge: false, mergedAt: 5678 });
+    expect(read.lastMergeRefusal).toBeUndefined();
+    expect(readPrState).toHaveBeenCalledTimes(1);
+    expect(readPrState).toHaveBeenCalledWith(w.cardId, PR.url);
+    expect(afterPrMerged).toHaveBeenCalledWith(w.cardId, PR.url, PR.base, PR.branch);
+    await readAnalysis(w, w.merger);
+    expect(readPrState).toHaveBeenCalledTimes(1);
+  });
+
+  it("PR ainda aberto no GitHub deixa a análise como estava", async () => {
+    const w = await world();
+    await saveAptWithGreenGate(aptReport(w.cardId));
+    prState = { state: "OPEN", headSha: "e".repeat(40) };
+    expect((await readAnalysis(w, w.merger)).canMerge).toBe(true);
+    expect(afterPrMerged).not.toHaveBeenCalled();
+  });
+
+  it("caso real (PR #649): a análise apta roda o gate em segundo plano no commit analisado, e o clique com ele verde mergeia sem rodar o gate de novo", async () => {
+    const w = await world();
+    await saveReport(aptReport(w.cardId));
+    const first = await readAnalysis(w, w.leitor);
+    expect(gateAtCommit).toHaveBeenCalledTimes(1);
+    expect(gateAtCommit).toHaveBeenCalledWith(w.cardId, PR.url, "e".repeat(40), PR.base);
+    expect(first.mergeGate?.state).toBe("running");
+    await vi.waitFor(async () => expect((await readAnalysis(w, w.leitor)).mergeGate?.state).toBe("passed"));
+    deliver.mockClear();
+    expect((await merge(w, w.merger)).statusCode).toBe(200);
+    expect(deliver.mock.calls[0]![1]).toMatchObject({ mergeOnly: true, expectedHeadSha: "e".repeat(40), gatePassed: true });
+    expect(gateAtCommit).toHaveBeenCalledTimes(1);
+  });
+
+  it("com o gate rodando o clique não espera por ele: 409 gate_running na hora, sem merge e sem um segundo gate", async () => {
+    const w = await world();
+    await saveReport(aptReport(w.cardId));
+    const gateRun = Promise.withResolvers<typeof mergeGateVerdict.answer>();
+    gateAtCommit.mockImplementationOnce(async () => await gateRun.promise);
+    onTestFinished(() => gateRun.resolve(mergeGateVerdict.answer));
+    await readAnalysis(w, w.leitor);
+    deliver.mockClear();
+    const res = await merge(w, w.merger);
+    expect(res.statusCode).toBe(409);
+    expect(res.json().reason).toBe("gate_running");
+    expect(deliver).not.toHaveBeenCalled();
+    expect(gateAtCommit).toHaveBeenCalledTimes(1);
+  });
+
+  it("clique sem veredito do gate (análise de antes desta versão) dispara o gate e responde gate_running, sem merge", async () => {
+    const w = await world();
+    await saveReport(aptReport(w.cardId));
+    const gateRun = Promise.withResolvers<typeof mergeGateVerdict.answer>();
+    gateAtCommit.mockImplementationOnce(async () => await gateRun.promise);
+    onTestFinished(() => gateRun.resolve(mergeGateVerdict.answer));
+    deliver.mockClear();
+    const res = await merge(w, w.merger);
+    expect(res.statusCode).toBe(409);
+    expect(res.json().reason).toBe("gate_running");
+    expect(gateAtCommit).toHaveBeenCalledTimes(1);
+    expect(deliver).not.toHaveBeenCalled();
+  });
+
+  it("gate vermelho no commit analisado barra o clique na hora com a saída, e só o 'rodar de novo' roda outra vez", async () => {
+    const w = await world();
+    await saveReport(aptReport(w.cardId));
+    mergeGateVerdict.answer = { passed: false, output: "FAIL src/pix.test.ts" };
+    await readAnalysis(w, w.leitor);
+    await vi.waitFor(async () => expect((await readAnalysis(w, w.leitor)).mergeGate).toMatchObject({ state: "failed", output: "FAIL src/pix.test.ts" }));
+    deliver.mockClear();
+    const res = await merge(w, w.merger);
+    expect(res.statusCode).toBe(409);
+    expect(res.json()).toMatchObject({ reason: "gate", error: "FAIL src/pix.test.ts" });
+    expect(deliver).not.toHaveBeenCalled();
+    expect(gateAtCommit).toHaveBeenCalledTimes(1);
+
+    const rerun = (as: Person) =>
+      app.inject({ method: "POST", url: `/api/cards/${w.cardId}/analysis/merge-gate`, headers: { cookie: as.cookie } });
+    expect((await rerun(w.leitor)).statusCode).toBe(403);
+    expect((await rerun(w.outro)).statusCode).toBe(404);
+    expect(gateAtCommit).toHaveBeenCalledTimes(1);
+    mergeGateVerdict.answer = { passed: true, output: "" };
+    const again = await rerun(w.merger);
+    expect(again.statusCode).toBe(200);
+    expect(again.json().mergeGate.state).toBe("running");
+    await vi.waitFor(async () => expect((await readAnalysis(w, w.leitor)).mergeGate?.state).toBe("passed"));
+    expect(gateAtCommit).toHaveBeenCalledTimes(2);
+  });
+
+  it("PR analisado em repo sem verify:changed: o veredito fica marcado e o clique responde no_verify_script, sem deliver", async () => {
+    const w = await world();
+    await saveReport(aptReport(w.cardId));
+    mergeGateVerdict.answer = { passed: false, output: "o repositório não tem o script verify:changed", noVerifyScript: true };
+    await readAnalysis(w, w.leitor);
+    await vi.waitFor(async () => expect((await readAnalysis(w, w.leitor)).mergeGate).toMatchObject({ state: "failed", noVerifyScript: true }));
+    deliver.mockClear();
+    const res = await merge(w, w.merger);
+    expect(res.statusCode).toBe(409);
+    expect(res.json()).toMatchObject({ reason: "no_verify_script" });
+    expect(deliver).not.toHaveBeenCalled();
+  });
+
+  it("gate gravado 'rodando' por um processo que morreu (deploy) roda de novo na leitura seguinte", async () => {
+    const w = await world();
+    await saveReport(aptReport(w.cardId));
+    await (await import("../services/review/analysisStore.js")).saveAnalysisMergeGate({
+      cardId: w.cardId, analysedSha: "e".repeat(40), state: "running", at: 1,
+    });
+    await readAnalysis(w, w.leitor);
+    expect(gateAtCommit).toHaveBeenCalledTimes(1);
+    await vi.waitFor(async () => expect((await readAnalysis(w, w.leitor)).mergeGate?.state).toBe("passed"));
+  });
+
+  it("gate que nem chegou a rodar (runner fora) fica vermelho com o motivo, nunca verde", async () => {
+    const w = await world();
+    await saveReport(aptReport(w.cardId));
+    gateAtCommit.mockRejectedValueOnce(new Error("runner down"));
+    await readAnalysis(w, w.leitor);
+    await vi.waitFor(async () => expect((await readAnalysis(w, w.leitor)).mergeGate?.state).toBe("failed"));
+    expect((await readAnalysis(w, w.leitor)).mergeGate.output).toContain("runner down");
+  });
+
+  it("o veredito vale só para o commit analisado: análise num commit novo roda o gate de novo nele", async () => {
+    const w = await world();
+    await saveAptWithGreenGate(aptReport(w.cardId));
+    expect((await readAnalysis(w, w.leitor)).mergeGate?.state).toBe("passed");
+    expect(gateAtCommit).not.toHaveBeenCalled();
+    worktree.head = "f".repeat(40);
+    prState = { state: "OPEN", headSha: "f".repeat(40) };
+    await saveReport(aptReport(w.cardId, { analysedSha: "f".repeat(40) }));
+    await readAnalysis(w, w.leitor);
+    await vi.waitFor(() => expect(gateAtCommit).toHaveBeenCalledWith(w.cardId, PR.url, "f".repeat(40), PR.base));
+  });
+
+  it("caso real (PR #649): a análise que corrigiu e entregou prende o gate e o merge à cabeça que entregou, não ao sha do passo 1", async () => {
+    const w = await world();
+    const delivered = "c".repeat(40);
+    worktree.head = delivered;
+    prState = { state: "OPEN", headSha: delivered };
+    await saveReport(aptReport(w.cardId));
+    await readAnalysis(w, w.leitor);
+    await vi.waitFor(async () => expect((await readAnalysis(w, w.leitor)).mergeGate).toMatchObject({ state: "passed", sha: delivered }));
+    expect(gateAtCommit).toHaveBeenCalledWith(w.cardId, PR.url, delivered, PR.base);
+    deliver.mockClear();
+    expect((await merge(w, w.merger)).statusCode).toBe(200);
+    expect(deliver.mock.calls[0]![1]).toMatchObject({ mergeOnly: true, expectedHeadSha: delivered, gatePassed: true });
+  });
+
+  it("PR que andou depois da análise (cabeça diferente da worktree da análise) fica vermelho sem rodar o gate, e o clique não mergeia", async () => {
+    const w = await world();
+    worktree.head = "c".repeat(40);
+    prState = { state: "OPEN", headSha: "d".repeat(40) };
+    await saveReport(aptReport(w.cardId));
+    await readAnalysis(w, w.leitor);
+    await vi.waitFor(async () => expect((await readAnalysis(w, w.leitor)).mergeGate?.state).toBe("failed"));
+    expect((await readAnalysis(w, w.leitor)).mergeGate.output).toMatch(/andou depois da análise/);
+    expect(gateAtCommit).not.toHaveBeenCalled();
+    deliver.mockClear();
+    expect((await merge(w, w.merger)).statusCode).toBe(409);
+    expect(deliver).not.toHaveBeenCalled();
+  });
+
+  it.each<[string, (w: World) => Promise<void>]>([
+    ["análise não apta", async (w) => saveReport(aptReport(w.cardId, { stage: "analysed" }))],
+    ["card de análise no meio de um turno", async (w) => {
+      await saveReport(aptReport(w.cardId));
+      await (await registry()).applyCardStatus(w.cardId, "working");
+    }],
+  ])("%s não dispara o gate na leitura", async (_case, arrange) => {
+    const w = await world();
+    await arrange(w);
+    await readAnalysis(w, w.leitor);
+    expect(gateAtCommit).not.toHaveBeenCalled();
   });
 });
 
@@ -1616,6 +1906,81 @@ describe("conversa da frota da análise pela rota", () => {
     const w = await world();
     readFleetConversation.mockRejectedValueOnce(new Error("runner parado"));
     const res = await read(w, w.owner);
+    expect(res.statusCode).toBe(502);
+    expect(res.json()).toEqual({ error: "runner parado" });
+  });
+});
+
+describe("conversa de uma rodada da frota do revisor pela rota", () => {
+  const roundConversation = (): FleetConversation => ({
+    runId: "wf_abc12", finished: false,
+    agents: [{ id: "a01f", label: "revisão:security", phase: "Revisão", status: "running", model: "claude-opus-5-5" }],
+    items: [{ agentId: "a01f", at: 1, kind: "text", text: "Vou conferir se o runId é validado." }],
+  });
+  const read = async (people: World, viewer: Person, runIdAndQuery = "wf_abc12") =>
+    await app.inject({ method: "GET", url: `/api/cards/${people.cardId}/review/conversation/${runIdAndQuery}`, headers: { cookie: viewer.cookie } });
+
+  it("quem só vê o card lê as falas daquela rodada, do diretório de transcrições do card revisor", async () => {
+    const people = await world();
+    const review = (await startReview(people)).json().review as { reviewerCardId: string };
+    fleetConversation.answer = roundConversation();
+    onTestFinished(() => {
+      fleetConversation.answer = null;
+    });
+    readFleetConversation.mockClear();
+    const res = await read(people, people.leitor);
+    expect(res.statusCode).toBe(200);
+    expect(res.json().conversation).toEqual({
+      runId: "wf_abc12", finished: false,
+      agents: [{ id: "a01f", label: "revisão:security", phase: "Revisão", status: "running", modelLabel: "Opus 5.5" }],
+      items: [{ agentId: "a01f", at: 1, kind: "text", text: "Vou conferir se o runId é validado." }],
+    });
+    expect(readFleetConversation).toHaveBeenCalledTimes(1);
+    const [transcriptDir, runId] = readFleetConversation.mock.calls[0]!;
+    expect(runId).toBe("wf_abc12");
+    expect(transcriptDir).toContain(review.reviewerCardId.slice(0, 4));
+  });
+
+  it("rodada que o card revisor não tem mais responde conversation: null", async () => {
+    const people = await world();
+    await startReview(people);
+    const res = await read(people, people.leitor);
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ conversation: null });
+  });
+
+  it("o erro de runId fora do formato que a leitura lança vira 400", async () => {
+    const people = await world();
+    await startReview(people);
+    const { InvalidWorkflowIdError } = await import("../services/sdk/workflowProbe.js");
+    readFleetConversation.mockRejectedValueOnce(new InvalidWorkflowIdError("invalid workflow run id"));
+    const res = await read(people, people.leitor, encodeURIComponent("x;rm"));
+    expect(res.statusCode).toBe(400);
+    expect(res.json()).toHaveProperty("error");
+  });
+
+  it("pr fora do formato responde 400 e PR sem revisão responde 404, sem ir ao runner", async () => {
+    const people = await world();
+    await startReview(people);
+    readFleetConversation.mockClear();
+    expect((await read(people, people.leitor, "wf_abc12?pr=abc")).statusCode).toBe(400);
+    expect((await read(people, people.leitor, `wf_abc12?pr=${PR.number + 1}`)).statusCode).toBe(404);
+    expect(readFleetConversation).not.toHaveBeenCalled();
+  });
+
+  it("quem não alcança o card recebe 404, sem ler o runner", async () => {
+    const people = await world();
+    await startReview(people);
+    readFleetConversation.mockClear();
+    expect((await read(people, people.outro)).statusCode).toBe(404);
+    expect(readFleetConversation).not.toHaveBeenCalled();
+  });
+
+  it("runner que não responde volta 502 com o motivo", async () => {
+    const people = await world();
+    await startReview(people);
+    readFleetConversation.mockRejectedValueOnce(new Error("runner parado"));
+    const res = await read(people, people.leitor);
     expect(res.statusCode).toBe(502);
     expect(res.json()).toEqual({ error: "runner parado" });
   });

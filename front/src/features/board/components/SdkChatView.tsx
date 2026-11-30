@@ -15,6 +15,7 @@ import {
   Loader2,
   MessageCircleQuestion,
   MessageSquare,
+  Mic,
   Pencil,
   Reply,
   ShieldAlert,
@@ -22,24 +23,30 @@ import {
   X,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { useIsMobile } from "@/lib/useIsMobile";
 import { useNow, usePageVisible } from "@/lib/useNow";
 import { wsUrl } from "@/lib/ws";
-import { Button } from "@/components/ui/button";
+import { Button, type ButtonProps } from "@/components/ui/button";
 import { useAuth } from "@/providers/auth";
 import { TerminalComposer } from "@/features/board/components/TerminalComposer";
+import { ImageCommentContext } from "@/features/attachments/components/ImageViewerDialog";
 import { useVoiceCall } from "@/features/voice/useVoiceCall";
 import { VoiceCallBar } from "@/features/voice/VoiceCallBar";
 import { VoiceCallContext, type VoiceCallControl } from "@/features/voice/ComposerVoiceButton";
 import { VoiceTurnBubble } from "@/features/voice/VoiceTurnBubble";
-import { typedContext } from "@/features/voice/voiceContext";
+import { SERVER_BACK_CONTEXT, typedContext } from "@/features/voice/voiceContext";
+import { usePeerMessagesForVoice } from "@/features/voice/lib/usePeerMessagesForVoice";
+import { useVoiceCallSignal } from "@/features/voice/lib/useVoiceCallSignal";
 import { useVoiceDelegation } from "@/features/voice/useVoiceDelegation";
+import { parseVoiceRequest } from "@/features/voice/voiceDelegation";
+import { runVoiceAction } from "@/features/voice/api";
 import { AnswerActions } from "@/features/voice/AnswerActions";
 import { readAloud, readAloudError, setReadAloudErrorHandler } from "@/features/voice/readAloud";
 import { PlanUsageAlert, cardRateLimitsKey, useCardPlanUsage } from "@/features/board/components/PlanUsage";
 import { AccountLoginDialog, type LoginAccount } from "@/features/board/components/AccountLoginDialog";
 import { ContextMeter } from "@/features/board/components/ContextMeter";
 import { planAlert, planWindows } from "@/features/board/lib/planUsage";
-import { useAnalysisRereadOnReport } from "@/features/board/lib/useCardAnalysis";
+import { useAnalysisRereadOnLiveTool } from "@/features/board/lib/useCardAnalysis";
 import { LinkifiedText, Markdown, SenderTag } from "@/features/board/components/ChatView";
 import { SdkQueueTray } from "@/features/board/components/SdkQueueTray";
 import { originRole, personOrigin, type MessageOrigin } from "@/features/board/lib/chat";
@@ -82,7 +89,7 @@ import { reasoningTranslator, useReasoningTranslation } from "@/features/board/l
 import { JumpToLatest, useStickToBottom } from "@/features/board/components/JumpToLatest";
 import { ToolDiffCard } from "@/features/board/components/ToolDiffCard";
 import { FleetPanel, FleetRow, SdkDetailContext, SdkDetailHost, SdkFleet, StatusIcon, ToolResultText, useChangedFiles, type DetailView } from "@/features/board/components/SdkDetail";
-import { DetailChannelContext, agentElapsedMs, createDetailChannel, parseDetailResponse, toolStatus, type DetailChannel } from "@/features/board/lib/sdkDetail";
+import { DetailChannelContext, agentElapsedMs, countAgentActions, createDetailChannel, describeRunningAgentStep, listForegroundRunningAgents, listRunningWork, parseDetailResponse, toolStatus, type DetailChannel, type RunningWork } from "@/features/board/lib/sdkDetail";
 import { toolDiff } from "@/features/board/lib/toolDiff";
 import {
   buildDecisionReply,
@@ -90,6 +97,7 @@ import {
   decisionSummary,
   parseDecisionReply,
   pendingDecisions,
+  proseOptions,
   splitProseQuestion,
   type PendingDecision,
 } from "@/features/board/lib/pendingDecisions";
@@ -123,13 +131,13 @@ import {
   toolHeadline,
   toolLiveLabel,
   turnHasRoomForMore,
+  type AccountAccessLoss,
   type SdkActivity,
   type SdkChatState,
   cancelledText,
   errorText,
   noteText,
   type SdkQuestionAnswer,
-  type BackgroundTask,
   type SdkEvent,
   type SdkRow,
 } from "@/features/board/lib/sdkChat";
@@ -195,6 +203,11 @@ export const OUTBOX_TICK_MS = 2_000;
 /** The longest streamed tokens wait for an animation frame (a hidden tab gets none). */
 const DELTA_FLUSH_MAX_MS = 100;
 
+const ACCOUNT_ACCESS_LOSS_TEXT: Record<AccountAccessLoss, { named: string; unknown: string; askOwner: string }> = {
+  login_failed: { named: "chat.loginFailed", unknown: "chat.loginFailedUnknown", askOwner: "chat.loginAskOwner" },
+  subscription_disabled: { named: "chat.subscriptionDisabled", unknown: "chat.subscriptionDisabledUnknown", askOwner: "chat.subscriptionAskOwner" },
+};
+
 export interface SdkChatViewProps {
   cardId: string;
   /** Is this card the one on screen? (see ChatView — the composer must not steal the keyboard) */
@@ -212,6 +225,7 @@ export interface SdkChatViewProps {
   footer?: React.ReactNode;
   /** The Claude account this card runs on — what the "login died" warning names and reconnects. */
   account?: LoginAccount;
+  accountNotice?: React.ReactNode;
   ariaLabel?: string;
   className?: string;
   analysisCard?: boolean;
@@ -221,12 +235,16 @@ export interface SdkChatViewProps {
  * The stored messages THIS account may send again: its own, and the ones with no author (recorded
  * before the field existed). One from another account, going out over this connection, would end up under the wrong name. PURE.
  */
+function isWrappedUserText(text: string): boolean {
+  return parseDecisionReply(text) !== null || parseVoiceRequest(text) !== null;
+}
+
 function ownSends(outbox: readonly OutboxMessage[], viewer: string | undefined): OutboxMessage[] {
   return outbox.filter((m) => !m.from || m.from.name === viewer);
 }
 
 export function SdkChatView({
-  cardId, active = true, onUploadImage, onStatus, terminalWorking = false, footer, account, ariaLabel, className, analysisCard = false,
+  cardId, active = true, onUploadImage, onStatus, terminalWorking = false, footer, account, accountNotice, ariaLabel, className, analysisCard = false,
 }: SdkChatViewProps) {
   const t = useT();
   // Whose screen this is — the edit affordance belongs only to one's own messages.
@@ -296,6 +314,7 @@ export function SdkChatView({
   const workflowFeedRef = React.useRef<WorkflowFeedChannel | null>(null);
   /** Where the response to a `detail` is delivered (the modals listen; see lib/sdkDetail.ts). */
   const detailChannelRef = React.useRef<DetailChannel | null>(null);
+  const announceQueuedRef = React.useRef<((author: string, text: string) => void) | null>(null);
   const statusRef = React.useRef<SdkChatViewProps["onStatus"]>(onStatus);
   statusRef.current = onStatus;
   const [connected, setConnected] = React.useState(false);
@@ -447,6 +466,10 @@ export function SdkChatView({
             setPeersNow(now);
             setPeers((prev) => applyPeerTyping(prev, name, parsed.active === true, now));
           }
+          return;
+        }
+        if (parsed.type === "peer_queued") {
+          if (typeof parsed.name === "string" && typeof parsed.text === "string") announceQueuedRef.current?.(parsed.name, parsed.text);
           return;
         }
         if (parsed.type === "peer_question_draft") {
@@ -647,7 +670,7 @@ export function SdkChatView({
   React.useEffect(() => {
     queryClient.setQueryData(cardRateLimitsKey(cardId), state.rateLimits);
   }, [queryClient, cardId, state.rateLimits]);
-  useAnalysisRereadOnReport(cardId, state.lastLiveToolResult, { enabled: analysisCard });
+  useAnalysisRereadOnLiveTool(cardId, state.lastLiveToolResult, { enabled: analysisCard });
   const plan = useCardPlanUsage(cardId, active);
   // The chat redraws on every socket frame; the "renova em" countdown moves along, with no clock of its own.
   const alertNow = Date.now();
@@ -658,6 +681,7 @@ export function SdkChatView({
    * leaves, and only a `user_ack` takes them off it. This is the whole difference between "the
    * socket accepted" (which a half-open connection also does, into the void) and "the server has it".
    */
+  const sentFromThisTab = React.useRef(new Map<string, number>());
   const sendTurn = React.useCallback(
     (frame: { type: "user" | "edit_user"; text: string; original?: string; first?: boolean; now?: boolean }, shown: string, cid: string): void => {
       const entry: OutboxMessage = {
@@ -673,6 +697,7 @@ export function SdkChatView({
         ...sendMark(deliveredUserTexts(rowsRef.current, viewer), shown),
       };
       setOutbox((prev) => addToOutbox(prev, entry));
+      sentFromThisTab.current.set(shown, (sentFromThisTab.current.get(shown) ?? 0) + 1);
       try {
         sendFrame({ ...frame, cid });
       } catch (err) {
@@ -1192,6 +1217,15 @@ export function SdkChatView({
     }
   };
 
+  const sendImageComment = async (text: string): Promise<void> => {
+    try {
+      sendOrQueue(text);
+    } catch (err) {
+      toast.error((err as Error).message);
+      throw err;
+    }
+  };
+
   /** A new message for the agent: it waits in the queue while it cannot go (see `send`), or goes now. Throws when it cannot. */
   const sendOrQueue = (text: string): void => {
     const chat = readSettledState();
@@ -1199,6 +1233,7 @@ export function SdkChatView({
     const waits = !wireUp || !chat.ready || chat.turnActive || chat.awaiting || pendingEdit;
     if (waits && pendingRef.current.length === 0) {
       setQueue((prev) => enqueue(prev, { id: newQueueId(), text, at: Date.now(), from: selfOriginRef.current }));
+      if (wireUp) sendFrame({ type: "queued_note", text });
       return;
     }
     dispatchTurn(text);
@@ -1233,7 +1268,7 @@ export function SdkChatView({
   }, []);
 
   const interrupt = (): void => {
-    sendInterrupt();
+    if (sendInterrupt()) stopPendingAsks();
   };
 
 
@@ -1280,7 +1315,7 @@ export function SdkChatView({
     for (let i = chat.rows.length - 1; i >= 0; i -= 1) {
       const row = chat.rows[i]!;
       // A decision answer is skipped for the same reason its pencil is hidden (see the bubble).
-      if (row.kind === "user" && row.edited !== true && parseDecisionReply(row.text) === null
+      if (row.kind === "user" && row.edited !== true && !isWrappedUserText(row.text)
         && originRole(row.from, viewer) === "self") {
         beginEdit(row.id, row.text);
         return;
@@ -1332,24 +1367,62 @@ export function SdkChatView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [send, callLive, call.announceContext],
   );
-  useVoiceDelegation({
+  const { announceContext } = call;
+  const announcePeerMessage = React.useCallback(
+    (note: string): void => {
+      if (announceContext(note)) setSentDuringCall(true);
+    },
+    [announceContext],
+  );
+  const { announceQueued } = usePeerMessagesForVoice({
+    live: callLive,
+    rows: state.rows,
+    viewer,
+    sentFromThisTab: sentFromThisTab.current,
+    announce: announcePeerMessage,
+  });
+  announceQueuedRef.current = announceQueued;
+  useVoiceCallSignal({ connected, callLive, sendFrame });
+  const turnRunning = state.awaiting || state.turnActive;
+  const { stopPendingAsks } = useVoiceDelegation({
     call,
     rows: state.rows,
     // Not `callWorking`: a dropped wire clears `connected` but not the turn, and the delegation must
     // wait for the turn's real end, not answer with whatever was said before the blip.
-    turnRunning: state.awaiting || state.turnActive,
-    sendUrgentToAgent: (text) => {
-      const wireUp = connected && socketRef.current?.readyState === WebSocket.OPEN;
-      if (!wireUp) throw new Error(translate("sdk.offline"));
-      dispatchTurn(text, true);
+    agentTurn: !state.ready ? "unknown" : turnRunning ? "running" : "idle",
+    deliverToAgent: (text) => {
       setSentDuringCall(true);
+      const wireUp = connected && socketRef.current?.readyState === WebSocket.OPEN;
+      if (!wireUp || !stateRef.current.ready) {
+        setQueue((prev) => enqueue(prev, { id: newQueueId(), text, at: Date.now(), from: selfOriginRef.current }));
+        return "queued";
+      }
+      try {
+        dispatchTurn(text, true);
+      } catch {
+        return "undelivered";
+      }
+      return "sent";
     },
+    runAction: (toolCall) => runVoiceAction(cardId, toolCall),
     answerQuestion: (questionId, answers) => {
       if (!answerUserQuestion(questionId, answers)) return false;
       setSentDuringCall(true);
       return true;
     },
   });
+  const wireDroppedDuringCall = React.useRef(false);
+  React.useEffect(() => {
+    if (!callLive) {
+      wireDroppedDuringCall.current = false;
+      return;
+    }
+    if (!connected) {
+      wireDroppedDuringCall.current = true;
+      return;
+    }
+    if (state.ready && wireDroppedDuringCall.current) call.announceContext(SERVER_BACK_CONTEXT);
+  }, [callLive, connected, state.ready, call.announceContext]);
   /** The thread as drawn: the saved rows plus the call's turns still being spoken or saved. */
   const displayRows = React.useMemo(() => mergeLiveVoiceTurns(state.rows, call.turns, selfOrigin), [state.rows, call.turns, selfOrigin]);
   const showCallBar = call.active || (call.phase === "error" && !callBarDismissed);
@@ -1394,6 +1467,16 @@ export function SdkChatView({
     rootRef.current?.querySelector("textarea")?.focus();
   }, [leaveComposerModes]);
 
+  const answerProseOption = React.useCallback((decision: PendingDecision, answer: string): void => {
+    try {
+      dispatchTurn(buildDecisionReply(decision.text, answer));
+    } catch (err) {
+      toast.error((err as Error).message);
+      return;
+    }
+    setReplyTo((current) => (current?.rowId === decision.rowId ? null : current));
+  }, [dispatchTurn]);
+
   // THE OTHER TAB (and the agent that gave up waiting): the decision this composer is aimed at
   // stopped being pending — someone answered it elsewhere, it timed out, or Claude moved on. The
   // aim is dropped and said out loud, so the next Enter is never silently a loose message. Our own
@@ -1436,6 +1519,9 @@ export function SdkChatView({
   // "Copiar" and "ouvir" only under a FINISHED answer: the current round's waits for everything to stop —
   // the turn, and also the background tasks, which may still change what the AI will say.
   const settled = connected && !working && state.backgroundTasks.length === 0;
+  const foregroundAgents = working ? listForegroundRunningAgents(state.rows, state.agentTasks, state.backgroundTasks) : [];
+  const runningWork = listRunningWork(rendered, foregroundAgents, connected ? state.backgroundTasks : [], state.agentTasks);
+  const conversationEntries = rendered.filter((entry) => !runningWork.pinnedFleetIds.has(entry.id));
   const finishedAnswers = React.useMemo(() => finishedAnswerIds(state.rows, settled), [state.rows, settled]);
   // The sends that ARE catalogue commands (the chip), and which of them the current turn is running: the
   // last one sent, while there is a turn.
@@ -1496,6 +1582,7 @@ export function SdkChatView({
 
   return (
     <WorkflowFeedContext.Provider value={workflowFeed}>
+    <ImageCommentContext.Provider value={sendImageComment}>
     <DetailChannelContext.Provider value={detailChannel}>
     <SdkDetailContext.Provider value={detailApi}>
     <div ref={rootRef} className={cn("flex min-h-0 min-w-0 flex-1 flex-col", className)}>
@@ -1548,7 +1635,7 @@ export function SdkChatView({
         ) : null}
 
         <SdkThreadContext.Provider value={thread}>
-        {rendered.map((entry) => (
+        {conversationEntries.map((entry) => (
           <div
             key={entry.id}
             ref={(el) => {
@@ -1573,6 +1660,7 @@ export function SdkChatView({
                 peerDrafts={peerDrafts[entry.id]}
                 onDraft={sendQuestionDraft}
                 onReply={pendingIds.has(entry.id) ? jumpToDecision : undefined}
+                onPickOption={pendingIds.has(entry.id) ? answerProseOption : undefined}
                 onEdit={beginEdit}
                 onResend={resendUndelivered}
                 onDiscard={discardUndelivered}
@@ -1618,11 +1706,9 @@ export function SdkChatView({
       ) : null}
       </div>
 
-      {/* THE WORK THAT CONTINUES AFTER THE TURN — a `sleep` waiting for the deploy, a subagent. The
-          "Trabalhando…" went out with the `result`, and without this strip the chat looked idle while
-          Claude was still waiting for something (production, 2026-10-07). Only with the wire up: a
-          disconnected screen cannot guarantee anything; the reconnect relights it via the back's resend. */}
-      {connected && state.backgroundTasks.length > 0 ? <SdkBackgroundTray tasks={state.backgroundTasks} agentTasks={state.agentTasks} rows={state.rows} /> : null}
+      {runningWork.agents.length > 0 || runningWork.looseTasks.length > 0 ? (
+        <SdkRunningTray runningWork={runningWork} agentTasks={state.agentTasks} rows={state.rows} subagentRows={split.children} />
+      ) : null}
 
       {/* PENDING DECISIONS — the questions still waiting on the user, surfaced right above the
           composer so they never drown in a long turn. Clicking one jumps to it in the chat. */}
@@ -1664,17 +1750,17 @@ export function SdkChatView({
 
       {/* The interrupt button lives INSIDE the composer — right column, above the microphone —
           in the same seat as the transcript chat's stop. The interrupt frame is still this view's. */}
-      {/* THE ACCOUNT'S LOGIN DIED: the CLI's "Failed to authenticate…" alone read as one more line of the
-          conversation. This says it is the ACCOUNT, which one, and — for the owner — reconnects it right here. */}
-      {state.loginFailed ? (
+      {state.accountAccessLoss ? (
         <div
           data-testid="login-alert"
           role="alert"
           className="mt-1.5 flex items-center gap-2 rounded-md border border-destructive/50 bg-destructive/10 px-3 py-2 text-xs text-destructive"
         >
           <span className="min-w-0 flex-1">
-            {account ? t("chat.loginFailed", { name: account.name }) : t("chat.loginFailedUnknown")}
-            {isOwner && account ? null : <> {t("chat.loginAskOwner")}</>}
+            {account
+              ? t(ACCOUNT_ACCESS_LOSS_TEXT[state.accountAccessLoss].named, { name: account.name })
+              : t(ACCOUNT_ACCESS_LOSS_TEXT[state.accountAccessLoss].unknown)}
+            {isOwner && account ? null : <> {t(ACCOUNT_ACCESS_LOSS_TEXT[state.accountAccessLoss].askOwner)}</>}
           </span>
           {isOwner && account ? (
             <Button type="button" size="sm" variant="destructive" className="h-7 shrink-0 px-2 text-xs" onClick={() => setLoginAccount(account)}>
@@ -1684,6 +1770,7 @@ export function SdkChatView({
         </div>
       ) : null}
       <AccountLoginDialog account={loginAccount} onClose={() => setLoginAccount(null)} />
+      {accountNotice}
       {longToolWait ? <LongToolWaitNotice wait={longToolWait} onInterrupt={interrupt} /> : null}
       <CardFailureNotice cardId={cardId} notices={state.platformFailures} />
 
@@ -1744,6 +1831,7 @@ export function SdkChatView({
     </div>
     </SdkDetailContext.Provider>
     </DetailChannelContext.Provider>
+    </ImageCommentContext.Provider>
     </WorkflowFeedContext.Provider>
   );
 }
@@ -1769,47 +1857,56 @@ function SdkChangesButton({ rows }: { rows: readonly SdkRow[] }) {
   );
 }
 
-/**
- * THE "RODANDO EM SEGUNDO PLANO" STRIP — the equivalent of the "1 background task" in Claude
- * Code's footer. Lists what is alive by the description the model itself gave the task, with the SAME design
- * as the conversation's subagent panel: pinned above the field while there is work running. Height
- * ceiling for the same reason as the queue: a sibling of the scroller, it must not squeeze the conversation.
- */
-function SdkBackgroundTray({ tasks, agentTasks, rows }: { tasks: readonly BackgroundTask[]; agentTasks: SdkChatState["agentTasks"]; rows: readonly SdkRow[] }) {
+function SdkRunningTray({
+  runningWork,
+  agentTasks,
+  rows,
+  subagentRows,
+}: {
+  runningWork: RunningWork;
+  agentTasks: SdkChatState["agentTasks"];
+  rows: readonly SdkRow[];
+  subagentRows: SubagentSplit["children"];
+}) {
   const t = useT();
   const { open } = React.useContext(SdkDetailContext);
   // The strip only exists with work running: the clock ticks while it is in view.
   const now = useNow(usePageVisible());
+  const looseTaskRows = runningWork.looseTasks.map((task) => {
+    const id = task.toolUseId;
+    const call = id ? rows.find((row): row is Extract<SdkRow, { kind: "tool" }> => row.kind === "tool" && row.id === id) : undefined;
+    const isAgent = call ? isAgentTool(call.name) : task.type === "local_agent";
+    const live = id ? agentTasks[id] : undefined;
+    const agentCall = isAgent ? call : undefined;
+    const childRows = agentCall ? subagentRows.get(agentCall.id) ?? [] : [];
+    return (
+      <FleetRow
+        key={task.id}
+        testId="sdk-running-task"
+        status="running"
+        name={task.description.trim() || t("sdk.backgroundUnnamed")}
+        now={agentCall ? describeRunningAgentStep(live, childRows) : live?.summary || live?.lastTool || ""}
+        actions={agentCall ? countAgentActions(agentCall, live, childRows) : live?.toolUses}
+        durationMs={agentElapsedMs("running", live, undefined, now)}
+        onClick={id ? () => open(isAgent ? { kind: "agent", id } : { kind: "action", id }) : undefined}
+      />
+    );
+  });
+  const trayClassName = "mt-1.5 max-h-[20vh] shrink-0 overflow-y-auto overscroll-contain";
+  if (runningWork.agents.length > 0) {
+    return <SdkFleet rows={runningWork.agents} tasks={agentTasks} children={subagentRows} pinned={{ className: trayClassName, looseTaskRows }} />;
+  }
   return (
     <FleetPanel
-      testId="sdk-background-tasks"
+      testId="sdk-running-tasks"
       role="status"
-      count={tasks.length}
+      count={looseTaskRows.length}
       icon={<Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-primary" />}
-      title={t("sdk.backgroundTitle", { n: tasks.length })}
+      title={t("sdk.runningTitle", { n: looseTaskRows.length })}
       subtitle={t("sdk.backgroundHint")}
-      className="mt-1.5 max-h-[20vh] shrink-0 overflow-y-auto overscroll-contain"
+      className={trayClassName}
     >
-      {tasks.map((task) => {
-        // The task links to the call that fired it: a subagent opens its timeline; a background Bash
-        // opens the action. Without the link (old CLI), it is just the description — no click.
-        const id = task.toolUseId;
-        const call = id ? rows.find((r) => r.kind === "tool" && r.id === id) : undefined;
-        const isAgent = call?.kind === "tool" ? isAgentTool(call.name) : task.type === "local_agent";
-        const live = id ? agentTasks[id] : undefined;
-        return (
-          <FleetRow
-            key={task.id}
-            testId="sdk-background-task"
-            status="running"
-            name={task.description.trim() || t("sdk.backgroundUnnamed")}
-            now={live?.summary || live?.lastTool || ""}
-            actions={live?.toolUses}
-            durationMs={agentElapsedMs("running", live, undefined, now)}
-            onClick={id ? () => open(isAgent ? { kind: "agent", id } : { kind: "action", id }) : undefined}
-          />
-        );
-      })}
+      {looseTaskRows}
     </FleetPanel>
   );
 }
@@ -2240,6 +2337,7 @@ const SdkChatRow = React.memo(function SdkChatRow({
   peerDrafts,
   onDraft,
   onReply,
+  onPickOption,
   onEdit,
   onResend,
   onDiscard,
@@ -2264,6 +2362,7 @@ const SdkChatRow = React.memo(function SdkChatRow({
   onDraft?: (id: string, draft: QuestionDraft) => void;
   /** Arms the composer on this row's question ("Responder"). */
   onReply?: (decision: PendingDecision) => void;
+  onPickOption?: (decision: PendingDecision, answer: string) => void;
   /** Offered only on one's OWN messages: the pencil that starts editing (a supersede). */
   onEdit?: (rowId: string, original: string) => void;
   /** On a message the server never took: send the very same words again (same receipt id). */
@@ -2459,7 +2558,20 @@ const SdkChatRow = React.memo(function SdkChatRow({
         <span className="min-w-0 break-words italic">{reply.question}</span>
       </div>
     ) : null;
-    const bodyText = reply ? reply.answer : row.text;
+    const voiceRequest = parseVoiceRequest(row.text);
+    const voiceHeader = voiceRequest ? (
+      <div data-testid="sdk-user-voice" className="mb-1 flex items-center gap-1 border-b border-current/15 pb-1 text-[10px] text-muted-foreground">
+        <Mic className="h-2.5 w-2.5 shrink-0" />
+        <span>{t("sdk.voiceRequest")}</span>
+      </div>
+    ) : null;
+    const voiceContext = voiceRequest && voiceRequest.context !== "" ? (
+      <details data-testid="sdk-user-voice-context" className="mt-1 border-t border-current/15 pt-1 text-xs text-muted-foreground">
+        <summary className="cursor-pointer select-none text-[10px]">{t("sdk.voiceRequestContext")}</summary>
+        <div className="mt-1 whitespace-pre-wrap break-words">{voiceRequest.context}</div>
+      </details>
+    ) : null;
+    const bodyText = reply?.answer ?? voiceRequest?.asked ?? row.text;
     /**
      * A message the SERVER never took (it refused it, or the receipt never came). The bubble says
      * so and hands back the two things the person actually needs: send again, or give up. The
@@ -2512,7 +2624,9 @@ const SdkChatRow = React.memo(function SdkChatRow({
           >
             <SenderTag from={row.from} />
             {replyHeader}
+            {voiceHeader}
             <LinkifiedText text={bodyText} />
+            {voiceContext}
             {editedBadge}
             {undelivered}
           </div>
@@ -2536,14 +2650,16 @@ const SdkChatRow = React.memo(function SdkChatRow({
           className="max-w-[85%] select-text whitespace-pre-wrap break-words rounded-lg border border-primary/30 bg-primary/10 px-3 py-2 text-sm"
         >
           {replyHeader}
+          {voiceHeader}
           <LinkifiedText text={bodyText} />
+          {voiceContext}
           {editedBadge}
           {undelivered}
         </div>
         {/* The pencil: hover-revealed on a desktop, simply there on touch (no hover to reveal it).
             A superseded message is not drawn at all (above). Nor does an ANSWER to a decision: its text carries the wrapper, and putting that back in the
             field would show the person plumbing instead of their own words. Answer again instead. */}
-        {!reply && row.state !== "undelivered" && onEdit ? (
+        {!isWrappedUserText(row.text) && row.state !== "undelivered" && onEdit ? (
           <button
             type="button"
             data-testid="sdk-edit"
@@ -2559,13 +2675,18 @@ const SdkChatRow = React.memo(function SdkChatRow({
     );
   }
 
-  // Best-effort highlight: when the message CLOSES on a question directed at the user, that final
-  // paragraph gets a subtle amber frame so it never drowns in the text above it.
   const prose = row.kind === "assistant" && !row.streaming ? splitProseQuestion(row.text) : null;
   const actions = row.kind === "assistant" && answerOf ? <AnswerActions id={row.id} cardId={answerOf} text={row.text} trailing={trailing} /> : null;
   if (prose) {
-    // What this question RECEIVED (`answered`), anchored to it — the third question the screen owes
-    // the person ("pronto, respondi" — "done, I answered"). Survives a reload: the answer is read back out of the sent message.
+    const decision: PendingDecision = {
+      kind: "prose",
+      rowId: row.id,
+      text: prose.question,
+      summary: decisionSummary(prose.question),
+      answerable: true,
+    };
+    const choices = answered === undefined && onPickOption ? proseOptions(prose.question) : null;
+    const stackedChoices = choices !== null && hasDescriptions(choices.options);
     return (
       <div data-testid="sdk-assistant" className="max-w-full select-text text-sm leading-relaxed">
         {prose.body !== "" ? <Markdown text={prose.body} /> : null}
@@ -2579,7 +2700,21 @@ const SdkChatRow = React.memo(function SdkChatRow({
               : "border-amber-500/30 bg-amber-500/5",
           )}
         >
-          <Markdown text={prose.question} />
+          <Markdown text={choices ? choices.lead : prose.question} />
+          {choices && onPickOption ? (
+            <div className={cn("mt-1.5 flex gap-1.5", stackedChoices ? "flex-col" : "flex-wrap")}>
+              {choices.options.map((option, optionIndex) => (
+                <ChoiceOption
+                  key={optionIndex}
+                  label={option.label}
+                  description={option.description}
+                  stacked={stackedChoices}
+                  data-testid="sdk-prose-option"
+                  onClick={() => onPickOption(decision, option.label)}
+                />
+              ))}
+            </div>
+          ) : null}
           {answered !== undefined ? (
             <div data-testid="sdk-prose-answered" className="mt-1 border-t border-emerald-500/20 pt-1 text-xs text-emerald-600 dark:text-emerald-400">
               {t("sdk.questionAnswered", { answers: answered })}
@@ -2591,17 +2726,9 @@ const SdkChatRow = React.memo(function SdkChatRow({
               className="mt-1.5 h-6 text-[11px]"
               data-testid="sdk-prose-reply"
               aria-pressed={aiming}
-              onClick={() =>
-                onReply({
-                  kind: "prose",
-                  rowId: row.id,
-                  text: prose.question,
-                  summary: decisionSummary(prose.question),
-                  answerable: true,
-                })
-              }
+              onClick={() => onReply(decision)}
             >
-              {t("sdk.replyAction")}
+              {choices ? t("sdk.questionOther") : t("sdk.replyAction")}
             </Button>
           ) : null}
         </div>
@@ -2655,6 +2782,7 @@ function SdkQuestionCard({
   onDraft?: (id: string, draft: QuestionDraft) => void;
 }) {
   const t = useT();
+  const isMobile = useIsMobile();
   // What was already marked and written comes back after a reconnect, an F5 and the deploy that reloads
   // the tab — and stays stored after the click on "Responder" (see lib/questionDraftStore.ts).
   const [initial] = React.useState(() => readQuestionDraft(cardId, row.id));
@@ -2748,7 +2876,7 @@ function SdkQuestionCard({
         {row.questions.map((q, i) => (
           <div key={i} className="min-w-0 text-muted-foreground">{q.question}</div>
         ))}
-        <div className="text-foreground/90">
+        <div className="whitespace-pre-wrap break-words text-foreground/90">
           {row.outcome === "answered"
             ? t("sdk.questionAnswered", { answers: chosen.join(" · ") })
             : row.outcome === "superseded"
@@ -2807,37 +2935,35 @@ function SdkQuestionCard({
         <div key={qi} className="flex flex-col gap-1.5">
           {q.header ? <div className="text-[10px] font-semibold uppercase tracking-wide text-sky-500/80">{q.header}</div> : null}
           <div className="text-sm text-foreground">{q.question}</div>
-          <div className="flex flex-wrap gap-1.5">
+          <div className={cn("flex gap-1.5", hasDescriptions(q.options) ? "flex-col" : "flex-wrap")}>
             {q.options.map((opt) => {
               const selected = (picked[qi] ?? []).includes(opt.label);
               // Marked by ANOTHER person: their dot in the corner of the option, in their color.
               const pickedBy = peers.filter((p) => (p.draft.picked[qi] ?? []).includes(opt.label));
               return (
-                <Button
+                <ChoiceOption
                   key={opt.label}
-                  size="sm"
-                  variant={selected ? "default" : "outline"}
-                  className={cn("relative h-7 max-w-full overflow-visible text-xs", pickedBy.length > 0 && !selected && peerTone(pickedBy[0]!.name).border)}
+                  label={opt.label}
+                  description={opt.description}
+                  stacked={hasDescriptions(q.options)}
+                  selected={selected}
+                  className={cn(pickedBy.length > 0 && !selected && peerTone(pickedBy[0]!.name).border)}
                   data-testid="sdk-question-option"
                   data-peer-picked={pickedBy.length > 0 || undefined}
-                  aria-pressed={selected}
-                  title={pickedBy.length > 0
-                    ? [opt.description, t("sdk.questionPeerPicked", { names: pickedBy.map((p) => peerDisplayName(p.name)).join(", ") })].filter(Boolean).join(" — ")
-                    : opt.description}
+                  title={pickedBy.length > 0 ? t("sdk.questionPeerPicked", { names: pickedBy.map((p) => peerDisplayName(p.name)).join(", ") }) : undefined}
                   onClick={() => toggle(qi, opt.label)}
                 >
-                  <span className="truncate">{opt.label}</span>
                   {pickedBy.length > 0 ? (
                     <span className="absolute -right-1.5 -top-1.5 flex -space-x-1">
                       {pickedBy.map((p) => <PeerAvatar key={p.name} name={p.name} small />)}
                     </span>
                   ) : null}
-                </Button>
+                </ChoiceOption>
               );
             })}
           </div>
-          <input
-            type="text"
+          <textarea
+            rows={1}
             data-testid="sdk-question-other"
             aria-label={t("sdk.questionOther")}
             placeholder={t("sdk.questionOther")}
@@ -2847,13 +2973,14 @@ function SdkQuestionCard({
               const value = e.target.value;
               setOther((prev) => prev.map((v, i) => (i === qi ? value : v)));
             }}
-            onKeyDown={(e) => {
-              if (e.key !== "Enter") return;
-              e.preventDefault();
+            onKeyDown={(event) => {
+              const sendsAnswer = event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && !isMobile;
+              if (!sendsAnswer) return;
+              event.preventDefault();
               const answers = answersFrom(picked, other);
               if (answers[qi]!.selected.length > 0 && (single || complete)) submit(answers);
             }}
-            className="h-7 rounded-md border border-border/70 bg-background/80 px-2 text-xs outline-none placeholder:text-muted-foreground/60 focus:border-sky-500/60"
+            className="max-h-40 min-h-7 resize-none rounded-md border border-border/70 bg-background/80 px-2 py-1.5 text-xs leading-snug outline-none [field-sizing:content] placeholder:text-muted-foreground/60 focus:border-sky-500/60"
           />
           {peers.map(({ name, draft }) => {
             const text = (draft.other[qi] ?? "").trim();
@@ -2909,6 +3036,50 @@ function SdkQuestionCard({
       )}
       <span className="text-muted-foreground/70">{t("sdk.questionTimeoutHint")}</span>
     </div>
+  );
+}
+
+function hasDescriptions(options: ReadonlyArray<{ description?: string }>): boolean {
+  return options.some((option) => Boolean(option.description));
+}
+
+function ChoiceOption({
+  label,
+  description,
+  stacked,
+  selected,
+  className,
+  children,
+  ...buttonProps
+}: Omit<ButtonProps, "aria-label" | "aria-describedby" | "aria-pressed"> & {
+  label: string;
+  description?: string;
+  stacked: boolean;
+  selected?: boolean;
+}) {
+  const descriptionId = React.useId();
+  return (
+    <Button
+      size="sm"
+      variant={selected ? "default" : "outline"}
+      className={cn(
+        "relative max-w-full overflow-visible text-xs",
+        stacked ? "h-auto w-full flex-col items-start gap-0.5 whitespace-normal px-2.5 py-1.5 text-left" : "h-7",
+        className,
+      )}
+      aria-label={label}
+      aria-describedby={description ? descriptionId : undefined}
+      aria-pressed={selected}
+      {...buttonProps}
+    >
+      <span className={stacked ? "break-words" : "truncate"}>{label}</span>
+      {description ? (
+        <span id={descriptionId} className={cn("whitespace-pre-line break-words font-normal", selected ? "text-primary-foreground/80" : "text-muted-foreground")}>
+          {description}
+        </span>
+      ) : null}
+      {children}
+    </Button>
   );
 }
 

@@ -3,7 +3,10 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useQueryClient } from "@tanstack/react-query";
 import { AnalysisPanel } from "@/features/board/components/AnalysisPanel";
 import { cardAnalysisConversationKey, cardAnalysisKey } from "@/features/board/lib/analysis";
-import { ANALYSIS_DIMENSIONS, type AnalysisConversation, type AnalysisFinding, type AnalysisReadModel, type AnalysisReport, type CardAnalysisResponse } from "@/api/types";
+import {
+  ANALYSIS_DIMENSIONS, type AnalysisConversation, type AnalysisFinding, type AnalysisReadModel, type AnalysisReport,
+  type AnalysisTimelineEntry, type AnalysisTimelineEvent, type CardAnalysisResponse,
+} from "@/api/types";
 
 const CARD_ID = "c1";
 
@@ -47,7 +50,7 @@ const report = (over: Partial<AnalysisReport> = {}): AnalysisReport => ({
 const readModel = (
   analysis: AnalysisReport, verdict: AnalysisReadModel["verdict"], health: Partial<AnalysisReadModel["health"]> = {},
   uncheckedDimensions: AnalysisReadModel["uncheckedDimensions"] = [],
-): AnalysisReadModel => ({ analysis, verdict, health: { ...ALL_OK, repoRules: "skipped", ...health }, uncheckedDimensions, canMerge: false, merging: false });
+): AnalysisReadModel => ({ analysis, verdict, health: { ...ALL_OK, repoRules: "skipped", ...health }, uncheckedDimensions, canMerge: false, merging: false, timeline: [] });
 
 function SeededAnalysis({ answer, conversation, children }: {
   answer: CardAnalysisResponse; conversation: AnalysisConversation | null; children: React.ReactNode;
@@ -92,6 +95,28 @@ export const AptoComMerge: Story = {
   parameters: { analysis: { ...readModel(report({ findings: [fixedBlocking] }), "apt"), canMerge: true } },
 };
 
+export const AptoTestesDoMergeVerdes: Story = {
+  name: "Apto · testes do merge verdes",
+  parameters: {
+    analysis: {
+      ...readModel(report({ findings: [fixedBlocking] }), "apt"),
+      canMerge: true,
+      mergeGate: { cardId: CARD_ID, analysedSha: report().analysedSha, sha: "160f659".padEnd(40, "0"), state: "passed", at: 1 },
+    },
+  },
+};
+
+export const AptoTestesDoMergeRodando: Story = {
+  name: "Apto · testes do merge rodando",
+  parameters: {
+    analysis: {
+      ...readModel(report({ findings: [fixedBlocking] }), "apt"),
+      canMerge: true,
+      mergeGate: { cardId: CARD_ID, analysedSha: report().analysedSha, sha: "160f659".padEnd(40, "0"), state: "running", at: 1 },
+    },
+  },
+};
+
 export const AptoMergeando: Story = {
   name: "Apto · merge rodando no servidor",
   parameters: { analysis: { ...readModel(report({ findings: [fixedBlocking] }), "apt"), canMerge: true, merging: true } },
@@ -106,6 +131,20 @@ export const AptoMergeBarrado: Story = {
       lastMergeRefusal: {
         cardId: CARD_ID, analysedSha: report().analysedSha, reason: "gate", by: "mussa", at: 1,
         output: "✗ npm test (585s, morto por tempo)\nFAIL src/pdv/fechamento.test.ts\nFAIL src/rh/ponto.test.ts",
+      },
+    },
+  },
+};
+
+export const AptoSemVerifyScript: Story = {
+  name: "Apto · repo sem verify:changed",
+  parameters: {
+    analysis: {
+      ...readModel(report({ findings: [fixedBlocking] }), "apt"),
+      canMerge: true,
+      mergeGate: {
+        cardId: CARD_ID, analysedSha: report().analysedSha, sha: "a".repeat(40), state: "failed", at: 1, noVerifyScript: true,
+        output: "o repositório não tem o script verify:changed: adicione o script verify:changed ao package.json da raiz.",
       },
     },
   },
@@ -143,15 +182,28 @@ export const NaoAptoSemConferencia: Story = {
   },
 };
 
+const fixingReadModel = readModel(
+  report({ stage: "analysed", findings: [openSessionExpiry, openQuestion] }),
+  "pending",
+  { correctness: "problem", security: "attention" },
+);
+
 export const Corrigindo: Story = {
   name: "Depois do juiz · corrigindo",
-  parameters: {
-    analysis: readModel(
-      report({ stage: "analysed", findings: [openSessionExpiry, openQuestion] }),
-      "pending",
-      { correctness: "problem", security: "attention" },
-    ),
-  },
+  args: { cardState: { kind: "working", label: "Trabalhando" } },
+  parameters: { analysis: fixingReadModel },
+};
+
+export const EsperandoDecisao: Story = {
+  name: "Depois do juiz · esperando a decisão da pessoa",
+  args: { cardState: { kind: "needs_me", label: "Esperando você" } },
+  parameters: { analysis: fixingReadModel },
+};
+
+export const ParouSemFechar: Story = {
+  name: "Depois do juiz · a IA parou bloqueada, com o motivo",
+  args: { cardState: { kind: "blocked", label: "Bloqueado", summary: "o push foi recusado: a branch do PR andou" } },
+  parameters: { analysis: fixingReadModel },
 };
 
 const longPathSuggestion: AnalysisFinding = {
@@ -207,4 +259,70 @@ const fleetConversation: AnalysisConversation = {
 export const Conversa: Story = {
   name: "Conversa · frota conversando",
   parameters: { analysis: readModel(report({ findings: [fixedBlocking] }), "apt"), conversation: fleetConversation },
+};
+
+export const FrotaSeReunindo: Story = {
+  name: "Conversa · frota se reunindo, antes da primeira fala",
+  parameters: { analysis: { analysis: null } satisfies CardAnalysisResponse },
+};
+
+const LIVE_SPEECHES = [
+  "Li o diff: o callback cria a sessão sem olhar o exp do token.",
+  "Confirmo: o teste de login passa com um token vencido.",
+  "O state do OAuth não é apagado depois da primeira leitura.",
+  "Nada de performance no caminho do login: uma consulta por request.",
+];
+
+const LIVE_SPEECH_EVERY_MS = 2_000;
+
+function LiveFleetSpeeches({ children }: { children: React.ReactNode }) {
+  const client = useQueryClient();
+  React.useEffect(() => {
+    const timer = setInterval(() => {
+      client.setQueryData<AnalysisConversation | null>(cardAnalysisConversationKey(CARD_ID), (current) => {
+        const conversation = current ?? fleetConversation;
+        const at = conversation.items.length + 1;
+        const speaker = conversation.agents[at % conversation.agents.length]!;
+        const speech = LIVE_SPEECHES[at % LIVE_SPEECHES.length]!;
+        return { ...conversation, items: [...conversation.items, { agentId: speaker.id, at, kind: "text", text: speech }] };
+      });
+    }, LIVE_SPEECH_EVERY_MS);
+    return () => clearInterval(timer);
+  }, [client]);
+  return <>{children}</>;
+}
+
+export const ConversaAoVivo: Story = {
+  name: "Conversa · falas chegando ao vivo",
+  parameters: { analysis: { analysis: null } satisfies CardAnalysisResponse, conversation: fleetConversation },
+  decorators: [(StoryComponent) => <LiveFleetSpeeches><StoryComponent /></LiveFleetSpeeches>],
+};
+
+const timelineAt = (minute: number) => Date.UTC(2026, 10, 24, 13, minute);
+
+const timelineEntry = (event: AnalysisTimelineEvent, minute: number): AnalysisTimelineEntry => ({
+  ...event, cardId: CARD_ID, analysedSha: report().analysedSha, at: timelineAt(minute),
+});
+
+const fixingTimeline: AnalysisTimelineEntry[] = [
+  timelineEntry({ kind: "report", stage: "analysed", fixed: 0, decided: 0, open: 3 }, 0),
+  timelineEntry({ kind: "fixing", findingId: "f1" }, 2),
+  timelineEntry({ kind: "fixed", findingId: "f1", commit: "9f3e2c1".padEnd(40, "0") }, 9),
+  timelineEntry({ kind: "recheck", outcome: "clean" }, 12),
+  timelineEntry({ kind: "delivered", reason: "gate", stopped: true, output: "✗ lint: 12 erros (no-explicit-any) em src/financeiro/FormasPagamento.page.tsx" }, 18),
+  timelineEntry({ kind: "report", stage: "done", fixed: 1, decided: 0, open: 2 }, 19),
+  timelineEntry({ kind: "fixing", findingId: "f2" }, 21),
+];
+
+const finishedFleet: AnalysisConversation = {
+  ...fleetConversation, finished: true, agents: fleetConversation.agents.map((agent) => ({ ...agent, status: "done" })),
+};
+
+export const ConversaCorrigindo: Story = {
+  name: "Conversa · frota terminou e a IA corrige",
+  args: { cardState: { kind: "working", label: "Trabalhando" } },
+  parameters: {
+    analysis: { ...readModel(report({ findings: [fixedBlocking, openBlocking, openQuestion] }), "not_apt"), timeline: fixingTimeline },
+    conversation: finishedFleet,
+  },
 };

@@ -19,6 +19,7 @@ import { t as translate, type Translate } from "@/i18n";
 import { peerDisplayName } from "@/features/board/lib/peerTyping";
 import type { LocalVoiceTurn } from "@/features/voice/voiceTurns";
 import { isActiveFailureStatus, parsePlatformFailureNotice } from "@/features/platformFailures/lib/notice";
+import { readSkillName } from "@/features/sdk/lib/skillName";
 import type { PlatformFailureNotice } from "@/api/types";
 
 /* ----------------------------------------------------------------- events */
@@ -90,7 +91,7 @@ export interface SdkEvent {
     | "compaction"
     | "background_tasks"
     | "rate_limit"
-    | "login_failed"
+    | AccountAccessLoss
     | "login_restored"
     | "platform_failures"
     | "platform_failure"
@@ -103,6 +104,7 @@ export interface SdkEvent {
     | "user_ack"
     | "user_nack"
     | "peer_typing"
+    | "peer_queued"
     | "peer_question_draft"
     | "voice_turn"
     | "error"
@@ -110,7 +112,6 @@ export interface SdkEvent {
   text?: string;
   sessionId?: string;
   resume?: string;
-  /** On `ready`: the back's live turn count says a turn is ALREADY running (reattach mid-turn). */
   turnActive?: boolean;
   id?: string;
   name?: string;
@@ -538,6 +539,8 @@ export type SdkRow =
 export type WorkflowOutcome = "completed" | "killed" | "failed";
 const WORKFLOW_OUTCOMES: ReadonlySet<unknown> = new Set<WorkflowOutcome>(["completed", "killed", "failed"]);
 
+export type AccountAccessLoss = "login_failed" | "subscription_disabled";
+
 export interface SdkChatState {
   rows: SdkRow[];
   /** The conversation's resume key, as soon as the driver reports it. */
@@ -611,11 +614,7 @@ export interface SdkChatState {
    * becomes the colored strip next to the "está digitando" (see lib/planUsage.ts).
    */
   rateLimits: Record<string, RateLimitInfo>;
-  /**
-   * THE ACCOUNT'S LOGIN DIED (`login_failed`, until `login_restored`): the CLI could not authenticate — the OAuth
-   * stopped renewing, the token was revoked. State, not conversation: it becomes the reconnect warning above the input.
-   */
-  loginFailed: boolean;
+  accountAccessLoss: AccountAccessLoss | null;
   platformFailures: PlatformFailureNotice[];
   /**
    * HOW MUCH OF THE CONTEXT WINDOW the conversation takes up, the latest reading (the `/context`).
@@ -634,7 +633,7 @@ export const INITIAL_SDK_STATE: SdkChatState = {
   backgroundTasks: [],
   agentTasks: {},
   rateLimits: {},
-  loginFailed: false,
+  accountAccessLoss: null,
   platformFailures: [],
   contextUsage: null,
   ready: false,
@@ -981,7 +980,7 @@ export function toolHeadline(name: string, input: unknown): ToolHeadline {
       };
     }
     case "Skill": {
-      const skill = field(o, "skill") || field(o, "name") || field(o, "command");
+      const skill = readSkillName(o);
       return {
         title: skill ? `Skill(${line(skill, 60)})` : tool,
         ...(field(o, "args") ? { detail: line(field(o, "args")) } : {}),
@@ -1112,9 +1111,17 @@ function isLongRunningCommand(row: SdkRow): row is Extract<SdkRow, { kind: "tool
     && typeof row.elapsedSeconds === "number" && row.elapsedSeconds >= LONG_TOOL_WAIT_SECONDS;
 }
 
+export function opensTurn(row: SdkRow): boolean {
+  return row.kind === "user" && row.absorbed !== true;
+}
+
+export function listCurrentTurnRows(rows: readonly SdkRow[]): SdkRow[] {
+  const turnStartIndex = rows.findLastIndex(opensTurn);
+  return rows.slice(turnStartIndex + 1);
+}
+
 export function findLongToolWait(state: SdkChatState): LongToolWait | null {
-  const turnStartIndex = state.rows.findLastIndex((row) => row.kind === "user" && row.absorbed !== true);
-  const stuckCommand = state.rows.slice(turnStartIndex + 1).findLast(isLongRunningCommand);
+  const stuckCommand = listCurrentTurnRows(state.rows).findLast(isLongRunningCommand);
   if (!stuckCommand) return null;
   return { rowId: stuckCommand.id, what: describeRunningTool(stuckCommand), elapsedSeconds: stuckCommand.elapsedSeconds };
 }
@@ -1473,9 +1480,10 @@ export function applySdkEvent(state: SdkChatState, event: SdkEvent): SdkChatStat
       return { ...state, rateLimits: { ...state.rateLimits, [info.window]: info } };
     }
     case "login_failed":
-      return state.loginFailed ? state : { ...state, loginFailed: true };
+    case "subscription_disabled":
+      return state.accountAccessLoss === event.type ? state : { ...state, accountAccessLoss: event.type };
     case "login_restored":
-      return state.loginFailed ? { ...state, loginFailed: false } : state;
+      return state.accountAccessLoss === null ? state : { ...state, accountAccessLoss: null };
     case "platform_failures": {
       const notices = (event.notices ?? [])
         .map(parsePlatformFailureNotice)
@@ -1599,8 +1607,7 @@ export function applySdkEvent(state: SdkChatState, event: SdkEvent): SdkChatStat
         // Same for the limit warning: the back resends the current one behind the `ready`; a new driver
         // (a switched account, included) does not inherit the previous account's warning.
         rateLimits: {},
-        // Same for the dead login: the back resends it behind the `ready` while the account is still out.
-        loginFailed: false,
+        accountAccessLoss: null,
         // Same for the context meter: the back resends the session's latest reading behind the `ready`.
         contextUsage: null,
         rows: event.turnActive === true ? settleStreaming(state.rows) : settleLiveTools(dropProvisionalTools(settleStreaming(state.rows))),
@@ -1893,7 +1900,7 @@ export function applySdkEvent(state: SdkChatState, event: SdkEvent): SdkChatStat
     case "result": {
       const next: SdkChatState = {
         ...state,
-        turnActive: false,
+        turnActive: event.turnActive === true,
         awaiting: false,
         interruptRequested: false,
         rows: settleCompaction(settleLiveTools(dropProvisionalTools(settleStreaming(state.rows)))),

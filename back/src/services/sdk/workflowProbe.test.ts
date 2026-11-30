@@ -230,6 +230,25 @@ describe("WORKFLOW_PROBE_JS — a sondagem lendo um diário real", () => {
     expect(agent("a03f").model).toBeUndefined();
   });
 
+  it("o modelo com versão que respondeu no transcript vale mais que o apelido do meta.json", async () => {
+    writeFileSync(join(fx.run, "agent-a02f.jsonl"), jsonl([
+      HEADER(T0 + 500), TASK(T0 + 600, "Varra o back"),
+      { type: "assistant", timestamp: iso(T0 + 2_000), message: { role: "assistant", model: "claude-sonnet-5-5", content: [THINKING] } },
+    ]));
+    const { agent } = await snapshot();
+    expect(agent("a02f")).toMatchObject({ model: "claude-sonnet-5-5" });
+  });
+
+  it("o aviso <synthetic> do CLI (limite de sessão) no fim do transcript não toma o lugar do modelo que respondeu", async () => {
+    writeFileSync(join(fx.run, "agent-a02f.jsonl"), jsonl([
+      HEADER(T0 + 500), TASK(T0 + 600, "Varra o back"),
+      { type: "assistant", timestamp: iso(T0 + 2_000), message: { role: "assistant", model: "claude-sonnet-5-5", content: [THINKING] } },
+      { type: "assistant", timestamp: iso(T0 + 3_000), message: { role: "assistant", model: "<synthetic>", content: [{ type: "text", text: "You've hit your session limit" }] } },
+    ]));
+    const { agent } = await snapshot();
+    expect(agent("a02f")).toMatchObject({ model: "claude-sonnet-5-5" });
+  });
+
   it("sem diário nem meta, usa a linha 'computed task text follows:' — pulando o cabeçalho", async () => {
     const { agent } = await snapshot();
     expect(agent("a03f")).toMatchObject({ label: "Confere os testes de integração", phase: "" });
@@ -703,6 +722,18 @@ describe("conversa da frota — todos os agentes de uma vez, numa execução só
     return { transcriptDir };
   }
 
+  it("na conversa, o aviso <synthetic> do CLI no fim do transcript não toma o lugar do modelo que respondeu", async () => {
+    const wf = await load();
+    const { transcriptDir } = conversationFixture();
+    writeFileSync(join(transcriptDir, "s-new", "subagents", "workflows", "wf_new1", "agent-a02f.jsonl"), jsonl([
+      HEADER(T0 + 200), TASK(T0 + 300, "Verifique"),
+      MODEL_ASSISTANT(T0 + 2_000, "claude-opus-5-5", [{ type: "text", text: "Refutado: o log mascara o token." }]),
+      MODEL_ASSISTANT(T0 + 3_000, "<synthetic>", [{ type: "text", text: "You've hit your session limit" }]),
+    ]));
+    const conversation = wf.parseFleetConversation(runProbe(wf.FLEET_CONVERSATION_PROBE_JS, [transcriptDir]));
+    expect(conversation!.agents.find((agent) => agent.id === "a02f")).toMatchObject({ model: "claude-opus-5-5" });
+  });
+
   it("lê a rodada mais recente de todas as sessões do card, com quem falou, o id do modelo que respondeu e o que disse, em ordem de tempo", async () => {
     const wf = await load();
     const { transcriptDir } = conversationFixture();
@@ -718,6 +749,31 @@ describe("conversa da frota — todos os agentes de uma vez, numa execução só
     expect(conversation!.items[1]).toMatchObject({ tool: "Read", target: "/work/back/src/auth.ts" });
     expect(conversation!.items[3]!.text).toBe("Refutado: o log mascara o token.");
     expect(conversation!.items[4]!.text!.length).toBeGreaterThan(300);
+  });
+
+  it("com o runId de uma rodada antiga, lê as falas dela e não as da rodada mais recente", async () => {
+    const wf = await load();
+    const { transcriptDir } = conversationFixture();
+    const older = join(transcriptDir, "s-old", "subagents", "workflows", "wf_old1");
+    writeFileSync(join(older, "agent-a0aa.jsonl"), jsonl([
+      MODEL_ASSISTANT(T0 + 500, "claude-haiku-4-5", [{ type: "text", text: "O PR mexe em 3 arquivos." }]),
+    ]));
+    const conversation = wf.parseFleetConversation(runProbe(wf.FLEET_CONVERSATION_PROBE_JS, [transcriptDir, "wf_old1"]));
+    expect(conversation!.runId).toBe("wf_old1");
+    expect(conversation!.agents.map((agent) => agent.id)).toEqual(["a0aa"]);
+    expect(conversation!.items.map((item) => item.text)).toEqual(["O PR mexe em 3 arquivos."]);
+  });
+
+  it("com o runId de uma rodada que não existe no card, devolve null", async () => {
+    const wf = await load();
+    const { transcriptDir } = conversationFixture();
+    expect(wf.parseFleetConversation(runProbe(wf.FLEET_CONVERSATION_PROBE_JS, [transcriptDir, "wf_nada1"]))).toBeNull();
+  });
+
+  it("o runId vai citado depois do diretório; fora do formato, nenhum comando é montado", async () => {
+    const wf = await load();
+    expect(wf.buildFleetConversationProbeScript("runner", "/root/t", "wf_old1").endsWith(" '/root/t' 'wf_old1'")).toBe(true);
+    expect(() => wf.buildFleetConversationProbeScript("runner", "/root/t", "wf_x'; rm -rf /")).toThrow(wf.InvalidWorkflowIdError);
   });
 
   it("a resposta que o agente entrega pela ferramenta StructuredOutput vira a fala dele, com o JSON inteiro", async () => {

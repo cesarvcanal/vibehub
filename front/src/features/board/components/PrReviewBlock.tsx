@@ -42,11 +42,12 @@ export interface PrReviewBlockProps {
   /** The card is this PR's ANALYSIS card (`Card.pushBranch`): no "Pedir revisão", the card already is it. */
   analysis?: boolean;
   cardWorking?: boolean;
+  side?: ReviewSummary["side"];
 }
 
 export function PrReviewBlock({
   cardId, pr, review: summary, authorWorking = false, actorUserId, onOpenPanel, variant = "block", analysis = false,
-  cardWorking = false,
+  cardWorking = false, side,
 }: PrReviewBlockProps) {
   const t = useT();
   const [asking, setAsking] = React.useState(false);
@@ -56,6 +57,7 @@ export function PrReviewBlock({
   const analysisQuery = useCardAnalysis(cardId, { enabled: showsAnalysis, cardWorking });
   const pill = showsAnalysis ? analysisPill(analysisQuery, { cardWorking }) : reviewPill(review, { authorWorking });
   const opensPanel = review !== undefined || showsAnalysis;
+  const reviewSide = review ? side : undefined;
 
   const line = (
     <>
@@ -72,7 +74,15 @@ export function PrReviewBlock({
           {pr.author}
         </span>
       ) : null}
-      <Badge tone={pill.tone} className="ml-auto shrink-0 gap-1 transition-colors duration-500">
+      {reviewSide ? (
+        <span
+          className="ml-auto shrink-0 rounded-full bg-foreground/5 px-1.5 text-[11px] text-foreground/80"
+          title={t(`review.side.hint.${reviewSide}`, { num: pr.number })}
+        >
+          {t(`review.side.${reviewSide}`)}
+        </span>
+      ) : null}
+      <Badge tone={pill.tone} className={cn("shrink-0 gap-1 transition-colors duration-500", !reviewSide && "ml-auto")}>
         {"icon" in pill && pill.icon === "merging" ? <GitMerge aria-hidden className="h-3 w-3 animate-pulse" /> : null}
         {t(pill.key, pill.vars)}
       </Badge>
@@ -222,6 +232,7 @@ function LivePrLine({ card, pr, row, onOpenPanel }: {
       variant={row ? "row" : "block"}
       analysis={card.pushBranch !== undefined}
       cardWorking={card.status === "working"}
+      side={summary?.side}
     />
   );
 }
@@ -295,6 +306,7 @@ function CardReviewBlocks({ card, onOpenPanel }: {
           variant={row ? "row" : "block"}
           analysis={card.pushBranch !== undefined}
           cardWorking={card.status === "working"}
+          side={card.review?.side}
         />
       ))}
     </PrList>

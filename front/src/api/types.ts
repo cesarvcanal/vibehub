@@ -235,8 +235,35 @@ export interface SettingsPatch {
   runner?: Partial<RunnerSettings>;
 }
 
-export type PlatformFailureSource = "backend_error" | "slow_turn" | "stalled_turn" | "agent_report";
+export type PlatformFailureSource = "backend_error" | "slow_turn" | "stalled_turn" | "agent_report" | "screen_error";
 export type PlatformFailureStatus = "open" | "investigating" | "resolved" | "concluded_without_fix" | "dismissed";
+
+export const FAILURE_TRIGGERS = ["system", "person", "unknown"] as const;
+export type FailureTrigger = (typeof FAILURE_TRIGGERS)[number];
+
+export interface FailureNarrative {
+  context: string;
+  whatHappened: string;
+  cause: string;
+  trigger: FailureTrigger;
+  triggerReason: string;
+}
+
+export const FAILURE_NARRATIVE_UNAVAILABLE_REASONS = ["no_api_key", "request_failed"] as const;
+export type FailureNarrativeUnavailableReason = (typeof FAILURE_NARRATIVE_UNAVAILABLE_REASONS)[number];
+
+export const INVESTIGATION_VERDICTS = ["vibehub_bug", "not_a_bug", "inconclusive"] as const;
+export type InvestigationVerdict = (typeof INVESTIGATION_VERDICTS)[number];
+
+export interface FailureInvestigationReport {
+  verdict: InvestigationVerdict;
+  conclusion: string;
+  howItHappened: string;
+  cause: string;
+  resolution: string;
+  pendingDecision?: string;
+  reportedAt: number;
+}
 
 export interface PlatformFailure {
   id: string;
@@ -249,6 +276,7 @@ export interface PlatformFailure {
   reproduction?: string;
   hypothesis?: string;
   explanation?: string;
+  logAction?: string;
   originCardId?: string;
   occurrences: number;
   affectedCardIds: string[];
@@ -256,7 +284,12 @@ export interface PlatformFailure {
   lastSeenAt: number;
   investigationCardId?: string;
   resolvedAt?: number;
+  recoveredAt?: number;
   dismissedAt?: number;
+  narrative?: FailureNarrative;
+  narrativeUnavailable?: FailureNarrativeUnavailableReason;
+  investigationReport?: FailureInvestigationReport;
+  previousInvestigationReport?: FailureInvestigationReport;
 }
 
 export interface PlatformFailureNotice {
@@ -266,12 +299,21 @@ export interface PlatformFailureNotice {
   explanation?: string;
   occurrences: number;
   firstSeenAt: number;
-  details?: Pick<PlatformFailure, "symptom" | "component" | "evidence" | "reproduction" | "hypothesis">;
+  lastSeenAt: number;
+  details?: Pick<PlatformFailure, "symptom" | "component" | "evidence" | "reproduction" | "hypothesis" | "narrative" | "narrativeUnavailable" | "investigationReport" | "previousInvestigationReport">;
+  hasOpenInvestigationCard?: true;
 }
 
 export interface PlatformFailureInvestigation {
   failure: PlatformFailure;
   card: { id: string; projectId: string; title: string };
+  isNewInvestigation: boolean;
+}
+
+export interface ScreenErrorReport {
+  message: string;
+  screen: string;
+  stack?: string;
 }
 
 /** `GET /api/transcribe` — what voice input can do on THIS install. */
@@ -282,6 +324,37 @@ export interface TranscribeStatus {
   proofread: boolean;
   /** ISO 639-1 hint sent to the recogniser, or null for auto-detect. */
   language: string | null;
+}
+
+export interface VoiceActionCall {
+  callId: string;
+  name: string;
+  arguments: string;
+}
+
+export interface VoiceActionResult {
+  output: unknown;
+}
+
+export type VoiceDropCause = "peer_failed" | "channel_closed";
+
+export interface VoiceDropReport {
+  cause: VoiceDropCause;
+  sessionId: string | null;
+  liveForMs: number;
+  peer: RTCPeerConnectionState | null;
+  ice: RTCIceConnectionState | null;
+  channel: RTCDataChannelState | null;
+  iceDisconnectedForMs: number | null;
+  sentBytes: number | null;
+  receivedBytes: number | null;
+  lastInputAgoMs: number | null;
+  lastOutputAgoMs: number | null;
+}
+
+export interface VoiceDropNote extends VoiceDropReport {
+  online: boolean;
+  hidden: boolean;
 }
 
 /** `POST /api/cards/:id/transcribe` */
@@ -420,6 +493,7 @@ export interface Card {
   status?: CardStatus | null;
   statusAt?: number;
   accountSlug?: string;
+  accountLoan?: AccountLoan;
   /** Family alias the card pins (`opus`); the CLI resolves it to the newest release. */
   model?: string;
   /** Reasoning level the card pins (`low`…`max`). Absent = the account's own. */
@@ -472,8 +546,10 @@ export interface Card {
    * Set by the server at the end of each turn, cleared when the next one starts.
    */
   pendingQuestionAt?: number | null;
+  voiceCallAt?: number | null;
   /** Last time a human typed into this card's terminal (epoch ms). */
   humanActiveAt?: number;
+  humanActiveUserId?: string;
   /**
    * Last sign of life the server itself produced for the card (epoch ms): an open/wake, an
    * instruction delivered to it. Read only by the done-card countdown, which must count it as the
@@ -502,6 +578,8 @@ export interface Card {
    * block for each, with the "Pedir revisão" button. Absent = the card never opened a PR.
    */
   prs?: CardPr[];
+  waitingFor?: CardWait;
+  waitTargetTitle?: string;
   /**
    * ANALYSIS CARD: the branch of the PR it analyses and fixes (the panel's "Analisar"). Its PR line offers
    * no "Pedir revisão": the card itself is that PR's analysis. Absent = a regular card.
@@ -588,6 +666,20 @@ export type PrLiveEvent =
   | { type: "claim-refused"; prNumber: number; username: string }
   | { type: "error"; code: "read_only" };
 
+export type CardWaitOutcome = "pr_merged" | "concluded" | "deleted";
+
+export interface CardWait {
+  cardId: string;
+  instruction: string;
+  createdAt: number;
+  createdBy: string;
+  base?: string;
+  readyAt?: number;
+  outcome?: CardWaitOutcome;
+  prNumber?: number;
+  failure?: { at: number; reason: string };
+}
+
 /** A pull request the card delivered — see `Card.prs`. */
 export interface CardPr {
   number: number;
@@ -637,7 +729,6 @@ export interface RestartedPreview {
   port: number;
   /** Same-origin path to open (`/preview/<port>/`). */
   path: string;
-  url: string;
 }
 
 /** The agent's own read of where its work stands — see `Card.declaredState`. */
@@ -766,6 +857,7 @@ export interface ReviewSummary {
   phase: ReviewPhase;
   /** 1-based; the server stops at 3. */
   round: number;
+  side?: "author" | "hub";
   /**
    * Doubts no human decided yet — only on a card's summary, and only when there is one. With the
    * review in `reviewing`, the line reads "aguardando decisão" instead of the AIs' round.
@@ -775,9 +867,11 @@ export interface ReviewSummary {
   authorWorking?: boolean;
   /**
    * A `ready` review whose merge gate on the approved commit is still running, failed while the author's
-   * AI fixes it (`fixing`: it reruns on its own), or failed and waits for a person: not "ready to merge".
+   * AI fixes it (`fixing`: it reruns on its own), or failed and waits for a person; or the PR conflicts with its
+   * base while the author's AI brings it in (`conflict`) or past the orders it gets (`conflictFailed`): not
+   * "ready to merge".
    */
-  mergeGateState?: "running" | "fixing" | "failed";
+  mergeGateState?: "running" | "fixing" | "failed" | "conflict" | "conflictFailed" | "noVerifyScript";
 }
 
 export interface FindingProof {
@@ -802,6 +896,8 @@ export interface Finding {
   authorReply?: string;
   reviewerReply?: string;
   humanDecision?: FindingDecision;
+  answerOptions?: string[];
+  humanAnswer?: string;
   /** A suggestion someone already sent the author to apply; while it stays open it is not offered again. */
   requested?: { by: string; at: number };
 }
@@ -848,6 +944,33 @@ export interface AnalysisReadModel {
   merging: boolean;
   mergedAt?: number;
   lastMergeRefusal?: AnalysisMergeRefusal;
+  mergeGate?: AnalysisMergeGate;
+  timeline: AnalysisTimelineEntry[];
+}
+
+export const DELIVER_REASONS = [
+  "merged", "gate", "locked", "unauthorized", "push_failed", "pr_failed", "merge_failed", "conflict", "head_moved",
+  "review_active", "pushed", "undocumented", "comments_failed", "no_verify_script", "merge_queued",
+] as const;
+export type DeliverReason = (typeof DELIVER_REASONS)[number];
+
+export type AnalysisTimelineEvent =
+  | { kind: "fixing"; findingId: string }
+  | { kind: "fixed"; findingId: string; commit: string }
+  | { kind: "recheck"; outcome: "clean" | "found"; note?: string }
+  | { kind: "delivered"; reason: DeliverReason; stopped: boolean; prUrl?: string; output?: string }
+  | { kind: "report"; stage: AnalysisStage; fixed: number; decided: number; open: number };
+
+export type AnalysisTimelineEntry = AnalysisTimelineEvent & { cardId: string; analysedSha: string; at: number };
+
+export interface AnalysisMergeGate {
+  cardId: string;
+  analysedSha: string;
+  sha?: string;
+  state: "running" | "passed" | "failed";
+  output?: string;
+  at: number;
+  noVerifyScript?: true;
 }
 
 export interface AnalysisMergeRefusal {
@@ -956,8 +1079,10 @@ export interface MergeGate {
   autoRetried?: true;
   /** Consecutive failures on this commit since the last human "Try again"; absent on an older failure = 1. */
   failures?: number;
+  conflict?: true;
   /** Past the automatic reruns: nothing runs it again without a person. */
   exhausted?: true;
+  noVerifyScript?: true;
 }
 
 export interface ReviewFleetAgent {
@@ -965,6 +1090,7 @@ export interface ReviewFleetAgent {
   label: string;
   phase: string;
   model?: string;
+  modelLabel?: string;
   status: "running" | "done" | "stopped";
   result?: string;
   error?: string;
@@ -1073,6 +1199,7 @@ export interface Account {
   /** A long-lived token is in the vault. The value itself never comes back. */
   hasToken?: boolean;
   createdAt?: number;
+  backupAccountSlug?: string;
 }
 
 /** `GET /api/accounts` */
@@ -1080,6 +1207,19 @@ export interface AccountsResponse {
   accounts: Account[];
   /** Display name of the built-in default profile. */
   defaultLabel: string;
+  defaultBackup: string | null;
+}
+
+export interface AccountBackupResponse {
+  accountSlug: string;
+  backupAccountSlug: string | null;
+}
+
+export interface AccountLoan {
+  originalCardAccountSlug?: string;
+  originalEffectiveAccount: string;
+  renewsAt?: number;
+  exhausted: { accountSlug: string; renewsAt?: number }[];
 }
 
 /** One metered plan window: how much is gone, and when it empties again. */

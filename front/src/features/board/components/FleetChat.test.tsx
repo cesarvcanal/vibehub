@@ -25,6 +25,15 @@ describe("FleetChat", () => {
     expect(toneOf(security!)).toBe("security");
   });
 
+  it("a consolidação dos achados aparece com o nome e a cor do papel dela, e fala os defeitos que juntou", () => {
+    const [bubble] = renderFleet([
+      fleetAgent({ id: "a1", label: "consolidação", model: "opus", result: JSON.stringify({ findings: [{ title: "embalagem travada só na tela", members: ["c1", "c3"] }] }) }),
+    ]);
+    expect(within(bubble!).getByText("Consolidation")).toBeInTheDocument();
+    expect(within(bubble!).getByText("embalagem travada só na tela")).toBeInTheDocument();
+    expect(bubble!.closest("li")!.querySelector("[data-tone]")).toHaveAttribute("data-tone", "consolidation");
+  });
+
   it("verificações da mesma dimensão saem numeradas, com o avatar vazado", () => {
     const [, first, second] = renderFleet([
       fleetAgent({ id: "a1", label: "revisão:correctness", model: "sonnet" }),
@@ -36,9 +45,16 @@ describe("FleetChat", () => {
     expect(second!.closest("li")!.querySelector("[data-tone]")).toHaveAttribute("data-verification", "true");
   });
 
-  it("o modelo aparece como selo ao lado do nome do agente", () => {
+  it("o modelo aparece ao lado do nome do agente como texto simples, sem selo com borda nem fundo", () => {
     const [bubble] = renderFleet([fleetAgent({ id: "a1", label: "contexto", model: "opus" })]);
-    expect(within(bubble!).getByTestId("fleet-chat-model")).toHaveTextContent("opus");
+    const model = within(bubble!).getByTestId("fleet-chat-model");
+    expect(model).toHaveTextContent("opus");
+    expect(model.className).not.toMatch(/\bborder\b|\bbg-/);
+  });
+
+  it("o modelo mostra a versão que respondeu quando o servidor a conhece", () => {
+    const [bubble] = renderFleet([fleetAgent({ id: "a1", label: "contexto", model: "claude-sonnet-5-5", modelLabel: "Sonnet 5.5" })]);
+    expect(within(bubble!).getByTestId("fleet-chat-model")).toHaveTextContent("Sonnet 5.5");
   });
 
   it("abrir o passo a passo de dois agentes no mesmo instante deixa os dois abertos", () => {
@@ -54,5 +70,18 @@ describe("FleetChat", () => {
     });
     expect(screen.getByText("passos de a1")).toBeInTheDocument();
     expect(screen.getByText("passos de a2")).toBeInTheDocument();
+  });
+
+  it("a fala que chega com o chat aberto entra animada; a que já estava na tela fica parada", () => {
+    const runWith = (agents: ReviewFleetAgent[]): ReviewFleetRun => ({
+      runId: "wf_1", name: "revisao", phases: [], total: 2, done: agents.length, agents, at: 1, finished: false,
+    });
+    const context = fleetAgent({ id: "a1", label: "contexto" });
+    const judge = fleetAgent({ id: "a2", label: "juiz", endedAt: 2 });
+    const { rerender } = render(<FleetChat entries={reviewFleetChat(runWith([context]))} label="Conversa dos agentes" />);
+    rerender(<FleetChat entries={reviewFleetChat(runWith([context, judge]))} label="Conversa dos agentes" />);
+    const [already, arrived] = screen.getAllByTestId("fleet-chat-message").map((bubble) => bubble.closest("li")!);
+    expect(already).toHaveAttribute("data-arrived", "false");
+    expect(arrived).toHaveAttribute("data-arrived", "true");
   });
 });

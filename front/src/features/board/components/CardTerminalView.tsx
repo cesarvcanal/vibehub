@@ -34,6 +34,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { XTerminal } from "@/features/board/components/XTerminal";
 import { ChatView } from "@/features/board/components/ChatView";
 import { SdkChatView } from "@/features/board/components/SdkChatView";
+import { CardWaitNotice } from "@/features/board/components/CardWaitNotice";
 import { VncPanel } from "@/features/board/components/VncPanel";
 import { PreviewChip, PreviewMenu } from "@/features/board/components/PreviewMenu";
 import { TerminalComposer } from "@/features/board/components/TerminalComposer";
@@ -83,7 +84,9 @@ import {
 import { AccountUsageBars, useMinuteTick } from "@/features/board/components/AccountUsageBars";
 import { PlanUsageMeter, resetCardPlanUsage, setCardPlanUsage } from "@/features/board/components/PlanUsage";
 import { pillPercent } from "@/features/board/lib/usage";
-import type { AccountsUsageResponse, CardColumn, CardSessionInfo } from "@/api/types";
+import type { AccountLoan, AccountsUsageResponse, CardColumn, CardSessionInfo } from "@/api/types";
+import { accountsApi } from "@/features/accounts/api";
+import { AccountLoanNotice } from "@/features/accounts/components/AccountLoanNotice";
 import { t as translate, useT } from "@/i18n";
 
 /**
@@ -323,6 +326,16 @@ export function CardTerminalView({
     const key = change === "pending" ? toastKey.pending : change === "live" && toastKey.live ? toastKey.live : toastKey.switched;
     toast.success(translate(key, vars));
   }
+
+  const accountLoan = card?.accountLoan;
+  const accountReturnMutation = useMutation<Awaited<ReturnType<typeof accountsApi.returnCardAccount>>, Error, AccountLoan>({
+    mutationFn: () => accountsApi.returnCardAccount(cardId),
+    onSuccess: (result, loan) => {
+      resetCardPlanUsage(queryClient, cardId);
+      applySessionSwitch(result, { switched: "accounts.loan.returned", pending: "accounts.loan.returnPending" }, { label: loan.originalEffectiveAccount });
+    },
+    onError: (error) => toast.error(apiErrorMessage(error, translate("accounts.loan.returnError"))),
+  });
 
   const accountMutation = useMutation({
     mutationFn: (accountSlug: string | null) => boardApi.patchCardSession(cardId, { accountSlug }),
@@ -620,15 +633,15 @@ export function CardTerminalView({
    * a toast there is a second notification for one event. A drop on the raw terminal has no such
    * picture, and needs the toast. A failure always speaks.
    */
-  const uploadImageWith = React.useCallback(
+  const uploadFileWith = React.useCallback(
     async (file: File, progress: boolean): Promise<string | null> => {
       if (file.size > UPLOAD_MAX_BYTES) {
-        toast.error(translate("cardView.imageTooBig"));
+        toast.error(translate("cardView.fileTooBig"));
         return null;
       }
-      const pending = progress ? toast.loading(translate("cardView.uploadingImage")) : null;
+      const pending = progress ? toast.loading(translate("cardView.uploadingFile")) : null;
       try {
-        const { path } = await boardApi.uploadCardImage(cardId, file);
+        const { path } = await boardApi.uploadCardFile(cardId, file);
         return path;
       } catch (error) {
         toast.error(
@@ -645,15 +658,15 @@ export function CardTerminalView({
   );
 
   /** Dropped on the terminal: the path is typed at the prompt, and the wait gets a toast. */
-  const uploadImage = React.useCallback(
-    (file: File) => uploadImageWith(file, true),
-    [uploadImageWith],
+  const uploadFile = React.useCallback(
+    (file: File) => uploadFileWith(file, true),
+    [uploadFileWith],
   );
 
   /** Pasted into the composer: the thumbnail and its spinner are the whole story already. */
   const uploadAttachment = React.useCallback(
-    (file: File) => uploadImageWith(file, false),
-    [uploadImageWith],
+    (file: File) => uploadFileWith(file, false),
+    [uploadFileWith],
   );
 
   /**
@@ -1275,6 +1288,7 @@ export function CardTerminalView({
               mainCovered && "pointer-events-none invisible absolute inset-0",
             )}
           >
+            {card?.waitingFor ? <CardWaitNotice card={card} wait={card.waitingFor} /> : null}
             {mode === "chat" && features.data === undefined ? (
               /* The install flag is not here yet (cold cache). WHICH chat this install uses is that
                  flag, so guessing would mount the WRONG view: the legacy chat flashed in, took the
@@ -1298,6 +1312,14 @@ export function CardTerminalView({
                 terminalWorking={working}
                 footer={prBlocks}
                 account={{ slug: inUseSlug, name: accountName }}
+                accountNotice={accountLoan ? (
+                  <AccountLoanNotice
+                    loan={accountLoan}
+                    currentAccount={inUseSlug}
+                    returning={accountReturnMutation.isPending}
+                    onReturn={() => accountReturnMutation.mutate(accountLoan)}
+                  />
+                ) : null}
                 analysisCard={analysisCard}
                 ariaLabel={t("chat.ariaFor", { title: card?.title ?? t("cardView.cardFallback") })}
               />
@@ -1332,7 +1354,7 @@ export function CardTerminalView({
                   wsPath={`/api/cards/${encodeURIComponent(cardId)}/terminal`}
                   reconnectKey={reconnectKey}
                   onStatus={setConnection}
-                  onUploadImage={uploadImage}
+                  onUploadImage={uploadFile}
                   /* The COMPOSER is where a card is written from. A terminal that grabs the keyboard on
                      every open (and every reconnect) puts the caret in the raw session, which is how a
                      first message ends up typed into xterm instead of the field below. Clicking the
@@ -1391,7 +1413,7 @@ export function CardTerminalView({
           {reviewOpen ? (
             <ReviewColumn besidePanes={browserOpen ? 2 : 1}>
               {analysisCard ? (
-                <AnalysisPanel cardId={cardId} onClose={() => setReviewOpen(false)} />
+                <AnalysisPanel cardId={cardId} cardState={state ?? undefined} onClose={() => setReviewOpen(false)} />
               ) : (
                 <ReviewPanel key={reviewPr ?? "card"} cardId={cardId} prNumber={reviewPr} onClose={() => setReviewOpen(false)} />
               )}

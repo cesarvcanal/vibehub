@@ -1,6 +1,7 @@
 import * as React from "react";
 import { t as translate } from "@/i18n";
-import type { AgentTask, SdkRow, ToolResultSummary } from "@/features/board/lib/sdkChat";
+import { listCurrentTurnRows, toolHeadline, type AgentTask, type BackgroundTask, type SdkRenderRow, type SdkRow, type ToolResultSummary } from "@/features/board/lib/sdkChat";
+import { isAgentTool } from "@/features/board/lib/sdkSubagents";
 import type { DiffRow } from "@/features/board/lib/toolDiff";
 
 /**
@@ -89,6 +90,61 @@ export function agentStatus(row: Extract<SdkRow, { kind: "tool" }>, task: AgentT
     return row.result.background ? (row.live ? "running" : "unknown") : "ok";
   }
   return row.live ? "running" : "unknown";
+}
+
+export function describeRunningAgentStep(task: AgentTask | undefined, childRows: readonly SdkRow[]): string {
+  const lastChildTool = childRows.findLast((row) => row.kind === "tool");
+  return task?.summary || task?.lastTool || (lastChildTool?.kind === "tool" ? toolHeadline(lastChildTool.name, lastChildTool.input).title : "");
+}
+
+export function countAgentActions(row: Extract<SdkRow, { kind: "tool" }>, task: AgentTask | undefined, childRows: readonly SdkRow[]): number {
+  return task?.toolUses ?? row.result?.agent?.toolUses ?? childRows.filter((child) => child.kind === "tool").length;
+}
+
+export function listForegroundRunningAgents(
+  rows: readonly SdkRow[],
+  tasks: Record<string, AgentTask>,
+  backgroundTasks: readonly BackgroundTask[],
+): Extract<SdkRow, { kind: "tool" }>[] {
+  const backgroundCallIds = new Set(backgroundTasks.map((task) => task.toolUseId));
+  const isForegroundRunningAgent = (row: SdkRow): row is Extract<SdkRow, { kind: "tool" }> =>
+    row.kind === "tool" && isAgentTool(row.name) && row.parent === undefined && !row.result && row.live !== false
+    && !backgroundCallIds.has(row.id) && agentStatus(row, tasks[row.id]) === "running";
+  return listCurrentTurnRows(rows).filter(isForegroundRunningAgent);
+}
+
+export interface RunningWork {
+  pinnedFleetIds: ReadonlySet<string>;
+  agents: Extract<SdkRow, { kind: "tool" }>[];
+  looseTasks: BackgroundTask[];
+}
+
+export function listRunningWork(
+  entries: readonly SdkRenderRow[],
+  foregroundAgents: readonly Extract<SdkRow, { kind: "tool" }>[],
+  backgroundTasks: readonly BackgroundTask[],
+  tasks: Record<string, AgentTask>,
+): RunningWork {
+  const runningCallIds = new Set([...foregroundAgents.map((row) => row.id), ...backgroundTasks.map((task) => task.toolUseId)]);
+  const isRunningAgent = (row: SdkRow): boolean =>
+    row.kind === "tool" && runningCallIds.has(row.id) && agentStatus(row, tasks[row.id]) === "running";
+  const pinnedFleets = entries.filter(
+    (entry): entry is Extract<SdkRenderRow, { kind: "agents" }> => entry.kind === "agents" && entry.rows.some(isRunningAgent),
+  );
+  const fleetAgents = pinnedFleets.flatMap((entry) => entry.rows).filter((row): row is Extract<SdkRow, { kind: "tool" }> => row.kind === "tool");
+  const fleetAgentIds = new Set(fleetAgents.map((row) => row.id));
+  const agentsOutsideFleets = foregroundAgents.filter((row) => !fleetAgentIds.has(row.id));
+  const isFinishedAgent = (row: SdkRow): boolean => row.kind === "tool" && ["ok", "error"].includes(agentStatus(row, tasks[row.id]));
+  const finishedAgentIds = new Set(
+    entries.flatMap((entry) => (entry.kind === "agents" ? entry.rows.filter(isFinishedAgent).map((row) => row.id) : [])),
+  );
+  const isShownInFleet = (task: BackgroundTask): boolean =>
+    task.toolUseId !== undefined && (fleetAgentIds.has(task.toolUseId) || finishedAgentIds.has(task.toolUseId));
+  return {
+    pinnedFleetIds: new Set(pinnedFleets.map((entry) => entry.id)),
+    agents: [...fleetAgents, ...agentsOutsideFleets],
+    looseTasks: backgroundTasks.filter((task) => !isShownInFleet(task)),
+  };
 }
 
 /**

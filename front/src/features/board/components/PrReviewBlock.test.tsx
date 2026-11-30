@@ -51,6 +51,7 @@ const aptAnalysis: AnalysisReadModel = {
   canMerge: false,
   merging: false,
   uncheckedDimensions: [],
+  timeline: [],
 };
 
 /** What the server answers to the live read of the card's review; tests change it between polls. */
@@ -223,6 +224,16 @@ describe("PrReviewBlock", () => {
   ] as const)("the pill reads %j as %s", (state, label) => {
     renderApp(<PrReviewBlock cardId="c1" pr={PR} review={reviewOf(state)} onOpenPanel={() => {}} />);
     expect(screen.getByText(label)).toBeInTheDocument();
+  });
+
+  it.each([
+    ["hub", "acompanha"],
+    ["author", "corrige"],
+  ] as const)("caso real (PR #633): no card com papel %s o bloco diz '%s' antes da rodada", (side, label) => {
+    renderApp(<PrReviewBlock cardId="c1" pr={PR} review={reviewOf({ phase: "reviewing", round: 1 })} side={side} onOpenPanel={() => {}} />);
+    expect(screen.getByText(label)).toBeInTheDocument();
+    expect(screen.getByText("rodada 1/3")).toBeInTheDocument();
+    expect(screen.getByTitle(new RegExp(`^Este card ${side === "hub" ? "anexou" : "corrige"} o PR #553`))).toBeInTheDocument();
   });
 
   it("a cancelled review in a stale cache is no review: the block asks for one again", () => {
@@ -478,6 +489,25 @@ describe("PrReviewBlocks", () => {
 
       await userEvent.click(within(line(599)).getByRole("button", { name: /PR #599/ }));
       expect(onOpenPanel).toHaveBeenCalledWith(599);
+    });
+
+    it("caso real (PR #633): com a leitura ao vivo na tela, o card que anexou segue dizendo 'acompanha' e o de correção 'corrige'", async () => {
+      perPr = { 633: { review: fullReview({ id: "r633", prNumber: 633, phase: "reviewing", round: 1, cardId: "fix", hubCardId: "c1" }) } };
+      live = { review: fullReview({ id: "r633", prNumber: 553, phase: "reviewing", round: 1, cardId: "c1", hubCardId: "hub" }) };
+      const hubView = renderApp(
+        <PrReviewBlocks card={{ id: "c1", prs: [attached(633)], review: reviewOf({ id: "r633", prNumber: 633, phase: "reviewing", round: 1, side: "hub" }) }} onOpenPanel={() => {}} />,
+      );
+      await waitFor(() => expect(prGets).toContain(633));
+      expect(await screen.findByText("rodada 1/3")).toBeInTheDocument();
+      expect(screen.getByText("acompanha")).toBeInTheDocument();
+      hubView.unmount();
+
+      renderApp(
+        <PrReviewBlocks card={{ id: "c1", prs: [PR], review: reviewOf({ id: "r633", prNumber: 553, phase: "reviewing", round: 1, side: "author" }) }} onOpenPanel={() => {}} />,
+      );
+      await waitFor(() => expect(reviewGets).toBeGreaterThan(0));
+      expect(await screen.findByText("rodada 1/3")).toBeInTheDocument();
+      expect(screen.getByText("corrige")).toBeInTheDocument();
     });
 
     it("a leitura de um PR dizendo mergeado tira só a linha dele", async () => {

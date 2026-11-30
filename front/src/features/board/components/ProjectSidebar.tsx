@@ -1014,6 +1014,8 @@ function SidebarCard({
   // A ready PR whose author's AI is working reads "IA trabalhando" — the server's own rule (`isBusy`), sent
   // on the card's summary: what it pushes goes back to the reviewer.
   const pill = reviewPill(review ?? undefined, { authorWorking: review?.authorWorking === true, gate: review?.mergeGateState });
+  const reviewHintKey = review?.side ? `review.side.hint.${review.side}` : "review.sidebar.hint";
+  const reviewSidePrefix = review?.side ? `${t(`review.side.${review.side}`)} · ` : "";
 
   return (
     <>
@@ -1068,7 +1070,7 @@ function SidebarCard({
           // browser's new tab.
           <a
             href={cardHref(card.projectId, card.id, { review: true })}
-            title={t("review.sidebar.hint", { num: review.prNumber })}
+            title={t(reviewHintKey, { num: review.prNumber })}
             onClick={(e) => {
               if (isNewTabClick(e)) return;
               e.preventDefault();
@@ -1086,7 +1088,7 @@ function SidebarCard({
               ↳
             </span>
             <span className="truncate">
-              PR #{review.prNumber} · {t(pill.key, pill.vars)}
+              PR #{review.prNumber} · {reviewSidePrefix}{t(pill.key, pill.vars)}
             </span>
           </a>
         ) : null}

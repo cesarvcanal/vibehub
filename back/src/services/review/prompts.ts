@@ -1,9 +1,10 @@
+import { verifyCommandLine } from "../maestro/verify.js";
 import { clipLine } from "../../utils/clipLine.js";
 import { defuseUltraWords } from "../../utils/ultraWords.js";
 import { PR_ANALYSIS_WORKFLOW_PATH } from "./analysisWorkflow.js";
 import {
-  autoMergeEligible, waivedText, MAX_ROUNDS, MERGE_GATE_AUTO_RETRIES, pendingImprovements, pendingQuestions, type Finding,
-  type FindingStatus, type Review,
+  autoMergeEligible, waivedText, IMPASSE_ROUNDS, MAX_ROUNDS, MERGE_GATE_AUTO_RETRIES, pendingImprovements, pendingQuestions, type Finding,
+  type FindingStatus, type HeadMovedCause, type HeadMovedFrom, type Review,
 } from "./model.js";
 
 /**
@@ -76,8 +77,8 @@ function rules(): string {
       "a melhoria que preserva o comportamento no código do PR é improvement, que o autor aplica sozinho.",
     // Measured in the transcripts of the erp-aux reviews (PRs #599, #605, #624, #627): most of the round
     // went into 5-to-10-minute commands (the whole suite, `npm ci`, `tsc --force`), one after the other.
-    "- Teste por recorte: rode só os testes do que o PR tocou (o arquivo ou a pasta). A suíte inteira é do CI: confira " +
-      "com `gh pr checks`. Comando que passaria de uns 3 minutos troca por um recorte menor.",
+    "- Teste por recorte: rode só os testes do que o PR tocou (o arquivo ou a pasta). A suíte inteira não roda aqui: " +
+      "antes do merge o vibehub roda o verify:changed do repositório, no que o PR mudou. Comando que passaria de uns 2 minutos troca por um recorte menor.",
   ].join("\n");
 }
 
@@ -103,6 +104,7 @@ function findingLine(f: Finding): string {
   const blocks = [
     f.problem ? `\n    problema: ${quotedBlock(f.problem, "      ")}` : "",
     f.fix ? `\n    como resolver: ${quotedBlock(f.fix, "      ")}` : "",
+    f.humanAnswer ? `\n    resposta de quem decidiu (faça o que ela diz): ${quotedBlock(f.humanAnswer, "      ")}` : "",
   ].join("");
   return `${head}\n    ${parts.join("; ")}${blocks}`;
 }
@@ -162,7 +164,7 @@ const FINDING_CLASSES = [
 
 const FINDING_FIELDS =
   "findings: [{ severity: \"blocking\" | \"improvement\" | \"suggestion\" | \"question\" | \"refuted\", title, problem, file?, line?, " +
-  "proof?: { kind: \"failing_test\" | \"rule\" | \"scenario\", ref, detail? }, fix }]";
+  "proof?: { kind: \"failing_test\" | \"rule\" | \"scenario\", ref, detail? }, fix, answerOptions? }]";
 
 function classification(): string {
   return [
@@ -189,6 +191,9 @@ function classification(): string {
       "acontece se ficar assim (quem é afetado, o que quebra ou piora). Nada de jargão solto nem só o nome da função.",
     "- fix: como resolver, de forma concreta: o que mudar, em qual arquivo/função e o resultado esperado — o bastante " +
       "para a IA do autor aplicar sem adivinhar. Obrigatório em todo blocking, improvement e suggestion.",
+    "- answerOptions: obrigatório em question: 2 ou 3 respostas concretas para a pessoa escolher no painel, cada uma " +
+      "uma frase com o que o autor fará se ela for a escolhida; a primeira é a que você recomenda. Descartar e um " +
+      "comentário livre o painel já oferece: não os repita como opção.",
   ].join("\n");
 }
 
@@ -222,17 +227,34 @@ function reviewerIdentity(): string {
   return "Você é o REVISOR deste PR. Não escreva no código do autor: não faça commit, não faça push. vibehub_deliver aqui só serve para o merge por ordem (regras abaixo).";
 }
 
+const FLEET_RESUME_STEP =
+  "   Se a frota parar sem resultado (o aviso de que ela ficou sem registro de conclusão: o processo do Claude Code caiu, " +
+  `como num reinício do painel), relance uma vez: Workflow({ scriptPath: "${PR_ANALYSIS_WORKFLOW_PATH}", args: o mesmo, ` +
+  'resumeFromRunId: "<runId do lançamento>" }); os agentes que já terminaram voltam do cache.';
+
 function fleetStep(review: Review): string[] {
-  const workflowArgs = JSON.stringify({ prNumber: review.prNumber, branch: review.prBranch, base: review.base, headSha: "<sha do passo 1>" });
+  const sinceSha = review.round > 1 ? review.reviewedSha : undefined;
+  const workflowArgs = JSON.stringify({
+    prNumber: review.prNumber, branch: review.prBranch, base: review.base, headSha: "<sha do passo 1>",
+    ...(sinceSha ? { sinceSha } : {}),
+  });
   return [
     "2. Rode a frota de agentes da revisão com a ferramenta Workflow (este pedido é explícito: rode o workflow):",
     `   Workflow({ scriptPath: "${PR_ANALYSIS_WORKFLOW_PATH}", args: ${workflowArgs} })`,
+    ...(sinceSha
+      ? [
+        `   O sinceSha faz a frota ler só o que mudou desde a rodada anterior. Antes, rode git rev-list --merges ${sinceSha}..HEAD: ` +
+          "se sair algum commit (o autor fez merge da base), tire o sinceSha do args, porque esse diff traria o código da base, e a frota lê o PR inteiro.",
+      ]
+      : []),
     "   O args vai como objeto JSON, com o sha do passo 1 no headSha. A frota roda em segundo plano: especialistas por " +
       "dimensão, um verificador que tenta derrubar cada achado e um juiz. Espere a notificação de que ela terminou antes " +
       "de seguir; a revisão acompanha a frota e não conta esse intervalo como turno sem resposta. O resultado é " +
       "{ summary, dimensions, findings, refutedCount }, com cada finding já verificado e classificado pelo juiz.",
-    "   Se a frota recusar o args (erro \"args inválido\"), corrija o args e rode de novo, uma vez. Se a ferramenta Workflow " +
-      `não existir ou a frota falhar de novo, rode /code-review high no PR #${review.prNumber} no lugar dela e diga no summary que a frota falhou e por quê.`,
+    "   Se a frota recusar o args (erro \"args inválido\"), corrija o args e rode de novo, uma vez.",
+    FLEET_RESUME_STEP,
+    "   Se a ferramenta Workflow não existir ou a frota falhar de novo, rode " +
+      `/code-review high no PR #${review.prNumber} no lugar dela e diga no summary que a frota falhou e por quê.`,
   ];
 }
 
@@ -499,18 +521,18 @@ export function nudgePrefix(tool: typeof TOOL_SUBMIT | typeof TOOL_RESPOND): str
   );
 }
 
-/**
- * The line that goes in front of the delta when the PR moved after `ready`: the reviewer needs to know the
- * new round did not come from an author's answer to the list. `merge` = the human merge was refused because
- * of it; `push` = the author's turn ended with a new push (somebody told their AI to change the PR).
- */
-export function headMovedPrefix(r: Review, cause: "merge" | "push" = "merge"): string {
+function headMovedSituation(prNumber: number, cause: HeadMovedCause, from: HeadMovedFrom): string {
+  if (cause === "merge") return `Merge recusado pelo vibehub: push depois do pronto. O head do PR #${prNumber} mudou`;
+  if (from === "ready") return `O autor empurrou commits no PR #${prNumber} depois do pronto (push depois do pronto)`;
+  return `O autor empurrou commits no PR #${prNumber} depois do impasse, respondendo ao que ficou travado`;
+}
+
+export function headMovedPrefix(r: Review, cause: HeadMovedCause, from: HeadMovedFrom): string {
   const approved = r.reviewedSha ? ` (${r.reviewedSha.slice(0, 7)})` : "";
-  const what = cause === "push"
-    ? `O autor empurrou commits no PR #${r.prNumber} depois do pronto (push depois do pronto)`
-    : `Merge recusado pelo vibehub: push depois do pronto. O head do PR #${r.prNumber} mudou`;
+  const what = headMovedSituation(r.prNumber, cause, from);
+  const reviewed = from === "ready" ? "aprovou" : "revisou";
   return (
-    `${what}: o head não é mais o commit que você aprovou${approved}, então a revisão voltou para a rodada ` +
+    `${what}: o head não é mais o commit que você ${reviewed}${approved}, então a revisão voltou para a rodada ` +
     `${r.round}. Confira o que entrou desde então como uma rodada nova, pelos passos abaixo.\n\n`
   );
 }
@@ -534,6 +556,17 @@ export function phaseNoticeText(r: Review): string {
 
 /** The notice, on both cards, that the merge gate failed on the approved commit. */
 export function mergeGateFailedText(r: Review): string {
+  if (r.mergeGate?.noVerifyScript) {
+    return `PR #${r.prNumber}: o merge foi recusado porque o repositório não tem o script verify:changed — adicione o script ` +
+      "verify:changed ao package.json; o vibehub roda ele no commit aprovado e só mergeia com ele verde. Depois, tente o merge de novo.";
+  }
+  if (r.mergeGate?.conflict && r.mergeGate.exhausted) {
+    return `PR #${r.prNumber}: o PR segue em conflito com ${r.base} depois de ${MERGE_GATE_AUTO_RETRIES} ordens à IA do autor — ` +
+      "o merge espera alguém trazer a base para a branch.";
+  }
+  if (r.mergeGate?.conflict) {
+    return `PR #${r.prNumber}: ${mergeConflictOutput(r)} — a IA do autor está trazendo ${r.base} para a branch.`;
+  }
   if (r.mergeGate?.exhausted) {
     return `PR #${r.prNumber}: os testes do merge seguem falhando depois de rodarem de novo sozinhos ${MERGE_GATE_AUTO_RETRIES} vezes — ` +
       "o merge espera alguém conferir e clicar em \"Tentar de novo\".";
@@ -541,29 +574,50 @@ export function mergeGateFailedText(r: Review): string {
   return `PR #${r.prNumber}: os testes do merge falharam no commit aprovado — a IA do autor está corrigindo, e eles rodam de novo sozinhos.`;
 }
 
-/**
- * The merge gate failed on the approved commit: the author gets the output and fixes it. It is almost always
- * the worktree (a dependency not installed) or a test that is flaky under load, not the reviewed code; the
- * text says so, so the AI does not go hunting for a bug in the diff.
- */
+export function mergeGateNotRunText(sha: string, output: string, opts: { rerunMinutes: number }): string {
+  return `A verificação do merge não chegou a rodar no commit aprovado (${sha.slice(0, 7)}): ${clipLine(output, 300)}. ` +
+    `Não é teste vermelho; o painel da revisão aberto tenta de novo a cada ${opts.rerunMinutes} min, e o Mergear roda na hora.`;
+}
+
 export function authorMergeGatePrompt(r: Review): string {
   return [
     header(r),
-    "A revisão aprovou o PR, mas os testes que o merge roda (o gate: CI do PR, ou os testes desta worktree) " +
-      `falharam no commit aprovado (${(r.reviewedSha ?? "").slice(0, 7)}). Enquanto estiverem vermelhos, o merge não sai.`,
+    "A revisão aprovou o PR, mas a verificação do merge (o script verify:changed do repositório, que o vibehub roda no runner " +
+      `com \`${verifyCommandLine(r.base)}\`) falhou no commit aprovado (${(r.reviewedSha ?? "").slice(0, 7)}). ` +
+      "Enquanto estiver vermelha, o merge não sai.",
     rules(),
     "",
-    "Saída do gate:",
+    "Fim da saída da verificação:",
     quotedBlock(r.mergeGate?.output, "  ", 4000),
     "",
     "O que fazer:",
-    "1. Leia a causa. Dependência faltando ou comando não encontrado é a worktree: rode npm install (na raiz e nos " +
-      "pacotes que pedirem). Nada a commitar nesse caso.",
-    "2. Teste que falhou de verdade: corrija, com commit e teste. Teste de tempo que estoura sob carga: torne-o " +
+    "1. Leia a causa na saída acima.",
+    "2. Teste que falhou de verdade: corrija, com commit e teste. Teste de tempo que estoura: torne-o " +
       "robusto (sem depender do relógio da máquina), não só aumente o limite.",
-    "3. Rode de novo os testes que falharam até passarem.",
-    `4. Se houve commit: git push origin HEAD:${r.prBranch} (a revisão volta ao revisor conferir o que entrou, é o esperado).`,
-    "   Sem commit (só instalar): nada a empurrar. Ao fim do seu turno o vibehub roda o gate de novo sozinho.",
+    "3. Rode de novo, localmente, os testes que falharam até passarem.",
+    `4. git push origin HEAD:${r.prBranch} (a revisão volta ao revisor conferir o que entrou, é o esperado).`,
+    "A verificação roda na sua worktree: ao terminar, deixe-a no commit que subiu, sem mudança não commitada em arquivo rastreado. " +
+      "Se a falha é instabilidade (passa ao rodar de novo), não há o que commitar: ao fim do seu turno o vibehub roda a verificação de novo.",
+  ].join("\n");
+}
+
+export function mergeConflictOutput(r: Pick<Review, "base">): string {
+  return `o PR tem conflito com ${r.base}: o merge commit não sai limpo`;
+}
+
+export function authorMergeConflictPrompt(r: Review): string {
+  return [
+    header(r),
+    `A revisão aprovou o PR, mas no GitHub ele está em conflito com ${r.base}: o merge não sai até a branch receber ` +
+      `${r.base} sem conflito.`,
+    rules(),
+    "",
+    "O que fazer:",
+    `1. git fetch origin ${r.base} && git merge origin/${r.base} (merge, não rebase: o commit aprovado já está publicado).`,
+    "2. Resolva cada conflito preservando as duas mudanças. Quando as duas se cruzam no comportamento, um teste da " +
+      `base que passa a falhar é conflito também: ajuste para o comportamento das duas juntas.`,
+    "3. Rode os testes dos arquivos em conflito e o typecheck do pacote tocado.",
+    `4. git push origin HEAD:${r.prBranch} (a revisão volta ao revisor conferir o que entrou, é o esperado).`,
   ].join("\n");
 }
 
@@ -584,7 +638,7 @@ export function questionNoticeText(r: Review): string {
 
 /** The impasse reason in words: "rodadas" is the model's code, the rest already comes written. */
 export function impasseText(reason: string | undefined): string {
-  if (reason === "rodadas") {
+  if (reason === IMPASSE_ROUNDS) {
     return `${MAX_ROUNDS} rodadas com bloqueante aberto ou contestado; o revisor humano decide cada item travado`;
   }
   return clipLine(reason || "motivo não informado", 200);
@@ -628,9 +682,7 @@ export function analysisPrompt(a: AnalysisInput): string {
       "dimensão, tenta derrubar cada achado, e um juiz classifica. Espere o resultado: { summary, dimensions, findings, refutedCount }.",
     "   Se a frota recusar o args (erro \"args inválido\"), o engano é seu: corrija o args e rode a frota de novo, uma vez; " +
       "se falhar de novo, siga a linha do fleet_unavailable, abaixo.",
-    "   Se a frota parar sem resultado (o aviso de que ela ficou sem registro de conclusão: o processo do Claude Code caiu, " +
-      `como num reinício do painel), relance uma vez: Workflow({ scriptPath: "${PR_ANALYSIS_WORKFLOW_PATH}", args: o mesmo, ` +
-      'resumeFromRunId: "<runId do lançamento>" }); os agentes que já terminaram voltam do cache. Se parar de novo, siga a linha do fleet_unavailable, abaixo.',
+    `${FLEET_RESUME_STEP} Se parar de novo, siga a linha do fleet_unavailable, abaixo.`,
     "   Se a ferramenta Workflow não existir, for recusada ou a frota falhar com erro: chame vibehub_analysis_report com " +
       `${reportTarget}, headSha, stage: "fleet_unavailable", summary e unavailableReason com o erro, diga o motivo no chat ` +
       "e pare. Não rode a análise sozinho no lugar da frota.",
@@ -643,14 +695,20 @@ export function analysisPrompt(a: AnalysisInput): string {
     FINDING_CLASSES,
     "5. Você é o único escritor: nenhum subagente edita arquivo. blocking e improvement: corrija agora, um commit " +
       "atômico por achado. Em bug, escreva antes o teste que reproduz a falha, veja falhar pelo motivo certo, corrija e " +
-      "veja passar. question: não mexa; pergunte no chat deste card, com o conflito e as alternativas, e siga com o " +
-      "resto. suggestion: só no resumo.",
+      "veja passar. question: não pergunte agora e não mexa; ela fica para o passo 10, porque a pergunta para o turno " +
+      "até a pessoa responder e os bloqueantes ficariam parados esperando. suggestion: só no resumo.",
+    `   O painel mostra a correção ao vivo: antes de mexer em cada achado, chame vibehub_analysis_step com ${reportTarget}, ` +
+      'kind: "fixing" e findingId; logo depois do commit dele, a mesma ferramenta com kind: "fixed", findingId e commit (o sha).',
+    "   Durante a correção, rode só o teste do achado, filtrado pelo caso (-t \"<caso>\"); antes da entrega (passo 7), " +
+      "uma rodada só dos testes dos arquivos que você mexeu e o typecheck do pacote tocado, nunca a suíte inteira (antes do merge o vibehub " +
+      "roda o verify:changed do repositório). Corrija o que falhar e rode só o que falhou: não rode de novo o teste que já passou sem que o código dele mudasse.",
     "   Quando a pessoa responder uma question: se a resposta pede mudança, corrija como no passo 5, entregue (passo 7) e " +
       "marque fixed com o commit; se não pede, marque com status \"decided\" e decision (a decisão dela, numa frase). Nos " +
       "dois casos, se o done já foi gravado, grave de novo o relatório done (passo 8).",
     ...(a.coauthorTrailer ? [`   Em cada commit, termine a mensagem com esta linha (o crédito do coautor no Git): ${a.coauthorTrailer}`] : []),
     "6. Reconferência: dispare UM subagente novo, sem o seu contexto, para revisar só git diff <sha analisado>..HEAD, " +
-      "procurando bug que a própria correção criou. Achado com prova: corrija do mesmo jeito (uma volta a mais, só uma).",
+      "procurando bug que a própria correção criou. Achado com prova: corrija do mesmo jeito (uma volta a mais, só uma). " +
+      `Ao fim, chame vibehub_analysis_step com ${reportTarget}, kind: "recheck" e outcome: "clean", ou "found" com a note do que achou.`,
     `7. Entregue as correções: chame vibehub_deliver com card = "${a.cardId}" e branch = "${a.base}", sem title nem body ` +
       "(a descrição do PR é do autor) e sem authorized (você não mergeia por conta própria). Os commits vão para a branch da PR. " +
       // Never the step-1 reset here: it would drop the fix commits that have not gone up yet.
@@ -662,10 +720,17 @@ export function analysisPrompt(a: AnalysisInput): string {
     `8. Chame vibehub_analysis_report de novo, com stage: "done": o mesmo headSha do passo 1 (não o das correções), ` +
       "as mesmas dimensions do passo 3, inclusive o unverifiedCount, e os mesmos findings, cada um com status " +
       "\"fixed\" e o commit, \"decided\" com a decision (question que a pessoa já respondeu sem pedir mudança) ou " +
-      "\"open\" (question ainda sem resposta, suggestion e o que não corrigiu, com o motivo no summary).",
-    `9. Comente cada achado na linha do diff, na sua conta: gh api repos/{owner}/{repo}/pulls/${a.prNumber}/comments ` +
-      "(body com o problema, a prova e o commit que corrigiu; commit_id = o head entregue, path, line). Achado sem linha " +
-      `vai no resumo. Publique o resumo como review da PR: gh pr review ${a.prNumber} --comment --body "<resumo>", com o ` +
-      "que achou, o que corrigiu (sha), as perguntas em aberto e as sugestões. O mesmo resumo, curto, no chat deste card.",
+      "\"open\" (question ainda sem resposta, suggestion e o que não corrigiu, com o motivo no summary). O selo do painel " +
+      "sai do último done: toda correção entregue depois do done (verificação vermelha, reconferência) grava o done de novo, com os status novos.",
+    "9. Publique tudo numa única revisão COMMENT da PR, na sua conta: grave fora do repositório um review.json com " +
+      '{ "commit_id": "<o head entregue>", "event": "COMMENT", "body": "<resumo>", "comments": [{ "path", "line", ' +
+      '"side": "RIGHT", "body" }] } e rode ' +
+      `gh api repos/{owner}/{repo}/pulls/${a.prNumber}/reviews --method POST --input review.json. Um comentário por ` +
+      "achado com linha no diff (o problema, a prova e o commit que corrigiu); o achado sem linha vai no resumo, que diz " +
+      "o que achou, o que corrigiu (sha), as perguntas em aberto e as sugestões. Se o GitHub recusar a revisão (422, um " +
+      "comentário com linha fora do diff), leve esse achado para o resumo e publique de novo; um rascunho PENDING que " +
+      "sobrar se apaga antes (gh api .../reviews/<id> --method DELETE). O mesmo resumo, curto, no chat deste card.",
+    "10. Pergunte as questions ainda abertas, todas numa chamada só da AskUserQuestion (uma pergunta por question, até 4 " +
+      "por chamada), cada uma com o conflito e as alternativas; com mais de 4, as seguintes vão na chamada seguinte.",
   ].join("\n");
 }

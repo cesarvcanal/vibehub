@@ -10,6 +10,14 @@ const FAILURE: PlatformFailure = {
 };
 
 describe("brief do card de investigação", () => {
+  it("com a ordem de merge, mergeia e conclui o card à mão, porque sem revisão o concludeWhenMerged não registra nada", () => {
+    const mergeStep = buildInvestigationBrief(FAILURE).split("\n").find((line) => line.startsWith("4.")) ?? "";
+    expect(mergeStep).toContain("`authorized: true`");
+    expect(mergeStep).not.toContain("concludeWhenMerged");
+    expect(mergeStep).toContain("vibehub_move_cards");
+    expect(mergeStep).toContain("`authorized: true` e from = o id deste card");
+  });
+
   it("leva o relato, rotula a hipótese e manda confirmar antes de corrigir e esperar a ordem de merge", () => {
     const brief = buildInvestigationBrief(FAILURE);
     for (const expectedPart of [
@@ -23,6 +31,45 @@ describe("brief do card de investigação", () => {
     const brief = buildInvestigationBrief({ ...FAILURE, explanation: "A entrega disse que publicou, mas não abriu PR." });
     expect(brief).toContain("O que a pessoa viu: A entrega disse que publicou, mas não abriu PR.");
     expect(buildInvestigationBrief(FAILURE)).not.toContain("O que a pessoa viu");
+  });
+
+  it("leva a explicação automática da IA rotulada como não confirmada, quando ela existe", () => {
+    const brief = buildInvestigationBrief({
+      ...FAILURE,
+      narrative: { context: "ctx-x", whatHappened: "aconteceu-x", cause: "causa-x", trigger: "person", triggerReason: "enviou agora" },
+    });
+    for (const expectedPart of ["Explicação automática (IA, não confirmada)", "ctx-x", "aconteceu-x", "causa-x", "Quem provocou: person (enviou agora)"]) {
+      expect(brief).toContain(expectedPart);
+    }
+    expect(buildInvestigationBrief(FAILURE)).not.toContain("Explicação automática");
+  });
+
+  it("manda gravar a conclusão para o painel antes de concluir o card, com ou sem PR", () => {
+    const lines = buildInvestigationBrief(FAILURE).split("\n");
+    const notABugStep = lines.find((line) => line.startsWith("1.")) ?? "";
+    const mergeStep = lines.find((line) => line.startsWith("4.")) ?? "";
+    expect(notABugStep).toContain("vibehub_failure_investigation_report");
+    expect(mergeStep).toContain("vibehub_failure_investigation_report");
+  });
+
+  it("investigada de novo, leva a conclusão anterior para o card não repetir o mesmo caminho", () => {
+    const brief = buildInvestigationBrief({
+      ...FAILURE,
+      previousInvestigationReport: {
+        verdict: "not_a_bug", conclusion: "conclusao-x", howItHappened: "como-x", cause: "causa-x", resolution: "resolve-x",
+        pendingDecision: "decisao-x", reportedAt: 0,
+      },
+    });
+    for (const expectedPart of ["Investigação anterior", "not_a_bug", "conclusao-x", "como-x", "causa-x", "resolve-x", "decisao-x"]) {
+      expect(brief).toContain(expectedPart);
+    }
+    expect(buildInvestigationBrief(FAILURE)).not.toContain("Investigação anterior");
+  });
+
+  it("erro de tela avisa que sintoma e evidência vieram do navegador de um usuário", () => {
+    const screenBrief = buildInvestigationBrief({ ...FAILURE, source: "screen_error", component: "front" });
+    expect(screenBrief).toContain("vieram do navegador de um usuário");
+    expect(buildInvestigationBrief(FAILURE)).not.toContain("vieram do navegador de um usuário");
   });
 
   it("não cita os cards de origem: o card de correção não lê nada além do relato", () => {

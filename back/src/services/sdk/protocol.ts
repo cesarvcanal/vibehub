@@ -209,6 +209,7 @@ export interface ResultEvent {
   sessionId?: string;
   result?: string;
   permissionDenials?: unknown[];
+  turnActive?: boolean;
 }
 /**
  * ONE invocable command of the card's session — a SKILL, a plugin command, a project command in
@@ -319,6 +320,8 @@ export interface ConversationResetEvent { type: "conversation_reset"; trigger?: 
  */
 export interface LoginFailedEvent { type: "login_failed" }
 export interface LoginRestoredEvent { type: "login_restored" }
+export interface SubscriptionDisabledEvent { type: "subscription_disabled" }
+export type AccountAccessLossEvent = LoginFailedEvent | SubscriptionDisabledEvent;
 export interface UsageLimitedEvent { type: "usage_limited"; rateLimit?: unknown }
 /** The driver is up and ready to accept the first user message. The back stamps `turnActive` on
  *  every `ready` it sends (real or synthesized on reattach) with the manager's live turn count, so
@@ -371,6 +374,7 @@ export type DriverEvent =
   | BackgroundTasksEvent
   | RateLimitEvent
   | LoginFailedEvent
+  | SubscriptionDisabledEvent
   | UsageLimitedEvent
   | ContextUsageEvent
   | ConversationResetEvent
@@ -411,6 +415,7 @@ const DRIVER_EVENT_TYPES = new Set([
   "background_tasks",
   "rate_limit",
   "login_failed",
+  "subscription_disabled",
   "usage_limited",
   "context_usage",
   "conversation_reset",
@@ -569,6 +574,8 @@ export function buildSupersedeText(original: string, text: string): string {
   );
 }
 
+export const BACKGROUND_NOTICE_LIST_MAX = 8;
+
 /**
  * The answer to an ORPHANED question card, on its way to the model as a plain user message.
  *
@@ -592,9 +599,17 @@ export function buildOrphanAnswerText(
   // The restart that left the card up also killed what was running in the background — its completion
   // notice will never arrive, and the agent would sit waiting for it.
   // Only the quoted command is disarmed; the answer is the person's speech and counts as they wrote it.
-  const list = defusedCommandList(lostBackground.slice(0, 8));
+  const list = defusedCommandList(lostBackground.slice(0, BACKGROUND_NOTICE_LIST_MAX));
   return `${text}\n\nO reinício também encerrou o que estava rodando em segundo plano — o resultado disso não vai ` +
     `chegar:\n${list}\nConfira o estado atual, rode de novo o que ainda for necessário e siga até o fim.`;
+}
+
+export function appendStoppedTasksNotice(text: string, stoppedTasks: readonly string[]): string {
+  const isSlashCommand = text.trimStart().startsWith("/");
+  if (stoppedTasks.length === 0 || isSlashCommand) return text;
+  const list = defusedCommandList(stoppedTasks.slice(0, BACKGROUND_NOTICE_LIST_MAX));
+  return `${text}\n\n[vibehub: o que rodava em segundo plano foi parado antes de terminar e o resultado não vai chegar:]\n` +
+    `${list}\nNão diga que ainda está rodando; rode de novo o que ainda for necessário.`;
 }
 
 /** The request that accompanies answers from different people to the same card. */
@@ -773,11 +788,33 @@ export function parseSdkClientFrame(raw: string): DriverControl | null {
  * indicator that vanishes early, never a phantom turn); `null` = not a typing frame. PURE.
  */
 export function parseTypingFrame(raw: string): boolean | null {
+  return parseActiveFlagFrame(raw, "typing");
+}
+
+export function parseVoiceCallFrame(raw: string): boolean | null {
+  return parseActiveFlagFrame(raw, "voice_call");
+}
+
+const QUEUED_NOTE_MAX_TEXT = 4_000;
+
+export function parseQueuedNoteFrame(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith("{")) return null;
+  try {
+    const parsed = JSON.parse(trimmed) as { type?: unknown; text?: unknown };
+    if (parsed.type !== "queued_note") return null;
+    return typeof parsed.text === "string" ? parsed.text.slice(0, QUEUED_NOTE_MAX_TEXT) : "";
+  } catch {
+    return null;
+  }
+}
+
+function parseActiveFlagFrame(raw: string, frameType: "typing" | "voice_call"): boolean | null {
   const trimmed = raw.trim();
   if (!trimmed.startsWith("{")) return null;
   try {
     const parsed = JSON.parse(trimmed) as { type?: unknown; active?: unknown };
-    if (parsed.type !== "typing") return null;
+    if (parsed.type !== frameType) return null;
     return parsed.active === true;
   } catch {
     return null;

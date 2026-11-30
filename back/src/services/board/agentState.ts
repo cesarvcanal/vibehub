@@ -196,7 +196,7 @@ export function onCardDriverProbe(probe: DriverProbe): () => void {
 /**
  * What the card's driver is doing. With no probe registered (sdk layer not loaded, or a test that
  * only exercises tmux) the answer is `none` — the caller then falls back to the tmux probe exactly
- * as before. A probe that throws is ignored, never fatal: this decides a label on a header.
+ * as before.
  */
 export function cardDriverActivity(cardId: string): DriverActivity {
   let best: DriverActivity = "none";
@@ -300,6 +300,18 @@ const usageLimitProbes = new Set<UsageLimitProbe>();
 export function onCardUsageLimitProbe(probe: UsageLimitProbe): () => void {
   usageLimitProbes.add(probe);
   return () => usageLimitProbes.delete(probe);
+}
+
+type AccountSwitchProbe = (cardId: string) => boolean;
+const accountSwitchProbes = new Set<AccountSwitchProbe>();
+
+export function onCardAccountSwitchProbe(probe: AccountSwitchProbe): () => void {
+  accountSwitchProbes.add(probe);
+  return () => accountSwitchProbes.delete(probe);
+}
+
+export function cardSwitchingAccount(cardId: string): boolean {
+  return [...accountSwitchProbes].some((probe) => probe(cardId));
 }
 
 export function cardUsageLimit(cardId: string): CardUsageLimit | null {
