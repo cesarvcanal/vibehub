@@ -1808,7 +1808,6 @@ export const en: Record<string, string> = {
   "review.decision.stuck.others.other": "Impasse: waiting for {name} to decide {n} stuck items.",
   "review.decision.ai": "If the author's AI resolves or explains the doubt, the reviewer checks it and it goes away without anyone.",
   "review.decision.go": "Decide now",
-  "review.finding.where": "Where",
   "review.finding.why": "Why",
   "review.finding.problem": "The problem",
   "review.finding.fix": "How to fix",

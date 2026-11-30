@@ -1820,7 +1820,6 @@ export const ptBR: Record<string, string> = {
   "review.decision.stuck.others.other": "Impasse: esperando {name} decidir {n} itens travados.",
   "review.decision.ai": "Se a IA do autor resolver ou explicar a dúvida, o revisor confere e ela sai sem precisar de ninguém.",
   "review.decision.go": "Decidir agora",
-  "review.finding.where": "Onde",
   "review.finding.why": "Por quê",
   "review.finding.problem": "O problema",
   "review.finding.fix": "Como resolver",

@@ -562,7 +562,7 @@ describe("ReviewPanel — o que mostra", () => {
     const second = screen.getByText("Título do teste").closest("[data-testid=finding]") as HTMLElement;
     expect(within(second).getByText("sugestão")).toBeInTheDocument();
     expect(within(second).getByText("regra")).toBeInTheDocument();
-    expect(within(second).getByText("aberto")).toBeInTheDocument();
+    expect(within(second).queryByText("aberto")).toBeNull();
     const third = screen.getByText("Faz sentido?").closest("[data-testid=finding]") as HTMLElement;
     expect(within(third).getByText("dúvida")).toBeInTheDocument();
     expect(within(third).getByText("cenário")).toBeInTheDocument();
@@ -587,13 +587,16 @@ describe("ReviewPanel — o que mostra", () => {
     expect(screen.getByTestId("review-commits")).not.toHaveTextContent("andou");
   });
 
-  it("os cinco status têm o seu texto", async () => {
+  it("os status que mudaram têm o seu texto; o 'aberto' de todo item pendente não se repete em cada card", async () => {
     const statuses: [Finding["status"], string][] = [
-      ["open", "aberto"], ["fixed", "corrigido"], ["contested", "contestado"],
+      ["fixed", "corrigido"], ["contested", "contestado"],
       ["accepted_risk", "risco aceito"], ["dropped", "descartado"],
     ];
     open("aut", review({
-      findings: statuses.map(([status], i) => finding({ id: `s${i}`, title: `item ${status}`, status, severity: "suggestion" })),
+      findings: [
+        ...statuses.map(([status], i) => finding({ id: `s${i}`, title: `item ${status}`, status, severity: "suggestion" })),
+        finding({ id: "o", title: "item open", status: "open", severity: "suggestion" }),
+      ],
     }));
     await loaded();
     await openResolved();
@@ -601,6 +604,8 @@ describe("ReviewPanel — o que mostra", () => {
       const row = screen.getByText(`item ${status}`).closest("[data-testid=finding]") as HTMLElement;
       expect(within(row).getByText(label)).toBeInTheDocument();
     }
+    const openRow = screen.getByText("item open").closest("[data-testid=finding]") as HTMLElement;
+    expect(within(openRow).queryByText("aberto")).toBeNull();
   });
 
   it("achado derrubado aparece riscado", async () => {
@@ -1561,10 +1566,10 @@ describe("ReviewPanel — dúvidas e impasse", () => {
     }));
     await loaded();
     const card = cardOf("O cálculo está certo?");
-    expect(within(card).getByText("Onde").nextElementSibling).toHaveTextContent("src/a.ts:9");
-    expect(within(card).getByText("Por quê").nextElementSibling).toHaveTextContent("soma de centavos perde precisão");
-    expect(within(card).getByText("O problema").nextElementSibling).toHaveTextContent("O total do pedido sai com centavos a menos.");
-    expect(within(card).getByText("Como resolver").nextElementSibling).toHaveTextContent("trocar por Decimal");
+    expect(within(card).getAllByText("src/a.ts:9")).toHaveLength(2);
+    expect(within(card).getByText(/^Por quê:/).parentElement).toHaveTextContent("Por quê: cenário src/a.ts:9soma de centavos perde precisão");
+    expect(within(card).getByText(/^O problema:/).parentElement).toHaveTextContent("O problema: O total do pedido sai com centavos a menos.");
+    expect(within(card).getByText(/^Como resolver:/).parentElement).toHaveTextContent("Como resolver: trocar por Decimal");
   });
 
   it("problema longo no card vem recolhido, com ver mais / ver menos", async () => {
