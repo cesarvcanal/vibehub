@@ -226,6 +226,16 @@ describe("PrReviewBlock", () => {
     expect(screen.getByText(label)).toBeInTheDocument();
   });
 
+  it.each([
+    ["hub", "acompanha"],
+    ["author", "corrige"],
+  ] as const)("caso real (PR #633): no card com papel %s o bloco diz '%s' antes da rodada", (side, label) => {
+    renderApp(<PrReviewBlock cardId="c1" pr={PR} review={reviewOf({ phase: "reviewing", round: 1 })} side={side} onOpenPanel={() => {}} />);
+    expect(screen.getByText(label)).toBeInTheDocument();
+    expect(screen.getByText("rodada 1/3")).toBeInTheDocument();
+    expect(screen.getByTitle(new RegExp(`^Este card ${side === "hub" ? "anexou" : "corrige"} o PR #553`))).toBeInTheDocument();
+  });
+
   it("a cancelled review in a stale cache is no review: the block asks for one again", () => {
     renderApp(<PrReviewBlock cardId="c1" pr={PR} review={reviewOf({ phase: "cancelled" })} onOpenPanel={() => {}} />);
     expect(screen.getByText("sem revisão")).toBeInTheDocument();
