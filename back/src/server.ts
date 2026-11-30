@@ -32,6 +32,8 @@ import { cardSdkRoutes } from "./routes/cardSdk.js";
 import { voiceRoutes } from "./routes/voice.js";
 import { ensurePreviewOwner } from "./auth/previewProxyAuth.js";
 
+const API_PATH_PREFIXES = ["/api", "/mcp", "/oauth", "/.well-known"];
+
 export async function buildServer() {
   const app = Fastify({
     logger: false,
@@ -102,9 +104,7 @@ export async function buildServer() {
     logger.info({ staticDir }, "no built UI found — serving the API only (normal in development)");
   }
 
-  // external: MCP clients call /mcp at the root and probe OAuth metadata under /oauth and /.well-known (MCP authorization spec)
-  const isApiPath = (url: string): boolean =>
-    url.startsWith("/api") || url.startsWith("/mcp") || url.startsWith("/oauth") || url.startsWith("/.well-known");
+  const isApiPath = (url: string): boolean => API_PATH_PREFIXES.some((prefix) => url.startsWith(prefix));
 
   app.setNotFoundHandler(async (req, reply) => {
     if (isApiPath(req.url) || !hasBuiltUi) {
