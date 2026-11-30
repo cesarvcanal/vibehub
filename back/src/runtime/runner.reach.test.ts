@@ -92,6 +92,20 @@ describe("checkStatusHookReach", () => {
     expect(info).toHaveBeenCalledTimes(1);
   });
 
+  it("the recovery log names the alarm it clears, so the platform failure of that alarm closes", async () => {
+    runScript.mockResolvedValueOnce({ stdout: "401", stderr: "" });
+    await checkStatusHookReach();
+    const info = vi.spyOn(logger, "info").mockImplementation(() => undefined as never);
+    const error = vi.spyOn(logger, "error").mockImplementation(() => undefined as never);
+    runScript.mockResolvedValueOnce({ stdout: "000", stderr: "" }).mockResolvedValueOnce({ stdout: "000", stderr: "" });
+    await checkStatusHookReach();
+    await checkStatusHookReach();
+    runScript.mockResolvedValueOnce({ stdout: "401", stderr: "" });
+    await checkStatusHookReach();
+    const [alarmFields] = error.mock.calls[0] as [{ action: string }];
+    expect(info.mock.calls[0]?.[0]).toMatchObject({ recoversAction: alarmFields.action });
+  });
+
   it("an unknown pass between two failures does not reset the count toward the alarm", async () => {
     const error = vi.spyOn(logger, "error").mockImplementation(() => undefined as never);
     runScript.mockResolvedValueOnce({ stdout: "401", stderr: "" });
