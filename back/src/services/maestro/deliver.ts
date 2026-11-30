@@ -87,6 +87,7 @@ export interface GateResult {
   headSha?: string;
   noCi?: true;
   pending?: true;
+  unread?: true;
 }
 
 export const FULL_SHA_RE = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i;
@@ -1119,6 +1120,7 @@ async function ciGate(
   return {
     passed: ci.verdict === "pass", output: ci.output,
     ...(ci.headSha ? { headSha: ci.headSha } : {}), ...(ci.verdict === "pending" ? { pending: true as const } : {}),
+    ...(ci.verdict === "error" ? { unread: true as const } : {}),
   };
 }
 

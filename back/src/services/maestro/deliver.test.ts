@@ -1381,6 +1381,22 @@ describe("gateAtCommit (o gate do merge da revisão, no commit aprovado)", () =>
     expect(scripts().find((s) => s.includes("gh pr checks"))).toContain(`HEAD='${SHA}'`);
   });
 
+  it("caso real (PR #672): o GitHub recusa a leitura por limite de consultas — vermelho marcado como CI não lido, com o que o gh disse", async () => {
+    const { deliver, card } = await makeCard();
+    wire({ ci: "GraphQL: API rate limit exceeded for user ID 1234." });
+    expect(await deliver.gateAtCommit(card.id, PR, SHA)).toMatchObject({
+      passed: false, unread: true, output: expect.stringContaining("API rate limit exceeded"),
+    });
+  });
+
+  it("checks vermelhos de verdade não são marcados como CI não lido", async () => {
+    const { deliver, card } = await makeCard();
+    wire({ ci: '[{"name":"back","bucket":"fail"}]' });
+    const gate = await deliver.gateAtCommit(card.id, PR, SHA);
+    expect(gate).toMatchObject({ passed: false });
+    expect(gate.unread).toBeUndefined();
+  });
+
   it("sha que não é completo é recusado antes de qualquer script", async () => {
     const { deliver, card } = await makeCard();
     wire();
