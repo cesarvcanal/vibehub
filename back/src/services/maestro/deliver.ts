@@ -1,7 +1,7 @@
 import { hostExecutor, shQuote, assertSafeRemotePath } from "../../runtime/host.js";
 import { config } from "../../config/env.js";
 import {
-  getCard, getCardWithProject, getProject, listCards, assertBranchName, listGithubConnections, recordCardPr, markCardPrMerged, type Card, type Project,
+  getCard, getCardWithProject, getProject, listCards, assertBranchName, assertRepoFullName, listGithubConnections, recordCardPr, markCardPrMerged, type Card, type Project,
 } from "../board/registry.js";
 import { cardWorkPaths, cardBranch } from "../board/workspace.js";
 import { projectRepoKey } from "../import/import.js";
@@ -92,8 +92,6 @@ export interface GateResult {
 }
 
 export const FULL_SHA_RE = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i;
-
-const REPO_FULL_NAME_RE = /^[\w.-]+\/[\w.-]+$/;
 
 const OUTPUT_TAIL_BYTES = 4_000;
 
@@ -452,7 +450,7 @@ async function postPrComments(
 export function buildResolvePrScript(
   containerName: string, token: string, repo: string, branch: string, target: string,
 ): string {
-  if (!REPO_FULL_NAME_RE.test(repo)) throw new Error(`not a GitHub repository (owner/repo): ${repo}`);
+  assertRepoFullName(repo);
   const body = [
     ...ghTokenPreamble(token),
     `if ! J=$(gh pr list --repo ${shQuote(repo)} --head ${shQuote(branch)} --base ${shQuote(target)} --state open --json url,headRefOid ` +
