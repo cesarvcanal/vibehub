@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { CirclePause, GitMerge, Loader2, MessageCircleQuestion, RotateCcw, X } from "lucide-react";
+import { CircleCheck, CirclePause, GitMerge, Loader2, MessageCircleQuestion, RotateCcw, X } from "lucide-react";
 import { Badge, BADGE_TEXT, type BadgeTone } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -11,10 +11,11 @@ import { AnalysisConversation } from "@/features/board/components/AnalysisConver
 import { Markdown } from "@/features/board/components/ChatView";
 import { PanelFrame, TabButton } from "@/features/board/components/ReviewPanelView";
 import { boardApi } from "@/features/board/api";
-import { analysisProgress, cardAnalysisKey, type AnalysisProgress } from "@/features/board/lib/analysis";
+import { analysisProgress, cardAnalysisKey, cardMayRunFleet, type AnalysisProgress } from "@/features/board/lib/analysis";
 import type { CardState } from "@/features/board/lib/board";
 import { mergeFailure } from "@/features/board/lib/review";
 import { useCardAnalysis } from "@/features/board/lib/useCardAnalysis";
+import { AnalysisReportLoading, AnalysisReportPending } from "@/features/review/components/AnalysisReportPlaceholder";
 import { apiErrorMessage } from "@/lib/apiError";
 import { useT, type Translate } from "@/i18n";
 import { cn } from "@/lib/utils";
@@ -33,7 +34,7 @@ const VERDICT_TONE: Record<AnalysisVerdict, BadgeTone> = { apt: "ok", not_apt: "
 
 function mergeRefusalTitle(reason: string, t: Translate): string {
   if (reason === "gate") return t("analysis.merge.refused.gate");
-  if (reason === "no_ci") return t("analysis.merge.refused.noCi");
+  if (reason === "no_verify_script") return t("analysis.merge.refused.noVerifyScript");
   if (reason === "conflict") return t("analysis.merge.refused.conflict");
   return t("analysis.merge.refused.other");
 }
@@ -41,7 +42,7 @@ function mergeRefusalTitle(reason: string, t: Translate): string {
 export function AnalysisPanel({ cardId, cardState, onClose }: { cardId: string; cardState?: CardState; onClose: () => void }) {
   const t = useT();
   const analysisQuery = useCardAnalysis(cardId, { enabled: true });
-  const [tab, setTab] = React.useState<"report" | "conversation">("report");
+  const [tab, setTab] = React.useState<"report" | "conversation">("conversation");
   const read = analysisQuery.data;
   const progress = read?.analysis && cardState ? analysisProgress(read.verdict, cardState.kind) : null;
   const header = (
@@ -70,9 +71,13 @@ export function AnalysisPanel({ cardId, cardState, onClose }: { cardId: string; 
         <TabButton active={tab === "report"} onClick={() => setTab("report")}>{t("analysis.tab.report")}</TabButton>
       </div>
       <div role="tabpanel" hidden={tab !== "report"} className={cn("min-h-0 flex-1 flex-col gap-3", tab === "report" ? "flex" : "hidden")}>
-        {analysisQuery.isPending ? <p className="text-xs text-muted-foreground">{t("common.loading")}</p> : null}
+        {analysisQuery.isPending ? <AnalysisReportLoading /> : null}
         {analysisQuery.isError ? <p className="text-xs text-destructive">{apiErrorMessage(analysisQuery.error)}</p> : null}
-        {read && !read.analysis ? <p className="text-xs text-muted-foreground">{t("analysis.panel.empty")}</p> : null}
+        {read && !read.analysis ? (
+          cardMayRunFleet(cardState?.kind)
+            ? <AnalysisReportPending />
+            : <p className="text-xs text-muted-foreground">{t("analysis.conversation.empty")}</p>
+        ) : null}
         {read?.analysis ? <AnalysisBody read={read} /> : null}
       </div>
       {tab === "conversation" ? (
@@ -147,7 +152,7 @@ function AnalysisMerge({ cardId, read, rereading }: { cardId: string; read: Anal
   if (gateState === "failed" && !merging) {
     return (
       <div role="alert" className="flex shrink-0 flex-col gap-1.5 rounded-md border border-destructive/40 bg-destructive/5 p-2 text-xs">
-        <p className="font-medium text-destructive">{t(read.mergeGate?.noCi ? "analysis.mergeGate.noCi" : "analysis.mergeGate.failed")}</p>
+        <p className="font-medium text-destructive">{t(read.mergeGate?.noVerifyScript ? "analysis.mergeGate.noVerifyScript" : "analysis.mergeGate.failed")}</p>
         {read.mergeGate?.output ? (
           <pre className="max-h-32 overflow-y-auto whitespace-pre-wrap break-words font-mono text-[11px] text-muted-foreground">{read.mergeGate.output}</pre>
         ) : null}
@@ -171,16 +176,9 @@ function AnalysisMerge({ cardId, read, rereading }: { cardId: string; read: Anal
     if (gateRunning) return t("analysis.mergeGate.runningButton");
     return t(refusal ? "analysis.merge.retry" : "analysis.merge", { n: prNumber });
   };
+  const passedSha = gateState === "passed" && !merging ? read.mergeGate?.sha : undefined;
   return (
     <div className="flex shrink-0 flex-col gap-1.5">
-      {gateRunning ? (
-        <p role="status" className="flex items-center gap-1.5 rounded-md border border-sky-500/30 bg-sky-500/10 px-2.5 py-1.5 text-xs text-sky-300">
-          <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" /> {t("analysis.mergeGate.running")}
-        </p>
-      ) : null}
-      {gateState === "passed" && read.mergeGate?.sha && !merging ? (
-        <p className={`text-xs ${BADGE_TEXT.ok}`}>{t("analysis.mergeGate.passed", { sha: read.mergeGate.sha.slice(0, 7) })}</p>
-      ) : null}
       {refusal ? (
         <div role="alert" className="flex flex-col gap-1 rounded-md border border-destructive/40 bg-destructive/5 p-2 text-xs">
           <p className="font-medium text-destructive">{mergeRefusalTitle(refusal.reason, t)}</p>
@@ -189,11 +187,29 @@ function AnalysisMerge({ cardId, read, rereading }: { cardId: string; read: Anal
           ) : null}
         </div>
       ) : null}
-      <Button type="button" size="sm" className="self-start" disabled={mergeBlocked} onClick={() => merge.mutate()}>
-        {mergeBlocked ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <GitMerge className="h-3.5 w-3.5" />}
-        {mergeLabel()}
-      </Button>
-      {merging ? <p className="text-xs text-muted-foreground">{t("analysis.merge.running")}</p> : null}
+      <div
+        className={cn(
+          "flex flex-wrap items-center justify-end gap-x-3 gap-y-1.5 text-xs",
+          (passedSha || gateRunning || merging) && "rounded-md border border-border/60 bg-background/40 px-2.5 py-1.5",
+          passedSha && "border-emerald-500/30 bg-emerald-500/5",
+        )}
+      >
+        {gateRunning ? (
+          <p role="status" className="flex min-w-0 flex-1 basis-48 items-center gap-1.5 text-sky-300">
+            <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" /> {t("analysis.mergeGate.running")}
+          </p>
+        ) : null}
+        {passedSha ? (
+          <p className={cn("flex min-w-0 flex-1 basis-48 items-center gap-1.5", BADGE_TEXT.ok)}>
+            <CircleCheck aria-hidden className="h-3.5 w-3.5 shrink-0" /> {t("analysis.mergeGate.passed", { sha: passedSha.slice(0, 7) })}
+          </p>
+        ) : null}
+        {merging ? <p className="min-w-0 flex-1 basis-48 text-muted-foreground">{t("analysis.merge.running")}</p> : null}
+        <Button type="button" size="sm" className="h-7 shrink-0 gap-1.5 px-2.5 text-xs [&_svg]:size-3.5" disabled={mergeBlocked} onClick={() => merge.mutate()}>
+          {mergeBlocked ? <Loader2 className="animate-spin" /> : <GitMerge />}
+          {mergeLabel()}
+        </Button>
+      </div>
       {refusedByClick ? <p className="whitespace-pre-wrap text-xs text-destructive">{refusedByClick}</p> : null}
       {unconfirmed ? <p role="alert" className="text-xs text-destructive">{t("analysis.merge.unconfirmed")}</p> : null}
     </div>

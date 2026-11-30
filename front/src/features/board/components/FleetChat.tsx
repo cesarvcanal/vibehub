@@ -1,6 +1,6 @@
 import * as React from "react";
-import { AlertCircle, BookCheck, Bot, Braces, Bug, ChevronRight, FlaskConical, Gauge, Scale, ShieldCheck, Telescope, type LucideIcon } from "lucide-react";
-import type { AnalysisDimension } from "@/api/types";
+import { AlertCircle, BookCheck, Bot, Braces, Bug, ChevronRight, Combine, FlaskConical, Gauge, Scale, ShieldCheck, Telescope, type LucideIcon } from "lucide-react";
+import { ANALYSIS_DIMENSIONS, type AnalysisDimension } from "@/api/types";
 import { Markdown } from "@/features/board/components/ChatView";
 import { TypingDots } from "@/features/board/components/PeerTypingIndicator";
 import {
@@ -16,10 +16,13 @@ const ENTRY_TEST_ID: Record<FleetChatEntry["kind"], string> = {
   stopped: "fleet-chat-stopped",
 };
 
-type AgentTone = AnalysisDimension | "context" | "judge" | "other";
+type AgentTone = AnalysisDimension | "context" | "consolidation" | "judge" | "other";
+
+const MESSAGE_ARRIVAL = "origin-bottom-left animate-message-arrival motion-reduce:animate-none";
 
 const TONE_STYLE: Record<AgentTone, { icon: LucideIcon; solid: string; outline: string; name: string }> = {
   context: { icon: Telescope, solid: "bg-teal-400", outline: "border-teal-400 text-teal-300", name: "text-teal-300" },
+  consolidation: { icon: Combine, solid: "bg-cyan-400", outline: "border-cyan-400 text-cyan-300", name: "text-cyan-300" },
   judge: { icon: Scale, solid: "bg-amber-400", outline: "border-amber-400 text-amber-300", name: "text-amber-300" },
   correctness: { icon: Bug, solid: "bg-sky-400", outline: "border-sky-400 text-sky-300", name: "text-sky-300" },
   security: { icon: ShieldCheck, solid: "bg-rose-400", outline: "border-rose-400 text-rose-300", name: "text-rose-300" },
@@ -36,6 +39,7 @@ function agentTone(role: AgentRole): AgentTone {
     case "verification":
       return role.dimension;
     case "context":
+    case "consolidation":
     case "judge":
     case "other":
       return role.kind;
@@ -60,8 +64,14 @@ export interface FleetAgentState {
 
 type AgentDetail = (agent: FleetAgentState) => React.ReactNode;
 
-export function FleetChat({ entries, label, agentDetail }: { entries: FleetChatEntry[]; label: string; agentDetail?: AgentDetail }) {
+export function FleetChat({ entries, label, agentDetail, allArriveLive = false }: {
+  entries: FleetChatEntry[];
+  label: string;
+  agentDetail?: AgentDetail;
+  allArriveLive?: boolean;
+}) {
   const [openEntryIds, setOpenEntryIds] = React.useState<ReadonlySet<string>>(new Set());
+  const [entryIdsOnOpen] = React.useState<ReadonlySet<string>>(() => new Set(allArriveLive ? [] : entries.map((entry) => entry.id)));
   const toggleEntry = (entryId: string) => {
     setOpenEntryIds((open) => {
       const next = new Set(open);
@@ -74,8 +84,14 @@ export function FleetChat({ entries, label, agentDetail }: { entries: FleetChatE
       {entries.map((entry, index) => {
         const continues = entries[index - 1]?.speaker.agentId === entry.speaker.agentId;
         const detailOpen = agentDetail ? openEntryIds.has(entry.id) : undefined;
+        const arrived = !entryIdsOnOpen.has(entry.id);
         return (
-          <li key={entry.id} id={chatEntryDomId(entry.id)} className={cn("flex min-w-0 items-end gap-2", !continues && index > 0 && "mt-1")}>
+          <li
+            key={entry.id}
+            id={chatEntryDomId(entry.id)}
+            data-arrived={arrived}
+            className={cn("flex min-w-0 items-end gap-2", !continues && index > 0 && "mt-1", arrived && MESSAGE_ARRIVAL)}
+          >
             {continues ? <span className="w-7 shrink-0" aria-hidden="true" /> : <Avatar speaker={entry.speaker} />}
             <ChatBubble
               entry={entry}
@@ -94,22 +110,104 @@ export function FleetChat({ entries, label, agentDetail }: { entries: FleetChatE
 
 function Avatar({ speaker }: { speaker: ChatSpeaker }) {
   const role = agentRole(speaker.label);
-  const tone = agentTone(role);
-  const style = TONE_STYLE[tone];
-  const isVerification = role.kind === "verification";
-  const Icon = style.icon;
+  return <ToneAvatar tone={agentTone(role)} isVerification={role.kind === "verification"} />;
+}
+
+export function ToneAvatar({ tone, isVerification, className, gatherIndex }: {
+  tone: AgentTone;
+  isVerification: boolean;
+  className?: string;
+  gatherIndex?: number;
+}) {
+  const toneStyle = TONE_STYLE[tone];
+  const Icon = toneStyle.icon;
+  const gathers = gatherIndex !== undefined;
   return (
     <span
       aria-hidden="true"
       data-tone={tone}
       data-verification={isVerification}
+      style={gathers ? { animationDelay: `${gatherIndex * GATHER_STAGGER_MS}ms` } : undefined}
       className={cn(
         "grid h-7 w-7 shrink-0 place-items-center rounded-full",
-        isVerification ? cn("border-2 bg-background", style.outline) : cn("text-background", style.solid),
+        isVerification ? cn("border-2 bg-background", toneStyle.outline) : cn("text-background", toneStyle.solid),
+        gathers && "animate-fleet-gather motion-reduce:animate-none",
+        className,
       )}
     >
       <Icon className="h-3.5 w-3.5" />
     </span>
+  );
+}
+
+const FLEET_LINEUP: readonly AgentTone[] = ["context", ...ANALYSIS_DIMENSIONS, "judge"];
+
+const GATHER_STAGGER_MS = 220;
+
+const GHOST_BUBBLES: readonly { tone: AgentTone; lineWidths: readonly string[]; fade: string }[] = [
+  { tone: "context", lineWidths: ["w-40", "w-28"], fade: "opacity-100" },
+  { tone: "security", lineWidths: ["w-32"], fade: "opacity-70" },
+  { tone: "correctness", lineWidths: ["w-44", "w-36", "w-20"], fade: "opacity-40" },
+];
+
+export function FleetGathering({ title, body }: { title: string; body: string }) {
+  return (
+    <section role="status" aria-label={title} className="flex min-w-0 flex-col gap-5 py-6">
+      <div className="flex flex-col items-center gap-3 text-center">
+        <div className="flex -space-x-1.5">
+          {FLEET_LINEUP.map((tone, index) => (
+            <ToneAvatar
+              key={tone}
+              tone={tone}
+              isVerification={false}
+              className="ring-2 ring-background"
+              gatherIndex={index}
+            />
+          ))}
+        </div>
+        <p className="flex items-center gap-2 text-sm font-semibold">
+          <TypingDots />
+          {title}
+        </p>
+        <p className="max-w-[34ch] text-xs leading-relaxed text-muted-foreground">{body}</p>
+      </div>
+      <GhostBubbles />
+    </section>
+  );
+}
+
+export function FleetChatSkeleton() {
+  const t = useT();
+  return (
+    <section role="status" aria-label={t("analysis.conversation.loading")} className="flex min-w-0 flex-col gap-3">
+      <div aria-hidden="true" className="flex items-center gap-1.5">
+        <span className="h-3.5 w-3.5 animate-pulse rounded-full bg-sky-400/40 motion-reduce:animate-none" />
+        <span className="h-2.5 w-52 max-w-full animate-pulse rounded-full bg-muted-foreground/25 motion-reduce:animate-none" />
+      </div>
+      <GhostBubbles avatarsGather />
+    </section>
+  );
+}
+
+function GhostBubbles({ avatarsGather = false }: { avatarsGather?: boolean }) {
+  return (
+    <ol aria-hidden="true" className="flex min-w-0 flex-col gap-2.5">
+      {GHOST_BUBBLES.map((bubble, index) => (
+        <li key={bubble.tone} className={cn("flex items-end gap-2", bubble.fade)}>
+          <ToneAvatar
+            tone={bubble.tone}
+            isVerification={false}
+            className={avatarsGather ? undefined : "opacity-60"}
+            gatherIndex={avatarsGather ? index : undefined}
+          />
+          <div className="flex animate-pulse flex-col gap-1.5 rounded-xl rounded-bl-sm bg-muted px-2.5 py-2 motion-reduce:animate-none">
+            {bubble.lineWidths.map((width, lineIndex) => (
+              <span key={`${width}-${lineIndex}`} className={cn("h-2 max-w-full rounded-full bg-muted-foreground/30", width)} />
+            ))}
+          </div>
+        </li>
+      ))}
+    </ol>
   );
 }
 
@@ -279,6 +377,8 @@ function fleetAgentName(label: string, t: Translate): string {
   switch (role.kind) {
     case "context":
       return t("review.fleet.agent.context");
+    case "consolidation":
+      return t("review.fleet.agent.consolidation");
     case "judge":
       return t("review.fleet.agent.judge");
     case "review":

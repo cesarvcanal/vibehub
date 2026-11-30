@@ -2,7 +2,8 @@ import { hostExecutor, shQuote, assertSafeRemotePath } from "../../runtime/host.
 import { config } from "../../config/env.js";
 import { getCardWithProject, assertBranchName } from "../board/registry.js";
 import { cardWorkPaths, cardBranch } from "../board/workspace.js";
-import { cardConnectionToken, ghTokenPreamble } from "./deliver.js";
+import { cardConnectionToken } from "./deliver.js";
+import { ghTokenPreamble } from "./runnerScript.js";
 import { logger } from "../../utils/logger.js";
 
 /**

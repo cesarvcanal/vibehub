@@ -77,10 +77,14 @@ async function boot({ backups, cardAccount, beforeContinuation, startDriverFails
     emit(driverIndex, { type: "login_failed" });
     emit(driverIndex, { type: "result", subtype: "success", isError: true, result: "Invalid API key · Please run /login" });
   };
+  const refuseSubscription = (driverIndex: number) => {
+    emit(driverIndex, { type: "subscription_disabled" });
+    emit(driverIndex, { type: "result", subtype: "success", isError: true, result: "Your organization has disabled Claude subscription access for Claude Code" });
+  };
   const notes = async () => (await history.readHistory(card.id))
     .filter((event) => event.type === "system_note")
     .map((event) => (event as { text: string }).text);
-  return { manager, registry, agentState, backupSwitch, card, session, spawned, restarted, emit, userWrites, refuseForUsage, refuseLogin, notes };
+  return { manager, registry, agentState, backupSwitch, card, session, spawned, restarted, emit, userWrites, refuseForUsage, refuseLogin, refuseSubscription, notes };
 }
 
 describe("troca automática para a conta reserva no chat nativo", () => {
@@ -94,6 +98,19 @@ describe("troca automática para a conta reserva no chat nativo", () => {
     expect((await world.registry.getCard(world.card.id))?.accountSlug).toBe("cesar");
     expect(world.restarted).toEqual([world.card.id]);
     expect((await world.notes()).some((note) => note.includes("albert") && note.includes("Seguindo na conta cesar"))).toBe(true);
+  });
+
+  it("conta cuja organização desativou o acesso por assinatura troca para a reserva, e o chat diz o motivo", async () => {
+    const world = await boot({ backups: [["albert", "cesar"]], cardAccount: "albert" });
+    world.manager.sendAgentTurn(world.session, "abre o PR", ORDER);
+
+    world.refuseSubscription(0);
+
+    await vi.waitFor(() => expect(world.userWrites(1)).toEqual([world.backupSwitch.BACKUP_SWITCH_CONTINUE_TEXT]));
+    expect((await world.registry.getCard(world.card.id))?.accountSlug).toBe("cesar");
+    expect(await world.notes()).toContain(
+      "A organização da conta albert desativou o acesso por assinatura ao Claude Code. Seguindo na conta cesar.",
+    );
   });
 
   it("depois da troca a revisão não espera a renovação da conta antiga", async () => {
@@ -184,6 +201,29 @@ describe("troca automática para a conta reserva no chat nativo", () => {
     await vi.waitFor(async () => expect((await world.notes()).some((note) => note.startsWith(world.backupSwitch.BACKUP_CHAIN_EXHAUSTED_NOTE) && note.includes("albert, cesar"))).toBe(true));
     expect(world.spawned).toHaveLength(2);
     expect((await world.registry.getCard(world.card.id))?.accountSlug).toBe("cesar");
+  });
+
+  it("cadeia esgotada pela organização que desativou o acesso: o chat não manda esperar limite, diz o que fazer", async () => {
+    const world = await boot({ backups: [["albert", "cesar"]], cardAccount: "albert" });
+    world.manager.sendAgentTurn(world.session, "abre o PR", ORDER);
+    world.refuseSubscription(0);
+    await vi.waitFor(() => expect(world.userWrites(1)).toHaveLength(1));
+
+    world.refuseSubscription(1);
+
+    await vi.waitFor(async () => expect(await world.notes()).toContain(
+      `${world.backupSwitch.BACKUP_CHAIN_EXHAUSTED_NOTE} (albert, cesar). ${world.backupSwitch.CHAIN_NEEDS_ACCESS_NOTE}`,
+    ));
+  });
+
+  it("a ordem de continuar na reserva não diz que a conta ficou sem limite quando a recusa foi da organização", async () => {
+    const world = await boot({ backups: [["albert", "cesar"]], cardAccount: "albert" });
+    world.manager.sendAgentTurn(world.session, "abre o PR", ORDER);
+
+    world.refuseSubscription(0);
+
+    await vi.waitFor(() => expect(world.userWrites(1)).toHaveLength(1));
+    expect(world.userWrites(1)[0]).not.toContain("sem limite");
   });
 
   it("cadeia esgotada: a aba aberta recebe o aviso na hora", async () => {

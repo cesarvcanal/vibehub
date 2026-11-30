@@ -35,6 +35,10 @@ const CARD_ACTIVITY: Record<CardStateKind, CardActivity> = {
   done: "filedByPerson",
 };
 
+export function cardMayRunFleet(cardState: CardStateKind | undefined): boolean {
+  return cardState === undefined || cardState === "working";
+}
+
 export function analysisProgress(verdict: AnalysisVerdict, cardState: CardStateKind): AnalysisProgress | null {
   const activity = CARD_ACTIVITY[cardState];
   if (activity === "filedByPerson") return null;

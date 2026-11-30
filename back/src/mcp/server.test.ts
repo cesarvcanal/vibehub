@@ -66,6 +66,11 @@ describe("MCP server instructions (the maestro persona)", () => {
     expect(cardToolDescription("vibehub_report_platform_failure")).toMatch(/ended cleanly[^.]*errors of the project's own code/);
   });
 
+  it("ensina o agente a diagnosticar a demora de uma ordem numa leitura só, sem matar nada sem OK", () => {
+    expect(INSTRUCTIONS).toContain("An order taking too long: `vibehub_diagnose_slowness`");
+    expect(cardToolDescription("vibehub_diagnose_slowness")).toMatch(/NEVER kill anything without the user's OK/);
+  });
+
   it("manda investigar a fonte, relatar inconsistência e queixa do usuário e contar a resposta sem prometer correção", () => {
     const description = cardToolDescription("vibehub_report_platform_failure");
     expect(description).toMatch(/does not match its source/);
@@ -82,12 +87,13 @@ describe("MCP server instructions (the maestro persona)", () => {
     expect(description).toContain("a push the person's GitHub account cannot make");
   });
 
-  it("o gate local saiu: não existe vibehub_gate, e o vibehub_deliver diz que o merge exige o CI do PR", () => {
+  it("o vibehub_deliver diz que o merge exige o verify:changed do repositório, e o CI do GitHub só informa", () => {
     const server = createMcpServer("test") as unknown as {
       _registeredTools?: Record<string, { description?: string }>;
     };
     expect(server._registeredTools?.["vibehub_gate"]).toBeUndefined();
-    expect(server._registeredTools?.["vibehub_deliver"]?.description).toMatch(/'no_ci'/);
+    expect(server._registeredTools?.["vibehub_deliver"]?.description).toMatch(/'no_verify_script'/);
+    expect(server._registeredTools?.["vibehub_deliver"]?.description).not.toMatch(/'no_ci'/);
     expect(INSTRUCTIONS).toMatch(/vibehub_deliver[^.]*already runs the gate/i);
   });
 
@@ -298,6 +304,12 @@ describe("MCP server instructions (the maestro persona)", () => {
     const description = cardToolDescription("vibehub_deliver");
     expect(description).toContain("vibehub_review_start");
     expect(description.length).toBeLessThanOrEqual(DELIVER_DESCRIPTION_WITH_ROOM_CHARS);
+  });
+
+  it("a vibehub_deliver manda a IA seguir no turno até o merge guardado sair, sem chamar de novo", () => {
+    const description = cardToolDescription("vibehub_deliver");
+    expect(description).toMatch(/'merge_queued'[^)]*do NOT end your turn till MERGED or the output says/);
+    expect(description).toMatch(/'merge_queued'[^)]*never call again/);
   });
 
   it("a vibehub_wait_for_card diz para combinar a espera com o usuário e encerrar o turno", () => {

@@ -41,8 +41,8 @@ async function runMergeOrder(cardId: string, now: number): Promise<void> {
   }
   if (now - order.orderedAt >= MERGE_ORDER_TTL_MS) {
     await dropMergeOrder(card, order, "expired",
-      `A ordem de merge guardada caiu: passaram 6 h sem merge do commit ${shortSha}. O CI do PR não ficou verde a tempo, ou a ` +
-      "leitura do PR no GitHub falhou em todas as tentativas. Nada foi mergeado; confira o CI do PR e entregue de novo.");
+      `A ordem de merge guardada caiu: passaram 6 h sem merge do commit ${shortSha}. A verificação (verify:changed) não terminou ` +
+      "verde a tempo, ou a leitura do PR no GitHub falhou em todas as tentativas. Nada foi mergeado; entregue de novo.");
     return;
   }
   if (!(await getGithubConnection(order.connectionId))) {
@@ -68,19 +68,28 @@ async function runMergeOrder(cardId: string, now: number): Promise<void> {
     await deleteMergeOrderAt(cardId, order.sha);
     const concluded = await concludeMergedCard(cardId);
     await notifyMergeOrder(card, order, "merged", "done",
-      `Mergeado: o CI do PR ficou verde e a ordem de merge guardada saiu em ${order.target} (commit ${shortSha}). ${concluded}`.trim());
+      `Mergeado: a verificação ficou verde e a ordem de merge guardada saiu em ${order.target} (commit ${shortSha}). ${concluded}`.trim());
     return;
   }
-  const why = result.reason === "head_moved"
-    ? `o PR recebeu commit novo depois da ordem (${result.output ?? "outro commit"}). A ordem voltou para você: entregue de novo para mergear o commit novo.`
-    : `${result.reason}: ${result.output ?? "sem detalhe"}`;
-  await dropMergeOrder(card, order, result.reason, `A ordem de merge guardada caiu sem merge do commit ${shortSha}. ${why}`);
+  await dropMergeOrder(card, order, result.reason, `A ordem de merge guardada caiu sem merge do commit ${shortSha}. ${describeDroppedOrder(result)}`);
+}
+
+function describeDroppedOrder(result: DeliverResult): string {
+  if (result.reason === "head_moved") {
+    return `o PR recebeu commit novo depois da ordem (${result.output ?? "outro commit"}). A ordem voltou para você: entregue de novo para mergear o commit novo.`;
+  }
+  if (result.reason === "gate") {
+    return "A verificação não deixou o merge sair: leia o resultado abaixo. Se aponta erro no código, corrija, rode de novo o que " +
+      "falhou e entregue o commit novo; se diz que ela não chegou a rodar, resolva o motivo dito e entregue de novo." +
+      `\n\n${result.output ?? "sem detalhe"}`;
+  }
+  return `${result.reason}: ${result.output ?? "sem detalhe"}`;
 }
 
 function deliverMergeOrder(card: Card, order: MergeOrder): Promise<DeliverResult> {
   const opts: DeliverOpts & { by: string } = {
     authorized: true, mergeOnly: true, expectedHeadSha: order.sha, branch: order.target,
-    connectionId: order.connectionId, by: order.orderedBy, queueWhileCiRuns: true,
+    connectionId: order.connectionId, by: order.orderedBy, queueWhileVerifying: true,
   };
   return card.pushBranch === undefined ? deliver(card.id, opts) : deliverOwnAnalysis(card, opts);
 }
@@ -97,9 +106,25 @@ async function notifyMergeOrder(card: Card, order: MergeOrder, outcome: string, 
   });
 }
 
-export const MERGE_QUEUED_OUTPUT =
-  "O CI do PR ainda está rodando: a ordem de merge ficou guardada no servidor, presa a este commit, e o merge sai " +
-  "sozinho quando o CI ficar verde (até 6 h). O aviso chega neste card. Não chame de novo nem fique esperando.";
+const MERGE_WATCH_COMMAND_TIMEOUT_MS = 5 * 60_000;
+const MERGE_WATCH_LIMIT_MINUTES = 60;
+
+export function buildMergeQueuedOutput(result: DeliverResult): string {
+  const { queuedSha, prUrl } = result;
+  if (!queuedSha || !prUrl) throw new Error("a queued merge needs the commit and the PR");
+  const shortSha = queuedSha.slice(0, 7);
+  const tickMinutes = MERGE_ORDER_TICK_MS / 60_000;
+  const ttlHours = MERGE_ORDER_TTL_MS / 3_600_000;
+  return `A verificação do merge (verify:changed) está na fila ou rodando no runner: a ordem de merge ficou guardada no servidor, ` +
+    `presa ao commit ${shortSha}. O servidor confere a cada ${tickMinutes} min, mergeia quando a verificação ficar verde (até ` +
+    `${ttlHours} h) e conclui o card. Não encerre o turno: a ordem só está cumprida com o PR mergeado. Diga ao usuário que está ` +
+    `esperando a verificação e acompanhe com \`gh pr view ${prUrl} --json state,mergeable\` a cada ~1 min (no Bash, um laço de ` +
+    `até 5 min por comando, com timeout de ${MERGE_WATCH_COMMAND_TIMEOUT_MS} ms; repita) até MERGED. Não chame o vibehub_deliver ` +
+    "de novo enquanto a ordem está guardada: o merge é do servidor. Verificação vermelha ou PR CONFLICTING: a ordem cai e o aviso, " +
+    "com o fim da saída, chega neste card; conte ao usuário, corrija (a falha deste PR, ou traga a base) e entregue o commit novo. " +
+    `PR ainda OPEN depois de ${MERGE_WATCH_LIMIT_MINUTES} min sem aviso: conte ao usuário que o merge guardado não saiu ainda, ` +
+    "que o aviso do servidor chega neste card, e só então encerre.";
+}
 
 export async function saveOrderFromDelivery(card: Card, result: DeliverResult, orderedBy: string): Promise<void> {
   if (result.reason !== "merge_queued") {
@@ -116,7 +141,7 @@ export async function saveOrderFromDelivery(card: Card, result: DeliverResult, o
   });
   logger.info(
     { audit: true, action: "maestro.merge_order", card: card.worktreeSlug, sha: result.queuedSha, target: result.branch, by: orderedBy },
-    "merge order kept until the PR's CI is green",
+    "merge order kept until the verification is green",
   );
 }
 

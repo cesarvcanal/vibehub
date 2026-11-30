@@ -1,9 +1,11 @@
 import { describe, it, expect, beforeEach, afterEach, onTestFinished, vi } from "vitest";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathWithFakeDocker } from "../../testkit/fakeDocker.js";
+import { ISOLATED_GIT_CONFIG } from "../../testkit/isolatedGit.js";
 
 const runScript = vi.fn(async () => ({ stdout: "", stderr: "" }));
 
@@ -43,29 +45,31 @@ const PR = "https://github.com/acme/repo/pull/7";
 /** The commit the card pushed, as the comments step reads it back. */
 const HEAD_SHA = "d".repeat(40);
 
-const NO_CHECKS = "no checks reported on the 'card/x' branch";
-const CI_GREEN = '[{"name":"back","bucket":"pass"}]';
-const CI_RED = '[{"name":"back","bucket":"fail"}]';
+const VERIFY_GREEN = "ok\n__VIBEHUB_VERIFY__ commented\n__VIBEHUB_VERIFY__ pass 42\n";
+const VERIFY_RED = "FAIL back/x.test.ts\n__VIBEHUB_VERIFY__ fail 1 30\n";
+const VERIFY_MISSING = "__VIBEHUB_VERIFY__ missing\n";
 
-/** Wire the runner: one canned reply per phase, chosen by the script's content. */
-function wire(over: { push?: string; merge?: string; ci?: string; ciHead?: string; comments?: string; review?: string } = {}) {
+function wire(
+  over: { push?: string; merge?: string; verify?: string; worktreeHead?: string; comments?: string; review?: string; worktreeMissing?: boolean } = {},
+) {
   const push = over.push ?? `pushed\n__VIBEHUB_DELIVER__ pr ${PR}`;
-  const ciHead = over.ciHead ?? HEAD_SHA;
   const merge = over.merge ?? "Merged\n__VIBEHUB_DELIVER__ merged\n";
   runScript.mockImplementation(async (script: string) => {
+    if (script.includes("VIBEHUB_WS_PROBE")) return { stdout: over.worktreeMissing ? "missing\n" : "present\n", stderr: "" };
     if (script.includes("/comments' --paginate")) return { stdout: over.comments ?? `__VIBEHUB_DELIVER__ prcomments ${HEAD_SHA} `, stderr: "" };
     if (script.includes("/reviews' --input")) return { stdout: over.review ?? "__VIBEHUB_DELIVER__ review ok", stderr: "" };
     if (script.includes("gh pr merge")) return { stdout: merge, stderr: "" };
-    if (script.includes("gh pr checks")) return { stdout: `${over.ci ?? CI_GREEN}\n__VIBEHUB_CI__ done ${ciHead}\n`, stderr: "" };
+    if (script.includes("__VIBEHUB_VERIFY__")) return { stdout: over.verify ?? VERIFY_GREEN, stderr: "" };
     if (script.includes("git push ")) return { stdout: push, stderr: "" };
+    if (script.includes("rev-parse HEAD")) return { stdout: `${over.worktreeHead ?? HEAD_SHA}\n`, stderr: "" };
     return { stdout: "", stderr: "" };
   });
 }
 
-function wireMergeOnly(head: string, over: { ci?: string; merge?: string; resolve?: string } = {}) {
+function wireMergeOnly(head: string, over: { verify?: string; merge?: string; resolve?: string } = {}) {
   runScript.mockImplementation(async (script: string) => {
     if (script.includes("gh pr merge")) return { stdout: over.merge ?? "Merged\n__VIBEHUB_DELIVER__ merged\n", stderr: "" };
-    if (script.includes("gh pr checks")) return { stdout: `${over.ci ?? '[{"name":"back","bucket":"pass"}]'}\n__VIBEHUB_CI__ done\n`, stderr: "" };
+    if (script.includes("__VIBEHUB_VERIFY__")) return { stdout: over.verify ?? VERIFY_GREEN, stderr: "" };
     if (script.includes("gh pr list")) return { stdout: over.resolve ?? `__VIBEHUB_DELIVER__ head ${PR} ${head}\n`, stderr: "" };
     return { stdout: "", stderr: "" };
   });
@@ -75,9 +79,9 @@ function wireMergeOnly(head: string, over: { ci?: string; merge?: string; resolv
 const scripts = () => runScript.mock.calls.map((c) => (c as unknown as string[])[0]);
 const mergeRan = () => scripts().some((s) => s.includes("gh pr merge"));
 
-async function makeCard() {
+async function makeCard(repoFullName?: string) {
   const { deliver, registry } = await load();
-  const p = await registry.createProject({ name: "billing" });
+  const p = await registry.createProject({ name: "billing", repoFullName });
   const c = await registry.createCard({ projectId: p.id, title: "the fix" });
   return { deliver, registry, project: p, card: c };
 }
@@ -121,7 +125,7 @@ describe("forgetDeletedRemoteBranch — a branch the merge deleted on GitHub doe
     // Only a clean git: none of the runner's GIT_* (the card's GIT_CONFIG_* is set there, a GIT_DIR
     // would point every command at another repository), and no global or system config.
     const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
-    const gitEnv = { ...env, GIT_TERMINAL_PROMPT: "0", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" };
+    const gitEnv = { ...env, ...ISOLATED_GIT_CONFIG };
     const sh = (cwd: string, script: string) => execFileSync("bash", ["-c", script], { cwd, encoding: "utf8", env: gitEnv });
     const commit = (m: string) => `git -c user.name=t -c user.email=t@t commit -q --allow-empty -m ${m}`;
     sh(root, "git init -q --bare remote.git && git clone -q remote.git card 2>/dev/null");
@@ -213,7 +217,7 @@ describe("push do card do autor depois da análise (git de verdade, um repositó
     const root = await mkdtemp(join(tmpdir(), "vibehub-analysis-push-"));
     roots.push(root);
     const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
-    const gitEnv = { ...env, GIT_TERMINAL_PROMPT: "0", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" };
+    const gitEnv = { ...env, ...ISOLATED_GIT_CONFIG };
     const sh = (cwd: string, script: string) => execFileSync("bash", ["-c", script], { cwd, encoding: "utf8", env: gitEnv });
     const commit = (m: string) => `git -c user.name=t -c user.email=t@t commit -q --allow-empty -m ${m}`;
     const pushLine = (opts: { pushHeadOnto?: boolean }) =>
@@ -246,7 +250,7 @@ describe("push do card de análise numa PR que já foi mergeada (git de verdade)
     const root = await mkdtemp(join(tmpdir(), "vibehub-analysis-gone-"));
     roots.push(root);
     const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
-    const gitEnv = { ...env, GIT_TERMINAL_PROMPT: "0", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" };
+    const gitEnv = { ...env, ...ISOLATED_GIT_CONFIG };
     const sh = (cwd: string, script: string) => execFileSync("bash", ["-c", script], { cwd, encoding: "utf8", env: gitEnv });
     const commit = (m: string) => `git -c user.name=t -c user.email=t@t commit -q --allow-empty -m ${m}`;
     sh(root, "git init -q --bare remote.git && git clone -q remote.git repo 2>/dev/null");
@@ -377,6 +381,14 @@ describe("buildMergeScript", () => {
     expect(countLogLines(r.log, "sleep ")).toBe(2);
   });
 
+  it.each(["MERGEABLE", "UNKNOWN"])("executado de verdade: o conflito que a leitura ainda dava como %s e o GitHub recusa no merge sai como conflict", async (mergeable) => {
+    const { parsed, log } = await runMerge(HEAD_SHA, HEAD_SHA, {
+      mergeable, mergeErrors: ["GraphQL: Pull Request has merge conflicts (mergePullRequest)"],
+    });
+    expect(parsed).toMatchObject({ merged: false, conflict: true });
+    expect(countLogLines(log, "gh pr merge")).toBe(1);
+  });
+
   it("executado de verdade: outra recusa do merge não é repetida", async () => {
     const r = await runMerge(HEAD_SHA, HEAD_SHA, { mergeErrors: ["GraphQL: Pull Request is not mergeable (mergePullRequest)"] });
     expect(r.parsed).toMatchObject({ merged: false, output: expect.stringContaining("not mergeable") });
@@ -420,239 +432,150 @@ describe("parsePushAndPr / parseMerge", () => {
 });
 
 
-describe("parseCiChecks", () => {
-  it("reads the verdict of the PR's checks", async () => {
-    const { deliver } = await load();
-    const p = deliver.parseCiChecks;
-    expect(p('[{"name":"back","bucket":"pass"},{"name":"lint","bucket":"skipping"}]\n__VIBEHUB_CI__ done')).toMatchObject({ verdict: "pass" });
-    expect(p('[{"name":"back","bucket":"pass"},{"name":"front","bucket":"fail"}]')).toEqual({ verdict: "fail", output: "CI do PR vermelho: front" });
-    expect(p('[{"name":"e2e","bucket":"cancel"}]').verdict).toBe("fail");
-    // with the job's link, the red takes whoever reads it straight to the log that failed
-    expect(p('[{"name":"back","bucket":"fail","link":"https://github.com/o/r/actions/runs/1/job/2"},{"name":"front","bucket":"pass"}]'))
-      .toEqual({ verdict: "fail", output: "CI do PR vermelho: back\n  back: https://github.com/o/r/actions/runs/1/job/2" });
-    expect(p('[{"name":"front","bucket":"pending"}]')).toEqual({ verdict: "pending", output: "CI do PR ainda rodando: front" });
-  });
-  it("only gh's own 'no checks reported' (or an empty list) is 'none' — the PR has no CI", async () => {
-    const { deliver } = await load();
-    expect(deliver.parseCiChecks("no checks reported on the 'x' branch\n__VIBEHUB_CI__ done").verdict).toBe("none");
-    expect(deliver.parseCiChecks("[]\n__VIBEHUB_CI__ done").verdict).toBe("none");
-  });
-  it("an answer that is not the checks (GitHub down, rate limit, bad token, script died) is 'error', with what gh said", async () => {
-    const { deliver } = await load();
-    const p = deliver.parseCiChecks;
-    const bad = p("HTTP 502: Bad Gateway (https://api.github.com/graphql)\n__VIBEHUB_CI__ done");
-    expect(bad.verdict).toBe("error");
-    expect(bad.output).toContain("HTTP 502: Bad Gateway");
-    expect(p("API rate limit exceeded for user\n__VIBEHUB_CI__ done")).toMatchObject({ verdict: "error" });
-    expect(p("HTTP 401: Bad credentials (https://api.github.com/graphql)\n__VIBEHUB_CI__ done").verdict).toBe("error");
-    expect(p("HTTP 502 [oops\n__VIBEHUB_CI__ done").verdict).toBe("error");
-    expect(p('{"message":"x"}\n__VIBEHUB_CI__ done').verdict).toBe("error");
-    // the worktree was gone, or the script died before printing anything at all
-    expect(p("__VIBEHUB_CI__ error\n").verdict).toBe("error");
-    expect(p("").verdict).toBe("error");
-    // a token in what gh printed never rides back out in the answer
-    expect(p(`fatal: ${TOKEN} rejected\n__VIBEHUB_CI__ done`).output).not.toContain(TOKEN);
-  });
-  it("names the commit the checks were read on", async () => {
-    const { deliver } = await load();
-    expect(deliver.parseCiChecks(`[{"name":"b","bucket":"pass"}]\n__VIBEHUB_CI__ done ${HEAD_SHA}\n`).headSha).toBe(HEAD_SHA);
-    expect(deliver.parseCiChecks('[{"name":"b","bucket":"pass"}]\n__VIBEHUB_CI__ done \n').headSha).toBeUndefined();
-  });
-  it("a PR that never moved to the pushed commit is NOT read as green", async () => {
-    const { deliver } = await load();
-    expect(deliver.parseCiChecks("__VIBEHUB_CI__ stale\n")).toMatchObject({ verdict: "pending" });
-  });
-});
+describe("deliver só mergeia com a verificação verde (verify:changed no commit que entra)", () => {
+  const verifyRan = () => scripts().some((s) => s.includes("__VIBEHUB_VERIFY__"));
+  const verifyScript = () => scripts().find((s) => s.includes("__VIBEHUB_VERIFY__")) ?? "";
 
-describe("buildCiChecksScript", () => {
-  it("polls with the card's token over stdin, bounded, and waits for checks to appear only when the repo has workflows", async () => {
-    const { deliver } = await load();
-    const s = deliver.buildCiChecksScript("vibehub-runner", TOKEN, "/work/scratch/x", PR);
-    const dockerLine = s.split("\n").find((l) => l.startsWith("docker exec")) ?? "";
-    expect(dockerLine).not.toContain(TOKEN);
-    expect(s).toContain(`gh pr checks '${PR}' --json name,bucket,link`);
-    expect(s).toContain(`-lt ${Math.ceil(deliver.CI_WAIT_SECONDS / deliver.CI_POLL_SECONDS)} ] || break`);
-    expect(s).toContain(`[ "$WF" = 1 ] && [ "$i" -lt ${Math.ceil(deliver.CI_APPEAR_SECONDS / deliver.CI_POLL_SECONDS)} ] || break`);
-    expect(s).toContain(deliver.PR_WORKFLOWS_DETECT);
-    // the commit whose checks were read comes back: the merge is pinned to it
-    expect(s).toContain('echo "__VIBEHUB_CI__ done $HEAD"');
-    // the checks are read only once the PR points at the pushed commit
-    expect(s.indexOf(`gh pr view '${PR}' --json headRefOid`)).toBeGreaterThan(-1);
-    expect(s.indexOf(`gh pr view '${PR}' --json headRefOid`)).toBeLessThan(s.indexOf("gh pr checks"));
-  });
-});
-
-describe("PR_WORKFLOWS_DETECT: só espera CI aparecer quando algum workflow roda em PR ou push", () => {
-  const detect = async (files: Record<string, string>): Promise<string> => {
-    const { deliver } = await load();
-    const repo = await mkdtemp(join(tmpdir(), "vibehub-wf-"));
-    try {
-      await mkdir(join(repo, ".github/workflows"), { recursive: true });
-      for (const [name, body] of Object.entries(files)) await writeFile(join(repo, ".github/workflows", name), body);
-      return execFileSync("bash", ["-c", `${deliver.PR_WORKFLOWS_DETECT}; echo "$WF"`], { cwd: repo }).toString().trim();
-    } finally {
-      await rm(repo, { recursive: true, force: true });
-    }
-  };
-
-  it("caso real (tech.multi #215): workflow só de agenda não faz o merge esperar 2 min por check que nunca vem", async () => {
-    expect(await detect({ "external-port-check.yml": "name: x\non:\n  schedule:\n    - cron: \"17 * * * *\"\n  workflow_dispatch:\n" })).toBe("0");
-  });
-
-  it("as formas de disparar em PR/push contam, em .yml e .yaml", async () => {
-    for (const body of [
-      "on: push\n",
-      "on: [push, pull_request]\n",
-      "\"on\":\n  pull_request:\n    branches: [main]\n",
-      "on:\n  - pull_request_target\n",
-      "on:\n  workflow_dispatch:\n  push:\n    branches: [main]\n",
-    ]) {
-      expect(await detect({ "ci.yaml": body })).toBe("1");
-    }
-  });
-
-  it("sem pasta de workflows, ou só com agenda e dispatch manual: não espera", async () => {
-    expect(await detect({})).toBe("0");
-    expect(await detect({ "a.yml": "on:\n  workflow_dispatch:\n", "b.yaml": "on: schedule\n" })).toBe("0");
-  });
-});
-
-describe("deliver uses the PR's CI as the gate when there is one", () => {
-  it("green CI merges WITHOUT running the suite again in the runner", async () => {
+  it("verde: mergeia preso ao commit verificado, o HEAD da worktree que subiu", async () => {
     const { deliver, card } = await makeCard();
-    wire({ ci: '[{"name":"back","bucket":"pass"},{"name":"front","bucket":"pass"}]' });
-    const out = await deliver.deliver(card.id, { branch: "main", authorized: true });
+    wire();
+    const out = await deliver.deliver(card.id, { branch: "dev", authorized: true });
     expect(out).toMatchObject({ merged: true, reason: "merged" });
-  });
-
-  it("the merge is pinned to the commit whose CI passed: a push after the gate is not merged unchecked", async () => {
-    const { deliver, card } = await makeCard();
-    wire({ ci: '[{"name":"back","bucket":"pass"}]' });
-    const out = await deliver.deliver(card.id, { branch: "main", authorized: true });
-    expect(out).toMatchObject({ merged: true });
+    expect(verifyScript()).toContain(`= '${HEAD_SHA}' ]`);
     expect(scripts().find((s) => s.includes("gh pr merge"))).toContain(`--merge --match-head-commit '${HEAD_SHA}'`);
   });
 
-  it("the PR conflicts with its base at the merge: conflict, naming the base, nothing merged", async () => {
+  it("a verificação recebe a base do PR", async () => {
+    const { deliver, card } = await makeCard();
+    wire();
+    await deliver.deliver(card.id, { branch: "prod", authorized: true });
+    expect(verifyScript()).toContain("-- 'origin/prod'");
+  });
+
+  it("vermelho: não mergeia e devolve ao card o fim da saída com os erros", async () => {
+    const { deliver, card } = await makeCard();
+    wire({ verify: VERIFY_RED });
+    const out = await deliver.deliver(card.id, { branch: "dev", authorized: true });
+    expect(out).toMatchObject({ merged: false, reason: "gate", prUrl: PR });
+    expect(out.output).toContain("FAIL back/x.test.ts");
+    expect(mergeRan()).toBe(false);
+  });
+
+  it("repo sem verify:changed: merge recusado com no_verify_script e a mensagem que manda adicionar o script", async () => {
+    const { deliver, card } = await makeCard();
+    wire({ verify: VERIFY_MISSING });
+    const out = await deliver.deliver(card.id, { branch: "dev", authorized: true });
+    expect(out).toMatchObject({ merged: false, reason: "no_verify_script", prUrl: PR });
+    expect(out.output).toContain("adicione o script verify:changed ao package.json");
+    expect(mergeRan()).toBe(false);
+  });
+
+  it("verificação que não rodou (worktree fora do commit) não mergeia", async () => {
+    const { deliver, card } = await makeCard();
+    wire({ verify: `__VIBEHUB_VERIFY__ off_commit ${"e".repeat(40)}\n` });
+    const out = await deliver.deliver(card.id, { branch: "dev", authorized: true });
+    expect(out).toMatchObject({ merged: false, reason: "gate" });
+    expect(mergeRan()).toBe(false);
+  });
+
+  it("HEAD da worktree que não deu para ler: sem commit a que prender, nada roda nem mergeia", async () => {
+    const { deliver, card } = await makeCard();
+    wire({ worktreeHead: "fatal: not a git repository" });
+    const out = await deliver.deliver(card.id, { branch: "dev", authorized: true });
+    expect(out).toMatchObject({ merged: false, reason: "gate" });
+    expect(verifyRan()).toBe(false);
+    expect(mergeRan()).toBe(false);
+  });
+
+  it("sem pedido de merge a verificação não roda: ela é só da hora do merge", async () => {
+    const { deliver, card } = await makeCard();
+    wire();
+    const out = await deliver.deliver(card.id, { branch: "dev" });
+    expect(out).toMatchObject({ merged: false, reason: "unauthorized" });
+    expect(out.output).toContain("verificação");
+    expect(verifyRan()).toBe(false);
+  });
+
+  it("card trancado não roda a verificação: o merge é de quem revisa, que verifica na hora dele", async () => {
     const { deliver, registry, card } = await makeCard();
-    wire({ ci: '[{"name":"back","bucket":"pass"}]', merge: "__VIBEHUB_DELIVER__ error conflict\n" });
+    await registry.updateCard(card.id, { locked: true });
+    wire({ verify: VERIFY_RED });
+    const out = await deliver.deliver(card.id, { authorized: true });
+    expect(out).toMatchObject({ merged: false, reason: "locked", locked: true });
+    expect(verifyRan()).toBe(false);
+  });
+
+  it("o CI do GitHub não barra mais: nenhuma leitura de checks antes do merge", async () => {
+    const { deliver, card } = await makeCard();
+    wire();
+    await deliver.deliver(card.id, { branch: "dev", authorized: true });
+    expect(scripts().filter((s) => !s.includes("__VIBEHUB_VERIFY__")).some((s) => s.includes("gh pr checks"))).toBe(false);
+  });
+
+  it("ordem de merge do próprio card volta guardada, presa ao commit, com a verificação na fila", async () => {
+    const { deliver, card } = await makeCard();
+    wire();
+    const out = await deliver.deliver(card.id, { branch: "dev", authorized: true, queueWhileVerifying: true });
+    expect(out).toMatchObject({ merged: false, reason: "merge_queued", queuedSha: HEAD_SHA, prUrl: PR });
+    expect(mergeRan()).toBe(false);
+    await vi.waitFor(() => expect(verifyRan()).toBe(true));
+  });
+
+  it("a ordem guardada, relida pelo servidor depois do verde, mergeia sem rodar a verificação de novo", async () => {
+    const { deliver, card } = await makeCard();
+    wire();
+    await deliver.deliver(card.id, { branch: "dev", authorized: true, queueWhileVerifying: true });
+    await vi.waitFor(() => expect(verifyRan()).toBe(true));
+    runScript.mockClear();
+    wireMergeOnly(HEAD_SHA, { verify: VERIFY_RED });
+    await vi.waitFor(async () => {
+      const out = await deliver.deliver(card.id, {
+        branch: "dev", authorized: true, mergeOnly: true, expectedHeadSha: HEAD_SHA, queueWhileVerifying: true,
+      });
+      expect(out).toMatchObject({ merged: true, reason: "merged" });
+    });
+    expect(scripts().some((s) => s.includes("__VIBEHUB_VERIFY__"))).toBe(false);
+  });
+
+  it("a ordem guardada relida depois de um vermelho devolve o vermelho, sem merge", async () => {
+    const { deliver, card } = await makeCard();
+    wire({ verify: VERIFY_RED });
+    await deliver.deliver(card.id, { branch: "dev", authorized: true, queueWhileVerifying: true });
+    await vi.waitFor(() => expect(verifyRan()).toBe(true));
+    wireMergeOnly(HEAD_SHA, { verify: VERIFY_RED });
+    await vi.waitFor(async () => {
+      const out = await deliver.deliver(card.id, {
+        branch: "dev", authorized: true, mergeOnly: true, expectedHeadSha: HEAD_SHA, queueWhileVerifying: true,
+      });
+      expect(out).toMatchObject({ merged: false, reason: "gate", output: expect.stringContaining("FAIL back/x.test.ts") });
+    });
+  });
+
+  it("card trancado com a fila pedida: o PR abre e nada fica na fila", async () => {
+    const { deliver, registry, card } = await makeCard();
+    await registry.updateCard(card.id, { locked: true });
+    wire();
+    const out = await deliver.deliver(card.id, { branch: "main", authorized: true, queueWhileVerifying: true });
+    expect(out).toMatchObject({ merged: false, reason: "locked" });
+    expect(verifyRan()).toBe(false);
+  });
+
+  it("o PR conflita com a base na hora do merge: conflict, com a base, sem merge", async () => {
+    const { deliver, registry, card } = await makeCard();
+    wire({ merge: "__VIBEHUB_DELIVER__ error conflict\n" });
     const out = await deliver.deliver(card.id, { branch: "main", authorized: true });
     expect(out).toMatchObject({ merged: false, reason: "conflict", prUrl: PR });
     expect(out.output).toBe("o PR tem conflito com main: o merge commit não sai limpo até a branch do card receber main");
     expect((await registry.getCard(card.id))?.prs?.[0]?.mergedAt).toBeUndefined();
   });
 
-  it("the PR moved between the gate and the merge: head_moved, naming both commits, nothing merged", async () => {
-    const { deliver, registry, card } = await makeCard();
+  it("o PR andou entre a verificação e o merge: head_moved, com os dois commits, sem merge", async () => {
+    const { deliver, card } = await makeCard();
     const moved = "e".repeat(40);
-    wire({ ci: '[{"name":"back","bucket":"pass"}]', merge: `__VIBEHUB_DELIVER__ error head_moved ${moved}\n` });
+    wire({ merge: `__VIBEHUB_DELIVER__ error head_moved ${moved}\n` });
     const out = await deliver.deliver(card.id, { branch: "main", authorized: true });
     expect(out).toMatchObject({ merged: false, reason: "head_moved", prUrl: PR });
-    expect(out.output).toBe(`o PR está em ${moved.slice(0, 7)}, o gate passou em ${HEAD_SHA.slice(0, 7)}`);
-    expect((await registry.getCard(card.id))?.prs?.[0]?.mergedAt).toBeUndefined();
-  });
-
-  it("red CI stops the merge and names the failing check", async () => {
-    const { deliver, card } = await makeCard();
-    wire({ ci: '[{"name":"back","bucket":"pass"},{"name":"front","bucket":"fail"}]' });
-    const out = await deliver.deliver(card.id, { branch: "main", authorized: true });
-    expect(out).toMatchObject({ merged: false, reason: "gate", output: "CI do PR vermelho: front" });
-    expect(mergeRan()).toBe(false);
-  });
-
-  it("CI still running past the wait is red — never merged on a guess", async () => {
-    const { deliver, card } = await makeCard();
-    wire({ ci: '[{"name":"front","bucket":"pending"}]' });
-    const out = await deliver.deliver(card.id, { branch: "main", authorized: true });
-    expect(out).toMatchObject({ merged: false, reason: "gate" });
-    expect(out.output).toContain("ainda rodando");
-    expect(mergeRan()).toBe(false);
-  });
-
-  it("ordem de merge com o CI ainda rodando volta enfileirada, presa ao commit lido, sem merge", async () => {
-    const { deliver, card } = await makeCard();
-    wire({ ci: '[{"name":"back","bucket":"pass"},{"name":"front","bucket":"pending"}]' });
-    const out = await deliver.deliver(card.id, { branch: "main", authorized: true, queueWhileCiRuns: true });
-    expect(out).toMatchObject({ merged: false, reason: "merge_queued", queuedSha: HEAD_SHA, prUrl: PR });
-    expect(mergeRan()).toBe(false);
-  });
-
-  it("enfileirar não lê o CI em laço de espera: checks rodando encerram a leitura na hora", async () => {
-    const { deliver, card } = await makeCard();
-    wire({ ci: '[{"name":"front","bucket":"pending"}]' });
-    await deliver.deliver(card.id, { branch: "main", authorized: true, queueWhileCiRuns: true });
-    expect(scripts().find((s) => s.includes("gh pr checks"))).toContain(`*'"bucket":"pending"'*) break ;;`);
-  });
-
-  it("enfileirar não passa por cima do card bloqueado: o PR abre e nada fica na fila", async () => {
-    const { deliver, registry, card } = await makeCard();
-    await registry.updateCard(card.id, { locked: true });
-    wire({ ci: '[{"name":"front","bucket":"pending"}]' });
-    const out = await deliver.deliver(card.id, { branch: "main", authorized: true, queueWhileCiRuns: true });
-    expect(out).toMatchObject({ merged: false, reason: "locked" });
-  });
-
-  it("CI vermelho com a fila pedida continua vermelho", async () => {
-    const { deliver, card } = await makeCard();
-    wire({ ci: CI_RED });
-    const out = await deliver.deliver(card.id, { branch: "main", authorized: true, queueWhileCiRuns: true });
-    expect(out).toMatchObject({ merged: false, reason: "gate" });
-  });
-
-  it("a PR stuck on an older commit is red — its checks are not this push's", async () => {
-    const { deliver, card } = await makeCard();
-    runScript.mockImplementation(async (script: string) => {
-      if (script.includes("git push --force-with-lease")) return { stdout: `__VIBEHUB_DELIVER__ pr ${PR}`, stderr: "" };
-      if (script.includes("gh pr checks")) return { stdout: "__VIBEHUB_CI__ stale\n", stderr: "" };
-      return { stdout: "", stderr: "" };
-    });
-    const out = await deliver.deliver(card.id, { branch: "main", authorized: true });
-    expect(out).toMatchObject({ merged: false, reason: "gate" });
-    expect(mergeRan()).toBe(false);
-  });
-
-  it("an error reading the CI is red — never merged unread", async () => {
-    const { deliver, card } = await makeCard();
-    wire({ ci: "HTTP 502: Bad Gateway" });
-    const out = await deliver.deliver(card.id, { branch: "main", authorized: true });
-    expect(out).toMatchObject({ merged: false, reason: "gate" });
-    expect(out.output).toContain("HTTP 502: Bad Gateway");
-    expect(mergeRan()).toBe(false);
-  });
-
-  it("the merge is pinned to the commit the CI was read on", async () => {
-    const { deliver, card } = await makeCard();
-    const tested = "c".repeat(40);
-    wire({ ciHead: tested });
-    const out = await deliver.deliver(card.id, { branch: "main", authorized: true });
-    expect(out).toMatchObject({ merged: true });
-    expect(scripts().find((s) => s.includes("gh pr merge"))).toContain(`--match-head-commit '${tested}'`);
-  });
-
-  it("a green CI that could not say which commit it passed on never merges (nothing to pin it to)", async () => {
-    const { deliver, card } = await makeCard();
-    wire({ ciHead: "" });
-    const out = await deliver.deliver(card.id, { branch: "main", authorized: true });
-    expect(out).toMatchObject({ merged: false, reason: "gate", prUrl: PR });
-    expect(mergeRan()).toBe(false);
-  });
-
-});
-
-describe("merge exige o CI do PR", () => {
-  it("PR sem CI: o PR fica aberto e o merge é recusado com no_ci, sem rodar teste nenhum no runner", async () => {
-    const { deliver, card } = await makeCard();
-    wire({ ci: NO_CHECKS });
-    const out = await deliver.deliver(card.id, { branch: "dev", authorized: true });
-    expect(out).toMatchObject({ merged: false, reason: "no_ci", prUrl: PR });
-    expect(out.output).toContain("GitHub Actions");
-    expect(mergeRan()).toBe(false);
-  });
-
-  it("gate do merge no commit, PR sem CI: vermelho marcado como sem CI, sem rodar teste no runner", async () => {
-    const { deliver, card } = await makeCard();
-    wire({ ci: NO_CHECKS });
-    expect(await deliver.gateAtCommit(card.id, PR, HEAD_SHA)).toMatchObject({ passed: false, noCi: true });
+    expect(out.output).toBe(`o PR está em ${moved.slice(0, 7)}, a verificação passou em ${HEAD_SHA.slice(0, 7)}`);
   });
 });
 
@@ -673,14 +596,14 @@ describe("deliver orchestration", () => {
 
   it("STOPS at a red gate and never merges", async () => {
     const { deliver, card } = await makeCard();
-    wire({ ci: CI_RED });
+    wire({ verify: VERIFY_RED });
     const out = await deliver.deliver(card.id, { branch: "dev", authorized: true });
     expect(out).toMatchObject({ merged: false, reason: "gate", prUrl: PR });
-    expect(out.output).toContain("CI do PR vermelho: back");
+    expect(out.output).toContain("FAIL back/x.test.ts");
     expect(mergeRan()).toBe(false);
   });
 
-  it("prepares the PR but does NOT merge when unauthorized (gate green)", async () => {
+  it("prepares the PR but does NOT merge when unauthorized", async () => {
     const { deliver, card } = await makeCard();
     wire();
     const out = await deliver.deliver(card.id, { branch: "dev" }); // authorized omitted
@@ -718,17 +641,6 @@ describe("deliver orchestration", () => {
     expect(mergeRan()).toBe(false);
     expect(scripts().some((s) => s.includes("--base 'dev'"))).toBe(true);
     expect(scripts().some((s) => s.includes("prod"))).toBe(false);
-  });
-
-  it("a LOCKED card still runs the gate — the PR arrives already measured", async () => {
-    const { deliver, registry, card } = await makeCard();
-    await registry.updateCard(card.id, { locked: true });
-    wire({ ci: CI_RED });
-    const out = await deliver.deliver(card.id, { authorized: true });
-    // A red gate is the more useful answer than "locked": it says what to FIX.
-    expect(out).toMatchObject({ merged: false, reason: "gate", locked: true });
-    expect(out.output).toContain("CI do PR vermelho: back");
-    expect(mergeRan()).toBe(false);
   });
 
   it("unlocking the card gives the merge back", async () => {
@@ -826,7 +738,7 @@ describe("deliver grava o PR no card (revisão de PR)", () => {
 
   it("o PR fica gravado mesmo com o gate vermelho e mesmo sem autorização", async () => {
     const { deliver, registry, card } = await makeCard();
-    wire({ push: pushOut(7), ci: CI_RED });
+    wire({ push: pushOut(7), verify: VERIFY_RED });
     expect(await deliver.deliver(card.id, { branch: "dev", authorized: true })).toMatchObject({ reason: "gate" });
     expect((await registry.getCard(card.id))?.prs).toMatchObject([{ number: 7, base: "dev" }]);
 
@@ -883,7 +795,7 @@ describe("deliver grava o PR no card (revisão de PR)", () => {
     await deliver.deliver(card.id, { branch: "dev" });
     expect(await merged()).toBeUndefined();
 
-    wire({ push: pushOut(7), ci: CI_RED });
+    wire({ push: pushOut(7), verify: VERIFY_RED });
     await deliver.deliver(card.id, { branch: "dev", authorized: true });
     expect(await merged()).toBeUndefined();
 
@@ -936,16 +848,13 @@ describe("deliver no modo só-merge (botão de merge da revisão de PR)", () => 
     expect(mergeRan()).toBe(false);
   });
 
-  it("mergeOnly com o head igual ao revisado: CI lido contra o sha revisado e merge preso a ele", async () => {
+  it("mergeOnly com o head igual ao revisado: verificação presa ao sha revisado e merge preso a ele", async () => {
     const { deliver, registry, card } = await makeCard();
     wireMergeOnly(REVIEWED.toUpperCase());
     const out = await deliver.deliver(card.id, { branch: "dev", authorized: true, mergeOnly: true, expectedHeadSha: REVIEWED });
     expect(out).toMatchObject({ merged: true, reason: "merged", prUrl: PR, branch: "dev" });
     expect(scripts().some((s) => s.includes("git push"))).toBe(false);
-    // the CI waits for the PR to point at the REVIEWED sha (not at the HEAD of the author's worktree)
-    const ci = scripts().find((s) => s.includes("gh pr checks"))!;
-    expect(ci).toContain(`HEAD='${REVIEWED}'`);
-    expect(ci).not.toContain("git rev-parse HEAD");
+    expect(scripts().find((s) => s.includes("__VIBEHUB_VERIFY__"))).toContain(`= '${REVIEWED}' ]`);
     // and the merge only goes through if GitHub still sees that head (a push between the gate and the merge is refused there)
     const merge = scripts().find((s) => s.includes("gh pr merge"))!;
     expect(merge).toContain(`--merge --match-head-commit '${REVIEWED}'`);
@@ -958,19 +867,19 @@ describe("deliver no modo só-merge (botão de merge da revisão de PR)", () => 
     }
   });
 
-  it("mergeOnly com o gate já verde no sha revisado (gatePassed): mergeia sem esperar CI nem rodar a suíte", async () => {
+  it("mergeOnly com o gate já verde no sha revisado (gatePassed): mergeia sem rodar a verificação de novo", async () => {
     const { deliver, card } = await makeCard();
-    wireMergeOnly(REVIEWED, { ci: '[{"name":"back","bucket":"fail"}]' });
+    wireMergeOnly(REVIEWED, { verify: VERIFY_RED });
     const out = await deliver.deliver(card.id, { branch: "dev", authorized: true, mergeOnly: true, expectedHeadSha: REVIEWED, gatePassed: true });
     expect(out).toMatchObject({ merged: true, reason: "merged" });
-    expect(scripts().some((s) => s.includes("gh pr checks"))).toBe(false);
+    expect(scripts().some((s) => s.includes("__VIBEHUB_VERIFY__"))).toBe(false);
     // the merge stays pinned to the commit on which the gate passed
     expect(scripts().find((s) => s.includes("gh pr merge"))).toContain(`--match-head-commit '${REVIEWED}'`);
   });
 
   it("gatePassed fora do só-merge não pula o gate (só vale preso ao commit revisado)", async () => {
     const { deliver, card } = await makeCard();
-    wire({ ci: '[{"name":"back","bucket":"fail"}]' });
+    wire({ verify: VERIFY_RED });
     const out = await deliver.deliver(card.id, { branch: "main", authorized: true, gatePassed: true });
     expect(out).toMatchObject({ merged: false, reason: "gate" });
     expect(mergeRan()).toBe(false);
@@ -1003,17 +912,17 @@ describe("deliver no modo só-merge (botão de merge da revisão de PR)", () => 
     expect(out.output).toBe(`o PR está em ${MOVED.slice(0, 7)}, a revisão aprovou ${REVIEWED.slice(0, 7)}`);
   });
 
-  it("mergeOnly sem CI: o merge do commit revisado é recusado com no_ci", async () => {
+  it("mergeOnly em repo sem verify:changed: o merge do commit revisado é recusado com no_verify_script", async () => {
     const { deliver, card } = await makeCard();
-    wireMergeOnly(REVIEWED, { ci: NO_CHECKS });
+    wireMergeOnly(REVIEWED, { verify: VERIFY_MISSING });
     const out = await deliver.deliver(card.id, { branch: "dev", authorized: true, mergeOnly: true, expectedHeadSha: REVIEWED });
-    expect(out).toMatchObject({ merged: false, reason: "no_ci" });
+    expect(out).toMatchObject({ merged: false, reason: "no_verify_script" });
     expect(mergeRan()).toBe(false);
   });
 
   it("mergeOnly: gate vermelho continua barrando", async () => {
     const { deliver, card } = await makeCard();
-    wireMergeOnly(REVIEWED, { ci: '[{"name":"back","bucket":"fail"}]' });
+    wireMergeOnly(REVIEWED, { verify: VERIFY_RED });
     const out = await deliver.deliver(card.id, { branch: "dev", authorized: true, mergeOnly: true, expectedHeadSha: REVIEWED });
     expect(out).toMatchObject({ merged: false, reason: "gate" });
     expect(mergeRan()).toBe(false);
@@ -1024,7 +933,7 @@ describe("deliver no modo só-merge (botão de merge da revisão de PR)", () => 
     wireMergeOnly(REVIEWED, { resolve: "__VIBEHUB_DELIVER__ error nopr\n" });
     const out = await deliver.deliver(card.id, { branch: "dev", authorized: true, mergeOnly: true, expectedHeadSha: REVIEWED });
     expect(out).toMatchObject({ merged: false, reason: "pr_failed" });
-    expect(runScript).toHaveBeenCalledOnce();
+    expect(scripts().filter((script) => !script.includes("VIBEHUB_WS_PROBE"))).toHaveLength(1);
   });
 
   it("card locked mergeia pelo botão do responsável quando a base é a do card", async () => {
@@ -1129,14 +1038,14 @@ describe("a branch do card sai do GitHub depois do merge (o trabalho já está n
 describe("buildDeleteBranchScript / parseDeleteBranch", () => {
   it("guarda a branch padrão e a que ainda tem PR aberto; apaga pela API com o token do stdin", async () => {
     const { deliver } = await load();
-    const script = deliver.buildDeleteBranchScript("vibehub-runner", TOKEN, "/work/x", PR, "card/the-fix-ab12");
+    const script = deliver.buildDeleteBranchScript("vibehub-runner", TOKEN, PR, "card/the-fix-ab12");
     expect(script).toContain("defaultBranchRef");
     // unable to read the default branch, it deletes nothing (the guard must not fail open)
     expect(script).toContain('if [ -z "$DEF" ]; then');
     expect(script).toContain("gh pr list --repo 'acme/repo' --head 'card/the-fix-ab12' --state open");
     expect(script).toContain("gh api -X DELETE 'repos/acme/repo/git/refs/heads/card/the-fix-ab12'");
     for (const line of script.split("\n").filter((l) => l.startsWith("docker exec"))) expect(line).not.toContain(TOKEN);
-    expect(() => deliver.buildDeleteBranchScript("vibehub-runner", TOKEN, "/work/x", "https://example.com/x", "b")).toThrow(/PR/);
+    expect(() => deliver.buildDeleteBranchScript("vibehub-runner", TOKEN, "https://example.com/x", "b")).toThrow(/PR/);
   });
 
   it("lê o resultado: apagada, mantida ou falha (uma branch que já não existe conta como apagada)", async () => {
@@ -1151,7 +1060,7 @@ describe("buildDeleteBranchScript / parseDeleteBranch", () => {
 describe("buildPrStateScript / parsePrState", () => {
   it("lê o estado e o head do PR pela URL, com o token do stdin", async () => {
     const { deliver } = await load();
-    const script = deliver.buildPrStateScript("vibehub-runner", TOKEN, "/work/x", PR);
+    const script = deliver.buildPrStateScript("vibehub-runner", TOKEN, PR);
     expect(script).toContain(`gh pr view '${PR}' --json state,headRefOid,mergeable`);
     for (const line of script.split("\n").filter((l) => l.startsWith("docker exec"))) expect(line).not.toContain(TOKEN);
     const sha = "b".repeat(40);
@@ -1206,7 +1115,7 @@ describe("buildPrDiffScript / parsePrDiff / readPrDiffUnchanged: o diff líquido
 
   it("lê base...commit dos dois commits e o passo revisado...head pela API do GitHub, com o token do stdin", async () => {
     const { deliver } = await load();
-    const script = deliver.buildPrDiffScript("vibehub-runner", TOKEN, "/work/x", PR, "main", FROM, TO);
+    const script = deliver.buildPrDiffScript("vibehub-runner", TOKEN, PR, "main", FROM, TO);
     expect(script).toContain(`pr_side from 'repos/acme/repo/compare/main...${FROM}'`);
     expect(script).toContain(`pr_side to 'repos/acme/repo/compare/main...${TO}'`);
     expect(script).toContain(`pr_side step 'repos/acme/repo/compare/${FROM}...${TO}'`);
@@ -1239,7 +1148,7 @@ describe("buildPrDiffScript / parsePrDiff / readPrDiffUnchanged: o diff líquido
     ["sha abreviado", "main", "abc1234"],
   ])("recusa entrada que não pode virar comando: %s", async (_name, base, sha) => {
     const { deliver } = await load();
-    expect(() => deliver.buildPrDiffScript("vibehub-runner", TOKEN, "/work/x", PR, base, sha, TO)).toThrow();
+    expect(() => deliver.buildPrDiffScript("vibehub-runner", TOKEN, PR, base, sha, TO)).toThrow();
   });
 
   it.each([
@@ -1268,7 +1177,7 @@ describe("reviews do PR: o Approve que o merge automático exige", () => {
 
   it("lê as reviews com o commit de cada uma, com o token do stdin", async () => {
     const { deliver } = await load();
-    const script = deliver.buildPrReviewsScript("vibehub-runner", TOKEN, "/work/x", PR);
+    const script = deliver.buildPrReviewsScript("vibehub-runner", TOKEN, PR);
     expect(script).toContain(`gh pr view '${PR}' --json reviews`);
     for (const line of script.split("\n").filter((l) => l.startsWith("docker exec"))) expect(line).not.toContain(TOKEN);
     expect(deliver.parsePrReviews(`__VIBEHUB_DELIVER__ prreviews ${enc([{ a: "albert", s: "APPROVED", c: SHA.toUpperCase() }])}`))
@@ -1335,36 +1244,118 @@ describe("buildPrInfoScript / parsePrInfo (anexar um PR ao card)", () => {
   });
 });
 
-describe("gateAtCommit (o gate do merge da revisão, no commit aprovado)", () => {
+describe("gateAtCommit (a verificação do merge da revisão e da análise, no commit aprovado)", () => {
   const SHA = "a".repeat(40);
 
-  it("com CI: lê o CI do sha revisado, não a worktree", async () => {
+  it("roda a verificação presa ao sha aprovado e com a base do PR", async () => {
     const { deliver, card } = await makeCard();
-    wire({ ci: '[{"name":"back","bucket":"pass"}]' });
-    expect(await deliver.gateAtCommit(card.id, PR, SHA)).toMatchObject({ passed: true });
-    expect(scripts().find((s) => s.includes("gh pr checks"))).toContain(`HEAD='${SHA}'`);
+    wire();
+    expect(await deliver.gateAtCommit(card.id, PR, SHA, "dev")).toMatchObject({ passed: true });
+    const verifyScript = scripts().find((s) => s.includes("__VIBEHUB_VERIFY__")) ?? "";
+    expect(verifyScript).toContain(`= '${SHA}' ]`);
+    expect(verifyScript).toContain("-- 'origin/dev'");
+  });
+
+  it("repo sem verify:changed: vermelho marcado, sem rodar nada", async () => {
+    const { deliver, card } = await makeCard();
+    wire({ verify: VERIFY_MISSING });
+    expect(await deliver.gateAtCommit(card.id, PR, SHA, "dev")).toMatchObject({ passed: false, noVerifyScript: true });
+  });
+
+  it("runner fora do ar: a verificação não rodou, marcada assim, não é vermelho de código", async () => {
+    const { deliver, card } = await makeCard();
+    runScript.mockRejectedValue(new Error("Error: No such container: vibehub-runner"));
+    expect(await deliver.gateAtCommit(card.id, PR, SHA, "dev")).toMatchObject({ passed: false, notRun: true });
+  });
+
+  it("vermelho de verdade não é marcado como verificação que não rodou", async () => {
+    const { deliver, card } = await makeCard();
+    wire({ verify: VERIFY_RED });
+    const gate = await deliver.gateAtCommit(card.id, PR, SHA, "dev");
+    expect(gate).toMatchObject({ passed: false });
+    expect(gate.notRun).toBeUndefined();
+  });
+
+  it("um pedido novo depois de um vermelho roda de novo (o \"Tentar de novo\")", async () => {
+    const { deliver, card } = await makeCard();
+    wire({ verify: VERIFY_RED });
+    await deliver.gateAtCommit(card.id, PR, SHA, "dev");
+    wire();
+    expect(await deliver.gateAtCommit(card.id, PR, SHA, "dev")).toMatchObject({ passed: true });
   });
 
   it("sha que não é completo é recusado antes de qualquer script", async () => {
     const { deliver, card } = await makeCard();
     wire();
-    await expect(deliver.gateAtCommit(card.id, PR, "abc1234")).rejects.toThrow(/sha/);
+    await expect(deliver.gateAtCommit(card.id, PR, "abc1234", "dev")).rejects.toThrow(/sha/);
     expect(runScript).not.toHaveBeenCalled();
+  });
+
+  it("revisão aprovada sem repasse ao autor: o card de correção que nunca abriu ganha a worktree antes da verificação", async () => {
+    const { deliver, card } = await makeCard("acme/repo");
+    wire({ worktreeMissing: true });
+    expect(await deliver.gateAtCommit(card.id, PR, SHA, "dev")).toMatchObject({ passed: true });
+    const provisionIndex = scripts().findIndex((script) => script.includes("worktree add"));
+    expect(provisionIndex).toBeGreaterThan(-1);
+    expect(provisionIndex).toBeLessThan(scripts().findIndex((script) => script.includes("__VIBEHUB_VERIFY__")));
+  });
+
+  it("o Claude que o provisionamento sobe no card que nunca abriu é encerrado: só a worktree fica", async () => {
+    const { deliver, card } = await makeCard("acme/repo");
+    wire({ worktreeMissing: true });
+    await deliver.gateAtCommit(card.id, PR, SHA, "dev");
+    const provisionIndex = scripts().findIndex((script) => script.includes("worktree add"));
+    const killIndex = scripts().findIndex((script) => script.includes(`tmux kill-session -t '${card.tmuxSession}'`));
+    expect(killIndex).toBeGreaterThan(provisionIndex);
+    expect(killIndex).toBeLessThan(scripts().findIndex((script) => script.includes("__VIBEHUB_VERIFY__")));
+  });
+
+  it("provisionamento que falha chega a quem pediu a verificação, com o motivo, e nada é verificado", async () => {
+    const { deliver, card } = await makeCard("acme/repo");
+    wire({ worktreeMissing: true });
+    const wired = runScript.getMockImplementation()!;
+    runScript.mockImplementation(async (script: string) => {
+      if (script.includes("worktree add")) throw new Error("fatal: could not read Username for 'https://github.com'");
+      return await wired(script);
+    });
+    expect(await deliver.gateAtCommit(card.id, PR, SHA, "dev")).toMatchObject({
+      passed: false, notRun: true, output: expect.stringContaining("could not read Username"),
+    });
+    expect(scripts().some((script) => script.includes("__VIBEHUB_VERIFY__"))).toBe(false);
+  });
+
+  it("card com a worktree no lugar: só a sondagem, nada é provisionado", async () => {
+    const { deliver, card } = await makeCard("acme/repo");
+    wire();
+    await deliver.gateAtCommit(card.id, PR, SHA, "dev");
+    expect(scripts().some((script) => script.includes("VIBEHUB_WS_PROBE"))).toBe(true);
+    expect(scripts().some((script) => script.includes("worktree add"))).toBe(false);
+  });
+});
+
+describe("botão de merge da revisão num card de correção que nunca abriu", () => {
+  it("o só-merge provisiona a worktree antes de procurar o PR e verificar", async () => {
+    const { deliver, card } = await makeCard("acme/repo");
+    wire({ worktreeMissing: true });
+    await deliver.deliver(card.id, { branch: "dev", authorized: true, mergeOnly: true, expectedHeadSha: HEAD_SHA });
+    const provisionIndex = scripts().findIndex((script) => script.includes("worktree add"));
+    expect(provisionIndex).toBeGreaterThan(-1);
+    expect(provisionIndex).toBeLessThan(scripts().findIndex((script) => script.includes("gh pr list")));
   });
 });
 
 describe("buildPrPeopleScript / parsePrPeople (assignee e reviewer do PR)", () => {
   it("marca o assignee e pede o reviewer em chamadas separadas, com o token do stdin", async () => {
     const { deliver } = await load();
-    const script = deliver.buildPrPeopleScript("vibehub-runner", TOKEN, "/work/x", PR, { assignee: "wellesley-mussolini", reviewer: "albert-gh" });
+    const script = deliver.buildPrPeopleScript("vibehub-runner", TOKEN, PR, { assignee: "wellesley-mussolini", reviewer: "albert-gh" });
     expect(script).toContain(`gh pr edit '${PR}' --add-assignee 'wellesley-mussolini'`);
     expect(script).toContain(`gh pr edit '${PR}' --add-reviewer 'albert-gh'`);
     for (const line of script.split("\n").filter((l) => l.startsWith("docker exec"))) expect(line).not.toContain(TOKEN);
     // a single one, when only one is known
-    const onlyReviewer = deliver.buildPrPeopleScript("vibehub-runner", TOKEN, "/work/x", PR, { reviewer: "albert-gh" });
+    const onlyReviewer = deliver.buildPrPeopleScript("vibehub-runner", TOKEN, PR, { reviewer: "albert-gh" });
     expect(onlyReviewer).not.toContain("--add-assignee");
     // a login with a character outside GitHub's pattern is refused before it becomes shell
-    expect(() => deliver.buildPrPeopleScript("vibehub-runner", TOKEN, "/work/x", PR, { reviewer: "a b;rm" })).toThrow(/login/);
+    expect(() => deliver.buildPrPeopleScript("vibehub-runner", TOKEN, PR, { reviewer: "a b;rm" })).toThrow(/login/);
   });
 
   it("lê o resultado de cada um", async () => {
@@ -1372,6 +1363,59 @@ describe("buildPrPeopleScript / parsePrPeople (assignee e reviewer do PR)", () =
     expect(deliver.parsePrPeople("__VIBEHUB_DELIVER__ people assignee ok\nnope\n__VIBEHUB_DELIVER__ people reviewer error"))
       .toEqual({ assignee: "ok", reviewer: "failed" });
     expect(deliver.parsePrPeople("")).toEqual({});
+  });
+});
+
+type Deliver = typeof import("./deliver.js");
+
+describe("leituras e marcações do PR pela URL num card que ainda não abriu (sem worktree)", { timeout: 30_000 }, () => {
+  const REVIEWED = "a".repeat(40);
+  const HEAD = "b".repeat(40);
+  const PR_COMMIT = { sha: "c".repeat(40), parents: 1 };
+  const BASE_MERGE = { sha: "e".repeat(40), parents: 2 };
+  const side = (commits: object[], files: string[]) => JSON.stringify({ unknown: false, commits, files });
+
+  async function cardWithoutWorktreeAndFakeGh() {
+    const made = await makeCard();
+    const root = await mkdtemp(join(tmpdir(), "vibehub-pr-by-url-"));
+    onTestFinished(() => rm(root, { recursive: true, force: true }));
+    await mkdir(join(root, "bin"));
+    await writeFile(join(root, "bin", "gh"), [
+      "#!/bin/bash",
+      'case "$*" in',
+      `  "pr view ${PR} --json state,headRefOid,mergeable"*) echo "OPEN ${HEAD} MERGEABLE" ;;`,
+      `  "pr view ${PR} --json reviews"*) echo "[]" ;;`,
+      `  "pr edit ${PR} --add-assignee"*) ;;`,
+      `  "repo view acme/repo"*) echo main ;;`,
+      `  "pr list --repo acme/repo"*) echo 0 ;;`,
+      `  "api -X DELETE repos/acme/repo/git/refs/heads/"*) ;;`,
+      `  "api repos/acme/repo/compare/main...${REVIEWED} "*) echo '${side([PR_COMMIT], ["src/auth.ts"])}' ;;`,
+      `  "api repos/acme/repo/compare/main...${HEAD} "*) echo '${side([PR_COMMIT, BASE_MERGE], ["src/auth.ts"])}' ;;`,
+      `  "api repos/acme/repo/compare/${REVIEWED}...${HEAD} "*) echo '${side([BASE_MERGE], ["src/billing.ts"])}' ;;`,
+      "  *) echo \"gh falso não conhece: $*\"; exit 1 ;;",
+      "esac",
+    ].join("\n"), { mode: 0o755 });
+    const PATH = `${join(root, "bin")}:${await pathWithFakeDocker()}`;
+    runScript.mockImplementation(async (script: string) => ({
+      stdout: execFileSync("bash", ["-c", script], { env: { PATH }, encoding: "utf8" }),
+      stderr: "",
+    }));
+    return made;
+  }
+
+  it("lê o estado do PR pela URL num card cuja worktree não existe", async () => {
+    const { deliver, card } = await cardWithoutWorktreeAndFakeGh();
+    expect(await deliver.readPrState(card.id, PR)).toEqual({ state: "OPEN", headSha: HEAD, mergeable: "MERGEABLE" });
+  });
+
+  it.each([
+    ["marca o assignee do PR", (deliver: Deliver, cardId: string) => deliver.setPrPeople(cardId, PR, { assignee: "wellesley-mussolini" }), { assignee: "ok" }],
+    ["lê as reviews do PR", (deliver: Deliver, cardId: string) => deliver.readPrApproval(cardId, PR, HEAD), false],
+    ["compara o diff do PR entre dois commits", (deliver: Deliver, cardId: string) => deliver.readPrDiffUnchanged(cardId, PR, "main", REVIEWED, HEAD), true],
+    ["apaga a branch do PR mergeado", (deliver: Deliver, cardId: string) => deliver.deleteMergedBranch(cardId, PR, "card/the-fix-ab12"), "deleted"],
+  ])("%s mesmo sem a worktree do card", async (_what, run, expected) => {
+    const { deliver, card } = await cardWithoutWorktreeAndFakeGh();
+    expect(await run(deliver, card.id)).toEqual(expected);
   });
 });
 
@@ -1489,28 +1533,28 @@ describe("deliver com revisão de PR ativa no card", () => {
     const out = await deliver.deliver(card.id, { branch: "dev", pushOnly: true, authorized: true });
     expect(out).toMatchObject({ merged: false, reason: "pushed", prUrl: PR, branch: "dev" });
     expect(pushRan()).toBe(true);
-    expect(scripts().some((s) => s.includes("gh pr checks"))).toBe(false);
+    expect(scripts().some((s) => s.includes("__VIBEHUB_VERIFY__"))).toBe(false);
     expect(mergeRan()).toBe(false);
     // the PR is recorded on the card, as in every delivery
     expect((await registry.getCard(card.id))?.prs?.[0]).toMatchObject({ number: 7, base: "dev" });
   });
 
-  it("revisão iniciada durante a espera do CI barra o merge autorizado", async () => {
+  it("revisão iniciada durante a verificação barra o merge autorizado", async () => {
     const { deliver, project, card } = await makeCard();
     const store = await import("../review/store.js");
     runScript.mockImplementation(async (script: string) => {
       if (script.includes("gh pr merge")) return { stdout: "__VIBEHUB_DELIVER__ merged\n", stderr: "" };
-      if (script.includes("gh pr checks")) {
-        // someone requests a review while the deliver waits for the CI
+      if (script.includes("__VIBEHUB_VERIFY__")) {
         const now = Date.now();
         await store.insertReview({
           id: "rev-late", cardId: card.id, projectId: project.id, prNumber: 7, prUrl: PR, prBranch: "card/x", base: "dev",
           reviewerUserId: "u-r", authorUserId: "u-a", mergerUserId: "u-m", reviewerCardId: "card-r",
           round: 1, phase: "reviewing", findings: [], log: [], nudges: 0, createdAt: now, updatedAt: now,
         });
-        return { stdout: '[{"name":"back","bucket":"pass"}]\n__VIBEHUB_CI__ done\n', stderr: "" };
+        return { stdout: VERIFY_GREEN, stderr: "" };
       }
       if (script.includes("git push --force-with-lease")) return { stdout: `__VIBEHUB_DELIVER__ pr ${PR}`, stderr: "" };
+      if (script.includes("rev-parse HEAD")) return { stdout: `${HEAD_SHA}\n`, stderr: "" };
       return { stdout: "", stderr: "" };
     });
     const out = await deliver.deliver(card.id, { branch: "dev", authorized: true });
@@ -1559,7 +1603,9 @@ describe("buildPushAndPrScript executado de verdade (gh e git falsos): PR novo s
   });
 
   /** Runs the script's runner-side body (what `docker exec … bash -s` receives) with fake gh/git on PATH. */
-  async function run(docs: Parameters<typeof import("./deliver.js").buildPushAndPrScript>[6], existing = "", editResult = "") {
+  type FakeGhAnswers = { existing?: string; editResult?: string; listFailure?: string; listWarning?: string };
+
+  async function run(docs: Parameters<typeof import("./deliver.js").buildPushAndPrScript>[6], fakeGh: FakeGhAnswers = {}) {
     const { deliver } = await load();
     const root = await mkdtemp(join(tmpdir(), "vibehub-prdocs-"));
     roots.push(root);
@@ -1571,7 +1617,9 @@ describe("buildPushAndPrScript executado de verdade (gh e git falsos): PR novo s
       "#!/bin/bash",
       'echo "gh $1 $2" >> "$ROOT/log"',
       'case "$1 $2" in',
-      '  "pr list") [ -n "$EXISTING" ] && echo "$EXISTING"; exit 0 ;;',
+      '  "pr list") [ -n "$LIST_FAILURE" ] && { echo "$LIST_FAILURE" >&2; exit 1; }',
+      '    [ -n "$LIST_WARNING" ] && echo "$LIST_WARNING" >&2',
+      '    [ -n "$EXISTING" ] && echo "$EXISTING"; exit 0 ;;',
       '  "pr edit") [ -n "$EDIT_RESULT" ] && { echo "no permission"; $EDIT_RESULT; } ;;&',
       '  "pr create"|"pr edit")',
       '    while [ $# -gt 0 ]; do case "$1" in',
@@ -1584,7 +1632,12 @@ describe("buildPushAndPrScript executado de verdade (gh e git falsos): PR novo s
     const script = deliver.buildPushAndPrScript("vibehub-runner", TOKEN, root, "card/x", "dev", docs);
     const lines = script.split("\n");
     const inner = lines.slice(lines.findIndex((l) => l.startsWith("docker exec")) + 1, -1).join("\n");
-    const env = { PATH: `${bin}:${process.env.PATH}`, ROOT: root, EXISTING: existing, EDIT_RESULT: editResult };
+    const env = { PATH: `${bin}:${process.env.PATH}`, ROOT: root,
+      EXISTING: fakeGh.existing ?? "",
+      EDIT_RESULT: fakeGh.editResult ?? "",
+      LIST_FAILURE: fakeGh.listFailure ?? "",
+      LIST_WARNING: fakeGh.listWarning ?? "",
+    };
     const stdout = execFileSync("bash", ["-s"], { input: inner, env, encoding: "utf8" });
     const read = (f: string) => execFileSync("bash", ["-c", `cat '${join(root, f)}' 2>/dev/null || true`], { encoding: "utf8" });
     return { stdout, log: read("log"), title: read("title"), body: read("body"), script };
@@ -1612,7 +1665,7 @@ describe("buildPushAndPrScript executado de verdade (gh e git falsos): PR novo s
   });
 
   it("PR já aberto: reaproveita; com título/corpo novos ele é reescrito (gh pr edit)", async () => {
-    const r = await run(clean(DOCS), PR);
+    const r = await run(clean(DOCS), { existing: PR });
     expect(r.log).not.toContain("gh pr create");
     expect(r.log).toContain("gh pr edit");
     expect(r.body).toBe(DOC_BODY);
@@ -1620,15 +1673,31 @@ describe("buildPushAndPrScript executado de verdade (gh e git falsos): PR novo s
   });
 
   it("gh pr edit falhou: o marcador do erro leva a URL do PR que está aberto", async () => {
-    const r = await run(clean(DOCS), PR, "exit 1");
+    const r = await run(clean(DOCS), { existing: PR, editResult: "exit 1" });
     expect(r.stdout).toContain(`__VIBEHUB_DELIVER__ error edit ${PR}`);
     expect(r.stdout).toContain("no permission");
   });
 
+  it("a busca do PR aberto falhou no GitHub: a entrega para com o erro da busca, sem tentar criar outro PR", async () => {
+    const r = await run(clean(DOCS), {
+      existing: PR, listFailure: "GraphQL: Something went wrong while executing your query",
+    });
+    expect(r.log).not.toMatch(/gh pr (create|edit)/);
+    expect(r.stdout).toContain("__VIBEHUB_DELIVER__ error list");
+    expect(r.stdout).toContain("GraphQL: Something went wrong while executing your query");
+  });
+
   it("PR já aberto e nada de texto novo: reaproveitado sem tocar (a revisão empurra correção assim)", async () => {
-    const r = await run({ comments: [] }, PR);
+    const r = await run({ comments: [] }, { existing: PR });
     expect(r.log).not.toMatch(/gh pr (create|edit)/);
     expect(r.stdout).toContain(`__VIBEHUB_DELIVER__ pr ${PR}`);
+  });
+
+  it("aviso do gh numa busca que deu certo não entra na URL do PR", async () => {
+    const { deliver } = await load();
+    const r = await run({ comments: [] }, { existing: PR, listWarning: "warning: a new release of gh is available" });
+    expect(r.stdout).toContain(`__VIBEHUB_DELIVER__ pr ${PR}\n`);
+    expect(deliver.parsePushAndPr(r.stdout)).toEqual({ ok: true, prUrl: PR });
   });
 });
 
@@ -1775,13 +1844,14 @@ describe("deliver abre PR documentado (diretriz de PR de todo repositório)", ()
     const sha = "a".repeat(40);
     runScript.mockImplementation(async (script: string) => {
       if (script.includes("gh pr merge")) return { stdout: "__VIBEHUB_DELIVER__ merged\n", stderr: "" };
-      if (script.includes("gh pr checks")) return { stdout: '[{"name":"b","bucket":"pass"}]\n__VIBEHUB_CI__ done\n', stderr: "" };
+      if (script.includes("__VIBEHUB_VERIFY__")) return { stdout: VERIFY_GREEN, stderr: "" };
       if (script.includes("gh pr list")) return { stdout: `__VIBEHUB_DELIVER__ head ${PR} ${sha}\n`, stderr: "" };
       return { stdout: "", stderr: "" };
     });
     const out = await deliver.deliver(card.id, { branch: "dev", authorized: true, mergeOnly: true, expectedHeadSha: sha, docs: { body: "x" } });
     expect(out).toMatchObject({ merged: true });
-    expect(scripts().some((s) => s.includes("/comments' --paginate") || s.includes("--body-file"))).toBe(false);
+    const deliverScripts = scripts().filter((s) => !s.includes("__VIBEHUB_VERIFY__"));
+    expect(deliverScripts.some((s) => s.includes("/comments' --paginate") || s.includes("--body-file"))).toBe(false);
   });
 });
 
@@ -1854,12 +1924,33 @@ describe("recusa do deliver vira aviso de erro no log, que o detector de falhas 
 
   it.each([
     ["sem autorização", {}, false, "unauthorized"],
-    ["gate vermelho pelo teste do próprio card", { ci: CI_RED }, true, "gate"],
+    ["gate vermelho pelo teste do próprio card", { verify: VERIFY_RED }, true, "gate"],
     ["merge feito", {}, true, "merged"],
     ["comentário numa linha fora do diff, que o GitHub recusa", { review: "gh: Line could not be resolved (HTTP 422)\n__VIBEHUB_DELIVER__ error review" }, true, "comments_failed"],
+    [
+      "PR que o GitHub não criou por erro interno do GraphQL",
+      { push: "Everything up-to-date\npull request create failed: GraphQL: Something went wrong while executing your query on 2026-11-25T15:47:26Z. Please include `D168:3898C2:1DEDA56:2C96A11:6B0703F1` when reporting this issue.\n__VIBEHUB_DELIVER__ error create" },
+      true, "pr_failed",
+    ],
+    ["PR que o gh pr create não criou por HTTP 502", { push: "Everything up-to-date\nHTTP 502 (https://api.github.com/graphql)\n__VIBEHUB_DELIVER__ error create" }, true, "pr_failed"],
+    ["merge que o gh pr merge não fez por HTTP 502", { merge: "HTTP 502: Bad Gateway (https://api.github.com/graphql)\n__VIBEHUB_DELIVER__ error merge\n" }, true, "merge_failed"],
+    ["comentários que o gh api não publicou por HTTP 502", { review: "gh: Bad Gateway (HTTP 502)\n__VIBEHUB_DELIVER__ error review" }, true, "comments_failed"],
   ])("%s não é falha da plataforma", async (_case, over, authorized, reason) => {
     const { result, capturedFailures } = await deliverAndReadCapturedFailures(over, authorized);
     expect(result.reason).toBe(reason);
     expect(capturedFailures).toEqual([]);
+  });
+
+  it("erro interno do GitHub fica no log de info com a saída, para diagnóstico", async () => {
+    const { deliver, card } = await makeCard();
+    const { onLogLine } = await import("../../utils/logger.js");
+    const loggedLines: import("../../utils/logger.js").LogLine[] = [];
+    onTestFinished(onLogLine("info", (line) => loggedLines.push(line)));
+    wire({ merge: "HTTP 502: Bad Gateway (https://api.github.com/graphql)\n__VIBEHUB_DELIVER__ error merge\n" });
+    await deliver.deliver(card.id, { branch: "dev", authorized: true, docs: DOCS });
+    expect(loggedLines).toContainEqual(expect.objectContaining({
+      message: "deliver failed on a GitHub internal error",
+      fields: expect.objectContaining({ reason: "merge_failed", detail: expect.stringContaining("HTTP 502: Bad Gateway") }),
+    }));
   });
 });

@@ -4,6 +4,8 @@ import {
   applyReviewerVerdicts,
   autoMergeEligible,
   fleetRunForReaders,
+  readDistinctHubCardId,
+  readReviewSide,
   waivedSuggestions,
   blockingOpen,
   normalizeSubmittedFindings,
@@ -65,7 +67,7 @@ describe("normalizeSubmittedFindings", () => {
 
   it("campos do servidor enviados pela IA não chegam ao resultado", () => {
     const sujo = {
-      severity: "question", title: "q", humanDecision: "keep", commit: "abc",
+      severity: "question", title: "q", humanDecision: "keep", humanAnswer: "faça X", commit: "abc",
       authorReply: "x", reviewerReply: "y", status: "fixed", introducedInRound: 1,
     } as unknown as Parameters<typeof normalizeSubmittedFindings>[0][number];
     const [f] = normalizeSubmittedFindings([sujo], 1, []);
@@ -78,6 +80,17 @@ describe("normalizeSubmittedFindings", () => {
     const [f] = normalizeSubmittedFindings(
       [{ severity: "blocking", title: "t", file: "a.ts", line: 3, proof, fix: "troque" }], 1, []);
     expect(f).toMatchObject({ file: "a.ts", line: 3, proof, fix: "troque", severity: "blocking" });
+  });
+
+  it("as opções de resposta do revisor ficam só na dúvida: é a única que espera a escolha de uma pessoa", () => {
+    const answerOptions = ["Recusar o CPF repetido agora", "Registrar como pendência deliberada"];
+    const proof = { kind: "rule" as const, ref: "r" };
+    const [question, blocking] = normalizeSubmittedFindings([
+      { severity: "question", title: "q", answerOptions },
+      { severity: "blocking", title: "b", proof, fix: "f", answerOptions },
+    ], 1, []);
+    expect(question.answerOptions).toEqual(answerOptions);
+    expect(blocking).not.toHaveProperty("answerOptions");
   });
 
   it("item com id já existente é pulado (é veredito, não achado novo)", () => {
@@ -293,5 +306,27 @@ describe("fleetRunForReaders — o que a tela da revisão recebe da frota", () =
       agents: [{ id: "a1", label: "revisão: tests", phase: "Revisão", model, status: "running", toolCount: 0 }],
     });
     expect(run.agents[0]).toMatchObject({ model, modelLabel });
+  });
+});
+
+describe("readDistinctHubCardId: o card que anexou o PR só conta quando não é o que corrige", () => {
+  it.each([
+    [{ cardId: "fix", hubCardId: "hub" }, "hub"],
+    [{ cardId: "own", hubCardId: "own" }, undefined],
+    [{ cardId: "own" }, undefined],
+  ])("%o → %s", (review, expected) => {
+    expect(readDistinctHubCardId(review)).toBe(expected);
+  });
+});
+
+describe("readReviewSide: o papel de um card na revisão de um PR anexado", () => {
+  it.each([
+    [{ cardId: "fix", hubCardId: "hub" }, "fix", "author"],
+    [{ cardId: "fix", hubCardId: "hub" }, "hub", "hub"],
+    [{ cardId: "fix", hubCardId: "hub" }, "other", undefined],
+    [{ cardId: "own", hubCardId: "own" }, "own", undefined],
+    [{ cardId: "own" }, "own", undefined],
+  ])("%o visto do card %s → %s", (review, cardId, expected) => {
+    expect(readReviewSide(review, cardId)).toBe(expected);
   });
 });

@@ -1,7 +1,9 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { listTerminals, sendToTerminal, readTerminal, reportState, agentOriginFor, SEND_READY_WAIT_MS } from "../services/maestro/maestro.js";
-import { DECLARED_STATES, getCard, getCardWithProject, getProject, listProjects, type Project } from "../services/board/registry.js";
+import { DECLARED_STATES, getCard, getProject, listAllCards, listProjects, type Project } from "../services/board/registry.js";
+import { readRunnerSnapshot } from "../services/diagnostics/runnerSnapshot.js";
+import { diagnoseSlowness } from "../services/diagnostics/slowness.js";
 import { createCardAs, repoPushRefusals } from "../services/maestro/createCard.js";
 import { findUser, type PublicUser } from "../auth/users.js";
 import { recordMessage, MESSAGE_TYPES, SEVERITIES, type MessageType, type Severity } from "../services/events/cardEvents.js";
@@ -89,9 +91,18 @@ export const reviewFinding = z.object({
   ...findingFields,
   // An empty ref is NOT refused here: the model downgrades that blocking to a suggestion (one rule, one place).
   proof: findingProof.optional().describe("required for blocking: without it the server downgrades the finding to a suggestion"),
+  answerOptions: z.array(z.string().trim().min(1).max(300)).min(2).max(3).optional()
+    .describe("required for question: 2 or 3 concrete answers the person picks from, the one you recommend first"),
   introducedInRound: z.number().int().min(1).max(MAX_ROUNDS).optional()
     .describe("round 2+: the current round, ONLY for a bug the author's own fix created"),
-}).superRefine(requireExplainedFinding);
+}).superRefine((finding, ctx) => {
+  requireExplainedFinding(finding, ctx);
+  if (finding.severity === "question" && !finding.answerOptions) {
+    ctx.addIssue({
+      code: "custom", path: ["answerOptions"], message: "answerOptions is required for question: 2 or 3 concrete answers, the recommended one first",
+    });
+  }
+});
 
 const analysisDimension = z.enum(ANALYSIS_DIMENSIONS);
 
@@ -192,7 +203,7 @@ export const analysisStepInput = analysisStepFields.transform((raw, ctx): { card
 async function personBehind(fromCardId: string): Promise<PublicUser> {
   const fromCard = await getCard(fromCardId);
   if (!fromCard) throw new Error(`card not found: ${fromCardId}`);
-  if (!fromCard.actorUserId) throw new Error("nobody gave this card an order yet, so there is no one to create the card for");
+  if (!fromCard.actorUserId) throw new Error("nobody gave this card an order yet, so it acts for no one");
   const person = await findUser(fromCard.actorUserId);
   if (!person) throw new Error("the person who gave this card its order is no longer a user of this vibehub");
   return person;
@@ -567,12 +578,12 @@ export function registerMaestroTools(server: McpServer, actor: string): void {
     "vibehub_deliver",
     {
       description:
-        "Deliver a card: push its branch, open (or reuse) a pull request to `branch`, read the PR's GitHub CI, " +
-        "and — ONLY when `authorized` is true and the CI is green — merge the PR with a merge commit " +
+        "Deliver a card: push its branch, open (or reuse) a PR to `branch`, and ONLY when `authorized` is true run " +
+        "the repo's verify:changed on the commit that goes in and, if green, merge the PR with a merge commit " +
         "(never a squash). All git/gh runs as the GitHub account of whoever sent the card its latest order (else the project's). Returns { prUrl, " +
-        "merged, reason }: `reason` is 'merged', 'merge_queued' (CI still running: the server merges when green, up to 6 h; " +
-        "do not call again), 'gate' (CI red), 'no_ci' (no GitHub CI: never merged from here; the repo needs a GitHub Actions " +
-        "workflow that runs on every PR), 'unauthorized' " +
+        "merged, reason }: `reason` is 'merged', 'merge_queued' (verifying: " +
+        "do NOT end your turn till MERGED or the output says; never call again), 'gate' (verification red: fix, deliver again), " +
+        "'no_verify_script' (add a verify:changed script to package.json), 'unauthorized' " +
         "(prepared the PR but was not told to merge: ask the merge as an AskUserQuestion with the options " +
         "'Mergear em <branch> (recomendado)' and 'Não mergear agora'; when the PR declares a blocking item, ask " +
         "the OK for that item first, without recommending the merge), 'locked' (see below), or a git failure. Pass " +
@@ -833,7 +844,7 @@ export function registerMaestroTools(server: McpServer, actor: string): void {
         "anything. Anything left standing goes to the merger's button. When the person giving the order IS " +
         "the merger and already said to merge when it ends (\"terminando pode mergear\", \"mergeia quando " +
         "ficar pronto\"), pass `mergeWhenReady: true`: that order is recorded on the review, so an open " +
-        "SUGGESTION no longer holds the automatic merge (blocking items, questions, a missing Approve, red CI " +
+        "SUGGESTION no longer holds the automatic merge (blocking items, questions, a missing Approve, a red verification " +
         "still do) — never drop that order and leave the PR waiting for a button. \"…e concluir o card\" = " +
         "`concludeWhenMerged: true`: once merged — by itself, by the button or outside the panel — this card moves to " +
         "done by itself. A review ALREADY running (revisao_ativa) takes the same orders through vibehub_deliver " +
@@ -909,6 +920,43 @@ export function registerMaestroTools(server: McpServer, actor: string): void {
             "and press \"Pedir revisão\". Do not review them yourself."
           : "nothing was attached: tell the user why (refused)";
         return ok({ ...attachment, next });
+      } catch (e) {
+        return fail(e);
+      }
+    },
+  );
+
+  server.registerTool(
+    "vibehub_diagnose_slowness",
+    {
+      description:
+        "DIAGNOSE A SLOW COMMAND: call it when the user says an order is taking too long, or asks why vibehub is " +
+        "slow. ONE reading of about 2 s inside the runner (nothing keeps running afterwards) returns: `machine` " +
+        "(CPU split into user/system/iowait/idle and `stealPct` — the share the hosting VPS's hypervisor took away " +
+        "—, the container's CPU limit throttling, load, pressure, memory, disk; a field the runner does not " +
+        "expose is absent), `cards` (CPU and RAM of each card you can see, 100 = one core, `turnRunning`, and " +
+        "`topProcesses`, its 5 heaviest with their age), `orphans` (processes of concluded or deleted cards " +
+        "still alive: totals plus the 5 heaviest), `runner` (owner only: processes of no card), `others` " +
+        "(totals of everything you may not see: other people's cards, deleted cards, the runner itself) and " +
+        "`findings`, the server first, then the cards. Read the findings to the user plainly: `server_steal` " +
+        "and `cpu_limit` are the server — nothing to fix in vibehub; `heavy_card` names a card working a turn " +
+        "and its processes (tests running); `idle_card_busy` names a card with NO turn running that still " +
+        "burns CPU (a dev server, watcher or test left behind — the likely bug); `orphan_processes` and " +
+        "`runner_heavy` are leftovers the user may want stopped; `no_runner_bottleneck` means the time went to " +
+        "the model or to the turn's own work; `not_measured` says what this runner could not check. It only " +
+        "reads: NEVER kill anything without the user's OK. Call it once per question, " +
+        "not in a loop. `from` = YOUR OWN $VIBEHUB_CARD_ID.",
+      inputSchema: {
+        from: z.string().describe("YOUR OWN card id — the $VIBEHUB_CARD_ID of this terminal"),
+      },
+    },
+    async (input) => {
+      try {
+        const person = await personBehind(input.from);
+        const cards = await listAllCards();
+        const visibleCardIds = new Set((await visibleCards(person, cards)).map((card) => card.id));
+        const snapshot = await readRunnerSnapshot();
+        return ok(diagnoseSlowness(snapshot, cards, visibleCardIds, person.role === "owner"));
       } catch (e) {
         return fail(e);
       }

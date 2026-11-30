@@ -9,11 +9,14 @@ import {
 import { logger } from "../../utils/logger.js";
 
 export const BACKUP_SWITCH_CONTINUE_TEXT =
-  "A conta Claude deste card ficou sem limite de uso e o painel trocou de conta, com a mesma conversa. " +
+  "A conta Claude deste card recusou o turno e o painel trocou de conta, com a mesma conversa. " +
   "Isto NÃO é uma notificação automática: é a ordem de continuar. Retome o último pedido de onde parou.";
 
 export const BACKUP_CHAIN_EXHAUSTED_NOTE =
   "Todas as contas Claude da cadeia de reserva deste card estão sem limite ou sem login";
+
+export const CHAIN_NEEDS_ACCESS_NOTE =
+  "A organização das contas desativou o acesso por assinatura: libere o acesso ou troque a conta do card e mande uma mensagem para o agente seguir.";
 
 export const UNUSABLE_DEFAULT_ACCOUNT_NOTE =
   "A conta padrão do runner está na cadeia, mas este card não pode usá-la porque o projeto dele tem conta própria.";
@@ -45,6 +48,7 @@ function formatRenewal(renewsAt: number, now: number): string {
 
 function refusalReason(from: string, refusal: Refusal): string {
   if (refusal.reason === "login") return `A conta ${from} não conseguiu entrar no Claude.`;
+  if (refusal.reason === "subscription_disabled") return `A organização da conta ${from} desativou o acesso por assinatura ao Claude Code.`;
   if (refusal.renewsAt === undefined) return `A conta ${from} ficou sem limite de uso.`;
   return `A conta ${from} ficou sem limite até ${formatRenewal(refusal.renewsAt, Date.now())}.`;
 }
@@ -56,8 +60,9 @@ function switchNote(backupSwitch: Extract<registry.BackupSwitch, { outcome: "swi
   return `${refusalReason(backupSwitch.from, refusal)} ${destination}`;
 }
 
-function exhaustedNote(backupSwitch: Extract<registry.BackupSwitch, { outcome: "exhausted" }>): string {
-  const chain = `${BACKUP_CHAIN_EXHAUSTED_NOTE} (${backupSwitch.exhausted.join(", ")}). O card espera o limite renovar.`;
+function exhaustedNote(backupSwitch: Extract<registry.BackupSwitch, { outcome: "exhausted" }>, refusal: Refusal): string {
+  const nextStep = refusal.reason === "subscription_disabled" ? CHAIN_NEEDS_ACCESS_NOTE : "O card espera o limite renovar.";
+  const chain = `${BACKUP_CHAIN_EXHAUSTED_NOTE} (${backupSwitch.exhausted.join(", ")}). ${nextStep}`;
   return backupSwitch.unusableDefault ? `${chain} ${UNUSABLE_DEFAULT_ACCOUNT_NOTE}` : chain;
 }
 
@@ -79,7 +84,7 @@ export async function switchRefusedCardAccount(
   });
   if (backupSwitch.outcome === "skipped") return backupSwitch.outcome;
   if (backupSwitch.outcome === "exhausted") {
-    await emitCardSystemNote(cardId, exhaustedNote(backupSwitch));
+    await emitCardSystemNote(cardId, exhaustedNote(backupSwitch, refusal));
     logger.warn(
       {
         audit: true, action: "card.account.backup.exhausted", card: backupSwitch.card.worktreeSlug,

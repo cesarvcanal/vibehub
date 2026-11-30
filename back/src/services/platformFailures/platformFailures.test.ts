@@ -266,7 +266,7 @@ describe("sinal de mudança de falha", () => {
     expect(heardCreations).toEqual([true]);
   });
 
-  it("cada mudança de status é anunciada sem card novo", async () => {
+  it("cada mudança de status e o card da investigação são anunciados sem card novo", async () => {
     const failures = await fresh();
     const recorded = await failures.recordPlatformFailure(backendReport("timed out", "card-1"));
     const heard = listen(failures);
@@ -275,7 +275,7 @@ describe("sinal de mudança de falha", () => {
     await failures.claimPlatformFailureInvestigation(recorded!.id);
     await failures.setPlatformFailureInvestigationCard(recorded!.id, "fix-card");
     await failures.settlePlatformFailureInvestigation("fix-card", { merged: true });
-    expect(heard).toEqual(["investigating", "open", "investigating", "resolved"].map((status) => expect.objectContaining({ status })));
+    expect(heard).toEqual(["investigating", "open", "investigating", "investigating", "resolved"].map((status) => expect.objectContaining({ status })));
     expect(heard.some((change) => change.newForCardId)).toBe(false);
   });
 

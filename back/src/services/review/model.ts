@@ -54,6 +54,8 @@ export interface Finding {
   authorReply?: string;
   reviewerReply?: string;
   humanDecision?: "keep" | "accept_risk" | "block" | "drop";
+  answerOptions?: string[];
+  humanAnswer?: string;
   /**
    * A suggestion a person already told the author to apply (who and when). While it stays open, the
    * panel does not offer "fazer" again and the server refuses the resend: without this, the list sent
@@ -108,7 +110,7 @@ export interface MergeGate {
   /** The failure went past {@link MERGE_GATE_AUTO_RETRIES} automatic retries: nobody runs it again without a person. */
   exhausted?: true;
   conflict?: true;
-  noCi?: true;
+  noVerifyScript?: true;
 }
 
 /**
@@ -271,6 +273,7 @@ export function normalizeSubmittedFindings(input: SubmittedFinding[], round: num
     if (item.line !== undefined) finding.line = item.line;
     if (item.proof !== undefined) finding.proof = item.proof;
     if (item.fix !== undefined) finding.fix = item.fix;
+    if (severity === "question" && item.answerOptions !== undefined) finding.answerOptions = item.answerOptions;
     out.push(finding);
   }
   return out;
@@ -393,6 +396,18 @@ export function canMergeReview(
 export interface ReviewOrders {
   mergeAuthorized?: boolean;
   concludeWhenMerged?: boolean;
+}
+
+export type ReviewSide = "author" | "hub";
+
+export function readDistinctHubCardId(review: Pick<Review, "cardId" | "hubCardId">): string | undefined {
+  return review.hubCardId !== undefined && review.hubCardId !== review.cardId ? review.hubCardId : undefined;
+}
+
+export function readReviewSide(review: Pick<Review, "cardId" | "hubCardId">, cardId: string): ReviewSide | undefined {
+  const hubCardId = readDistinctHubCardId(review);
+  if (cardId === review.cardId && hubCardId) return "author";
+  return cardId === hubCardId ? "hub" : undefined;
 }
 
 /** The cards that go to `done` when the review is merged, legacy flag included ({@link Review.concludeCardIds}). PURE. */

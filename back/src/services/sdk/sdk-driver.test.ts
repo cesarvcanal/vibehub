@@ -30,6 +30,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const mark = (name) => process.stderr.write("fake:" + name + "\n");
 const SESSION = "11111111-2222-3333-4444-555555555555";
 const CLEARED = "99999999-2222-3333-4444-555555555555";
+const ORG_DISABLED_TEXT = "Your organization has disabled Claude subscription access for Claude Code · Use an Anthropic API key instead, or ask your admin to enable access";
 
 export function query({ prompt, options }) {
   const index = ++created;
@@ -68,7 +69,18 @@ export function query({ prompt, options }) {
     }
     for await (const m of prompt) {
       const text = m.message.content;
-      yield { type: "system", subtype: "init", session_id: SESSION };
+      yield { type: "system", subtype: "init", session_id: SESSION, agents: ["general-purpose", "claude", ...Object.keys(options.agents ?? {})] };
+      if (text.startsWith("dispatch:")) {
+        const hookAnswer = await options.hooks.PreToolUse[0].hooks[0](JSON.parse(text.slice("dispatch:".length)));
+        mark("dispatch:" + JSON.stringify(hookAnswer));
+        yield { type: "result", subtype: "success", session_id: SESSION, result: "" };
+        continue;
+      }
+      if (text === "registered-agents") {
+        mark("agents:" + JSON.stringify(options.agents ?? null));
+        yield { type: "result", subtype: "success", session_id: SESSION, result: "" };
+        continue;
+      }
       if (text === "stubborn") {
         // Ignores the interrupt AND the closed channel; speaks again only after a NEWER stream exists.
         mark("stubborn:running");
@@ -165,6 +177,12 @@ export function query({ prompt, options }) {
         yield { type: "assistant", uuid: "a-auth", parent_tool_use_id: null, session_id: SESSION, error: "authentication_failed",
           message: { content: [{ type: "text", text: "Failed to authenticate: OAuth session expired and could not be refreshed" }] } };
         yield { type: "result", subtype: "success", is_error: true, session_id: SESSION, result: "Failed to authenticate: OAuth session expired and could not be refreshed" };
+        continue;
+      }
+      if (text === "org-disabled") {
+        yield { type: "assistant", uuid: "a-org", parent_tool_use_id: null, session_id: SESSION, error: "oauth_org_not_allowed",
+          message: { content: [{ type: "text", text: ORG_DISABLED_TEXT }] } };
+        yield { type: "result", subtype: "success", is_error: true, session_id: SESSION, result: ORG_DISABLED_TEXT };
         continue;
       }
       if (text === "wake-die") {
@@ -542,13 +560,16 @@ describe("sdk-driver.mjs — um login novo vale na próxima mensagem, sem Reinic
    * "OAuth session expired" — the reopen is skipped while a background task lives, to not kill it. But a CLI whose
    * login is dead cannot carry that task anywhere: it has nothing left to protect.
    */
-  it("o login do CLI morreu com uma tarefa em segundo plano viva: o /login novo ainda vale na mensagem seguinte", async () => {
-    const config = await profileWithToken("profile-relogin-bg");
+  it.each([
+    ["o login do CLI morreu", "authfail", "profile-relogin-bg"],
+    ["a organização da conta desativou o acesso por assinatura", "org-disabled", "profile-relogin-bg-org"],
+  ])("%s com uma tarefa em segundo plano viva: o /login novo ainda vale na mensagem seguinte", async (_case, refusalText, profile) => {
+    const config = await profileWithToken(profile);
     const driver = startDriver([], sandbox, config);
     await driver.waitFor((e) => e.type === "ready");
     driver.send({ type: "user", text: "bg" });
     await driver.waitFor((e) => e.type === "result");
-    driver.send({ type: "user", text: "authfail" });
+    driver.send({ type: "user", text: refusalText });
     await driver.waitFor((e) => e.type === "result" && e.isError === true);
     const before = authMarks(driver).length;
 
@@ -587,6 +608,18 @@ describe("sdk-driver.mjs — um login novo vale na próxima mensagem, sem Reinic
     const types = driver.events.slice(from).map((e) => e.type);
     expect(types.filter((t) => t === "login_failed")).toHaveLength(1);
     expect(types.indexOf("login_failed")).toBeLessThan(types.indexOf("result"));
+  }, 60_000);
+
+  it("a organização que desativou o acesso por assinatura é DITA à tela (subscription_disabled), antes do result, e não vira login caído", async () => {
+    const config = await profileWithToken("profile-org-disabled");
+    const driver = startDriver([], sandbox, config);
+    await driver.waitFor((e) => e.type === "ready");
+    driver.send({ type: "user", text: "org-disabled" });
+    await driver.waitFor((e) => e.type === "result");
+    const types = driver.events.map((e) => e.type);
+    expect(types.filter((t) => t === "subscription_disabled")).toHaveLength(1);
+    expect(types.indexOf("subscription_disabled")).toBeLessThan(types.indexOf("result"));
+    expect(types).not.toContain("login_failed");
   }, 60_000);
 
   it("login mudou com uma tarefa em segundo plano viva e o login do CLI SÃO: a tarefa segue (o CLI não é reaberto)", async () => {
@@ -874,6 +907,48 @@ describe("sdk-driver.mjs — subagentes", () => {
     expect(rewound.ok).toBe(true);
     expect(rewound.uuid).toBe("a-sub");
   }, 30_000);
+});
+
+describe("sdk-driver.mjs — pedido de Code Review", () => {
+  const reviewDispatch = {
+    tool_name: "Agent",
+    tool_input: { subagent_type: "general-purpose", description: "Code review · padrões", prompt: "Revise a branch atual" },
+  };
+
+  it("a sessão nasce com o perfil code-reviewer registrado, só leitura", async () => {
+    const driver = startDriver();
+    await driver.waitFor((e) => e.type === "ready");
+    driver.send({ type: "user", text: "registered-agents" });
+    const [mark] = await marksOnceThere(driver, "agents:", 1);
+    const agents = JSON.parse(mark!.slice("agents:".length)) as Record<string, { disallowedTools: string[] }>;
+    expect(Object.keys(agents)).toEqual(["code-reviewer"]);
+    expect(agents["code-reviewer"]!.disallowedTools).toContain("Edit");
+  });
+
+  it.each(["ask-sensitive", "same-as-terminal"])(
+    "com o gate %s, o hook recusa a revisão despachada como general-purpose e diz ao modelo para usar o code-reviewer",
+    async (gateMode) => {
+      const driver = startDriver(["--permission-gate", gateMode]);
+      await driver.waitFor((e) => e.type === "ready");
+      const from = driver.events.length;
+      driver.send({ type: "user", text: "dispatch:" + JSON.stringify(reviewDispatch) });
+      const [mark] = await marksOnceThere(driver, "dispatch:", 1);
+      const hookAnswer = JSON.parse(mark!.slice("dispatch:".length)) as { hookSpecificOutput: { permissionDecision: string; permissionDecisionReason: string } };
+      expect(hookAnswer.hookSpecificOutput.permissionDecision).toBe("deny");
+      expect(hookAnswer.hookSpecificOutput.permissionDecisionReason).toContain('subagent_type "code-reviewer"');
+      const denied = await driver.waitFor((e) => e.type === "permission" && e.decision === "deny", from);
+      expect(denied).toMatchObject({ tool: "Agent", sensitive: false });
+    },
+  );
+
+  it("a revisão despachada no code-reviewer segue sem recusa", async () => {
+    const driver = startDriver();
+    await driver.waitFor((e) => e.type === "ready");
+    const toReviewer = { ...reviewDispatch, tool_input: { ...reviewDispatch.tool_input, subagent_type: "code-reviewer" } };
+    driver.send({ type: "user", text: "dispatch:" + JSON.stringify(toReviewer) });
+    const [mark] = await marksOnceThere(driver, "dispatch:", 1);
+    expect(JSON.parse(mark!.slice("dispatch:".length))).toEqual({});
+  });
 });
 
 /**

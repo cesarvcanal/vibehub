@@ -36,10 +36,13 @@ import { readInflightMarker } from "./inflight.js";
 import { loadQuestionDrafts, questionDraftsSettled } from "./questionDrafts.js";
 import { lastContextSettled, readLastContext } from "./lastContext.js";
 import { BTW_COMMAND } from "./protocol.js";
+import type { AgentTaskEvent } from "./toolResult.js";
 import { createMirrorState, driverKeysFor, forgetDriverKeys, mirrorNewEvents } from "./mirror.js";
 import { notifyCardSessionKill } from "../board/workspace.js";
 import { mergeTranscriptReplay } from "./transcript.js";
-import { getLastUserStop, onSlowTurns, resetTurnLatencyForTesting, SLOW_FIRST_OUTPUT_MS } from "../platformFailures/turnLatency.js";
+import {
+  getLastUserStop, markNewlyStalledTurns, onSlowTurns, resetTurnLatencyForTesting, SLOW_FIRST_OUTPUT_MS, STALLED_TURN_MS,
+} from "../platformFailures/turnLatency.js";
 
 /**
  * THE BUG THIS FILE PINS (the reload-mid-turn bug): the SDK driver was a CHILD OF THE
@@ -816,6 +819,24 @@ describe("streaming input — mensagem no meio do turno (turn_absorbed)", () => 
     });
     const history = await readHistory(CARD);
     expect(history.some((e) => e.type === "turn_absorbed")).toBe(false);
+  });
+});
+
+describe("result — a tela fica sabendo se outro turno segue em andamento", () => {
+  const resultFrames = (socket: FakeSocket) =>
+    socket.sent.map((sentText) => JSON.parse(sentText) as { type: string; turnActive?: boolean }).filter((frame) => frame.type === "result");
+
+  it("o result do turno cortado por um envio urgente diz que o turno do envio ainda vem; o último diz que acabou", () => {
+    const session = ensure();
+    const socket = fakeSocket();
+    attachSocket(session, socket as never);
+    spawned[0]!.stdout.emit("data", line({ type: "ready" }));
+    socket.emit("message", Buffer.from(`{"type":"user","text":"roda a suíte"}`));
+    socket.emit("message", Buffer.from(`{"type":"user","text":"[pedido por voz]\\nqual é a branch?","now":true}`));
+    spawned[0]!.stdout.emit("data", line({ type: "result", isError: false, subtype: "error_during_execution" }));
+    spawned[0]!.stdout.emit("data", line({ type: "assistant_text", text: "card/x" }));
+    spawned[0]!.stdout.emit("data", line({ type: "result", isError: false }));
+    expect(resultFrames(socket).map((frame) => frame.turnActive)).toEqual([true, false]);
   });
 });
 
@@ -2695,6 +2716,18 @@ describe("background_tasks — o trabalho que segue depois do turno", () => {
     expect(frames).toEqual([running]);
   });
 
+  it("a tarefa listada antes do aviso do subagente ganha a chamada quando o aviso chega, e a lista ligada vai de novo às abas", () => {
+    const session = ensure();
+    const socket = fakeSocket();
+    attachSocket(session, socket as never);
+    spawned[0]!.stdout.emit("data", line({ type: "ready" }));
+    spawned[0]!.stdout.emit("data", line({ type: "background_tasks", tasks: [{ id: "k1", type: "local_agent", description: "Code review · spec" }] }));
+    spawned[0]!.stdout.emit("data", line({ type: "task_started", taskId: "k1", toolUseId: "toolu_a", description: "Code review · spec" }));
+
+    const lists = socket.sent.map((raw) => JSON.parse(raw) as { type: string; tasks?: unknown }).filter((frame) => frame.type === "background_tasks");
+    expect(lists.at(-1)).toEqual({ type: "background_tasks", tasks: [{ id: "k1", type: "local_agent", description: "Code review · spec", toolUseId: "toolu_a" }] });
+  });
+
   it("não reenvia nada quando o conjunto esvaziou", () => {
     const session = ensure();
     attachSocket(session, fakeSocket() as never);
@@ -2833,6 +2866,97 @@ describe("background_tasks — o trabalho que segue depois do turno", () => {
     spawned[0]!.stdout.emit("data", line({ type: "result", isError: false }));
     socket.emit("message", Buffer.from(`{"type":"interrupt"}`));
     expect(session.pendingInterruptNote).toBeUndefined();
+  });
+});
+
+describe("subagente em segundo plano parado — o modelo fica sabendo que o resultado não vai chegar", () => {
+  const userTextsWritten = (): string[] =>
+    spawned[0]!.stdin.written
+      .map((written) => JSON.parse(written) as { type: string; text?: string })
+      .filter((frame) => frame.type === "user")
+      .map((frame) => frame.text ?? "");
+
+  const reviewerEndsWith = (status: AgentTaskEvent["status"]): FakeSocket => {
+    const session = ensure();
+    const socket = fakeSocket();
+    attachSocket(session, socket as never);
+    spawned[0]!.stdout.emit("data", line({ type: "ready" }));
+    socket.emit("message", Buffer.from(`{"type":"user","text":"revisa a branch"}`));
+    spawned[0]!.stdout.emit("data", line({ type: "task_started", taskId: "a1", toolUseId: "t1", description: "Code review · spec", taskType: "local_agent" }));
+    spawned[0]!.stdout.emit("data", line({ type: "background_tasks", tasks: [{ id: "a1", type: "local_agent", description: "Code review · spec" }] }));
+    socket.emit("message", Buffer.from(`{"type":"interrupt"}`));
+    spawned[0]!.stdout.emit("data", line({ type: "task_notification", taskId: "a1", toolUseId: "t1", status }));
+    spawned[0]!.stdout.emit("data", line({ type: "background_tasks", tasks: [] }));
+    spawned[0]!.stdout.emit("data", line({ type: "result", isError: true, subtype: "error_during_execution" }));
+    return socket;
+  };
+
+  const sendUser = (socket: FakeSocket, text: string) => {
+    socket.emit("message", Buffer.from(JSON.stringify({ type: "user", text })));
+  };
+
+  it("caso real (card mais-de-10-mb-de-upload): o stop matou o revisor e a próxima mensagem da pessoa leva o aviso ao modelo", async () => {
+    sendUser(reviewerEndsWith("stopped"), "so segue ae");
+
+    const sent = userTextsWritten().at(-1)!;
+    expect(sent.startsWith("so segue ae")).toBe(true);
+    expect(sent).toContain("Code review · spec");
+    expect(sent).toContain("não vai chegar");
+    await vi.waitFor(async () => {
+      const history = await readHistory(CARD);
+      const userLines = history.filter((entry) => entry.type === "user") as { text: string; sent?: string }[];
+      expect(userLines.map((entry) => entry.text)).toEqual(["revisa a branch", "so segue ae"]);
+      expect(userLines.at(-1)?.sent).toBe(sent);
+    });
+  });
+
+  it("o aviso vai uma vez só: a mensagem seguinte sai limpa", () => {
+    const socket = reviewerEndsWith("stopped");
+    sendUser(socket, "so segue ae");
+    spawned[0]!.stdout.emit("data", line({ type: "result", isError: false }));
+    sendUser(socket, "e o PR?");
+
+    expect(userTextsWritten().at(-1)).toBe("e o PR?");
+  });
+
+  it("editar a mensagem que levou o aviso acha no transcript o texto que de fato foi ao modelo", () => {
+    const socket = reviewerEndsWith("stopped");
+    sendUser(socket, "so segue ae");
+    const sentWithNotice = userTextsWritten().at(-1)!;
+    spawned[0]!.stdout.emit("data", line({ type: "result", isError: false }));
+    socket.emit("message", Buffer.from(JSON.stringify({ type: "edit_user", original: "so segue ae", text: "so abre o PR" })));
+
+    const edit = spawned[0]!.stdin.written
+      .map((written) => JSON.parse(written) as { type: string; original?: string; text?: string })
+      .find((frame) => frame.type === "edit_user");
+    expect(edit?.original).toBe(sentWithNotice);
+    expect(edit?.text).toBe("so abre o PR");
+  });
+
+  it("comando de barra sai intacto e o aviso espera a próxima mensagem comum", () => {
+    const socket = reviewerEndsWith("stopped");
+    sendUser(socket, "/model sonnet");
+    expect(userTextsWritten().at(-1)).toBe("/model sonnet");
+
+    spawned[0]!.stdout.emit("data", line({ type: "result", isError: false }));
+    sendUser(socket, "so segue ae");
+    expect(userTextsWritten().at(-1)).toContain("Code review · spec");
+  });
+
+  it("o /clear leva o aviso junto com a conversa apagada", () => {
+    const socket = reviewerEndsWith("stopped");
+    sendUser(socket, "/clear");
+    spawned[0]!.stdout.emit("data", line({ type: "conversation_reset", trigger: "clear" }));
+    spawned[0]!.stdout.emit("data", line({ type: "result", isError: false }));
+    sendUser(socket, "comeca de novo");
+
+    expect(userTextsWritten().at(-1)).toBe("comeca de novo");
+  });
+
+  it.each(["completed", "failed"] as const)("subagente que termina com %s não gera aviso: o CLI já entrega o resultado ao modelo", (status) => {
+    sendUser(reviewerEndsWith(status), "so segue ae");
+
+    expect(userTextsWritten().at(-1)).toBe("so segue ae");
   });
 });
 
@@ -2998,53 +3122,50 @@ describe("usage_limited — a conta do card ficou sem limite de uso", () => {
   });
 });
 
-/**
- * THE ACCOUNT'S LOGIN DIED (production, 2026-11-17): the CLI answered "Failed to authenticate: OAuth session expired
- * and could not be refreshed" and the screen showed it as one more line of the conversation — nothing said the
- * ACCOUNT needed reconnecting, and a tab opened later did not know at all. Session state, like the limit warning:
- * resent to whoever connects, never recorded, and gone with the first turn that works again.
- */
-describe("login_failed — o login da conta do card morreu", () => {
-  const loginFrames = (socket: ReturnType<typeof fakeSocket>) =>
-    socket.sent.map((s) => JSON.parse(s) as { type: string }).filter((e) => e.type === "login_failed" || e.type === "login_restored");
+describe.each([
+  { accessLossType: "login_failed", scenario: "o login da conta do card morreu" },
+  { accessLossType: "subscription_disabled", scenario: "a organização da conta desativou o acesso por assinatura" },
+] as const)("$accessLossType — $scenario", ({ accessLossType }) => {
+  const accessLossFrames = (socket: ReturnType<typeof fakeSocket>) =>
+    socket.sent.map((s) => JSON.parse(s) as { type: string }).filter((e) => e.type === accessLossType || e.type === "login_restored");
 
   it("chega à aba aberta, é reenviado a quem conecta depois e não vai para o histórico", async () => {
     const session = ensure();
     const open = fakeSocket();
     attachSocket(session, open as never);
-    spawned[0]!.stdout.emit("data", line({ type: "login_failed" }));
-    expect(loginFrames(open)).toEqual([{ type: "login_failed" }]);
+    spawned[0]!.stdout.emit("data", line({ type: accessLossType }));
+    expect(accessLossFrames(open)).toEqual([{ type: accessLossType }]);
 
     const late = fakeSocket();
     attachSocket(session, late as never);
-    expect(loginFrames(late)).toEqual([{ type: "login_failed" }]);
+    expect(accessLossFrames(late)).toEqual([{ type: accessLossType }]);
 
     await new Promise((resolve) => setTimeout(resolve, 10));
-    expect((await readHistory(CARD)).some((e) => e.type === "login_failed")).toBe(false);
+    expect((await readHistory(CARD)).some((e) => e.type === accessLossType)).toBe(false);
   });
 
   it("um turno que dá certo depois do relogin apaga o aviso — e quem conecta depois não o recebe mais", () => {
     const session = ensure();
     const open = fakeSocket();
     attachSocket(session, open as never);
-    spawned[0]!.stdout.emit("data", line({ type: "login_failed" }));
+    spawned[0]!.stdout.emit("data", line({ type: accessLossType }));
     spawned[0]!.stdout.emit("data", line({ type: "result", subtype: "success", isError: true, sessionId: "s1" }));
-    expect(loginFrames(open)).toEqual([{ type: "login_failed" }]); // o turno que falhou não restaura nada
+    expect(accessLossFrames(open)).toEqual([{ type: accessLossType }]);
 
     spawned[0]!.stdout.emit("data", line({ type: "result", subtype: "success", isError: false, sessionId: "s1" }));
-    expect(loginFrames(open)).toEqual([{ type: "login_failed" }, { type: "login_restored" }]);
+    expect(accessLossFrames(open)).toEqual([{ type: accessLossType }, { type: "login_restored" }]);
 
     const late = fakeSocket();
     attachSocket(session, late as never);
-    expect(loginFrames(late)).toEqual([]);
+    expect(accessLossFrames(late)).toEqual([]);
   });
 
-  it("sem login morto, um turno bom não manda aviso nenhum", () => {
+  it("sem a conta recusada, um turno bom não manda aviso nenhum", () => {
     const session = ensure();
     const open = fakeSocket();
     attachSocket(session, open as never);
     spawned[0]!.stdout.emit("data", line({ type: "result", subtype: "success", isError: false, sessionId: "s1" }));
-    expect(loginFrames(open)).toEqual([]);
+    expect(accessLossFrames(open)).toEqual([]);
   });
 });
 
@@ -3563,5 +3684,57 @@ describe("latência até a primeira resposta — fiação para as falhas da plat
       spawned[spawned.length - 1]!.stdout.emit("data", line({ type: "result", isError: false }));
     }
     expect(reportedCards).toEqual([]);
+  });
+
+  it.each([
+    ["aberta antes do stop", { before: true, late: false }],
+    ["anunciada pelo driver já parado, antes de o processo fechar", { before: false, late: true }],
+  ])("ferramenta %s não protege do aviso de turno parado o turno do sucessor", (_case, toolAnnounced) => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1_700_000_000_000);
+    ensure();
+    const deliverToolUse = line({ type: "tool_use", id: "deliver-1", name: "mcp__vibehub__vibehub_deliver", input: {} });
+    if (toolAnnounced.before) spawned[0]!.stdout.emit("data", deliverToolUse);
+    stopCardDriver(CARD);
+    const successor = ensure();
+    if (toolAnnounced.late) spawned[0]!.stdout.emit("data", deliverToolUse);
+    spawned[0]!.emit("close", null, "SIGTERM");
+    injectSystemTurn(successor, "revisa o PR", { kind: "system", name: "vibehub" }, 1);
+    const sentAt = Date.now();
+    expect(markNewlyStalledTurns(sentAt + STALLED_TURN_MS + 1)).toEqual([{ cardId: CARD, sentAt, lastSignalAt: sentAt }]);
+  });
+
+  it("result atrasado do driver parado não apaga o turno do sucessor: o silêncio dele ainda vira turno parado", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1_700_000_000_000);
+    ensure();
+    stopCardDriver(CARD);
+    const successor = ensure();
+    injectSystemTurn(successor, "revisa o PR", { kind: "system", name: "vibehub" }, 1);
+    const sentAt = Date.now();
+    spawned[0]!.stdout.emit("data", line({ type: "result", subtype: "aborted", isError: false }));
+    spawned[0]!.emit("close", null, "SIGTERM");
+    expect(markNewlyStalledTurns(sentAt + STALLED_TURN_MS + 1)).toEqual([{ cardId: CARD, sentAt, lastSignalAt: sentAt }]);
+  });
+
+  it("tool_result atrasado do driver parado não fecha a ferramenta que o sucessor tem aberta", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1_700_000_000_000);
+    ensure();
+    stopCardDriver(CARD);
+    const successor = ensure();
+    injectSystemTurn(successor, "revisa o PR", { kind: "system", name: "vibehub" }, 1);
+    spawned[1]!.stdout.emit("data", line({ type: "tool_use", id: "tool-1", name: "Bash", input: {} }));
+    spawned[0]!.stdout.emit("data", line({ type: "tool_result", id: "tool-1", output: "", isError: false }));
+    spawned[0]!.emit("close", null, "SIGTERM");
+    expect(markNewlyStalledTurns(Date.now() + STALLED_TURN_MS + 1)).toEqual([]);
+  });
+
+  it("turno enviado a um driver parado de propósito não vira turno parado", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1_700_000_000_000);
+    injectSystemTurn(ensure(), "revisa o PR", { kind: "system", name: "vibehub" }, 1);
+    stopCardDriver(CARD);
+    expect(markNewlyStalledTurns(Date.now() + STALLED_TURN_MS + 1)).toEqual([]);
   });
 });

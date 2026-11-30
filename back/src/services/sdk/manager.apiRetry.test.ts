@@ -288,6 +288,7 @@ describe("turno que termina com erro sem ninguém ter parado — vira falha da p
     ["turno parado pela pessoa (o driver o entrega sem erro)", [], { subtype: "error_during_execution", isError: false }],
     ["falha passageira da API, que a nova tentativa automática cobre", [], { subtype: "success", isError: true, result: EAI }],
     ["conta deslogada", [{ type: "login_failed" }], { subtype: "success", isError: true, result: "Invalid API key · Please run /login" }],
+    ["conta cuja organização desativou o acesso por assinatura", [{ type: "subscription_disabled" }], { subtype: "success", isError: true, result: "Your organization has disabled Claude subscription access for Claude Code · Use an Anthropic API key instead, or ask your admin to enable access" }],
     ["conta sem limite de uso", [USAGE_LIMITED], { subtype: "success", isError: true, result: "Claude AI usage limit reached" }],
     ["conta sem limite de uso, com o aviso sem os dados do limite", [{ type: "usage_limited" }], { subtype: "success", isError: true, result: "API Error: 429 rate_limit_error" }],
   ])("%s não vira falha da plataforma", (_caseName, eventsBeforeResult: object[], result) => {
@@ -302,6 +303,7 @@ describe("turno que termina com erro sem ninguém ter parado — vira falha da p
   it.each([
     ["sem limite de uso", USAGE_LIMITED],
     ["deslogada", { type: "login_failed" }],
+    ["sem acesso por assinatura", { type: "subscription_disabled" }],
   ])("conta que ficou %s num turno não esconde a falha real do turno seguinte", (_caseName, accountEvent) => {
     const loggedLines = captureFailureLines();
     const session = ensure();

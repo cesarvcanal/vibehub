@@ -307,6 +307,7 @@ Decisão de produto, mudança de escopo, funcionalidade nova, mudança de compor
 | `npm run install:all` | Instala a raiz (o lint), `back/` e `front/` |
 | `npm --prefix back run dev` · `npm --prefix front run dev` | Backend (tsx watch) e frontend (Vite) em dev |
 | `npm run lint:changed` · `npm run test:changed` | Lint do que a branch acrescentou (§12, passo 7) e testes afetados por ela, desde a base (`$VIBEHUB_BASE_REF`, padrão `origin/main`): o recorte que se roda antes de entregar (o lint roda também no CI) |
+| `npm run verify:changed -- origin/main` | A verificação que o `vibehub_deliver` roda no runner antes do merge, no commit que vai entrar: o lint e os testes do recorte acima e o typecheck do pacote tocado |
 | `npm run build` | Build de back + front |
 | `npm --prefix front run storybook` | Storybook dos componentes |
 

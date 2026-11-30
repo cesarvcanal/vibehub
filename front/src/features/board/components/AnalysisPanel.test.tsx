@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
+import { afterEach, beforeEach, describe, it, expect, onTestFinished, vi } from "vitest";
 import { cleanup, configure, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { apiReject, renderApp, setupState } from "@/test/render";
@@ -83,9 +83,16 @@ afterEach(() => {
   setLanguage("en");
 });
 
+const stateOf = (kind: CardStateKind, summary?: string): CardState => ({ kind, label: kind, ...(summary ? { summary } : {}) });
+
+async function renderReportTab(analysisAnswer: CardAnalysisResponse) {
+  renderPanel(analysisAnswer);
+  await userEvent.click(await screen.findByRole("tab", { name: "Relatório" }));
+}
+
 describe("painel da análise de PR", () => {
   it("mostra o veredito, as contagens e o estado de cada dimensão com o motivo de quem não rodou", async () => {
-    renderPanel(readModel(doneReport(), "not_apt"));
+    await renderReportTab(readModel(doneReport(), "not_apt"));
     expect(await screen.findByRole("heading", { name: "Análise do PR #312" })).toBeInTheDocument();
     expect(screen.getByText("Não apto")).toBeInTheDocument();
     expect(screen.getByText("1 corrigido")).toBeInTheDocument();
@@ -110,7 +117,7 @@ describe("painel da análise de PR", () => {
     const dimensions = doneReport().dimensions.map((dimension) => dimension.key === "tests"
       ? { ...dimension, unverifiedCount: 2, reason: "2 achados sem veredito (o verificador não respondeu)" }
       : dimension);
-    renderPanel(readModel(doneReport({ dimensions }), "not_apt", { tests: "attention" }, ["tests"]));
+    await renderReportTab(readModel(doneReport({ dimensions }), "not_apt", { tests: "attention" }, ["tests"]));
     expect(await screen.findByText("Não apto")).toBeInTheDocument();
     const testsDimension = within(screen.getByRole("list", { name: "Dimensões revisadas" })).getByText("Testes").closest("li")!;
     expect(within(testsDimension).getByText("atenção")).toBeInTheDocument();
@@ -118,7 +125,7 @@ describe("painel da análise de PR", () => {
   });
 
   it("agrupa os achados por classe, com arquivo:linha, prova e o commit que corrigiu", async () => {
-    renderPanel(readModel(doneReport(), "not_apt"));
+    await renderReportTab(readModel(doneReport(), "not_apt"));
     const blockers = await screen.findByRole("region", { name: "Bloqueantes" });
     expect(within(blockers).getByText("Sessão SSO não expira com o token")).toBeInTheDocument();
     expect(within(blockers).getByText("back/src/auth/sso.ts:84")).toBeInTheDocument();
@@ -133,7 +140,7 @@ describe("painel da análise de PR", () => {
     const findings = doneReport().findings.map((finding) => finding.id === "f3"
       ? { ...finding, status: "decided" as const, decision: "fica: a conta local é só do admin" }
       : finding);
-    renderPanel(readModel(doneReport({ findings }), "apt"));
+    await renderReportTab(readModel(doneReport({ findings }), "apt"));
     const questions = await screen.findByRole("region", { name: "Dúvidas" });
     expect(within(questions).getByText("decidido: fica: a conta local é só do admin")).toBeInTheDocument();
     expect(within(questions).queryByText("esperando decisão")).not.toBeInTheDocument();
@@ -143,14 +150,14 @@ describe("painel da análise de PR", () => {
   it("a prova mostra o detalhe que o achado traz, junto do tipo e da referência", async () => {
     const [fixedBlocking, openQuestion] = doneReport().findings;
     const withDetail = { ...fixedBlocking!, proof: { kind: "scenario" as const, ref: "sso.ts:84", detail: "token expirado continua entrando" } };
-    renderPanel(readModel(doneReport({ findings: [withDetail, openQuestion!] }), "not_apt"));
+    await renderReportTab(readModel(doneReport({ findings: [withDetail, openQuestion!] }), "not_apt"));
     const blockers = await screen.findByRole("region", { name: "Bloqueantes" });
     expect(within(blockers).getByText("cenário · sso.ts:84")).toBeInTheDocument();
     expect(within(blockers).getByText("token expirado continua entrando")).toBeInTheDocument();
   });
 
   it("o corpo tem overflow-y-auto, overflow-x-hidden e overflow-wrap:anywhere, para o caminho longo quebrar em vez de rolar de lado", async () => {
-    renderPanel(readModel(doneReport(), "not_apt"));
+    await renderReportTab(readModel(doneReport(), "not_apt"));
     const body = (await screen.findByRole("list", { name: "Dimensões revisadas" })).parentElement;
     expect(body).toHaveClass("overflow-y-auto", "overflow-x-hidden", "[overflow-wrap:anywhere]");
   });
@@ -171,25 +178,42 @@ describe("painel da análise de PR", () => {
     expect(screen.queryByRole("list", { name: "Dimensões revisadas" })).not.toBeInTheDocument();
   });
 
-  it("card sem relatório ainda diz que a frota não gravou e aponta o painel de workflow", async () => {
+  it("card sem relatório ainda mostra as dimensões que a frota vai julgar e aponta a conversa ao vivo", async () => {
     renderPanel({ analysis: null });
-    expect(await screen.findByText(
-      "A frota de agentes ainda não gravou o relatório. O andamento aparece no painel de workflow do card.",
+    await userEvent.click(await screen.findByRole("tab", { name: "Relatório" }));
+    const pending = await screen.findByRole("status", { name: "O relatório sai quando a frota terminar" });
+    expect(within(pending).getByText(
+      "Cada dimensão que o PR toca recebe aqui o veredito dos agentes. Enquanto isso, acompanhe a frota ao vivo na aba Conversa.",
     )).toBeInTheDocument();
+    const dimensionNames = within(pending).getAllByRole("listitem").map((item) => item.textContent);
+    expect(dimensionNames).toEqual(["Correção", "Segurança", "Performance", "Contratos", "Testes", "Regras do repo"]);
   });
 
-  it("enquanto a leitura não chega, diz carregando e nada do relatório", async () => {
-    renderPanel(new Promise<CardAnalysisResponse>(() => {}));
-    expect(await screen.findByText("Carregando")).toBeInTheDocument();
-    expect(screen.queryByText(/A frota de agentes ainda não gravou o relatório/)).not.toBeInTheDocument();
+  it.each<[string, CardStateKind]>([["parado", "paused"], ["concluído", "done"]])(
+    "card %s sem relatório não anima a frota rodando: diz que ela não rodou, como a conversa",
+    async (_case, kind) => {
+      renderPanel({ analysis: null }, undefined, undefined, { kind, label: kind });
+      await userEvent.click(await screen.findByRole("tab", { name: "Relatório" }));
+      expect(await screen.findAllByText("A frota de agentes não rodou neste card.")).not.toHaveLength(0);
+      expect(screen.queryByRole("status", { name: "O relatório sai quando a frota terminar" })).not.toBeInTheDocument();
+    },
+  );
+
+  it("enquanto a leitura não chega, o relatório e a conversa mostram o esqueleto da tela, sem o texto cru de carregando", async () => {
+    renderPanel(new Promise<CardAnalysisResponse>(() => {}), undefined, () => new Promise<AnalysisConversationResponse>(() => {}));
+    expect(await screen.findByRole("status", { name: "Carregando a conversa da frota" })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("tab", { name: "Relatório" }));
+    expect(await screen.findByRole("status", { name: "Carregando o relatório" })).toBeInTheDocument();
+    expect(screen.queryByText("Carregando")).not.toBeInTheDocument();
+    expect(screen.queryByRole("status", { name: "O relatório sai quando a frota terminar" })).not.toBeInTheDocument();
     expect(screen.queryByRole("list", { name: "Dimensões revisadas" })).not.toBeInTheDocument();
   });
 
-  it("leitura que falhou mostra o erro do servidor, nunca o painel vazio de sem relatório", async () => {
+  it("leitura que falhou mostra o erro do servidor, nunca o esqueleto nem o painel de sem relatório", async () => {
     renderPanel(Promise.reject(apiReject(500, "analysis store unreadable")));
     expect(await screen.findByText("analysis store unreadable")).toBeInTheDocument();
-    expect(screen.queryByText("Carregando")).not.toBeInTheDocument();
-    expect(screen.queryByText(/A frota de agentes ainda não gravou o relatório/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("status", { name: "Carregando o relatório" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("status", { name: "O relatório sai quando a frota terminar" })).not.toBeInTheDocument();
   });
 
   it("o botão de fechar fecha o painel", async () => {
@@ -202,8 +226,6 @@ describe("painel da análise de PR", () => {
 
 describe("andamento da correção no painel da análise", () => {
   const noConversation = () => ({ conversation: null });
-
-  const stateOf = (kind: CardStateKind, summary?: string): CardState => ({ kind, label: kind, ...(summary ? { summary } : {}) });
 
   it.each<[CardStateKind, string]>([
     ["working", "A IA está corrigindo os achados."],
@@ -333,10 +355,10 @@ describe("merge pelo painel da análise", () => {
     await vi.waitFor(() => expect(get.mock.calls.filter(([url]) => url === "/cards/c1/analysis").length).toBeGreaterThan(readsBefore));
   });
 
-  it("PR analisado sem CI: o painel diz que falta o CI no GitHub, não que os testes falharam", async () => {
-    renderPanel(aptRead({ mergeGate: { cardId: "c1", analysedSha: SHA, state: "failed", output: "o PR não tem CI no GitHub", at: 1, noCi: true } }));
+  it("PR analisado em repo sem verify:changed: o painel diz que falta o script, não que os testes falharam", async () => {
+    renderPanel(aptRead({ mergeGate: { cardId: "c1", analysedSha: SHA, state: "failed", output: "o repositório não tem o script verify:changed", at: 1, noVerifyScript: true } }));
     const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("O merge fica barrado: o PR não tem CI no GitHub");
+    expect(alert).toHaveTextContent("O merge fica barrado: o repositório não tem o script verify:changed");
     expect(alert).not.toHaveTextContent("Os testes do merge falharam");
   });
 
@@ -368,19 +390,19 @@ describe("merge pelo painel da análise", () => {
 
   it("último merge barrado no commit analisado: o painel diz o motivo e a saída antes do clique e oferece tentar de novo", async () => {
     renderPanel(aptRead({ lastMergeRefusal: {
-      cardId: "c1", analysedSha: doneReport().analysedSha, reason: "gate", output: "CI do PR vermelho: back", by: "mussa", at: 1,
+      cardId: "c1", analysedSha: doneReport().analysedSha, reason: "gate", output: "FAIL back/x.test.ts", by: "mussa", at: 1,
     } }));
-    expect(await screen.findByText("O último merge não saiu: o CI do PR ficou vermelho ou não terminou a tempo.")).toBeInTheDocument();
-    expect(screen.getByText("CI do PR vermelho: back")).toBeInTheDocument();
+    expect(await screen.findByText("O último merge não saiu: a verificação (verify:changed) ficou vermelha ou não chegou a rodar.")).toBeInTheDocument();
+    expect(screen.getByText("FAIL back/x.test.ts")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Tentar o merge do PR #312 de novo" })).toBeEnabled();
   });
 
-  it("último merge barrado porque o repo não tem CI: o painel diz que o merge exige o CI do GitHub", async () => {
+  it("último merge barrado porque o repo não tem verify:changed: o painel manda adicionar o script", async () => {
     renderPanel(aptRead({ lastMergeRefusal: {
-      cardId: "c1", analysedSha: doneReport().analysedSha, reason: "no_ci", output: "o PR não tem CI no GitHub", by: "mussa", at: 1,
+      cardId: "c1", analysedSha: doneReport().analysedSha, reason: "no_verify_script", output: "o repositório não tem o script verify:changed", by: "mussa", at: 1,
     } }));
     expect(await screen.findByText(
-      "O último merge não saiu: o PR não tem CI no GitHub, e o vibehub só mergeia com o CI do PR verde. Configure um workflow do GitHub Actions que rode em todo PR.",
+      "O último merge não saiu: o repositório não tem o script verify:changed. Adicione o script verify:changed ao package.json; o vibehub roda ele no commit que vai entrar e só mergeia com ele verde.",
     )).toBeInTheDocument();
   });
 
@@ -431,7 +453,6 @@ describe("aba Conversa: a correção depois da frota", () => {
     entry({ kind: "delivered", reason: "gate", stopped: true, output: "lint: 12 erros em FormasPagamento.page.tsx" }, 4),
     entry({ kind: "report", stage: "done", fixed: 1, decided: 0, open: 1 }, 5),
   ];
-  const stateOf = (kind: CardStateKind): CardState => ({ kind, label: kind });
   const openConversation = async () => {
     await userEvent.click(await screen.findByRole("tab", { name: "Conversa" }));
   };
@@ -445,7 +466,7 @@ describe("aba Conversa: a correção depois da frota", () => {
       expect.stringContaining("Corrigindo f1 · Sessão SSO não expira com o token"),
       expect.stringContaining("f1 corrigido no commit 9f3e2c1 · Sessão SSO não expira com o token"),
       expect.stringContaining("Reconferência das correções: nada novo"),
-      expect.stringContaining("Entrega parada: o CI do PR não passou"),
+      expect.stringContaining("Entrega parada: a verificação do PR não passou"),
       expect.stringContaining("Relatório final · corrigidos: 1 · decididos: 0 · abertos: 1"),
     ]);
     expect(steps[4]).toHaveTextContent("lint: 12 erros em FormasPagamento.page.tsx");
@@ -504,13 +525,88 @@ describe("aba Conversa: a frota conversando como um chat em grupo", () => {
     await userEvent.click(await screen.findByRole("tab", { name: "Conversa" }));
   };
 
-  it("o painel abre no relatório e só lê a conversa quando a aba é aberta", async () => {
+  it("o painel abre na conversa dos agentes, e o relatório fica na outra aba", async () => {
     renderPanel(readModel(doneReport(), "not_apt"), undefined, () => fleetTalk);
-    expect(await screen.findByRole("tab", { name: "Relatório" })).toHaveAttribute("aria-selected", "true");
-    expect(get).not.toHaveBeenCalledWith("/cards/c1/analysis/conversation");
-    await openConversation();
+    expect(await screen.findByRole("tab", { name: "Conversa" })).toHaveAttribute("aria-selected", "true");
     expect(await screen.findByText("O token vaza no log.")).toBeInTheDocument();
-    expect(get).toHaveBeenCalledWith("/cards/c1/analysis/conversation");
+    await userEvent.click(screen.getByRole("tab", { name: "Relatório" }));
+    expect(await screen.findByRole("list", { name: "Dimensões revisadas" })).toBeInTheDocument();
+  });
+
+  it("antes de a frota falar, a conversa mostra a frota se reunindo e a primeira fala entra sozinha, sem reabrir o painel", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    onTestFinished(() => { vi.useRealTimers(); });
+    const answers: AnalysisConversationResponse[] = [{ conversation: null }];
+    renderPanel({ analysis: null }, undefined, () => answers[answers.length - 1]!);
+    expect(await screen.findByRole("status", { name: "Reunindo a frota de agentes" })).toBeInTheDocument();
+    answers.push(fleetTalk);
+    await vi.advanceTimersByTimeAsync(8_000);
+    expect(await screen.findByText("O token vaza no log.")).toBeInTheDocument();
+    expect(screen.queryByRole("status", { name: "Reunindo a frota de agentes" })).not.toBeInTheDocument();
+    const [firstSpeech] = screen.getAllByTestId("fleet-chat-message");
+    expect(firstSpeech!.closest("li")).toHaveAttribute("data-arrived", "true");
+  });
+
+  it("card que parou antes de a frota falar não promete conversa ao vivo nem fica relendo", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    onTestFinished(() => { vi.useRealTimers(); });
+    renderPanel({ analysis: null }, undefined, () => ({ conversation: null }), stateOf("your_turn"));
+    expect(await within(await screen.findByRole("tabpanel")).findByText("A frota de agentes não rodou neste card.")).toBeInTheDocument();
+    expect(screen.queryByRole("status", { name: "Reunindo a frota de agentes" })).not.toBeInTheDocument();
+    const readsBefore = get.mock.calls.filter(([url]) => url === "/cards/c1/analysis/conversation").length;
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(get.mock.calls.filter(([url]) => url === "/cards/c1/analysis/conversation")).toHaveLength(readsBefore);
+  });
+
+  it("um agente que termina enquanto outro ainda digita faz a conversa descer até a fala nova", async () => {
+    vi.useFakeTimers({
+      shouldAdvanceTime: true,
+      toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date", "requestAnimationFrame", "cancelAnimationFrame", "performance"],
+    });
+    onTestFinished(() => { vi.useRealTimers(); });
+    const bothTyping: AnalysisConversationResponse = {
+      conversation: {
+        runId: "wf_a1", finished: false,
+        agents: [
+          { id: "a1", label: "revisão:security", phase: "Revisão", status: "running" },
+          { id: "a2", label: "revisão:correctness", phase: "Revisão", status: "running" },
+        ],
+        items: [],
+      },
+    };
+    const securityAnswered: AnalysisConversationResponse = {
+      conversation: {
+        ...bothTyping.conversation!,
+        agents: [{ ...bothTyping.conversation!.agents[0]!, status: "done" }, bothTyping.conversation!.agents[1]!],
+        items: [{ agentId: "a1", at: 1, kind: "text", text: "O token vaza no log." }],
+      },
+    };
+    const answers = [bothTyping];
+    renderPanel({ analysis: null }, undefined, () => answers[answers.length - 1]!, stateOf("working"));
+    expect(await screen.findAllByTestId("fleet-chat-typing")).toHaveLength(2);
+    const scroller = screen.getByTestId("analysis-conversation-scroller");
+    const layout = { scrollHeight: 1_000, scrollTop: 600 };
+    Object.defineProperty(scroller, "clientHeight", { configurable: true, value: 400 });
+    Object.defineProperty(scroller, "scrollHeight", { configurable: true, get: () => layout.scrollHeight });
+    Object.defineProperty(scroller, "scrollTop", {
+      configurable: true, get: () => layout.scrollTop, set: (top: number) => { layout.scrollTop = top; },
+    });
+    answers.push(securityAnswered);
+    layout.scrollHeight = 1_300;
+    await vi.advanceTimersByTimeAsync(8_000);
+    expect(await screen.findByText("O token vaza no log.")).toBeInTheDocument();
+    await vi.advanceTimersByTimeAsync(700);
+    expect(layout.scrollTop).toBe(900);
+  });
+
+  it("com o relatório gravado e nenhuma conversa, diz que a frota não rodou e para de reler", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    onTestFinished(() => { vi.useRealTimers(); });
+    renderPanel(readModel(doneReport(), "not_apt"));
+    expect(await screen.findByText("A frota de agentes não rodou neste card.")).toBeInTheDocument();
+    const readsBefore = get.mock.calls.filter(([url]) => url === "/cards/c1/analysis/conversation").length;
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(get.mock.calls.filter(([url]) => url === "/cards/c1/analysis/conversation")).toHaveLength(readsBefore);
   });
 
   it("a aba Conversa vem antes da aba Relatório", async () => {
@@ -578,12 +674,6 @@ describe("aba Conversa: a frota conversando como um chat em grupo", () => {
     await userEvent.click(within(message!).getByRole("button", { name: "ver mais" }));
     expect(within(message!).getByTestId("fleet-chat-speech")).toHaveAttribute("data-collapsed", "false");
     expect(within(message!).getByRole("button", { name: "ver menos" })).toBeInTheDocument();
-  });
-
-  it("card sem frota diz que a frota ainda não rodou", async () => {
-    renderPanel(readModel(doneReport(), "not_apt"));
-    await openConversation();
-    expect(await screen.findByText("A frota de agentes ainda não rodou neste card.")).toBeInTheDocument();
   });
 
   it("leitura que falhou mostra o erro do servidor", async () => {

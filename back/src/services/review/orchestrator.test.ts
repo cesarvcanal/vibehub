@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, onTestFinished, vi } from "vitest";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -70,9 +70,9 @@ const prDiffUnchanged = vi.fn<(cardId: string, prUrl: string, base: string, from
   async () => prDiff.unchanged,
 );
 /** O veredito do gate do merge no commit aprovado (`gateAtCommit`); `gateGate` segura a resposta até ser solta. */
-const mergeGateVerdict: { answer: { passed: boolean; output: string; noCi?: true } } = { answer: { passed: true, output: "" } };
+const mergeGateVerdict: { answer: { passed: boolean; output: string; noVerifyScript?: true; notRun?: true } } = { answer: { passed: true, output: "" } };
 let gateGate: Promise<void> | null = null;
-const gateSpy = vi.fn(async (_cardId: string, _prUrl: string, _sha: string) => {
+const gateSpy = vi.fn<(cardId: string, prUrl: string, sha: string, base: string) => Promise<typeof mergeGateVerdict.answer>>(async () => {
   if (gateGate) await gateGate;
   return mergeGateVerdict.answer;
 });
@@ -1281,6 +1281,42 @@ describe("resposta do autor", () => {
   });
 });
 
+describe("decisão humana com a resposta de quem decidiu", () => {
+  it("a resposta escolhida chega à IA do autor como ordem e fica na conversa", async () => {
+    const orchestratorHarness = await load();
+    const { review } = await started(orchestratorHarness);
+    await orchestratorHarness.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [QUESTION], headSha: SHA1, summary: "uma dúvida" });
+
+    const after = await orchestratorHarness.orch.decideQuestion(review.id, "f1", "block", "u-revisor", "Renovar a sessão a cada passo do checkout");
+    expect(after.findings[0]).toMatchObject({ humanDecision: "block", humanAnswer: "Renovar a sessão a cada passo do checkout" });
+    expect(lastText()).toContain("resposta de quem decidiu (faça o que ela diz): Renovar a sessão a cada passo do checkout");
+    const humanNote = after.log.find((event) => event.who === "human");
+    expect(humanNote?.items).toEqual([{ id: "f1", status: "open", reply: "Renovar a sessão a cada passo do checkout" }]);
+  });
+
+  it("a mesma decisão com outra resposta grava a resposta nova; decidir de novo sem resposta apaga a anterior", async () => {
+    const orchestratorHarness = await load();
+    const { review } = await started(orchestratorHarness);
+    await orchestratorHarness.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [QUESTION], headSha: SHA1, summary: "uma dúvida" });
+    await orchestratorHarness.orch.decideQuestion(review.id, "f1", "block", "u-revisor", "Renovar a sessão");
+
+    const changed = await orchestratorHarness.orch.decideQuestion(review.id, "f1", "block", "u-revisor", "Avisar antes de expirar");
+    expect(changed.findings[0]?.humanAnswer).toBe("Avisar antes de expirar");
+    const dropped = await orchestratorHarness.orch.decideQuestion(review.id, "f1", "drop", "u-revisor");
+    expect(dropped.findings[0]).toMatchObject({ humanDecision: "drop", status: "dropped" });
+    expect(dropped.findings[0]).not.toHaveProperty("humanAnswer");
+  });
+
+  it("repetir a mesma decisão com a mesma resposta não grava nada de novo", async () => {
+    const orchestratorHarness = await load();
+    const { review } = await started(orchestratorHarness);
+    await orchestratorHarness.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [QUESTION], headSha: SHA1, summary: "uma dúvida" });
+    const first = await orchestratorHarness.orch.decideQuestion(review.id, "f1", "block", "u-revisor", "Renovar a sessão");
+    const again = await orchestratorHarness.orch.decideQuestion(review.id, "f1", "block", "u-revisor", "Renovar a sessão");
+    expect(again.log).toHaveLength(first.log.length);
+  });
+});
+
 describe("decisão humana", () => {
   it("dúvida decidida pelo humano como block volta a ser bloqueante", async () => {
     const o = await load();
@@ -1369,6 +1405,35 @@ describe("decisão humana", () => {
     expect(done.phase).toBe("ready");
     expect(send).toHaveBeenCalledTimes(1);
     expect(lastText()).toContain("--approve");
+  });
+
+  it("impasse por rodadas: o comentário de quem decide dá um turno ao autor, e o revisor confere na mesma última rodada", async () => {
+    const orchestratorHarness = await load();
+    const { author, review } = await started(orchestratorHarness);
+    await orchestratorHarness.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [BLOCKER], headSha: SHA1, summary: "r1" });
+    for (const round of [1, 2]) {
+      await orchestratorHarness.orch.submitAuthorResponse(author.id, { round, items: [{ id: "f1", status: "contested", reply: "prova" }], headSha: SHA2 });
+      await orchestratorHarness.orch.submitReviewerRound(review.reviewerCardId, {
+        round: round + 1, findings: [], verdicts: [{ id: "f1", status: "open" }], headSha: SHA2, summary: "segue",
+      });
+    }
+    expect((await orchestratorHarness.store.getReview(review.id))?.phase).toBe("impasse");
+    send.mockClear();
+
+    const ordered = await orchestratorHarness.orch.decideQuestion(review.id, "f1", "keep", "u-revisor", "Corrija com o teto de 500");
+    expect(ordered).toMatchObject({ phase: "fixing", round: 3 });
+    expect(ordered.impasseReason).toBeUndefined();
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(lastText()).toContain("resposta de quem decidiu (faça o que ela diz): Corrija com o teto de 500");
+
+    const answered = await orchestratorHarness.orch.submitAuthorResponse(author.id, {
+      round: 3, items: [{ id: "f1", status: "fixed", commit: "abc1234", reply: "teto de 500" }], headSha: SHA2,
+    });
+    expect(answered).toMatchObject({ phase: "reviewing", round: 3 });
+    const checked = await orchestratorHarness.orch.submitReviewerRound(review.reviewerCardId, {
+      round: 3, findings: [], verdicts: [{ id: "f1", status: "fixed" }], headSha: SHA2, summary: "ok",
+    });
+    expect(checked.phase).toBe("ready");
   });
 
   it("decidir item em impasse por falha, com a rodada do revisor entregue, recalcula a fase", async () => {
@@ -2082,7 +2147,7 @@ describe("push do autor depois do pronto (a IA do autor mexeu no PR)", () => {
     expect(send).toHaveBeenCalledTimes(1);
     expect(send.mock.calls[0]![0]).toBe(review.reviewerCardId);
     expect(lastText()).toContain("--approve");
-    await vi.waitFor(() => expect(gateSpy).toHaveBeenCalledWith(review.cardId, PR.url, SHA2));
+    await vi.waitFor(() => expect(gateSpy).toHaveBeenCalledWith(review.cardId, PR.url, SHA2, "dev"));
   });
 
   it("merge da base sem mudar o diff do PR, no impasse por rodadas: o impasse fica, no head novo, sem chamar ninguém", async () => {
@@ -2165,7 +2230,7 @@ describe("push do autor depois do pronto (a IA do autor mexeu no PR)", () => {
     expect(after).toMatchObject({ phase: "ready", reviewedSha: SHA2 });
     expect(after?.log.filter((l) => l.text.startsWith("Merge da base"))).toHaveLength(1);
     expect(send).toHaveBeenCalledTimes(1);
-    await vi.waitFor(() => expect(gateSpy).toHaveBeenCalledWith(review.cardId, PR.url, SHA2));
+    await vi.waitFor(() => expect(gateSpy).toHaveBeenCalledWith(review.cardId, PR.url, SHA2, "dev"));
     await new Promise((r) => setTimeout(r, 40));
     expect(gateSpy.mock.calls.filter((c) => c[2] === SHA2)).toHaveLength(1);
   });
@@ -3109,8 +3174,9 @@ describe("ferramentas MCP", () => {
 describe("gate do merge rodado quando a revisão fica pronta", () => {
   const RED = {
     passed: false,
-    output: "CI do PR vermelho: front (https://github.com/acme/widgets/actions/runs/1/job/2)",
+    output: "`npm run verify:changed -- origin/dev` saiu com código 1 no commit aaaaaaa em 0 min 40 s. Fim da saída:\nFAIL front/src/a.test.ts",
   };
+  const NOT_RUN = { output: "a verificação roda na worktree do card, e ela não está no commit aaaaaaa (HEAD em bbbbbbb)" };
   const authorTurnEnds = async (o: Loaded, cardId: string) => {
     await o.registry.applyCardStatus(cardId, "working");
     await o.events.observeCardStatus(cardId, "waiting", "working");
@@ -3124,33 +3190,109 @@ describe("gate do merge rodado quando a revisão fica pronta", () => {
     mergeGateVerdict.answer = RED;
     await o.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [], headSha: SHA1, summary: "limpo" });
     await vi.waitFor(async () => expect((await o.store.getReview(review.id))?.mergeGate?.state).toBe("failed"));
-    expect(gateSpy).toHaveBeenCalledWith(author.id, PR.url, SHA1);
+    expect(gateSpy).toHaveBeenCalledWith(author.id, PR.url, SHA1, "dev");
     const after = (await o.store.getReview(review.id))!;
     expect(after.phase).toBe("ready");
     expect(after.mergeGate).toMatchObject({ sha: SHA1, state: "failed", output: RED.output });
-    await vi.waitFor(() => expect(send.mock.calls.some(([card, text]) => card === author.id && String(text).includes("CI do PR vermelho: front"))).toBe(true));
+    await vi.waitFor(() => expect(send.mock.calls.some(([card, text]) => card === author.id && String(text).includes("FAIL front/src/a.test.ts"))).toBe(true));
     const toAuthor = String(send.mock.calls.find(([card]) => card === author.id)?.[1]);
     expect(toAuthor).toContain("falhou no commit aprovado (aaaaaaa)");
-    expect(toAuthor).toContain("actions/runs/1/job/2");
-    expect(toAuthor).not.toContain("worktree");
+    expect(toAuthor).toContain("npm run verify:changed -- origin/dev");
     expect(after.log.at(-1)?.text).toMatch(/Testes do merge vermelhos/);
   });
 
-  it("pronta num repo sem CI: o merge fica recusado esperando uma pessoa, e o autor não recebe a falha como bug", async () => {
+  it("pronta num repo sem verify:changed: o merge fica recusado esperando uma pessoa, e o autor não recebe a falha como bug", async () => {
     const o = await load();
     const { author, review } = await started(o);
-    mergeGateVerdict.answer = { passed: false, output: "o PR não tem CI no GitHub", noCi: true };
+    mergeGateVerdict.answer = { passed: false, output: "o repositório não tem o script verify:changed", noVerifyScript: true };
     await o.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [], headSha: SHA1, summary: "limpo" });
     await vi.waitFor(async () => expect((await o.store.getReview(review.id))?.mergeGate?.state).toBe("failed"));
     await vi.waitFor(() => expect(o.orch.mergeGateRunning(review.id)).toBe(false));
     const after = (await o.store.getReview(review.id))!;
-    expect(after.mergeGate).toMatchObject({ sha: SHA1, state: "failed", exhausted: true, noCi: true });
-    expect(after.log.at(-1)?.text).toMatch(/sem CI/);
+    expect(after.mergeGate).toMatchObject({ sha: SHA1, state: "failed", exhausted: true, noVerifyScript: true });
+    expect(after.log.at(-1)?.text).toMatch(/não tem o script verify:changed/);
     expect(send.mock.calls.some(([card]) => card === author.id)).toBe(false);
-    await vi.waitFor(async () => expect((await messagesOn(o, author.id)).some((notice) => /sem CI no GitHub/.test(notice.text))).toBe(true));
-    const notice = (await messagesOn(o, author.id)).find((message) => /sem CI no GitHub/.test(message.text));
-    expect(notice?.text).toMatch(/GitHub Actions/);
+    await vi.waitFor(async () => expect((await messagesOn(o, author.id)).some((notice) => /verify:changed/.test(notice.text))).toBe(true));
+    const notice = (await messagesOn(o, author.id)).find((message) => /verify:changed/.test(message.text));
+    expect(notice?.text).toMatch(/adicione o script verify:changed ao package.json/);
     expect(notice?.text).not.toMatch(/vezes|Tentar de novo/);
+  });
+
+  it("verificação que não rodou (worktree do autor fora do commit aprovado) não vira teste vermelho, nem ordem de correção ao autor", async () => {
+    const o = await load();
+    const { author, review } = await started(o);
+    mergeGateVerdict.answer = { passed: false, output: NOT_RUN.output, notRun: true };
+    await o.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [], headSha: SHA1, summary: "limpo" });
+    await vi.waitFor(async () => expect((await o.store.getReview(review.id))?.log.at(-1)?.text).toMatch(/não chegou a rodar/));
+    await vi.waitFor(() => expect(o.orch.mergeGateRunning(review.id)).toBe(false));
+    const after = (await o.store.getReview(review.id))!;
+    expect(after.mergeGate).toBeUndefined();
+    expect(after.log.at(-1)?.text).toContain("HEAD em bbbbbbb");
+    expect(send.mock.calls.some(([card]) => card === author.id)).toBe(false);
+    await vi.waitFor(async () => expect((await messagesOn(o, author.id)).some((notice) => /não chegou a rodar/.test(notice.text))).toBe(true));
+    expect((await messagesOn(o, author.id)).some((notice) => /falharam/.test(notice.text))).toBe(false);
+  });
+
+  it("verificação que não rodou: abrir o painel logo depois não roda de novo; passado o intervalo, roda e o verde fica gravado", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    onTestFinished(() => { vi.useRealTimers(); });
+    const o = await load();
+    const { review } = await started(o);
+    mergeGateVerdict.answer = { passed: false, output: NOT_RUN.output, notRun: true };
+    await o.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [], headSha: SHA1, summary: "limpo" });
+    await vi.waitFor(async () => expect((await o.store.getReview(review.id))?.log.at(-1)?.text).toMatch(/não chegou a rodar/));
+    await vi.waitFor(() => expect(o.orch.mergeGateRunning(review.id)).toBe(false));
+    await o.orch.reviewForRead((await o.store.getReview(review.id))!);
+    mergeGateVerdict.answer = { passed: true, output: "`npm run verify:changed -- origin/dev` verde" };
+    vi.setSystemTime(Date.now() + o.orch.MERGE_GATE_REREAD_MS);
+    await o.orch.reviewForRead((await o.store.getReview(review.id))!);
+    await vi.waitFor(async () => expect((await o.store.getReview(review.id))?.mergeGate?.state).toBe("passed"));
+    expect(gateSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it("verificação que não rodou num commit não segura a de um commit aprovado novo: o gate roda nele na hora", async () => {
+    const o = await load();
+    const { review } = await started(o);
+    mergeGateVerdict.answer = { passed: false, output: NOT_RUN.output, notRun: true };
+    await o.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [], headSha: SHA1, summary: "limpo" });
+    await vi.waitFor(async () => expect((await o.store.getReview(review.id))?.log.at(-1)?.text).toMatch(/não chegou a rodar/));
+    await vi.waitFor(() => expect(o.orch.mergeGateRunning(review.id)).toBe(false));
+    mergeGateVerdict.answer = { passed: true, output: "`npm run verify:changed -- origin/dev` verde" };
+    const approvedAgain = await o.store.mutateReview(review.id, (r) => { r.reviewedSha = SHA2; });
+    await o.orch.reviewForRead(approvedAgain);
+    await vi.waitFor(async () => expect((await o.store.getReview(review.id))?.mergeGate).toMatchObject({ sha: SHA2, state: "passed" }));
+    expect(gateSpy).toHaveBeenLastCalledWith(review.cardId, PR.url, SHA2, "dev");
+  });
+
+  it("verificação que não rodou depois de um vermelho: a revisão fica sem veredito, sem dizer que a IA do autor está corrigindo, e o autor não recebe ordem", async () => {
+    const o = await load();
+    const { author, review } = await started(o);
+    mergeGateVerdict.answer = RED;
+    await o.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [], headSha: SHA1, summary: "limpo" });
+    await vi.waitFor(async () => expect((await o.store.getReview(review.id))?.mergeGate?.state).toBe("failed"));
+    await vi.waitFor(() => expect(o.orch.mergeGateRunning(review.id)).toBe(false));
+    await vi.waitFor(() => expect(send.mock.calls.some(([card]) => card === author.id)).toBe(true));
+    send.mockClear();
+    mergeGateVerdict.answer = { passed: false, output: NOT_RUN.output, notRun: true };
+    await o.orch.retryReview(review.id, "u-merger");
+    await vi.waitFor(async () => expect((await o.store.getReview(review.id))?.log.at(-1)?.text).toMatch(/não chegou a rodar/));
+    await vi.waitFor(() => expect(o.orch.mergeGateRunning(review.id)).toBe(false));
+    expect((await o.store.getReview(review.id))?.mergeGate).toBeUndefined();
+    expect(send.mock.calls.some(([card]) => card === author.id)).toBe(false);
+  });
+
+  it("verificação que o runner não conseguiu rodar (prazo estourado) não vira teste vermelho, nem ordem ao autor", async () => {
+    const harness = await load();
+    const { author, review } = await started(harness);
+    gateSpy.mockRejectedValueOnce(new Error("host command timed out after 1020000ms"));
+    await harness.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [], headSha: SHA1, summary: "limpo" });
+    await vi.waitFor(async () => expect((await harness.store.getReview(review.id))?.log.at(-1)?.text).toMatch(/não chegou a rodar/));
+    await vi.waitFor(() => expect(harness.orch.mergeGateRunning(review.id)).toBe(false));
+    const after = (await harness.store.getReview(review.id))!;
+    expect(after.mergeGate).toBeUndefined();
+    expect(after.log.at(-1)?.text).toContain("host command timed out");
+    expect(after.log.at(-1)?.text).not.toMatch(/vermelho no commit/);
+    expect(send.mock.calls.some(([card]) => card === author.id)).toBe(false);
   });
 
   it("pronta com o PR em conflito com a base: não dá o merge como livre, não roda o gate e o autor recebe a ordem de trazer a base", async () => {
@@ -3327,7 +3469,7 @@ describe("gate do merge rodado quando a revisão fica pronta", () => {
       expect(exhausted.mergeGate?.exhausted).toBe(true);
       expect(gateSpy).toHaveBeenCalledTimes(4);
       // the first 3 failures went to the author; the last did not (nobody runs it again on their own after it)
-      const gatePrompts = () => send.mock.calls.filter(([card, text]) => card === author.id && String(text).includes("o CI do PR (o que o merge exige)"));
+      const gatePrompts = () => send.mock.calls.filter(([card, text]) => card === author.id && String(text).includes("a verificação do merge (o script verify:changed"));
       await vi.waitFor(() => expect(gatePrompts()).toHaveLength(3));
       expect(exhausted.log.at(-1)?.text).toMatch(/3 vezes/);
       await authorTurnEnds(o, author.id);
@@ -3403,6 +3545,24 @@ describe("gate do merge rodado quando a revisão fica pronta", () => {
     await o.orch.reviewForRead((await o.store.getReview(review.id))!);
     await new Promise((r) => setTimeout(r, 20));
     expect(gateSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it("caso real (PR #672): com o gate rodando, várias leituras do painel seguidas não abrem um segundo gate", async () => {
+    const o = await load();
+    const { review } = await started(o);
+    const gateHeld = Promise.withResolvers<void>();
+    gateGate = gateHeld.promise;
+    await o.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [], headSha: SHA1, summary: "limpo" });
+    await vi.waitFor(() => expect(gateSpy).toHaveBeenCalledTimes(1));
+    for (const panelRead of [1, 2, 3]) {
+      await o.orch.reviewForRead((await o.store.getReview(review.id))!);
+      await new Promise((settle) => setTimeout(settle, 20));
+      expect({ panelRead, gates: gateSpy.mock.calls.length }).toEqual({ panelRead, gates: 1 });
+    }
+    expect(o.orch.mergeGateRunning(review.id)).toBe(true);
+    gateHeld.resolve();
+    await vi.waitFor(async () => expect((await o.store.getReview(review.id))?.mergeGate?.state).toBe("passed"));
+    expect(o.orch.mergeGateRunning(review.id)).toBe(false);
   });
 
   it("o PR andou enquanto o gate rodava: o veredito velho não pousa na revisão reaberta", async () => {

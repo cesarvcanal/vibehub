@@ -38,8 +38,8 @@ let prState: { state: "OPEN" | "MERGED" | "CLOSED"; headSha: string } | null = n
 const readPrState = vi.fn(async () => prState);
 const afterPrMerged = vi.fn(async () => "deleted" as const);
 /** The merge gate on the approved commit (run when the review becomes ready). */
-const mergeGateVerdict: { answer: { passed: boolean; output: string; noCi?: true } } = { answer: { passed: true, output: "" } };
-const gateAtCommit = vi.fn<(cardId: string, prUrl: string, sha: string) => Promise<typeof mergeGateVerdict.answer>>(async () => mergeGateVerdict.answer);
+const mergeGateVerdict: { answer: { passed: boolean; output: string; noVerifyScript?: true } } = { answer: { passed: true, output: "" } };
+const gateAtCommit = vi.fn<(cardId: string, prUrl: string, sha: string, base: string) => Promise<typeof mergeGateVerdict.answer>>(async () => mergeGateVerdict.answer);
 const fleetConversation = { answer: null as FleetConversation | null };
 const readFleetConversation = vi.fn<(transcriptDir: string, runId?: string) => Promise<FleetConversation | null>>(async () => fleetConversation.answer);
 const deliver = vi.fn(async (cardId: string, _opts: DeliverOpts = {}): Promise<DeliverResult> => {
@@ -1105,14 +1105,14 @@ describe("merge", () => {
     expect(gateAtCommit).toHaveBeenCalledTimes(1);
   });
 
-  it("PR sem CI: o clique em mergear responde no_ci na hora, sem deliver e sem mandar 'tentar de novo'", async () => {
+  it("repo sem verify:changed: o clique em mergear responde no_verify_script na hora, sem deliver e sem mandar 'tentar de novo'", async () => {
     const w = await world();
-    mergeGateVerdict.answer = { passed: false, output: "o PR não tem CI no GitHub", noCi: true };
+    mergeGateVerdict.answer = { passed: false, output: "o repositório não tem o script verify:changed", noVerifyScript: true };
     const review = await readyReview(w);
     const res = await merge(review.id, w.merger);
     expect(res.statusCode).toBe(409);
-    expect(res.json()).toMatchObject({ reason: "no_ci" });
-    expect(res.json().error).toMatch(/GitHub Actions/);
+    expect(res.json()).toMatchObject({ reason: "no_verify_script" });
+    expect(res.json().error).toMatch(/adicione o script verify:changed ao package.json/);
     expect(res.json().error).not.toMatch(/Tentar de novo/);
     expect(deliver).not.toHaveBeenCalled();
   });
@@ -1310,6 +1310,35 @@ describe("decidir, tentar de novo e cancelar", () => {
     expect(ok.json().review.phase).toBe("ready");
     expect(deliver).not.toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ mergeOnly: true }));
     expect((await decide("nao-existe", w.revisor, { findingId: "f1", decision: "drop" })).statusCode).toBe(404);
+  });
+
+  it("a resposta de quem decide vai junto e chega gravada no achado", async () => {
+    const people = await world();
+    const review = await withQuestion(people);
+    const response = await decide(review.id, people.revisor, { findingId: "f1", decision: "block", answer: "  Renovar a sessão a cada passo  " });
+    expect(response.statusCode).toBe(200);
+    expect(response.json().review.findings[0]).toMatchObject({ humanDecision: "block", humanAnswer: "Renovar a sessão a cada passo" });
+  });
+
+  it.each([
+    ["em branco", "   "],
+    ["que não é texto", 42],
+    ["longa demais", "x".repeat(2001)],
+  ])("resposta %s é 400 e nada é decidido", async (_case, answer) => {
+    const people = await world();
+    const review = await withQuestion(people);
+    const response = await decide(review.id, people.revisor, { findingId: "f1", decision: "block", answer });
+    expect(response.statusCode).toBe(400);
+    expect(response.json()).toEqual({ error: "answer deve ser um texto de 1 a 2000 caracteres" });
+    expect((await (await store()).getReview(review.id))?.findings[0]?.humanDecision).toBeUndefined();
+  });
+
+  it.each(["drop", "accept_risk"])("resposta junto de %s é 400: só bloquear ou manter levam ordem ao autor", async (decision) => {
+    const people = await world();
+    const review = await withQuestion(people);
+    const response = await decide(review.id, people.revisor, { findingId: "f1", decision, answer: "faça X" });
+    expect(response.statusCode).toBe(400);
+    expect(response.json()).toEqual({ error: "answer só vale com block ou keep" });
   });
 
   it("owner também decide", async () => {
@@ -1673,7 +1702,7 @@ describe("merge da análise pela rota", () => {
     await saveReport(aptReport(w.cardId));
     const first = await readAnalysis(w, w.leitor);
     expect(gateAtCommit).toHaveBeenCalledTimes(1);
-    expect(gateAtCommit).toHaveBeenCalledWith(w.cardId, PR.url, "e".repeat(40));
+    expect(gateAtCommit).toHaveBeenCalledWith(w.cardId, PR.url, "e".repeat(40), PR.base);
     expect(first.mergeGate?.state).toBe("running");
     await vi.waitFor(async () => expect((await readAnalysis(w, w.leitor)).mergeGate?.state).toBe("passed"));
     deliver.mockClear();
@@ -1737,16 +1766,16 @@ describe("merge da análise pela rota", () => {
     expect(gateAtCommit).toHaveBeenCalledTimes(2);
   });
 
-  it("PR analisado sem CI: o veredito fica marcado sem CI e o clique responde no_ci, sem deliver", async () => {
+  it("PR analisado em repo sem verify:changed: o veredito fica marcado e o clique responde no_verify_script, sem deliver", async () => {
     const w = await world();
     await saveReport(aptReport(w.cardId));
-    mergeGateVerdict.answer = { passed: false, output: "o PR não tem CI no GitHub", noCi: true };
+    mergeGateVerdict.answer = { passed: false, output: "o repositório não tem o script verify:changed", noVerifyScript: true };
     await readAnalysis(w, w.leitor);
-    await vi.waitFor(async () => expect((await readAnalysis(w, w.leitor)).mergeGate).toMatchObject({ state: "failed", noCi: true }));
+    await vi.waitFor(async () => expect((await readAnalysis(w, w.leitor)).mergeGate).toMatchObject({ state: "failed", noVerifyScript: true }));
     deliver.mockClear();
     const res = await merge(w, w.merger);
     expect(res.statusCode).toBe(409);
-    expect(res.json()).toMatchObject({ reason: "no_ci" });
+    expect(res.json()).toMatchObject({ reason: "no_verify_script" });
     expect(deliver).not.toHaveBeenCalled();
   });
 
@@ -1779,7 +1808,7 @@ describe("merge da análise pela rota", () => {
     prState = { state: "OPEN", headSha: "f".repeat(40) };
     await saveReport(aptReport(w.cardId, { analysedSha: "f".repeat(40) }));
     await readAnalysis(w, w.leitor);
-    await vi.waitFor(() => expect(gateAtCommit).toHaveBeenCalledWith(w.cardId, PR.url, "f".repeat(40)));
+    await vi.waitFor(() => expect(gateAtCommit).toHaveBeenCalledWith(w.cardId, PR.url, "f".repeat(40), PR.base));
   });
 
   it("caso real (PR #649): a análise que corrigiu e entregou prende o gate e o merge à cabeça que entregou, não ao sha do passo 1", async () => {
@@ -1790,7 +1819,7 @@ describe("merge da análise pela rota", () => {
     await saveReport(aptReport(w.cardId));
     await readAnalysis(w, w.leitor);
     await vi.waitFor(async () => expect((await readAnalysis(w, w.leitor)).mergeGate).toMatchObject({ state: "passed", sha: delivered }));
-    expect(gateAtCommit).toHaveBeenCalledWith(w.cardId, PR.url, delivered);
+    expect(gateAtCommit).toHaveBeenCalledWith(w.cardId, PR.url, delivered, PR.base);
     deliver.mockClear();
     expect((await merge(w, w.merger)).statusCode).toBe(200);
     expect(deliver.mock.calls[0]![1]).toMatchObject({ mergeOnly: true, expectedHeadSha: delivered, gatePassed: true });

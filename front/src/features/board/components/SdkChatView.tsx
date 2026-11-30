@@ -15,6 +15,7 @@ import {
   Loader2,
   MessageCircleQuestion,
   MessageSquare,
+  Mic,
   Pencil,
   Reply,
   ShieldAlert,
@@ -37,6 +38,7 @@ import { SERVER_BACK_CONTEXT, typedContext } from "@/features/voice/voiceContext
 import { usePeerMessagesForVoice } from "@/features/voice/lib/usePeerMessagesForVoice";
 import { useVoiceCallSignal } from "@/features/voice/lib/useVoiceCallSignal";
 import { useVoiceDelegation } from "@/features/voice/useVoiceDelegation";
+import { parseVoiceRequest } from "@/features/voice/voiceDelegation";
 import { runVoiceAction } from "@/features/voice/api";
 import { AnswerActions } from "@/features/voice/AnswerActions";
 import { readAloud, readAloudError, setReadAloudErrorHandler } from "@/features/voice/readAloud";
@@ -87,7 +89,7 @@ import { reasoningTranslator, useReasoningTranslation } from "@/features/board/l
 import { JumpToLatest, useStickToBottom } from "@/features/board/components/JumpToLatest";
 import { ToolDiffCard } from "@/features/board/components/ToolDiffCard";
 import { FleetPanel, FleetRow, SdkDetailContext, SdkDetailHost, SdkFleet, StatusIcon, ToolResultText, useChangedFiles, type DetailView } from "@/features/board/components/SdkDetail";
-import { DetailChannelContext, agentElapsedMs, agentName, countAgentActions, createDetailChannel, describeRunningAgentStep, listForegroundRunningAgents, parseDetailResponse, toolStatus, type DetailChannel } from "@/features/board/lib/sdkDetail";
+import { DetailChannelContext, agentElapsedMs, countAgentActions, createDetailChannel, describeRunningAgentStep, listForegroundRunningAgents, listRunningWork, parseDetailResponse, toolStatus, type DetailChannel, type RunningWork } from "@/features/board/lib/sdkDetail";
 import { toolDiff } from "@/features/board/lib/toolDiff";
 import {
   buildDecisionReply,
@@ -129,13 +131,13 @@ import {
   toolHeadline,
   toolLiveLabel,
   turnHasRoomForMore,
+  type AccountAccessLoss,
   type SdkActivity,
   type SdkChatState,
   cancelledText,
   errorText,
   noteText,
   type SdkQuestionAnswer,
-  type BackgroundTask,
   type SdkEvent,
   type SdkRow,
 } from "@/features/board/lib/sdkChat";
@@ -201,6 +203,11 @@ export const OUTBOX_TICK_MS = 2_000;
 /** The longest streamed tokens wait for an animation frame (a hidden tab gets none). */
 const DELTA_FLUSH_MAX_MS = 100;
 
+const ACCOUNT_ACCESS_LOSS_TEXT: Record<AccountAccessLoss, { named: string; unknown: string; askOwner: string }> = {
+  login_failed: { named: "chat.loginFailed", unknown: "chat.loginFailedUnknown", askOwner: "chat.loginAskOwner" },
+  subscription_disabled: { named: "chat.subscriptionDisabled", unknown: "chat.subscriptionDisabledUnknown", askOwner: "chat.subscriptionAskOwner" },
+};
+
 export interface SdkChatViewProps {
   cardId: string;
   /** Is this card the one on screen? (see ChatView — the composer must not steal the keyboard) */
@@ -228,6 +235,10 @@ export interface SdkChatViewProps {
  * The stored messages THIS account may send again: its own, and the ones with no author (recorded
  * before the field existed). One from another account, going out over this connection, would end up under the wrong name. PURE.
  */
+function isWrappedUserText(text: string): boolean {
+  return parseDecisionReply(text) !== null || parseVoiceRequest(text) !== null;
+}
+
 function ownSends(outbox: readonly OutboxMessage[], viewer: string | undefined): OutboxMessage[] {
   return outbox.filter((m) => !m.from || m.from.name === viewer);
 }
@@ -1257,7 +1268,7 @@ export function SdkChatView({
   }, []);
 
   const interrupt = (): void => {
-    sendInterrupt();
+    if (sendInterrupt()) stopPendingAsks();
   };
 
 
@@ -1304,7 +1315,7 @@ export function SdkChatView({
     for (let i = chat.rows.length - 1; i >= 0; i -= 1) {
       const row = chat.rows[i]!;
       // A decision answer is skipped for the same reason its pencil is hidden (see the bubble).
-      if (row.kind === "user" && row.edited !== true && parseDecisionReply(row.text) === null
+      if (row.kind === "user" && row.edited !== true && !isWrappedUserText(row.text)
         && originRole(row.from, viewer) === "self") {
         beginEdit(row.id, row.text);
         return;
@@ -1372,17 +1383,26 @@ export function SdkChatView({
   });
   announceQueuedRef.current = announceQueued;
   useVoiceCallSignal({ connected, callLive, sendFrame });
-  useVoiceDelegation({
+  const turnRunning = state.awaiting || state.turnActive;
+  const { stopPendingAsks } = useVoiceDelegation({
     call,
     rows: state.rows,
     // Not `callWorking`: a dropped wire clears `connected` but not the turn, and the delegation must
     // wait for the turn's real end, not answer with whatever was said before the blip.
-    turnRunning: state.awaiting || state.turnActive,
-    sendUrgentToAgent: (text) => {
-      const wireUp = connected && socketRef.current?.readyState === WebSocket.OPEN;
-      if (!wireUp) throw new Error(translate("sdk.offline"));
-      dispatchTurn(text, true);
+    agentTurn: !state.ready ? "unknown" : turnRunning ? "running" : "idle",
+    deliverToAgent: (text) => {
       setSentDuringCall(true);
+      const wireUp = connected && socketRef.current?.readyState === WebSocket.OPEN;
+      if (!wireUp || !stateRef.current.ready) {
+        setQueue((prev) => enqueue(prev, { id: newQueueId(), text, at: Date.now(), from: selfOriginRef.current }));
+        return "queued";
+      }
+      try {
+        dispatchTurn(text, true);
+      } catch {
+        return "undelivered";
+      }
+      return "sent";
     },
     runAction: (toolCall) => runVoiceAction(cardId, toolCall),
     answerQuestion: (questionId, answers) => {
@@ -1500,6 +1520,8 @@ export function SdkChatView({
   // the turn, and also the background tasks, which may still change what the AI will say.
   const settled = connected && !working && state.backgroundTasks.length === 0;
   const foregroundAgents = working ? listForegroundRunningAgents(state.rows, state.agentTasks, state.backgroundTasks) : [];
+  const runningWork = listRunningWork(rendered, foregroundAgents, connected ? state.backgroundTasks : [], state.agentTasks);
+  const conversationEntries = rendered.filter((entry) => !runningWork.pinnedFleetIds.has(entry.id));
   const finishedAnswers = React.useMemo(() => finishedAnswerIds(state.rows, settled), [state.rows, settled]);
   // The sends that ARE catalogue commands (the chip), and which of them the current turn is running: the
   // last one sent, while there is a turn.
@@ -1613,7 +1635,7 @@ export function SdkChatView({
         ) : null}
 
         <SdkThreadContext.Provider value={thread}>
-        {rendered.map((entry) => (
+        {conversationEntries.map((entry) => (
           <div
             key={entry.id}
             ref={(el) => {
@@ -1684,8 +1706,8 @@ export function SdkChatView({
       ) : null}
       </div>
 
-      {connected && (state.backgroundTasks.length > 0 || foregroundAgents.length > 0) ? (
-        <SdkRunningTray backgroundTasks={state.backgroundTasks} foregroundAgents={foregroundAgents} agentTasks={state.agentTasks} rows={state.rows} subagentRows={split.children} />
+      {runningWork.agents.length > 0 || runningWork.looseTasks.length > 0 ? (
+        <SdkRunningTray runningWork={runningWork} agentTasks={state.agentTasks} rows={state.rows} subagentRows={split.children} />
       ) : null}
 
       {/* PENDING DECISIONS — the questions still waiting on the user, surfaced right above the
@@ -1728,17 +1750,17 @@ export function SdkChatView({
 
       {/* The interrupt button lives INSIDE the composer — right column, above the microphone —
           in the same seat as the transcript chat's stop. The interrupt frame is still this view's. */}
-      {/* THE ACCOUNT'S LOGIN DIED: the CLI's "Failed to authenticate…" alone read as one more line of the
-          conversation. This says it is the ACCOUNT, which one, and — for the owner — reconnects it right here. */}
-      {state.loginFailed ? (
+      {state.accountAccessLoss ? (
         <div
           data-testid="login-alert"
           role="alert"
           className="mt-1.5 flex items-center gap-2 rounded-md border border-destructive/50 bg-destructive/10 px-3 py-2 text-xs text-destructive"
         >
           <span className="min-w-0 flex-1">
-            {account ? t("chat.loginFailed", { name: account.name }) : t("chat.loginFailedUnknown")}
-            {isOwner && account ? null : <> {t("chat.loginAskOwner")}</>}
+            {account
+              ? t(ACCOUNT_ACCESS_LOSS_TEXT[state.accountAccessLoss].named, { name: account.name })
+              : t(ACCOUNT_ACCESS_LOSS_TEXT[state.accountAccessLoss].unknown)}
+            {isOwner && account ? null : <> {t(ACCOUNT_ACCESS_LOSS_TEXT[state.accountAccessLoss].askOwner)}</>}
           </span>
           {isOwner && account ? (
             <Button type="button" size="sm" variant="destructive" className="h-7 shrink-0 px-2 text-xs" onClick={() => setLoginAccount(account)}>
@@ -1836,14 +1858,12 @@ function SdkChangesButton({ rows }: { rows: readonly SdkRow[] }) {
 }
 
 function SdkRunningTray({
-  backgroundTasks,
-  foregroundAgents,
+  runningWork,
   agentTasks,
   rows,
   subagentRows,
 }: {
-  backgroundTasks: readonly BackgroundTask[];
-  foregroundAgents: readonly Extract<SdkRow, { kind: "tool" }>[];
+  runningWork: RunningWork;
   agentTasks: SdkChatState["agentTasks"];
   rows: readonly SdkRow[];
   subagentRows: SubagentSplit["children"];
@@ -1852,55 +1872,41 @@ function SdkRunningTray({
   const { open } = React.useContext(SdkDetailContext);
   // The strip only exists with work running: the clock ticks while it is in view.
   const now = useNow(usePageVisible());
-  const runningCount = foregroundAgents.length + backgroundTasks.length;
+  const looseTaskRows = runningWork.looseTasks.map((task) => {
+    const id = task.toolUseId;
+    const call = id ? rows.find((row): row is Extract<SdkRow, { kind: "tool" }> => row.kind === "tool" && row.id === id) : undefined;
+    const isAgent = call ? isAgentTool(call.name) : task.type === "local_agent";
+    const live = id ? agentTasks[id] : undefined;
+    const agentCall = isAgent ? call : undefined;
+    const childRows = agentCall ? subagentRows.get(agentCall.id) ?? [] : [];
+    return (
+      <FleetRow
+        key={task.id}
+        testId="sdk-running-task"
+        status="running"
+        name={task.description.trim() || t("sdk.backgroundUnnamed")}
+        now={agentCall ? describeRunningAgentStep(live, childRows) : live?.summary || live?.lastTool || ""}
+        actions={agentCall ? countAgentActions(agentCall, live, childRows) : live?.toolUses}
+        durationMs={agentElapsedMs("running", live, undefined, now)}
+        onClick={id ? () => open(isAgent ? { kind: "agent", id } : { kind: "action", id }) : undefined}
+      />
+    );
+  });
+  const trayClassName = "mt-1.5 max-h-[20vh] shrink-0 overflow-y-auto overscroll-contain";
+  if (runningWork.agents.length > 0) {
+    return <SdkFleet rows={runningWork.agents} tasks={agentTasks} children={subagentRows} pinned={{ className: trayClassName, looseTaskRows }} />;
+  }
   return (
     <FleetPanel
       testId="sdk-running-tasks"
       role="status"
-      count={runningCount}
+      count={looseTaskRows.length}
       icon={<Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-primary" />}
-      title={t("sdk.runningTitle", { n: runningCount })}
+      title={t("sdk.runningTitle", { n: looseTaskRows.length })}
       subtitle={t("sdk.backgroundHint")}
-      className="mt-1.5 max-h-[20vh] shrink-0 overflow-y-auto overscroll-contain"
+      className={trayClassName}
     >
-      {foregroundAgents.map((call) => {
-        const live = agentTasks[call.id];
-        const childRows = subagentRows.get(call.id) ?? [];
-        return (
-          <FleetRow
-            key={call.id}
-            testId="sdk-running-task"
-            status="running"
-            name={agentName(call.input)}
-            now={describeRunningAgentStep(live, childRows)}
-            actions={countAgentActions(call, live, childRows)}
-            durationMs={agentElapsedMs("running", live, undefined, now)}
-            onClick={() => open({ kind: "agent", id: call.id })}
-          />
-        );
-      })}
-      {backgroundTasks.map((task) => {
-        // The task links to the call that fired it: a subagent opens its timeline; a background Bash
-        // opens the action. Without the link (old CLI), it is just the description — no click.
-        const id = task.toolUseId;
-        const call = id ? rows.find((r) => r.kind === "tool" && r.id === id) : undefined;
-        const isAgent = call?.kind === "tool" ? isAgentTool(call.name) : task.type === "local_agent";
-        const live = id ? agentTasks[id] : undefined;
-        const agentCall = isAgent && call?.kind === "tool" ? call : undefined;
-        const childRows = agentCall ? subagentRows.get(agentCall.id) ?? [] : [];
-        return (
-          <FleetRow
-            key={task.id}
-            testId="sdk-running-task"
-            status="running"
-            name={task.description.trim() || t("sdk.backgroundUnnamed")}
-            now={agentCall ? describeRunningAgentStep(live, childRows) : live?.summary || live?.lastTool || ""}
-            actions={agentCall ? countAgentActions(agentCall, live, childRows) : live?.toolUses}
-            durationMs={agentElapsedMs("running", live, undefined, now)}
-            onClick={id ? () => open(isAgent ? { kind: "agent", id } : { kind: "action", id }) : undefined}
-          />
-        );
-      })}
+      {looseTaskRows}
     </FleetPanel>
   );
 }
@@ -2552,7 +2558,20 @@ const SdkChatRow = React.memo(function SdkChatRow({
         <span className="min-w-0 break-words italic">{reply.question}</span>
       </div>
     ) : null;
-    const bodyText = reply ? reply.answer : row.text;
+    const voiceRequest = parseVoiceRequest(row.text);
+    const voiceHeader = voiceRequest ? (
+      <div data-testid="sdk-user-voice" className="mb-1 flex items-center gap-1 border-b border-current/15 pb-1 text-[10px] text-muted-foreground">
+        <Mic className="h-2.5 w-2.5 shrink-0" />
+        <span>{t("sdk.voiceRequest")}</span>
+      </div>
+    ) : null;
+    const voiceContext = voiceRequest && voiceRequest.context !== "" ? (
+      <details data-testid="sdk-user-voice-context" className="mt-1 border-t border-current/15 pt-1 text-xs text-muted-foreground">
+        <summary className="cursor-pointer select-none text-[10px]">{t("sdk.voiceRequestContext")}</summary>
+        <div className="mt-1 whitespace-pre-wrap break-words">{voiceRequest.context}</div>
+      </details>
+    ) : null;
+    const bodyText = reply?.answer ?? voiceRequest?.asked ?? row.text;
     /**
      * A message the SERVER never took (it refused it, or the receipt never came). The bubble says
      * so and hands back the two things the person actually needs: send again, or give up. The
@@ -2605,7 +2624,9 @@ const SdkChatRow = React.memo(function SdkChatRow({
           >
             <SenderTag from={row.from} />
             {replyHeader}
+            {voiceHeader}
             <LinkifiedText text={bodyText} />
+            {voiceContext}
             {editedBadge}
             {undelivered}
           </div>
@@ -2629,14 +2650,16 @@ const SdkChatRow = React.memo(function SdkChatRow({
           className="max-w-[85%] select-text whitespace-pre-wrap break-words rounded-lg border border-primary/30 bg-primary/10 px-3 py-2 text-sm"
         >
           {replyHeader}
+          {voiceHeader}
           <LinkifiedText text={bodyText} />
+          {voiceContext}
           {editedBadge}
           {undelivered}
         </div>
         {/* The pencil: hover-revealed on a desktop, simply there on touch (no hover to reveal it).
             A superseded message is not drawn at all (above). Nor does an ANSWER to a decision: its text carries the wrapper, and putting that back in the
             field would show the person plumbing instead of their own words. Answer again instead. */}
-        {!reply && row.state !== "undelivered" && onEdit ? (
+        {!isWrappedUserText(row.text) && row.state !== "undelivered" && onEdit ? (
           <button
             type="button"
             data-testid="sdk-edit"

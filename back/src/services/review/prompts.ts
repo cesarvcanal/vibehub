@@ -1,3 +1,4 @@
+import { verifyCommandLine } from "../maestro/verify.js";
 import { clipLine } from "../../utils/clipLine.js";
 import { defuseUltraWords } from "../../utils/ultraWords.js";
 import { PR_ANALYSIS_WORKFLOW_PATH } from "./analysisWorkflow.js";
@@ -76,8 +77,8 @@ function rules(): string {
       "a melhoria que preserva o comportamento no código do PR é improvement, que o autor aplica sozinho.",
     // Measured in the transcripts of the erp-aux reviews (PRs #599, #605, #624, #627): most of the round
     // went into 5-to-10-minute commands (the whole suite, `npm ci`, `tsc --force`), one after the other.
-    "- Teste por recorte: rode só os testes do que o PR tocou (o arquivo ou a pasta). A suíte inteira é do CI: confira " +
-      "com `gh pr checks`. Comando que passaria de uns 2 minutos troca por um recorte menor.",
+    "- Teste por recorte: rode só os testes do que o PR tocou (o arquivo ou a pasta). A suíte inteira não roda aqui: " +
+      "antes do merge o vibehub roda o verify:changed do repositório, no que o PR mudou. Comando que passaria de uns 2 minutos troca por um recorte menor.",
   ].join("\n");
 }
 
@@ -103,6 +104,7 @@ function findingLine(f: Finding): string {
   const blocks = [
     f.problem ? `\n    problema: ${quotedBlock(f.problem, "      ")}` : "",
     f.fix ? `\n    como resolver: ${quotedBlock(f.fix, "      ")}` : "",
+    f.humanAnswer ? `\n    resposta de quem decidiu (faça o que ela diz): ${quotedBlock(f.humanAnswer, "      ")}` : "",
   ].join("");
   return `${head}\n    ${parts.join("; ")}${blocks}`;
 }
@@ -162,7 +164,7 @@ const FINDING_CLASSES = [
 
 const FINDING_FIELDS =
   "findings: [{ severity: \"blocking\" | \"improvement\" | \"suggestion\" | \"question\" | \"refuted\", title, problem, file?, line?, " +
-  "proof?: { kind: \"failing_test\" | \"rule\" | \"scenario\", ref, detail? }, fix }]";
+  "proof?: { kind: \"failing_test\" | \"rule\" | \"scenario\", ref, detail? }, fix, answerOptions? }]";
 
 function classification(): string {
   return [
@@ -189,6 +191,9 @@ function classification(): string {
       "acontece se ficar assim (quem é afetado, o que quebra ou piora). Nada de jargão solto nem só o nome da função.",
     "- fix: como resolver, de forma concreta: o que mudar, em qual arquivo/função e o resultado esperado — o bastante " +
       "para a IA do autor aplicar sem adivinhar. Obrigatório em todo blocking, improvement e suggestion.",
+    "- answerOptions: obrigatório em question: 2 ou 3 respostas concretas para a pessoa escolher no painel, cada uma " +
+      "uma frase com o que o autor fará se ela for a escolhida; a primeira é a que você recomenda. Descartar e um " +
+      "comentário livre o painel já oferece: não os repita como opção.",
   ].join("\n");
 }
 
@@ -551,9 +556,9 @@ export function phaseNoticeText(r: Review): string {
 
 /** The notice, on both cards, that the merge gate failed on the approved commit. */
 export function mergeGateFailedText(r: Review): string {
-  if (r.mergeGate?.noCi) {
-    return `PR #${r.prNumber}: o merge foi recusado porque o PR está sem CI no GitHub — o vibehub só mergeia com o CI do PR verde. ` +
-      "Configure um workflow do GitHub Actions que rode em todo PR; depois que ele rodar neste PR, tente o merge de novo.";
+  if (r.mergeGate?.noVerifyScript) {
+    return `PR #${r.prNumber}: o merge foi recusado porque o repositório não tem o script verify:changed — adicione o script ` +
+      "verify:changed ao package.json; o vibehub roda ele no commit aprovado e só mergeia com ele verde. Depois, tente o merge de novo.";
   }
   if (r.mergeGate?.conflict && r.mergeGate.exhausted) {
     return `PR #${r.prNumber}: o PR segue em conflito com ${r.base} depois de ${MERGE_GATE_AUTO_RETRIES} ordens à IA do autor — ` +
@@ -569,25 +574,30 @@ export function mergeGateFailedText(r: Review): string {
   return `PR #${r.prNumber}: os testes do merge falharam no commit aprovado — a IA do autor está corrigindo, e eles rodam de novo sozinhos.`;
 }
 
+export function mergeGateNotRunText(sha: string, output: string, opts: { rerunMinutes: number }): string {
+  return `A verificação do merge não chegou a rodar no commit aprovado (${sha.slice(0, 7)}): ${clipLine(output, 300)}. ` +
+    `Não é teste vermelho; o painel da revisão aberto tenta de novo a cada ${opts.rerunMinutes} min, e o Mergear roda na hora.`;
+}
+
 export function authorMergeGatePrompt(r: Review): string {
   return [
     header(r),
-    "A revisão aprovou o PR, mas o CI do PR (o que o merge exige) " +
-      `falhou no commit aprovado (${(r.reviewedSha ?? "").slice(0, 7)}). Enquanto estiver vermelho, o merge não sai.`,
+    "A revisão aprovou o PR, mas a verificação do merge (o script verify:changed do repositório, que o vibehub roda no runner " +
+      `com \`${verifyCommandLine(r.base)}\`) falhou no commit aprovado (${(r.reviewedSha ?? "").slice(0, 7)}). ` +
+      "Enquanto estiver vermelha, o merge não sai.",
     rules(),
     "",
-    "Saída do CI:",
+    "Fim da saída da verificação:",
     quotedBlock(r.mergeGate?.output, "  ", 4000),
     "",
     "O que fazer:",
-    "1. Abra o log do job que falhou (o link está na saída acima) e leia a causa.",
+    "1. Leia a causa na saída acima.",
     "2. Teste que falhou de verdade: corrija, com commit e teste. Teste de tempo que estoura: torne-o " +
       "robusto (sem depender do relógio da máquina), não só aumente o limite.",
     "3. Rode de novo, localmente, os testes que falharam até passarem.",
     `4. git push origin HEAD:${r.prBranch} (a revisão volta ao revisor conferir o que entrou, é o esperado).`,
-    "Se a saída diz que o CI estava ainda rodando ou não foi lido, ou o job falhou por instabilidade (passa ao rodar de novo), " +
-      "não há o que commitar: espere o CI terminar ou rode o job de novo (gh run rerun <id> --failed); " +
-      "ao fim do seu turno o vibehub lê o CI de novo.",
+    "A verificação roda na sua worktree: ao terminar, deixe-a no commit que subiu, sem mudança não commitada em arquivo rastreado. " +
+      "Se a falha é instabilidade (passa ao rodar de novo), não há o que commitar: ao fim do seu turno o vibehub roda a verificação de novo.",
   ].join("\n");
 }
 
@@ -690,8 +700,8 @@ export function analysisPrompt(a: AnalysisInput): string {
     `   O painel mostra a correção ao vivo: antes de mexer em cada achado, chame vibehub_analysis_step com ${reportTarget}, ` +
       'kind: "fixing" e findingId; logo depois do commit dele, a mesma ferramenta com kind: "fixed", findingId e commit (o sha).',
     "   Durante a correção, rode só o teste do achado, filtrado pelo caso (-t \"<caso>\"); antes da entrega (passo 7), " +
-      "uma rodada só dos testes dos arquivos que você mexeu e o typecheck do pacote tocado, nunca a suíte inteira (ela é " +
-      "do CI). Corrija o que falhar e rode só o que falhou: não rode de novo o teste que já passou sem que o código dele mudasse.",
+      "uma rodada só dos testes dos arquivos que você mexeu e o typecheck do pacote tocado, nunca a suíte inteira (antes do merge o vibehub " +
+      "roda o verify:changed do repositório). Corrija o que falhar e rode só o que falhou: não rode de novo o teste que já passou sem que o código dele mudasse.",
     "   Quando a pessoa responder uma question: se a resposta pede mudança, corrija como no passo 5, entregue (passo 7) e " +
       "marque fixed com o commit; se não pede, marque com status \"decided\" e decision (a decisão dela, numa frase). Nos " +
       "dois casos, se o done já foi gravado, grave de novo o relatório done (passo 8).",
@@ -711,7 +721,7 @@ export function analysisPrompt(a: AnalysisInput): string {
       "as mesmas dimensions do passo 3, inclusive o unverifiedCount, e os mesmos findings, cada um com status " +
       "\"fixed\" e o commit, \"decided\" com a decision (question que a pessoa já respondeu sem pedir mudança) ou " +
       "\"open\" (question ainda sem resposta, suggestion e o que não corrigiu, com o motivo no summary). O selo do painel " +
-      "sai do último done: toda correção entregue depois do done (CI vermelho, reconferência) grava o done de novo, com os status novos.",
+      "sai do último done: toda correção entregue depois do done (verificação vermelha, reconferência) grava o done de novo, com os status novos.",
     "9. Publique tudo numa única revisão COMMENT da PR, na sua conta: grave fora do repositório um review.json com " +
       '{ "commit_id": "<o head entregue>", "event": "COMMENT", "body": "<resumo>", "comments": [{ "path", "line", ' +
       '"side": "RIGHT", "body" }] } e rode ' +

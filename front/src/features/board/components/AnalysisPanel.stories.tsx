@@ -95,6 +95,28 @@ export const AptoComMerge: Story = {
   parameters: { analysis: { ...readModel(report({ findings: [fixedBlocking] }), "apt"), canMerge: true } },
 };
 
+export const AptoTestesDoMergeVerdes: Story = {
+  name: "Apto · testes do merge verdes",
+  parameters: {
+    analysis: {
+      ...readModel(report({ findings: [fixedBlocking] }), "apt"),
+      canMerge: true,
+      mergeGate: { cardId: CARD_ID, analysedSha: report().analysedSha, sha: "160f659".padEnd(40, "0"), state: "passed", at: 1 },
+    },
+  },
+};
+
+export const AptoTestesDoMergeRodando: Story = {
+  name: "Apto · testes do merge rodando",
+  parameters: {
+    analysis: {
+      ...readModel(report({ findings: [fixedBlocking] }), "apt"),
+      canMerge: true,
+      mergeGate: { cardId: CARD_ID, analysedSha: report().analysedSha, sha: "160f659".padEnd(40, "0"), state: "running", at: 1 },
+    },
+  },
+};
+
 export const AptoMergeando: Story = {
   name: "Apto · merge rodando no servidor",
   parameters: { analysis: { ...readModel(report({ findings: [fixedBlocking] }), "apt"), canMerge: true, merging: true } },
@@ -114,15 +136,15 @@ export const AptoMergeBarrado: Story = {
   },
 };
 
-export const AptoSemCiNoGithub: Story = {
-  name: "Apto · PR sem CI no GitHub",
+export const AptoSemVerifyScript: Story = {
+  name: "Apto · repo sem verify:changed",
   parameters: {
     analysis: {
       ...readModel(report({ findings: [fixedBlocking] }), "apt"),
       canMerge: true,
       mergeGate: {
-        cardId: CARD_ID, analysedSha: report().analysedSha, sha: "a".repeat(40), state: "failed", at: 1, noCi: true,
-        output: "o PR não tem CI no GitHub: o vibehub só mergeia com o CI do PR verde.",
+        cardId: CARD_ID, analysedSha: report().analysedSha, sha: "a".repeat(40), state: "failed", at: 1, noVerifyScript: true,
+        output: "o repositório não tem o script verify:changed: adicione o script verify:changed ao package.json da raiz.",
       },
     },
   },
@@ -237,6 +259,43 @@ const fleetConversation: AnalysisConversation = {
 export const Conversa: Story = {
   name: "Conversa · frota conversando",
   parameters: { analysis: readModel(report({ findings: [fixedBlocking] }), "apt"), conversation: fleetConversation },
+};
+
+export const FrotaSeReunindo: Story = {
+  name: "Conversa · frota se reunindo, antes da primeira fala",
+  parameters: { analysis: { analysis: null } satisfies CardAnalysisResponse },
+};
+
+const LIVE_SPEECHES = [
+  "Li o diff: o callback cria a sessão sem olhar o exp do token.",
+  "Confirmo: o teste de login passa com um token vencido.",
+  "O state do OAuth não é apagado depois da primeira leitura.",
+  "Nada de performance no caminho do login: uma consulta por request.",
+];
+
+const LIVE_SPEECH_EVERY_MS = 2_000;
+
+function LiveFleetSpeeches({ children }: { children: React.ReactNode }) {
+  const client = useQueryClient();
+  React.useEffect(() => {
+    const timer = setInterval(() => {
+      client.setQueryData<AnalysisConversation | null>(cardAnalysisConversationKey(CARD_ID), (current) => {
+        const conversation = current ?? fleetConversation;
+        const at = conversation.items.length + 1;
+        const speaker = conversation.agents[at % conversation.agents.length]!;
+        const speech = LIVE_SPEECHES[at % LIVE_SPEECHES.length]!;
+        return { ...conversation, items: [...conversation.items, { agentId: speaker.id, at, kind: "text", text: speech }] };
+      });
+    }, LIVE_SPEECH_EVERY_MS);
+    return () => clearInterval(timer);
+  }, [client]);
+  return <>{children}</>;
+}
+
+export const ConversaAoVivo: Story = {
+  name: "Conversa · falas chegando ao vivo",
+  parameters: { analysis: { analysis: null } satisfies CardAnalysisResponse, conversation: fleetConversation },
+  decorators: [(StoryComponent) => <LiveFleetSpeeches><StoryComponent /></LiveFleetSpeeches>],
 };
 
 const timelineAt = (minute: number) => Date.UTC(2026, 10, 24, 13, minute);
