@@ -33,7 +33,7 @@ async function boot(): Promise<{ app: FastifyInstance; error: MockInstance }> {
   env.config.dataDir = dir;
   const { logger } = await import("./utils/logger.js");
   const error = vi.spyOn(logger, "error").mockImplementation(() => undefined);
-  const { buildServer } = await import("./index.js");
+  const { buildServer } = await import("./server.js");
   const app = await buildServer();
   app.get("/api/__test/boom", async () => { throw new Error("disk exploded"); });
   app.get("/api/__test/bad", async () => {

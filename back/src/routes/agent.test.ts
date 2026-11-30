@@ -54,7 +54,7 @@ async function boot(): Promise<FastifyInstance> {
   });
   vi.doMock("../services/import/import.js", () => ({ importSessions }));
   vi.doMock("../services/accounts/usage.js", () => ({ allAccountsUsage }));
-  const { buildServer } = await import("../index.js");
+  const { buildServer } = await import("../server.js");
   const server = await buildServer();
   await server.ready();
   return server;

@@ -59,7 +59,7 @@ async function boot(): Promise<FastifyInstance> {
     listReviewsFollowedBy.mockImplementation(actual.listReviewsFollowedBy);
     return { ...actual, listReviewsFollowedBy };
   });
-  const { buildServer } = await import("../index.js");
+  const { buildServer } = await import("../server.js");
   const server = await buildServer();
   await server.ready();
   return server;

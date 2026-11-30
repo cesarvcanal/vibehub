@@ -71,7 +71,7 @@ async function boot(): Promise<FastifyInstance> {
     canWorkOnProject.mockImplementation(actual.canWorkOnProject);
     return { ...actual, canWorkOnProject };
   });
-  const { buildServer } = await import("../index.js");
+  const { buildServer } = await import("../server.js");
   const server = await buildServer();
   await server.ready();
   return server;

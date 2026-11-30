@@ -50,7 +50,7 @@ async function boot(): Promise<FastifyInstance> {
     const actual = await vi.importActual<typeof import("../services/accounts/usage.js")>("../services/accounts/usage.js");
     return { ...actual, accountUsage };
   });
-  const { buildServer } = await import("../index.js");
+  const { buildServer } = await import("../server.js");
   const server = await buildServer();
   await server.ready();
   return server;
