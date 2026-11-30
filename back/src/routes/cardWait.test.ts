@@ -25,7 +25,7 @@ async function boot() {
     const actual = await vi.importActual<typeof import("../services/board/workspace.js")>("../services/board/workspace.js");
     return { ...actual, prepareCard: vi.fn(async () => undefined) };
   });
-  const { buildServer } = await import("../index.js");
+  const { buildServer } = await import("../server.js");
   const app = await buildServer();
   await app.ready();
   onTestFinished(async () => {

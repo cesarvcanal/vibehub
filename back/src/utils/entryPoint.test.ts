@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { pathToFileURL } from "node:url";
-import { isEntryPoint } from "./index.js";
+import { isEntryPoint } from "./entryPoint.js";
 
 /**
  * The "run main() only when executed directly" guard. Comparing import.meta.url with a hand-made

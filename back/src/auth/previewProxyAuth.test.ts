@@ -24,7 +24,7 @@ async function boot(previewProxyAuth: boolean): Promise<FastifyInstance> {
   env.config.insecureCookies = true;
   env.config.previewProxyAuth = previewProxyAuth;
   env.config.voiceLive = { enabled: true, apiKey: "" };
-  const { buildServer } = await import("../index.js");
+  const { buildServer } = await import("../server.js");
   const server = await buildServer();
   await server.ready();
   return server;
