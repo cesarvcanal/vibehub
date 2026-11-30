@@ -377,6 +377,14 @@ describe("buildMergeScript", () => {
     expect(countLogLines(r.log, "sleep ")).toBe(2);
   });
 
+  it.each(["MERGEABLE", "UNKNOWN"])("executado de verdade: o conflito que a leitura ainda dava como %s e o GitHub recusa no merge sai como conflict", async (mergeable) => {
+    const { parsed, log } = await runMerge(HEAD_SHA, HEAD_SHA, {
+      mergeable, mergeErrors: ["GraphQL: Pull Request has merge conflicts (mergePullRequest)"],
+    });
+    expect(parsed).toMatchObject({ merged: false, conflict: true });
+    expect(countLogLines(log, "gh pr merge")).toBe(1);
+  });
+
   it("executado de verdade: outra recusa do merge não é repetida", async () => {
     const r = await runMerge(HEAD_SHA, HEAD_SHA, { mergeErrors: ["GraphQL: Pull Request is not mergeable (mergePullRequest)"] });
     expect(r.parsed).toMatchObject({ merged: false, output: expect.stringContaining("not mergeable") });
