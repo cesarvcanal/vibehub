@@ -320,6 +320,7 @@ export interface ConversationResetEvent { type: "conversation_reset"; trigger?: 
  */
 export interface LoginFailedEvent { type: "login_failed" }
 export interface LoginRestoredEvent { type: "login_restored" }
+export interface SubscriptionDisabledEvent { type: "subscription_disabled" }
 export interface UsageLimitedEvent { type: "usage_limited"; rateLimit?: unknown }
 /** The driver is up and ready to accept the first user message. The back stamps `turnActive` on
  *  every `ready` it sends (real or synthesized on reattach) with the manager's live turn count, so
@@ -372,6 +373,7 @@ export type DriverEvent =
   | BackgroundTasksEvent
   | RateLimitEvent
   | LoginFailedEvent
+  | SubscriptionDisabledEvent
   | UsageLimitedEvent
   | ContextUsageEvent
   | ConversationResetEvent
@@ -412,6 +414,7 @@ const DRIVER_EVENT_TYPES = new Set([
   "background_tasks",
   "rate_limit",
   "login_failed",
+  "subscription_disabled",
   "usage_limited",
   "context_usage",
   "conversation_reset",
