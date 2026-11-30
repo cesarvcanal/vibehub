@@ -107,10 +107,6 @@ export interface DeliverResult {
 }
 
 export interface DeliverOpts {
-  /**
-   * Target branch to open the PR against and merge into. Absent = the card's base (the branch it was
-   * cut from); on an analysis card, the project's base branch.
-   */
   branch?: string;
   confirmTarget?: boolean;
   /** MUST be exactly true to merge. Anything else stops before the merge. */
