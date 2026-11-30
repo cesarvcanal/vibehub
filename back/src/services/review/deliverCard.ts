@@ -23,7 +23,7 @@ import { activeReviewFor, getReview, reviewByReviewerCard } from "./store.js";
  *    message) — and only when it is the card ITSELF being delivered (`from` = the card): another card's AI
  *    delivering this one does not carry the order of whoever spoke to it. For anybody else, another
  *    card, or a review that is not ready, `review_active` saying who merges, where and how far along the
- *    review is. A refusal of the merge itself arrives with the real reason (conflict, CI, connection).
+ *    review is. A refusal of the merge itself arrives with the real reason (conflict, verification, connection).
  *  - on the REVIEWER's card (`reviewOf`) with `authorized`: there is never a push (it does not push to the
  *    branch it reviews), but the same order from whoever has a role in the review merges for it, by the same path.
  *
@@ -72,7 +72,7 @@ const CONCLUDE_NOT_RECORDED =
   "com authorized e from = o próprio card, e a ordem vem de quem mergeia. Depois do merge, conclua o card com vibehub_move_cards.";
 
 const AUTO_MERGE_TERMS =
-  "sai sozinho quando ela ficar pronta sem bloqueante nem dúvida, com Approve no GitHub e CI verde; " +
+  "sai sozinho quando ela ficar pronta sem bloqueante nem dúvida, com Approve no GitHub e a verificação (verify:changed) verde; " +
   "se o merge automático falhar, fica para o botão do responsável";
 
 const plain = (result: DeliverResult): Delivered => ({ result, concludeRecorded: false });
@@ -86,11 +86,11 @@ async function deliverUnderReview(cardId: string, opts: DeliverCardOpts): Promis
     const card = await getCard(cardId);
     if (card?.reviewOf) return await mergeFromReviewerCard(card, opts);
     if (card?.pushBranch !== undefined && opts.from !== cardId) return plain(await deliverAnalysisWithoutMerge(cardId, opts));
-    if (card?.pushBranch !== undefined) return plain(await deliverOwnAnalysis(card, { ...opts, queueWhileCiRuns: true }));
+    if (card?.pushBranch !== undefined) return plain(await deliverOwnAnalysis(card, { ...opts, queueWhileVerifying: true }));
   }
   const review = opts.authorized === true ? await activeReviewFor(cardId) : undefined;
   const ownOrder = opts.authorized === true && opts.from === cardId;
-  if (!review) return plain(await deliver(cardId, ownOrder ? { ...opts, queueWhileCiRuns: true } : opts));
+  if (!review) return plain(await deliver(cardId, ownOrder ? { ...opts, queueWhileVerifying: true } : opts));
 
   // The delivery belongs to the PR under review: another base would open a new, loose PR that nobody reviewed.
   const target = opts.branch ?? review.base;
@@ -229,7 +229,7 @@ function mergeResult(outcome: ReviewMergeOutcome, base: DeliverResult, review: R
 }
 
 /**
- * The reason for a refused merge, so the AI tells the truth: the deliver's own when it ran (red CI,
+ * The reason for a refused merge, so the AI tells the truth: the deliver's own when it ran (red verification,
  * conflict), the conflict the merge gate already holds, "a revisão está ativa" when it was not ready or
  * another merge is going out, and merge
  * failure for the rest (the owner's GitHub connection, permission, error).
@@ -238,7 +238,7 @@ function refusalReason(outcome: Extract<ReviewMergeOutcome, { kind: "refused" }>
   if (outcome.result) return outcome.result.reason;
   if (outcome.reason === "gate" || outcome.reason === "gate_running") return "gate";
   if (outcome.reason === "conflict") return "conflict";
-  if (outcome.reason === "no_ci") return "no_ci";
+  if (outcome.reason === "no_verify_script") return "no_verify_script";
   if (outcome.reason === "not_ready" || outcome.reason === "merging") return "review_active";
   return "merge_failed";
 }

@@ -54,7 +54,7 @@ export interface AnalysisMergeGate {
   state: "running" | "passed" | "failed";
   output?: string;
   at: number;
-  noCi?: true;
+  noVerifyScript?: true;
 }
 
 export const ANALYSIS_STEP_KINDS = ["fixing", "fixed", "recheck"] as const;

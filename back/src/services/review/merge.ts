@@ -25,7 +25,7 @@ import { getReview } from "./store.js";
  *  - one merge at a time per review (`claimMerge`): a second click, or the deliver together with the button,
  *    does not fire a second one — and the GitHub check does not close from outside a merge that is going out;
  *  - the deliver runs in merge-only mode, pinned to the commit the reviewer approved: a PR that moved returns
- *    `head_moved` and the review is reopened (next round, or impasse on the last one); red CI returns
+ *    `head_moved` and the review is reopened (next round, or impasse on the last one); a red verification returns
  *    `gate`; once merged, the review closes as with the button (notices, the reviewer's card to `done`).
  *
  * Returns the outcome with the HTTP status the route answers, so the route and the deliver tell the same
@@ -107,8 +107,8 @@ export async function mergeReviewedPr(
       error: "os testes do merge ainda estão rodando no commit aprovado: o merge libera quando terminarem",
     };
   }
-  if (gate?.state === "failed" && gate.noCi) {
-    return { kind: "refused", status: 409, reason: "no_ci", phase: review.phase, error: mergeGateFailedText(review) };
+  if (gate?.state === "failed" && gate.noVerifyScript) {
+    return { kind: "refused", status: 409, reason: "no_verify_script", phase: review.phase, error: mergeGateFailedText(review) };
   }
   if (gate?.state === "failed" && gate.conflict) {
     return { kind: "refused", status: 409, reason: "conflict", phase: review.phase, error: mergeConflictOutput(review) };

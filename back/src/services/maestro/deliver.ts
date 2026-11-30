@@ -10,6 +10,7 @@ import { getUserGit } from "../../auth/userGit.js";
 import { getSettings } from "../settings/settings.js";
 import { redactSecrets } from "../../utils/redactSecrets.js";
 import { FULL_SHA_RE, cleanOutput, decoded, ghTokenPreamble } from "./runnerScript.js";
+import { verifyCommand, verifyCommit, type GateResult, type VerifyTarget } from "./verify.js";
 import { activeReviewFor, activeReviewForPr } from "../review/store.js";
 import {
   validatePrDocs, canOpenPr, undocumentedOutput, freshComments, reviewPayload,
@@ -33,16 +34,16 @@ import { logger } from "../../utils/logger.js";
  *      title, a body with every section of the team's standard, and comments on the diff — otherwise
  *      the branch is pushed and the delivery stops at `undocumented`. Then the comments go up as one
  *      COMMENT review on the pushed commit (those already on the PR are skipped).
- *   d. MERGE only when the caller passed `authorized: true` AND the gate is green. A merge commit,
- *      NEVER a squash, pinned to the commit the gate passed on: a PR that moved meanwhile is
- *      `head_moved`, never merged unchecked.
+ *   d. MERGE only when the caller passed `authorized: true` AND the verification (verify.ts) is green
+ *      on the commit that goes in. A merge commit, NEVER a squash, pinned to that commit: a PR that
+ *      moved meanwhile is `head_moved`, never merged unchecked.
  *
  * `authorized` is the whole safety story: merging is deploying. The maestro persona passes it only
  * when the user named where to ship ("sobe pra dev"), and it is NEVER defaulted to true.
  *
  * A LOCKED CARD (`Card.locked`) overrides all of it: the target is forced to the card's own base,
  * whatever was asked for, and step (d) never runs — the delivery ENDS at the open pull request,
- * with the gate already run, for a reviewer to merge. That is the hotfix shape turned into the only
+ * for a reviewer to merge. That is the hotfix shape turned into the only
  * shape that card has.
  *
  * Around the flow for the PR review: once the PR exists it is recorded on the card, one per base
@@ -78,21 +79,8 @@ export type DeliverReason =
   | "undocumented"
   /** The PR is open, but GitHub refused its comments (a line outside the diff, say). Nothing merged. */
   | "comments_failed"
-  | "no_ci"
+  | "no_verify_script"
   | "merge_queued";
-
-export interface GateResult {
-  passed: boolean;
-  output: string;
-  headSha?: string;
-  noCi?: true;
-  pending?: true;
-  unread?: true;
-}
-
-const NO_CI_OUTPUT =
-  "o PR não tem CI no GitHub: o vibehub só mergeia com o CI do PR verde. Configure um workflow do GitHub Actions " +
-  "que rode em pull_request (e em todo PR, inclusive só de documentação) e entregue de novo.";
 
 export interface DeliverResult {
   /** URL of the PR — present once (b) resolved one, whether or not it was later merged. */
@@ -143,7 +131,7 @@ export interface DeliverOpts {
   expectedHeadSha?: string;
   /**
    * Merge-only: the gate ALREADY passed on `expectedHeadSha` (the review's merge gate, run when it
-   * became ready — `gateAtCommit`), so step (c) is skipped. Safe because the merge is pinned to that
+   * became ready — `gateAtCommit`), so the verification is skipped. Safe because the merge is pinned to that
    * very commit: a PR that moved is refused (`head_moved`) before any merge.
    */
   gatePassed?: boolean;
@@ -159,25 +147,10 @@ export interface DeliverOpts {
    * merge-only, which writes nothing.
    */
   docs?: PrDocs;
-  queueWhileCiRuns?: boolean;
+  queueWhileVerifying?: boolean;
 }
 
 const MARKER = "__VIBEHUB_DELIVER__";
-const CI_MARKER = "__VIBEHUB_CI__";
-// external: a job's id is its check run id (REST "Get a job for a workflow run" returns check_run_url …/check-runs/<job id>, checked 2026-11-30), whose annotations ("List check run annotations") say why GitHub failed it
-const FAILED_CHECK_RUNS_JQ =
-  `.[] | select(.bucket == "fail" or .bucket == "cancel") | .link // "" | ` +
-  `capture("^https://github\\\\.com/(?<repo>[A-Za-z0-9._-]+/[A-Za-z0-9._-]+)/actions/runs/[0-9]+/job/(?<job>[0-9]+)$") | "\\(.repo)/check-runs/\\(.job)"`;
-const FAILURE_ANNOTATIONS_JQ = `.[] | select(.annotation_level == "failure") | .message | split("\\n")[0]`;
-const CI_ANNOTATIONS_PER_JOB = 3;
-const CI_ANNOTATION_MAX_CHARS = 300;
-
-/** How often the CI checks are re-read while some are still running. */
-export const CI_POLL_SECONDS = 20;
-/** How long the deliver waits for running CI checks before giving up (red, "still running"). */
-export const CI_WAIT_SECONDS = 15 * 60;
-export const CI_APPEAR_SECONDS = 2 * 60;
-
 /** Wraps a body of runner-side bash into the `docker exec -i … bash -s` heredoc. PURE. */
 function dockerBashScript(containerName: string, body: string[]): string {
   const DELIM = "VIBEHUB_DELIVER";
@@ -435,7 +408,7 @@ const MERGE_RETRY_SECONDS = 5;
 
 /**
  * Script for step (d): merge the PR with a MERGE COMMIT (never squash), ALWAYS pinned to `matchHead`
- * — the commit the gate passed on. The CI wait can take 15 minutes, and a merge without the pin took
+ * — the commit the verification passed on. The verification can take minutes, and a merge without the pin took
  * whatever had been pushed to the PR meanwhile, unchecked. A PR already past it is answered as
  * `__VIBEHUB_DELIVER__ error head_moved <sha>` without merging; for the push that lands between that
  * read and the merge, GitHub itself refuses (`--match-head-commit`: the check and the merge are one
@@ -446,7 +419,7 @@ export function buildMergeScript(
   containerName: string, token: string, cwd: string, prUrl: string, matchHead: string,
 ): string {
   assertSafeRemotePath(cwd);
-  if (!FULL_SHA_RE.test(matchHead)) throw new Error("the merge must be pinned to the full sha the gate passed on");
+  if (!FULL_SHA_RE.test(matchHead)) throw new Error("the merge must be pinned to the full sha the verification passed on");
   const pin = shQuote(matchHead.toLowerCase());
   const body = [
     ...ghTokenPreamble(token),
@@ -477,122 +450,6 @@ export function buildMergeScript(
     `echo "${MARKER} error merge"`,
   ];
   return dockerBashScript(containerName, body);
-}
-
-export const PR_WORKFLOWS_DETECT = [
-  `WF=1`,
-  `if git fetch -q origin "refs/heads/$BASE" >/dev/null 2>&1; then`,
-  // external: a pull_request workflow runs from the PR's merge commit, so the base's workflows count too (docs.github.com, "Events that trigger workflows", pull_request)
-  `  git grep -Eq -e '^[[:space:]]*["]?on["]?[[:space:]]*:.*(push|pull_request)' ` +
-    `-e '^[[:space:]]*(-[[:space:]]*)?(push|pull_request|pull_request_target)[[:space:]]*:?[[:space:]]*$' ` +
-    `HEAD FETCH_HEAD -- ':(glob).github/workflows/*.yml' ':(glob).github/workflows/*.yaml' || WF=0`,
-  `fi`,
-].join("\n");
-
-/**
- * Script for step (c) when the PR has CI: wait for the PR to point at the pushed commit, read `gh pr
- * checks` until nothing is pending (or the wait runs out), then print the last answer read, the reasons
- * GitHub gave each red job (`__VIBEHUB_CI__ annotation <job id> <message>`) and a marker naming the
- * commit it is about (`__VIBEHUB_CI__ done <sha>`). While checks have not been registered yet,
- * a repo with workflows keeps asking for `CI_APPEAR_SECONDS`; one without stops at once.
- * `headSha` replaces the worktree's HEAD as "the pushed commit" in merge-only mode, where nothing was
- * pushed and the commit that counts is the reviewed one. PURE.
- */
-export function buildCiChecksScript(
-  containerName: string, token: string, cwd: string, prUrl: string, headSha?: string,
-  opts: { waitForChecks?: boolean } = {},
-): string {
-  assertSafeRemotePath(cwd);
-  const runningChecks = opts.waitForChecks === false
-    ? "break"
-    : `[ "$i" -lt ${Math.ceil(CI_WAIT_SECONDS / CI_POLL_SECONDS)} ] || break`;
-  const appearRounds = Math.ceil(CI_APPEAR_SECONDS / CI_POLL_SECONDS);
-  const body = [
-    ...ghTokenPreamble(token),
-    `cd ${shQuote(cwd)} || { echo "${CI_MARKER} error"; exit 0; }`,
-    `BASE=$(gh pr view ${shQuote(prUrl)} --json baseRefName --jq .baseRefName 2>/dev/null)`,
-    PR_WORKFLOWS_DETECT,
-    headSha ? `HEAD=${shQuote(headSha)}` : `HEAD=$(git rev-parse HEAD)`,
-    `i=0`,
-    `while :; do`,
-    `  i=$((i+1))`,
-    // A reused PR moves to the pushed commit a few seconds AFTER the push: until it does, its checks
-    // are the OLD head's — a stale green. Read nothing until the PR points at what was pushed.
-    `  PH=$(gh pr view ${shQuote(prUrl)} --json headRefOid --jq .headRefOid 2>/dev/null)`,
-    `  if [ "$PH" != "$HEAD" ]; then`,
-    `    if [ "$i" -lt ${appearRounds} ]; then sleep ${CI_POLL_SECONDS}; continue; fi`,
-    `    echo "${CI_MARKER} stale"; exit 0`,
-    `  fi`,
-    `  J=$(gh pr checks ${shQuote(prUrl)} --json name,bucket,link 2>&1)`,
-    `  case "$J" in`,
-    `    *'"bucket":"pending"'*) ${runningChecks} ;;`,
-    `    *"no checks reported"*) [ "$WF" = 1 ] && [ "$i" -lt ${appearRounds} ] || break ;;`,
-    // The verdict, or an error gh printed (502, rate limit): parseCiChecks tells them apart.
-    `    *) break ;;`,
-    `  esac`,
-    `  sleep ${CI_POLL_SECONDS}`,
-    `done`,
-    `printf '%s\n' "$J"`,
-    `case "$J" in *'"bucket":"fail"'*|*'"bucket":"cancel"'*)`,
-    `  for CHECK_RUN_PATH in $(gh pr checks ${shQuote(prUrl)} --json bucket,link --jq ${shQuote(FAILED_CHECK_RUNS_JQ)} 2>/dev/null); do`,
-    `    gh api "repos/$CHECK_RUN_PATH/annotations" --jq ${shQuote(FAILURE_ANNOTATIONS_JQ)} 2>/dev/null | head -n ${CI_ANNOTATIONS_PER_JOB} | sed "s|^|${CI_MARKER} annotation \${CHECK_RUN_PATH##*/} |"`,
-    `  done ;;`,
-    `esac`,
-    // The commit these checks are about: the merge is pinned to it.
-    `echo "${CI_MARKER} done $HEAD"`,
-  ];
-  return dockerBashScript(containerName, body);
-}
-
-/**
- * The CI verdict from what `gh pr checks --json name,bucket,link` printed:
- *  - `pass`: every check passed or was skipped — on `headSha`, the commit the script read them for;
- *  - `fail`: some check failed or was cancelled (named in `output`, each with its job link when GitHub
- *    gave one, and under it the reasons GitHub annotated on that job — the red then points straight at
- *    the log that failed, or says why the job never ran);
- *  - `pending`: checks still running when the wait ran out, or the PR never moved to the pushed
- *    commit (`stale`) — red either way;
- *  - `error`: any other answer (GitHub down, rate limit, a revoked token, the script died) — the CI
- *    was NOT read, so it is red, with what gh said. It used to be `none`: a 502 handed the PR to the
- *    local gate, which passes through in a repo with no local checks, and the PR merged unread. PURE.
- */
-export function parseCiChecks(
-  stdout: string,
-): { verdict: "none" | "pass" | "fail" | "pending" | "error"; output: string; headSha?: string } {
-  if (new RegExp(`^${CI_MARKER} stale$`, "m").test(stdout)) {
-    return { verdict: "pending", output: "o PR ainda não aponta para o commit enviado — o CI dele não foi lido" };
-  }
-  const body = stdout.replace(new RegExp(`${CI_MARKER} \\S+.*`, "g"), "").trim();
-  // gh's own words for a PR without checks (pkg/cmd/pr/checks: "no checks reported on the '%s' branch").
-  if (/^no checks reported on the /m.test(body)) return { verdict: "none", output: "" };
-  const start = body.indexOf("[");
-  let checks: { name?: string; bucket?: string; link?: string }[] | null = null;
-  if (start >= 0) {
-    try {
-      const parsed: unknown = JSON.parse(body.slice(start));
-      if (Array.isArray(parsed)) checks = parsed as { name?: string; bucket?: string; link?: string }[];
-    } catch { /* not the JSON we asked for */ }
-  }
-  if (!checks) return { verdict: "error", output: cleanOutput(`não consegui ler o CI do PR: ${body || "sem resposta do gh"}`) };
-  if (checks.length === 0) return { verdict: "none", output: "" };
-  const named = (buckets: string[]) => checks!.filter((c) => buckets.includes(String(c.bucket))).map((c) => c.name || "?");
-  const failed = named(["fail", "cancel"]);
-  if (failed.length) {
-    const annotations = [...stdout.matchAll(new RegExp(`^${CI_MARKER} annotation (\\d+) (.+)$`, "gm"))]
-      .map(([, checkRunId, message]) => ({ checkRunId, message: redactSecrets(message ?? "").slice(0, CI_ANNOTATION_MAX_CHARS) }));
-    const annotationLines = (link: string) => annotations
-      .filter((annotation) => link.endsWith(`/job/${annotation.checkRunId}`))
-      .map((annotation) => `\n    ${annotation.message}`)
-      .join("");
-    const links = checks
-      .filter((c) => ["fail", "cancel"].includes(String(c.bucket)) && typeof c.link === "string" && /^https:\/\//.test(c.link))
-      .map((c) => `\n  ${c.name || "?"}: ${c.link}${annotationLines(String(c.link))}`);
-    return { verdict: "fail", output: `CI do PR vermelho: ${failed.join(", ")}${links.join("")}` };
-  }
-  const headSha = new RegExp(`^${CI_MARKER} done ([0-9a-fA-F]{40,64})\\b`, "m").exec(stdout)?.[1]?.toLowerCase();
-  const pending = named(["pending"]);
-  if (pending.length) return { verdict: "pending", output: `CI do PR ainda rodando: ${pending.join(", ")}`, ...(headSha ? { headSha } : {}) };
-  return { verdict: "pass", output: `CI do PR verde: ${checks.map((c) => c.name || "?").join(", ")}`, ...(headSha ? { headSha } : {}) };
 }
 
 /**
@@ -1096,39 +953,36 @@ export async function setPrPeople(cardId: string, prUrl: string, people: PrPeopl
   return result;
 }
 
-async function ciGate(
-  container: string, token: string, cwd: string, prUrl: string, headSha?: string, opts: { waitForChecks?: boolean } = {},
-): Promise<GateResult> {
-  const out = await hostExecutor().runScript(
-    buildCiChecksScript(container, token, cwd, prUrl, headSha, opts),
-    { timeoutMs: (CI_WAIT_SECONDS + 2 * CI_POLL_SECONDS) * 1000 + 60_000 },
-  );
-  const ci = parseCiChecks(out.stdout);
-  if (ci.verdict === "none") return { passed: false, output: NO_CI_OUTPUT, noCi: true };
-  return {
-    passed: ci.verdict === "pass", output: ci.output,
-    ...(ci.headSha ? { headSha: ci.headSha } : {}), ...(ci.verdict === "pending" ? { pending: true as const } : {}),
-    ...(ci.verdict === "error" ? { unread: true as const } : {}),
-  };
+function readHeadScript(cwd: string): string {
+  assertSafeRemotePath(cwd);
+  return `docker exec ${shQuote(config.runner.container)} git -C ${shQuote(cwd)} rev-parse HEAD`;
+}
+
+async function readHeadAt(cwd: string): Promise<string | null> {
+  const out = await hostExecutor().runScript(readHeadScript(cwd), { timeoutMs: 30_000 });
+  return FULL_SHA_RE.test(out.stdout.trim()) ? out.stdout.trim().toLowerCase() : null;
 }
 
 export async function readWorktreeHead(cardId: string): Promise<string | null> {
   const { card, project } = await getCardWithProject(cardId);
-  const { cwd } = cardWorkPaths(project, card);
-  assertSafeRemotePath(cwd);
-  const out = await hostExecutor().runScript(
-    `docker exec ${shQuote(config.runner.container)} git -C ${shQuote(cwd)} rev-parse HEAD`,
-    { timeoutMs: 30_000 },
-  );
-  return FULL_SHA_RE.test(out.stdout.trim()) ? out.stdout.trim().toLowerCase() : null;
+  return await readHeadAt(cardWorkPaths(project, card).cwd);
 }
 
-export async function gateAtCommit(cardId: string, prUrl: string, sha: string): Promise<GateResult> {
+export async function gateAtCommit(cardId: string, prUrl: string, sha: string, base: string): Promise<GateResult> {
   if (!FULL_SHA_RE.test(sha)) throw new Error("gateAtCommit requires the full sha of the reviewed commit");
   const { card, project } = await getCardWithProject(cardId);
   const { cwd } = cardWorkPaths(project, card);
   const token = await cardConnectionToken(card, project);
-  return await ciGate(config.runner.container, token, cwd, prUrl, sha);
+  return await verifyCommit({ cardId: card.id, cwd, token, prUrl, sha, base }, { rerunFailed: true }).done;
+}
+
+async function readVerification(target: VerifyTarget, opts: { queued: boolean; followingOrder: boolean }): Promise<GateResult> {
+  const run = verifyCommit(target, { rerunFailed: !opts.followingOrder });
+  if (!opts.queued) return await run.done;
+  return run.settled ?? {
+    passed: false, pending: true,
+    output: `a verificação (${verifyCommand(target.base)}) está na fila ou rodando no runner, no commit ${target.sha.slice(0, 7)}`,
+  };
 }
 
 /**
@@ -1197,14 +1051,14 @@ export async function deliver(cardId: string, opts: DeliverOpts = {}): Promise<D
 }
 
 /**
- * Delivers a card: push → PR → gate → (authorized) merge. The gate always runs before the merge, so
- * an unauthorized call still comes back with the truth ("green, ready — say the word"). Merging
- * happens only when `authorized === true` and the gate is green. In merge-only mode the push and the
+ * Delivers a card: push → PR → (authorized) verification → merge. The verification runs only when the
+ * merge is asked for, right before it, on the commit that goes in. Merging happens only when
+ * `authorized === true` and the verification is green. In merge-only mode the push and the
  * PR creation are replaced by reading the open PR and comparing its head with `expectedHeadSha`.
  */
 async function runDelivery(cardId: string, opts: DeliverOpts): Promise<DeliverResult> {
   const mergeOnly = opts.mergeOnly === true;
-  const queueWhileCiRuns = opts.queueWhileCiRuns === true;
+  const queueWhileVerifying = opts.queueWhileVerifying === true;
   const expectedHead = mergeOnly ? String(opts.expectedHeadSha ?? "").trim().toLowerCase() : "";
   // Merge-only exists to merge exactly the reviewed commit: without its full sha there is nothing to
   // pin the merge to, and a short one could name two commits.
@@ -1334,22 +1188,6 @@ async function runDelivery(cardId: string, opts: DeliverOpts): Promise<DeliverRe
     if (opts.pushOnly) return { prUrl, merged: false, reason: "pushed", branch: target, cardBranch: source, ...lock, ...commented };
   }
 
-  const gate: GateResult = mergeOnly && opts.gatePassed
-    ? { passed: true, output: "" }
-    : await ciGate(container, token, cwd, prUrl, mergeOnly ? expectedHead : undefined, { waitForChecks: !queueWhileCiRuns }).catch((err: unknown): GateResult => {
-      logger.warn({ card: card.worktreeSlug, detail: (err as Error).message }, "gate could not run — treating as red");
-      return { passed: false, output: (err as Error).message };
-    });
-  const queuedSha = queueWhileCiRuns && gate.pending ? gate.headSha : undefined;
-  if (!gate.passed && !queuedSha) {
-    const reason: DeliverReason = gate.noCi ? "no_ci" : "gate";
-    logger.info(
-      { audit: true, action: "maestro.deliver", card: card.worktreeSlug, merged: false, gate: "red", reason, by: opts.by },
-      "deliver stopped at the gate",
-    );
-    return { prUrl, merged: false, reason, branch: target, cardBranch: source, ...lock, ...commented, output: gate.output };
-  }
-
   // (d) merge. A LOCKED card never gets here on purpose: its delivery IS the open pull request, and
   // the merge belongs to whoever reviews it. Said before the `authorized` check so that an
   // `authorized: true` (an agent that read the user's "sobe pra dev" and passed it along) changes
@@ -1381,11 +1219,33 @@ async function runDelivery(cardId: string, opts: DeliverOpts): Promise<DeliverRe
     );
     return {
       prUrl, merged: false, reason: "unauthorized", branch: target, cardBranch: source, ...commented,
-      output: `o PR está aberto e o gate não barrou, mas o merge não foi pedido: falta authorized: true, que só vai quando a pessoa ` +
-        `manda mergear em ${target}. Não é falta de permissão de quem deu a ordem.`,
+      output: `o PR está aberto, mas o merge não foi pedido: falta authorized: true, que só vai quando a pessoa ` +
+        `manda mergear em ${target}. Não é falta de permissão de quem deu a ordem. A verificação (verify:changed) roda só ` +
+        "quando o merge for pedido, no commit que vai entrar.",
     };
   }
-  // The CI wait can take minutes: a review asked for in the meantime still takes the merge away.
+  const verifiedSha = mergeOnly ? expectedHead : await readHeadAt(cwd);
+  if (!verifiedSha) {
+    logger.warn({ card: card.worktreeSlug }, "deliver refused to merge: the worktree's HEAD could not be read");
+    return {
+      prUrl, merged: false, reason: "gate", branch: target, cardBranch: source, ...lock, ...commented,
+      output: "o HEAD da worktree do card não foi lido: sem o commit que vai entrar, a verificação não tem a que se prender e o merge não sai",
+    };
+  }
+  const gate: GateResult = mergeOnly && opts.gatePassed ? { passed: true, output: "" } : await readVerification(
+    { cardId: card.id, cwd, token, prUrl, sha: verifiedSha, base: target },
+    { queued: queueWhileVerifying, followingOrder: mergeOnly && queueWhileVerifying },
+  );
+  const queuedSha = gate.pending ? verifiedSha : undefined;
+  if (!gate.passed && !queuedSha) {
+    const reason: DeliverReason = gate.noVerifyScript ? "no_verify_script" : "gate";
+    logger.info(
+      { audit: true, action: "maestro.deliver", card: card.worktreeSlug, merged: false, gate: "red", reason, by: opts.by },
+      "deliver stopped at the verification",
+    );
+    return { prUrl, merged: false, reason, branch: target, cardBranch: source, ...lock, ...commented, output: gate.output };
+  }
+
   if (!mergeOnly || card.pushBranch !== undefined) {
     const review = card.pushBranch !== undefined ? await activeReviewForPr(prUrl) : await activeReviewFor(card.id);
     if (review) {
@@ -1403,23 +1263,14 @@ async function runDelivery(cardId: string, opts: DeliverOpts): Promise<DeliverRe
   if (queuedSha) {
     logger.info(
       { audit: true, action: "maestro.deliver", card: card.worktreeSlug, merged: false, reason: "merge_queued", sha: queuedSha, by: opts.by },
-      "deliver queued the merge: the PR's CI is still running",
+      "deliver queued the merge: the verification is queued or running",
     );
     return {
       prUrl, merged: false, reason: "merge_queued", branch: target, cardBranch: source, ...lock, ...commented, output: gate.output, queuedSha,
     };
   }
 
-  // The merge goes out pinned to the commit the gate passed on — the reviewed one in merge-only. A
-  // green that cannot say which commit it was about has nothing to pin the merge to.
-  const pin = mergeOnly ? expectedHead : gate.headSha;
-  if (!pin) {
-    logger.warn({ card: card.worktreeSlug }, "deliver refused to merge: the gate did not say which commit it passed on");
-    return {
-      prUrl, merged: false, reason: "gate", branch: target, cardBranch: source, ...lock, ...commented,
-      output: "o gate não disse em que commit passou (o HEAD da worktree não foi lido): sem ele o merge não tem a que se prender",
-    };
-  }
+  const pin = verifiedSha;
   const mergeOut = await hostExecutor().runScript(
     buildMergeScript(container, token, cwd, prUrl, pin),
     { timeoutMs: 120_000 },
@@ -1432,7 +1283,7 @@ async function runDelivery(cardId: string, opts: DeliverOpts): Promise<DeliverRe
   if (movedTo) {
     return {
       prUrl, merged: false, reason: "head_moved", branch: target, cardBranch: source, ...lock, ...commented,
-      output: `o PR está em ${movedTo.slice(0, 7)}, ${mergeOnly ? "a revisão aprovou" : "o gate passou em"} ${pin.slice(0, 7)}`,
+      output: `o PR está em ${movedTo.slice(0, 7)}, ${mergeOnly ? "a revisão aprovou" : "a verificação passou em"} ${pin.slice(0, 7)}`,
     };
   }
   if (conflict) {

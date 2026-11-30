@@ -12,16 +12,17 @@ function review(findings: Finding[] = []): Review {
   };
 }
 
-describe("CI do merge vermelho: o que o autor recebe", () => {
-  it("CI ainda rodando, não lido ou instável não pede commit: espera ou roda o job de novo, e o vibehub relê o CI ao fim do turno", () => {
+describe("verificação do merge vermelha: o que o autor recebe", () => {
+  it("diz o comando que falhou com a base do PR, traz o fim da saída e lembra que a verificação roda na worktree dele", () => {
     const text = authorMergeGatePrompt({
       ...review(), phase: "ready", reviewedSha: "a".repeat(40),
-      mergeGate: { sha: "a".repeat(40), state: "failed", output: "CI do PR ainda rodando: back", at: 1 },
+      mergeGate: { sha: "a".repeat(40), state: "failed", output: "FAIL back/src/x.test.ts", at: 1 },
     });
-    expect(text).toContain("CI do PR ainda rodando: back");
-    expect(text).toMatch(/ainda rodando ou não foi lido/);
-    expect(text).toContain("gh run rerun");
-    expect(text).toMatch(/ao fim do seu turno o vibehub lê o CI de novo/);
+    expect(text).toContain("npm run verify:changed -- origin/main");
+    expect(text).toContain("FAIL back/src/x.test.ts");
+    expect(text).toMatch(/deixe-a no commit que subiu, sem mudança não commitada/);
+    expect(text).toMatch(/ao fim do seu turno o vibehub roda a verificação de novo/);
+    expect(text).not.toMatch(/gh run rerun|GitHub Actions/);
   });
 });
 

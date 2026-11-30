@@ -70,11 +70,11 @@ describe("servidor cumpre a ordem de merge guardada", { timeout: 30_000 }, () =>
     const { mergeOrder, card } = await cardWithOrder();
     await mergeOrder.runMergeOrders(ORDERED_AT + 60_000);
     expect(deliver).toHaveBeenCalledWith(card.id, {
-      authorized: true, mergeOnly: true, expectedHeadSha: SHA, branch: "main", connectionId: "CONN_MUSSA", by: "mussa", queueWhileCiRuns: true,
+      authorized: true, mergeOnly: true, expectedHeadSha: SHA, branch: "main", connectionId: "CONN_MUSSA", by: "mussa", queueWhileVerifying: true,
     });
   });
 
-  it("CI ainda rodando: a ordem continua guardada e livre para o próximo ciclo", async () => {
+  it("verificação na fila ou rodando: a ordem continua guardada e livre para o próximo ciclo", async () => {
     const { mergeOrder, registry, events, card } = await cardWithOrder();
     await mergeOrder.runMergeOrders(ORDERED_AT + 60_000);
     const order = (await registry.getCard(card.id))?.mergeOrder;
@@ -83,7 +83,7 @@ describe("servidor cumpre a ordem de merge guardada", { timeout: 30_000 }, () =>
     expect(await messagesOf(events, card.id)).toEqual([]);
   });
 
-  it("CI verde: mergeia, apaga a ordem, avisa no card e o card vai para Concluído", async () => {
+  it("verificação verde: mergeia, apaga a ordem, avisa no card e o card vai para Concluído", async () => {
     const { mergeOrder, registry, events, card } = await cardWithOrder();
     deliverAnswers.push(answer({ merged: true, reason: "merged" }));
     await mergeOrder.runMergeOrders(ORDERED_AT + 60_000);
@@ -94,10 +94,11 @@ describe("servidor cumpre a ordem de merge guardada", { timeout: 30_000 }, () =>
   });
 
   it.each([
-    ["CI vermelho", answer({ reason: "gate", output: "CI do PR vermelho: back" }), "CI do PR vermelho: back"],
+    ["verificação vermelha", answer({ reason: "gate", output: "FAIL back/x.test.ts" }), "corrija"],
+    ["verificação vermelha, com o fim da saída", answer({ reason: "gate", output: "FAIL back/x.test.ts" }), "FAIL back/x.test.ts"],
     ["PR andou", answer({ reason: "head_moved", output: "o PR está em eeeeeee" }), "voltou para você"],
     ["conflito", answer({ reason: "conflict", output: "o PR tem conflito com main" }), "conflito"],
-    ["sem CI", answer({ reason: "no_ci", output: "o PR não tem CI no GitHub" }), "não tem CI"],
+    ["repo sem verify:changed", answer({ reason: "no_verify_script", output: "adicione o script verify:changed ao package.json" }), "adicione o script verify:changed"],
   ])("%s: apaga a ordem e avisa no card com o motivo", async (_case, result, expectedText) => {
     const { mergeOrder, registry, events, card } = await cardWithOrder();
     deliverAnswers.push(result);
@@ -108,7 +109,7 @@ describe("servidor cumpre a ordem de merge guardada", { timeout: 30_000 }, () =>
     ]);
   });
 
-  it("passou de 6 h: a ordem cai sem ler o CI e o card é avisado", async () => {
+  it("passou de 6 h: a ordem cai sem rodar nada e o card é avisado", async () => {
     const { mergeOrder, registry, events, card } = await cardWithOrder();
     await mergeOrder.runMergeOrders(ORDERED_AT + mergeOrder.MERGE_ORDER_TTL_MS);
     expect(deliver).not.toHaveBeenCalled();
@@ -116,7 +117,7 @@ describe("servidor cumpre a ordem de merge guardada", { timeout: 30_000 }, () =>
     expect(await messagesOf(events, card.id)).toEqual([expect.objectContaining({ text: expect.stringContaining("6 h") })]);
   });
 
-  it("aviso das 6 h não culpa só o CI: a leitura do PR que falhou também aparece como causa possível", async () => {
+  it("aviso das 6 h não culpa só a verificação: a leitura do PR que falhou também aparece como causa possível", async () => {
     const { mergeOrder, events, card } = await cardWithOrder();
     await mergeOrder.runMergeOrders(ORDERED_AT + mergeOrder.MERGE_ORDER_TTL_MS);
     const [notice] = await messagesOf(events, card.id);

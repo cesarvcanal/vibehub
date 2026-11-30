@@ -551,9 +551,9 @@ export function phaseNoticeText(r: Review): string {
 
 /** The notice, on both cards, that the merge gate failed on the approved commit. */
 export function mergeGateFailedText(r: Review): string {
-  if (r.mergeGate?.noCi) {
-    return `PR #${r.prNumber}: o merge foi recusado porque o PR está sem CI no GitHub — o vibehub só mergeia com o CI do PR verde. ` +
-      "Configure um workflow do GitHub Actions que rode em todo PR; depois que ele rodar neste PR, tente o merge de novo.";
+  if (r.mergeGate?.noVerifyScript) {
+    return `PR #${r.prNumber}: o merge foi recusado porque o repositório não tem o script verify:changed — adicione o script ` +
+      "verify:changed ao package.json; o vibehub roda ele no commit aprovado e só mergeia com ele verde. Depois, tente o merge de novo.";
   }
   if (r.mergeGate?.conflict && r.mergeGate.exhausted) {
     return `PR #${r.prNumber}: o PR segue em conflito com ${r.base} depois de ${MERGE_GATE_AUTO_RETRIES} ordens à IA do autor — ` +
@@ -569,41 +569,30 @@ export function mergeGateFailedText(r: Review): string {
   return `PR #${r.prNumber}: os testes do merge falharam no commit aprovado — a IA do autor está corrigindo, e eles rodam de novo sozinhos.`;
 }
 
-export type UnreadCiReason = "githubUnread" | "stillRunning" | "gateDidNotRun";
-
-export function mergeGateUnreadText(sha: string, output: string, opts: { reason: UnreadCiReason; rereadMinutes: number }): string {
-  const commit = sha.slice(0, 7);
-  const nextRead = `o painel da revisão aberto lê o CI de novo a cada ${opts.rereadMinutes} min, e o Mergear lê na hora.`;
-  if (opts.reason === "stillRunning") {
-    return `O CI do PR ainda estava rodando no commit aprovado (${commit}) quando a espera acabou: não é teste vermelho; ${nextRead}`;
-  }
-  if (opts.reason === "gateDidNotRun") {
-    return `O vibehub não conseguiu rodar a leitura do CI do PR no commit aprovado (${commit}): ${clipLine(output, 300)}. ` +
-      `Não é teste vermelho; ${nextRead}`;
-  }
-  return `Não consegui ler o CI do PR no GitHub no commit aprovado (${commit}): ${clipLine(output, 300)}. Não é teste vermelho; ${nextRead} ` +
-    "Se o erro for de credencial (401, Bad credentials), reconecte o GitHub de quem é dono do card do autor.";
+export function mergeGateNotRunText(sha: string, output: string, opts: { rerunMinutes: number }): string {
+  return `A verificação do merge não chegou a rodar no commit aprovado (${sha.slice(0, 7)}): ${clipLine(output, 300)}. ` +
+    `Não é teste vermelho; o painel da revisão aberto tenta de novo a cada ${opts.rerunMinutes} min, e o Mergear roda na hora.`;
 }
 
 export function authorMergeGatePrompt(r: Review): string {
   return [
     header(r),
-    "A revisão aprovou o PR, mas o CI do PR (o que o merge exige) " +
-      `falhou no commit aprovado (${(r.reviewedSha ?? "").slice(0, 7)}). Enquanto estiver vermelho, o merge não sai.`,
+    "A revisão aprovou o PR, mas a verificação do merge (o script verify:changed do repositório, que o vibehub roda no runner " +
+      `com \`npm run verify:changed -- origin/${r.base}\`) falhou no commit aprovado (${(r.reviewedSha ?? "").slice(0, 7)}). ` +
+      "Enquanto estiver vermelha, o merge não sai.",
     rules(),
     "",
-    "Saída do CI:",
+    "Fim da saída da verificação:",
     quotedBlock(r.mergeGate?.output, "  ", 4000),
     "",
     "O que fazer:",
-    "1. Abra o log do job que falhou (o link está na saída acima) e leia a causa.",
+    "1. Leia a causa na saída acima.",
     "2. Teste que falhou de verdade: corrija, com commit e teste. Teste de tempo que estoura: torne-o " +
       "robusto (sem depender do relógio da máquina), não só aumente o limite.",
     "3. Rode de novo, localmente, os testes que falharam até passarem.",
     `4. git push origin HEAD:${r.prBranch} (a revisão volta ao revisor conferir o que entrou, é o esperado).`,
-    "Se a saída diz que o CI estava ainda rodando ou não foi lido, ou o job falhou por instabilidade (passa ao rodar de novo), " +
-      "não há o que commitar: espere o CI terminar ou rode o job de novo (gh run rerun <id> --failed); " +
-      "ao fim do seu turno o vibehub lê o CI de novo.",
+    "A verificação roda na sua worktree: ao terminar, deixe-a no commit que subiu, sem mudança não commitada em arquivo rastreado. " +
+      "Se a falha é instabilidade (passa ao rodar de novo), não há o que commitar: ao fim do seu turno o vibehub roda a verificação de novo.",
   ].join("\n");
 }
 
