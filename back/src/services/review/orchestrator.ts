@@ -464,8 +464,7 @@ function mergeVerdictNote(r: Review, sha: string, verdict: MergeVerdict, exhaust
 /**
  * Runs the merge gate on the approved commit of a ready review ({@link Review.mergeGate}) and records the
  * verdict, if the review is still ready on that commit. Green: the automatic merge goes out, if it applied.
- * Red: a notice on both cards and the failure to the author, to fix before somebody clicks. A gate that did
- * not even run (runner down, card gone) is red with the reason. Never throws.
+ * Red: a notice on both cards and the failure to the author, to fix before somebody clicks. Never throws.
  */
 async function checkMergeGate(reviewId: string, opts: { again?: boolean; by?: string } = {}): Promise<void> {
   try {
