@@ -1,9 +1,9 @@
 import { logger, onLogLine } from "../../utils/logger.js";
 import { onCardEvent } from "../events/cardEvents.js";
-import { PLATFORM_FAILURE_LOG_MARK, buildBackendErrorReport, isPlatformFailureLogLine } from "./backendError.js";
+import { PLATFORM_FAILURE_LOG_MARK, buildBackendErrorReport, isPlatformFailureLogLine, readRecoveredAction } from "./backendError.js";
 import { settleInvestigationOfCard } from "./investigation.js";
 import { noteAuditLogLine, writePlatformFailureNarrative } from "./narrative.js";
-import { onPlatformFailureChange, recordPlatformFailure } from "./platformFailures.js";
+import { onPlatformFailureChange, recordPlatformFailure, resolveRecoveredPlatformFailures } from "./platformFailures.js";
 import {
   SLOW_FIRST_OUTPUT_MS, SLOW_TURNS_WINDOW_MS, STALLED_TURN_MS,
   getLastUserStop, markNewlyStalledTurns, onSlowTurns, type SlowTurn, type StalledTurn,
@@ -75,6 +75,13 @@ export function startPlatformFailureWatch(): () => void {
     }));
   });
   const stopActivityNotes = onLogLine("info", (line) => noteAuditLogLine(line, Date.now()));
+  const stopRecoveries = onLogLine("info", (line) => {
+    const recoveredAction = readRecoveredAction(line);
+    if (!recoveredAction) return;
+    trackWatchTask(resolveRecoveredPlatformFailures(recoveredAction).catch((err: unknown) => {
+      logger.warn({ ...PLATFORM_FAILURE_LOG_MARK, alarm: recoveredAction, detail: (err as Error).message }, "could not resolve the platform failures of a recovered alarm");
+    }));
+  });
   const stopNarratives = onPlatformFailureChange(({ failure, isCreated }) => {
     if (!isCreated || failure.source === "agent_report") return;
     trackWatchTask(writePlatformFailureNarrative(failure.id).catch((err: unknown) => {
@@ -87,6 +94,7 @@ export function startPlatformFailureWatch(): () => void {
     clearInterval(stallCheck);
     stopConclusions();
     stopActivityNotes();
+    stopRecoveries();
     stopNarratives();
   };
 }

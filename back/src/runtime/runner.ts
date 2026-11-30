@@ -50,8 +50,9 @@ export function statusProbeVerdict(stdout: string): "reachable" | "unreachable" 
 }
 
 const UNREACHABLE_PROBES_BEFORE_ALARM = 2;
+const STATUS_HOOK_UNREACHABLE_ACTION = "runner.statusHook.unreachable";
 
-const statusHookReach = { unreachableProbesInARow: 0 };
+const statusHookReach = { unreachableProbesInARow: 0, hasAnsweredSinceStart: false };
 
 /**
  * Checks that the runner reaches the status URL every card's hooks POST to, and SAYS SO when it does
@@ -74,16 +75,21 @@ export async function checkStatusHookReach(): Promise<boolean> {
   if (verdict === "unknown") return false;
   if (verdict === "reachable") {
     const wasAlarmed = statusHookReach.unreachableProbesInARow >= UNREACHABLE_PROBES_BEFORE_ALARM;
+    const mayCloseAlarmOfPreviousProcess = !statusHookReach.hasAnsweredSinceStart;
     statusHookReach.unreachableProbesInARow = 0;
-    if (wasAlarmed) {
-      logger.info({ audit: true, action: "runner.statusHook.reachable", url }, "the runner reaches the status URL again");
+    statusHookReach.hasAnsweredSinceStart = true;
+    if (wasAlarmed || mayCloseAlarmOfPreviousProcess) {
+      logger.info(
+        { audit: true, action: "runner.statusHook.reachable", recoversAction: STATUS_HOOK_UNREACHABLE_ACTION, url },
+        "the runner reaches the status URL again",
+      );
     }
     return true;
   }
   statusHookReach.unreachableProbesInARow += 1;
   if (statusHookReach.unreachableProbesInARow === UNREACHABLE_PROBES_BEFORE_ALARM) {
     logger.error(
-      { audit: true, action: "runner.statusHook.unreachable", url },
+      { audit: true, action: STATUS_HOOK_UNREACHABLE_ACTION, url },
       "the runner cannot reach the status URL: cards working in the terminal will not report `working`/`waiting` to the board — set VIBEHUB_PUBLIC_URL to an address the runner reaches (a stable name, not a blue/green port) and reopen the cards",
     );
   }
