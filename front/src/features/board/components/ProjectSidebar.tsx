@@ -31,6 +31,7 @@ import {
 } from "@/features/board/lib/board";
 import { CardStateIcon } from "@/features/board/components/CardStateIcon";
 import { reviewPill } from "@/features/board/lib/review";
+import { findQueuedMergeOrder } from "@/features/review/lib/queuedMergeOrder";
 import { BADGE_TEXT } from "@/components/ui/badge";
 import { useExpandedProjects } from "@/features/board/lib/sidebarExpanded";
 import { RecentCards } from "@/features/board/components/RecentCards";
@@ -1011,7 +1012,7 @@ function SidebarCard({
   // The PR line: the review's state under the card. A cancelled review is NO review (the server
   // never sends one on a card, and a stale cache must not bring the line back).
   const review = card.review && card.review.phase !== "cancelled" ? card.review : null;
-  const mergeQueued = card.analysisMerging ? undefined : card.mergeOrder;
+  const queuedMergeOrder = findQueuedMergeOrder(card);
   // A ready PR whose author's AI is working reads "IA trabalhando" — the server's own rule (`isBusy`), sent
   // on the card's summary: what it pushes goes back to the reviewer.
   const pill = reviewPill(review ?? undefined, { authorWorking: review?.authorWorking === true, gate: review?.mergeGateState });
@@ -1050,7 +1051,7 @@ function SidebarCard({
             "flex w-full items-center gap-2 py-1.5 pl-9 pr-3 text-left text-sm transition-colors [-webkit-touch-callout:none]",
             active ? "text-foreground" : "text-muted-foreground hover:text-foreground",
             // Close to the line below it, so the two read as one thing.
-            (review || card.analysisMerging || mergeQueued) && "pb-0.5",
+            (review || card.analysisMerging || queuedMergeOrder) && "pb-0.5",
           )}
         >
           {/* Always the same 12px slot, so titles stay aligned whether or not there is a state. */}
@@ -1065,10 +1066,10 @@ function SidebarCard({
             <span className="truncate">{t("analysis.sidebar.merging")}</span>
           </p>
         ) : null}
-        {mergeQueued ? (
+        {queuedMergeOrder ? (
           <p className={cn("flex items-start gap-2 pb-1.5 pl-9 pr-3 text-[11px]", BADGE_TEXT.info)}>
             <GitMerge aria-hidden className="mt-px h-3 w-3 shrink-0" />
-            <span>{t("card.mergeQueued", { target: mergeQueued.target })}</span>
+            <span>{t("card.mergeQueued", { target: queuedMergeOrder.target })}</span>
           </p>
         ) : null}
         {review ? (
