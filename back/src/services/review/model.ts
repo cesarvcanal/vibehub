@@ -54,6 +54,8 @@ export interface Finding {
   authorReply?: string;
   reviewerReply?: string;
   humanDecision?: "keep" | "accept_risk" | "block" | "drop";
+  answerOptions?: string[];
+  humanAnswer?: string;
   /**
    * A suggestion a person already told the author to apply (who and when). While it stays open, the
    * panel does not offer "fazer" again and the server refuses the resend: without this, the list sent
@@ -271,6 +273,7 @@ export function normalizeSubmittedFindings(input: SubmittedFinding[], round: num
     if (item.line !== undefined) finding.line = item.line;
     if (item.proof !== undefined) finding.proof = item.proof;
     if (item.fix !== undefined) finding.fix = item.fix;
+    if (severity === "question" && item.answerOptions !== undefined) finding.answerOptions = item.answerOptions;
     out.push(finding);
   }
   return out;
