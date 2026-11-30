@@ -435,7 +435,7 @@ async function readMergeVerdict(r: Review, sha: string): Promise<MergeVerdict> {
     if (pr?.mergeable === "CONFLICTING") return { passed: false, conflict: true, output: mergeConflictOutput(r) };
     return await gateAtCommit(r.cardId, r.prUrl, sha);
   } catch (err) {
-    return { passed: false, output: `o gate não chegou a rodar: ${(err as Error).message}` };
+    return { passed: false, output: `o gate não chegou a rodar: ${(err as Error).message}`, unread: true };
   }
 }
 
