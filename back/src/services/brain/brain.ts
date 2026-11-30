@@ -233,12 +233,6 @@ export function baseBranchNotice(base: string): string {
   ].join("\n");
 }
 
-/**
- * The project-brain text a given CARD receives: the lock stated first when the card is locked (it
- * already names the base), otherwise the base branch the card was cut from — the project's own text
- * untouched below it. An analysis or reviewer card gets neither: its base is the PR's branch, not
- * where anything is delivered. PURE.
- */
 export function brainTextForCard(
   text: string, card: Pick<Card, "base" | "locked" | "pushBranch" | "reviewOf">,
 ): string {
