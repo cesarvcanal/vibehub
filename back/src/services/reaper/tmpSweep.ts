@@ -58,7 +58,7 @@ export function buildTmpSweepScript(
     `${containerScriptCommand(containerName, TMP_SWEEP_TIMEOUT_MS)} <<'${SWEEP_DELIM}'`,
     `ROOT=${shQuote(root)}`,
     "renice -n 19 -p $$ >/dev/null 2>&1 || true",
-    "ionice -c 3 -p $$ >/dev/null 2>&1 || true",
+    "ionice -c 2 -n 7 -p $$ >/dev/null 2>&1 || true",
     "IN_USE=$( { awk 'NR > 1 {print $8}' /proc/net/unix; for PROC_DIR in /proc/[0-9]*; do readlink \"$PROC_DIR/cwd\"; " +
       "ls -l \"$PROC_DIR/fd\" 2>/dev/null | awk '{print $NF}'; " +
       `tr '\\0' '\\n' < "$PROC_DIR/cmdline"; tr '\\0' '\\n' < "$PROC_DIR/environ"; done; } 2>/dev/null | grep -oE ${inUsePattern} | sort -u || true)`,
