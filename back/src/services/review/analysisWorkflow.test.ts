@@ -79,7 +79,22 @@ describe("frota da análise de PR", () => {
     expect(judgedFinding.proof.properties.kind.enum).toEqual([...toolProof.kind.options]);
   });
 
-  it("consolidação e juiz rodam em Opus, com esforço alto; contexto, revisão e verificação em Sonnet, e o contexto com esforço médio", async () => {
+  it("a revisão mistura modelos: correção, segurança e contratos em Opus; performance, testes e regras do repo em Sonnet", async () => {
+    const { calls } = await runFleet(async (_prompt, opts) => (opts.phase === "Contexto" ? brief(ALL_APPLY) : { findings: [] }));
+    const reviewModels = Object.fromEntries(calls
+      .filter((call) => call.opts.phase === "Revisão")
+      .map((call) => [call.opts.label?.replace("revisão: ", ""), `${call.opts.model}/${call.opts.effort}`]));
+    expect(reviewModels).toEqual({
+      correctness: "opus/high",
+      security: "opus/high",
+      contracts: "opus/high",
+      performance: "sonnet/high",
+      tests: "sonnet/high",
+      repoRules: "sonnet/high",
+    });
+  });
+
+  it("consolidação e juiz rodam em Opus, com esforço alto; contexto e verificação em Sonnet, e o contexto com esforço médio", async () => {
     const { calls } = await runFleet(async (_prompt, opts) => {
       if (opts.phase === "Contexto") return brief(ALL_APPLY);
       if (opts.phase === "Revisão") return { findings: [scenarioFinding("bug")] };
@@ -89,7 +104,6 @@ describe("frota da análise de PR", () => {
     });
     const settingsOf = (phase: string) => new Set(calls.filter((call) => call.opts.phase === phase).map((call) => `${call.opts.model}/${call.opts.effort}`));
     expect(settingsOf("Contexto")).toEqual(new Set(["sonnet/medium"]));
-    expect(settingsOf("Revisão")).toEqual(new Set(["sonnet/high"]));
     expect(settingsOf("Consolidação")).toEqual(new Set(["opus/high"]));
     expect(settingsOf("Verificação")).toEqual(new Set(["sonnet/high"]));
     expect(settingsOf("Julgamento")).toEqual(new Set(["opus/high"]));

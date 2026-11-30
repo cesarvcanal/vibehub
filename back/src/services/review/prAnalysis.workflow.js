@@ -3,7 +3,7 @@ export const meta = {
   description: 'Análise de PR do vibehub: especialistas em paralelo, achados repetidos consolidados, verificação adversarial e juiz',
   phases: [
     { title: 'Contexto', model: 'sonnet' },
-    { title: 'Revisão', model: 'sonnet' },
+    { title: 'Revisão', detail: 'correção, segurança e contratos em Opus; performance, testes e regras do repo em Sonnet' },
     { title: 'Consolidação', model: 'opus' },
     { title: 'Verificação', model: 'sonnet' },
     { title: 'Julgamento', model: 'opus' },
@@ -13,12 +13,12 @@ export const meta = {
 const MAX_VERIFIED_PER_DIMENSION = 15
 
 const DIMENSIONS = [
-  { key: 'correctness', focus: 'lógica, bordas, corrida entre cards ou backends, idempotência, erro engolido ou fallback que mascara falha' },
-  { key: 'security', focus: 'autorização nas fronteiras, entrada validada, shell citado, segredo fora de argv e de log, leitura que vaza dado de quem não pode ver' },
-  { key: 'performance', focus: 'trabalho que cresce com o total e não com a mudança: execuções remotas, leituras e gravações por item, emissões e renders desnecessários' },
-  { key: 'contracts', focus: 'consumidores do que mudou (front, ferramentas, scripts, outras áreas), contrato de API e de evento, dado persistido já gravado nas instalações' },
-  { key: 'tests', focus: 'mudança de comportamento sem teste, teste que não falharia sem a correção, mock de lógica interna, bordas, falhas e permissões sem cobertura' },
-  { key: 'repoRules', focus: 'as regras escritas do repositório (AGENTS.md, CLAUDE.md, .claude/rules) confrontadas com cada linha adicionada, inclusive nomes' },
+  { key: 'correctness', model: 'opus', focus: 'lógica, bordas, corrida entre cards ou backends, idempotência, erro engolido ou fallback que mascara falha' },
+  { key: 'security', model: 'opus', focus: 'autorização nas fronteiras, entrada validada, shell citado, segredo fora de argv e de log, leitura que vaza dado de quem não pode ver' },
+  { key: 'performance', model: 'sonnet', focus: 'trabalho que cresce com o total e não com a mudança: execuções remotas, leituras e gravações por item, emissões e renders desnecessários' },
+  { key: 'contracts', model: 'opus', focus: 'consumidores do que mudou (front, ferramentas, scripts, outras áreas), contrato de API e de evento, dado persistido já gravado nas instalações' },
+  { key: 'tests', model: 'sonnet', focus: 'mudança de comportamento sem teste, teste que não falharia sem a correção, mock de lógica interna, bordas, falhas e permissões sem cobertura' },
+  { key: 'repoRules', model: 'sonnet', focus: 'as regras escritas do repositório (AGENTS.md, CLAUDE.md, .claude/rules) confrontadas com cada linha adicionada, inclusive nomes' },
 ]
 
 const DIMENSION_KEYS = DIMENSIONS.map((dimension) => dimension.key)
@@ -228,7 +228,7 @@ const verifyLabel = (group) => `verificação: ${group.members[0].dimension.key}
 
 phase('Revisão')
 const reviews = await parallel(applicableDimensions.map((dimension) => () => agent(reviewPrompt(dimension, brief), {
-  label: reviewLabel(dimension), phase: 'Revisão', model: 'sonnet', effort: 'high', schema: REVIEW_SCHEMA,
+  label: reviewLabel(dimension), phase: 'Revisão', model: dimension.model, effort: 'high', schema: REVIEW_SCHEMA,
 })))
 
 const reviewedDimensions = applicableDimensions.map((dimension, index) => {
