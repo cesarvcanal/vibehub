@@ -110,8 +110,10 @@ say it.
 
 For `ask_card_agent` the tool output is immediate ("handed to the agent, not done yet"). The
 agent's answer comes later: when the agent's turn on that request ends, its last answer goes to the
-voice with `session.commentary.append` so it is spoken. After 45 s without an answer the voice is
-told, quietly, that the agent is still working. A request that could not be sent, an agent turn
+voice with `session.commentary.append` so it is spoken. After 45 s without an answer, while the
+agent is still on that request, the voice says so the same way. A request whose turn already ended
+without an answer (an interruption, a deploy) stays quiet while the board resumes it, for up to
+75 s, and only its failure is spoken. A request that could not be sent, an agent turn
 that ended without text, and a request without content all get an explicit result, so the voice
 never waits forever.
 
