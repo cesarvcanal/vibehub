@@ -1889,6 +1889,10 @@ export const ptBR: Record<string, string> = {
   "review.cancel": "Cancelar revisão",
   "review.cancel.confirm": "Cancelar a revisão do PR #{num}? As IAs param e o PR fica sem revisão.",
   "review.sidebar.hint": "Abrir a revisão do PR #{num}",
+  "review.side.author": "corrige",
+  "review.side.hub": "acompanha",
+  "review.side.hint.author": "Este card corrige o PR #{num}; o revisor confere no card dele. Abrir a revisão",
+  "review.side.hint.hub": "Este card anexou o PR #{num} e só acompanha: a correção roda em outro card do projeto (a linha \"corrige\") e o revisor confere no card dele. Abrir a revisão",
 
   /* ---------------------------------------------------------------- voice lab */
   "voiceLab.stage.accel": "Impulso inicial",

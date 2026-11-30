@@ -1877,6 +1877,10 @@ export const en: Record<string, string> = {
   "review.cancel": "Cancel review",
   "review.cancel.confirm": "Cancel the review of PR #{num}? The AIs stop and the PR is left without a review.",
   "review.sidebar.hint": "Open the review of PR #{num}",
+  "review.side.author": "fixes",
+  "review.side.hub": "follows",
+  "review.side.hint.author": "This card fixes PR #{num}; the reviewer checks it on their own card. Open the review",
+  "review.side.hint.hub": "This card attached PR #{num} and only follows it: the fix runs on another card of the project (the \"fixes\" line) and the reviewer checks it on their own card. Open the review",
 
   /* ------------------------------------------------------- voice lab */
   "voiceLab.stage.accel": "Initial push",
