@@ -178,6 +178,12 @@ describe("buildTmpSweepScript", () => {
       `docker exec -i 'vibehub-runner' timeout -s KILL ${deadlineSeconds} bash -s`,
     );
   });
+
+  it("com o disco do host ocupado a faxina ainda recebe a sua vez: prioridade de IO mínima, nunca a idle", () => {
+    const script = buildTmpSweepScript("vibehub-runner");
+    expect(script).toContain("ionice -c 2 -n 7 -p $$");
+    expect(script).not.toMatch(/ionice -c 3/);
+  });
 });
 
 describe("sweepRunnerTmp", () => {
