@@ -31,7 +31,7 @@ import {
 import {
   actionableForAuthor, approvePendingText, autoMergeFailedText, authorFixPrompt, authorMergeConflictPrompt, authorMergeGatePrompt, mergeConflictOutput, mergeGateFailedText, mergeGateUnreadText, authorQuestionNoticeText, authorSuggestionsPrompt, headMovedPrefix,
   impasseText, nudgePrefix, phaseNoticeText, questionNoticeText, reviewerApprovePrompt, reviewerDeltaPrompt,
-  reviewerRoundPrompt, TOOL_RESPOND, TOOL_SUBMIT,
+  reviewerRoundPrompt, TOOL_RESPOND, TOOL_SUBMIT, type UnreadCiReason,
 } from "./prompts.js";
 
 /**
@@ -425,9 +425,15 @@ function needsMergeGate(r: Review, again: boolean): boolean {
   return again && gate.state === "failed";
 }
 
-type MergeVerdict = GateResult & { conflict?: true };
+type MergeVerdict = GateResult & { conflict?: true; gateDidNotRun?: true };
 
-const ciUnread = (verdict: MergeVerdict): boolean => verdict.unread === true || verdict.pending === true;
+const ciUnread = (verdict: MergeVerdict): boolean => verdict.unread === true || verdict.pending === true || verdict.gateDidNotRun === true;
+
+function unreadCiReason(verdict: MergeVerdict): UnreadCiReason {
+  if (verdict.gateDidNotRun) return "gateDidNotRun";
+  if (verdict.pending) return "stillRunning";
+  return "githubUnread";
+}
 
 async function readMergeVerdict(r: Review, sha: string): Promise<MergeVerdict> {
   try {
@@ -435,7 +441,7 @@ async function readMergeVerdict(r: Review, sha: string): Promise<MergeVerdict> {
     if (pr?.mergeable === "CONFLICTING") return { passed: false, conflict: true, output: mergeConflictOutput(r) };
     return await gateAtCommit(r.cardId, r.prUrl, sha);
   } catch (err) {
-    return { passed: false, output: `o gate não chegou a rodar: ${(err as Error).message}` };
+    return { passed: false, output: `o gate não chegou a rodar: ${(err as Error).message}`, gateDidNotRun: true };
   }
 }
 
@@ -458,8 +464,7 @@ function mergeVerdictNote(r: Review, sha: string, verdict: MergeVerdict, exhaust
 /**
  * Runs the merge gate on the approved commit of a ready review ({@link Review.mergeGate}) and records the
  * verdict, if the review is still ready on that commit. Green: the automatic merge goes out, if it applied.
- * Red: a notice on both cards and the failure to the author, to fix before somebody clicks. A gate that did
- * not even run (runner down, card gone) is red with the reason. Never throws.
+ * Red: a notice on both cards and the failure to the author, to fix before somebody clicks. Never throws.
  */
 async function checkMergeGate(reviewId: string, opts: { again?: boolean; by?: string } = {}): Promise<void> {
   try {
@@ -523,7 +528,7 @@ async function runMergeGate(r: Review, sha: string, opts: { again?: boolean; by?
 
 async function clearMergeGateAfterUnreadCi(reviewId: string, sha: string, verdict: MergeVerdict, by: string | undefined): Promise<void> {
   mergeGateUnreadAt.set(reviewId, { sha, at: Date.now() });
-  const unreadText = mergeGateUnreadText(sha, verdict.output, { stillRunning: verdict.pending === true, rereadMinutes: MERGE_GATE_REREAD_MS / 60_000 });
+  const unreadText = mergeGateUnreadText(sha, verdict.output, { reason: unreadCiReason(verdict), rereadMinutes: MERGE_GATE_REREAD_MS / 60_000 });
   const outcome = { landed: false };
   const after = await mutateReview(reviewId, (stored) => {
     if (stored.phase !== "ready" || stored.reviewedSha !== sha) return;

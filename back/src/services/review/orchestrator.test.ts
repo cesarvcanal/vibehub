@@ -3230,6 +3230,20 @@ describe("gate do merge rodado quando a revisão fica pronta", () => {
     expect(send.mock.calls.some(([card]) => card === author.id)).toBe(false);
   });
 
+  it("leitura do CI que o runner não conseguiu rodar (prazo estourado) é CI não lido: não vira teste vermelho, nem ordem ao autor, nem culpa o GitHub", async () => {
+    const harness = await load();
+    const { author, review } = await started(harness);
+    gateSpy.mockRejectedValueOnce(new Error("host command timed out after 1020000ms"));
+    await harness.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [], headSha: SHA1, summary: "limpo" });
+    await vi.waitFor(async () => expect((await harness.store.getReview(review.id))?.log.at(-1)?.text).toMatch(/não conseguiu rodar a leitura do CI/));
+    await vi.waitFor(() => expect(harness.orch.mergeGateRunning(review.id)).toBe(false));
+    const after = (await harness.store.getReview(review.id))!;
+    expect(after.mergeGate).toBeUndefined();
+    expect(after.log.at(-1)?.text).toContain("host command timed out");
+    expect(after.log.at(-1)?.text).not.toMatch(/no GitHub|reconecte o GitHub|vermelho no commit/);
+    expect(send.mock.calls.some(([card]) => card === author.id)).toBe(false);
+  });
+
   it("pronta com o PR em conflito com a base: não dá o merge como livre, não roda o gate e o autor recebe a ordem de trazer a base", async () => {
     const o = await load();
     const { author, review } = await started(o);
