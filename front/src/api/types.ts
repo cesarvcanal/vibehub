@@ -891,6 +891,8 @@ export interface Finding {
   authorReply?: string;
   reviewerReply?: string;
   humanDecision?: FindingDecision;
+  answerOptions?: string[];
+  humanAnswer?: string;
   /** A suggestion someone already sent the author to apply; while it stays open it is not offered again. */
   requested?: { by: string; at: number };
 }
