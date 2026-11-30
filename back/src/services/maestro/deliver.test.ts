@@ -756,14 +756,9 @@ describe("deliver respeita a branch de origem do card", () => {
 });
 
 describe("buildBaseDivergenceStop (git de verdade): conta o que o PR para outro alvo arrastaria", () => {
-  const roots: string[] = [];
-  afterEach(async () => {
-    await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
-  });
-
   async function repoCutFromProd() {
     const root = await mkdtemp(join(tmpdir(), "vibehub-base-stop-"));
-    roots.push(root);
+    onTestFinished(() => rm(root, { recursive: true, force: true }));
     const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
     const gitEnv = { ...env, GIT_TERMINAL_PROMPT: "0", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" };
     const sh = (cwd: string, script: string) => execFileSync("bash", ["-c", script], { cwd, encoding: "utf8", env: gitEnv });
