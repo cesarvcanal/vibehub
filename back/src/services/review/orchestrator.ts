@@ -1105,7 +1105,9 @@ export async function requestSuggestions(reviewId: string, findingIds: string[],
  * In `impasse` with the reviewer's round delivered, for whatever reason, it moves to `ready` when the last
  * stuck item is released; without it, it only records (the way out is `retryReview`). Otherwise, it only records.
  */
-export async function decideQuestion(reviewId: string, findingId: string, decision: Decision, by: string): Promise<Review> {
+export async function decideQuestion(
+  reviewId: string, findingId: string, decision: Decision, by: string, answer?: string,
+): Promise<Review> {
   if (!["block", "drop", "keep", "accept_risk"].includes(decision)) throw new Error(`decisão inválida: ${String(decision)}`);
   let recompute = false as boolean;
   const after = await mutateReview(reviewId, (r) => {
@@ -1120,13 +1122,15 @@ export async function decideQuestion(reviewId: string, findingId: string, decisi
     if (f.severity === "question" && decision === "keep") {
       throw new Error(`keep vale para bloqueante travado; na dúvida ${findingId} decida block, drop ou accept_risk`);
     }
-    if (f.humanDecision === decision) return;
+    if (f.humanDecision === decision && f.humanAnswer === answer) return;
     f.humanDecision = decision;
+    if (answer === undefined) delete f.humanAnswer;
+    else f.humanAnswer = answer;
     if (decision === "accept_risk") f.status = "accepted_risk";
     else if (decision === "drop") f.status = "dropped";
     else if (f.status === "dropped" || f.status === "accepted_risk") f.status = "open";
     const said: Record<Decision, string> = { block: "bloqueia", keep: "mantém o bloqueio", drop: "retira", accept_risk: "aceita o risco" };
-    note(r, "human", `Decisão humana em ${findingId}: ${said[decision]}.`, { items: [{ id: f.id, status: f.status }], by });
+    note(r, "human", `Decisão humana em ${findingId}: ${said[decision]}.`, { items: [{ id: f.id, status: f.status, reply: answer }], by });
 
     if (r.phase === "reviewing") {
       // In the middle of the reviewer's round, what closes the phase is their submit.

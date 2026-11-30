@@ -1281,6 +1281,42 @@ describe("resposta do autor", () => {
   });
 });
 
+describe("decisão humana com a resposta de quem decidiu", () => {
+  it("a resposta escolhida chega à IA do autor como ordem e fica na conversa", async () => {
+    const o = await load();
+    const { review } = await started(o);
+    await o.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [QUESTION], headSha: SHA1, summary: "uma dúvida" });
+
+    const after = await o.orch.decideQuestion(review.id, "f1", "block", "u-revisor", "Renovar a sessão a cada passo do checkout");
+    expect(after.findings[0]).toMatchObject({ humanDecision: "block", humanAnswer: "Renovar a sessão a cada passo do checkout" });
+    expect(lastText()).toContain("resposta de quem decidiu (faça o que ela diz): Renovar a sessão a cada passo do checkout");
+    const humanNote = after.log.find((event) => event.who === "human");
+    expect(humanNote?.items).toEqual([{ id: "f1", status: "open", reply: "Renovar a sessão a cada passo do checkout" }]);
+  });
+
+  it("a mesma decisão com outra resposta troca a ordem; decidir de novo sem resposta apaga a anterior", async () => {
+    const o = await load();
+    const { review } = await started(o);
+    await o.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [QUESTION], headSha: SHA1, summary: "uma dúvida" });
+    await o.orch.decideQuestion(review.id, "f1", "block", "u-revisor", "Renovar a sessão");
+
+    const changed = await o.orch.decideQuestion(review.id, "f1", "block", "u-revisor", "Avisar antes de expirar");
+    expect(changed.findings[0]?.humanAnswer).toBe("Avisar antes de expirar");
+    const dropped = await o.orch.decideQuestion(review.id, "f1", "drop", "u-revisor");
+    expect(dropped.findings[0]).toMatchObject({ humanDecision: "drop", status: "dropped" });
+    expect(dropped.findings[0]).not.toHaveProperty("humanAnswer");
+  });
+
+  it("repetir a mesma decisão com a mesma resposta não grava nada de novo", async () => {
+    const o = await load();
+    const { review } = await started(o);
+    await o.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [QUESTION], headSha: SHA1, summary: "uma dúvida" });
+    const first = await o.orch.decideQuestion(review.id, "f1", "block", "u-revisor", "Renovar a sessão");
+    const again = await o.orch.decideQuestion(review.id, "f1", "block", "u-revisor", "Renovar a sessão");
+    expect(again.log).toHaveLength(first.log.length);
+  });
+});
+
 describe("decisão humana", () => {
   it("dúvida decidida pelo humano como block volta a ser bloqueante", async () => {
     const o = await load();
