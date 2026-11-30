@@ -6,6 +6,7 @@ import {
   AlertTriangle,
   ArrowLeft,
   Check,
+  GitMerge,
   Loader2,
   Menu,
   MonitorPlay,
@@ -21,6 +22,7 @@ import { useIsMobile } from "@/lib/useIsMobile";
 import { apiErrorMessage } from "@/lib/apiError";
 import { UploadStalledError } from "@/features/board/lib/uploadWatchdog";
 import { Button } from "@/components/ui/button";
+import { BADGE_TEXT } from "@/components/ui/badge";
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
@@ -46,6 +48,7 @@ import { ReviewPanel } from "@/features/board/components/ReviewPanel";
 import { AnalysisPanel } from "@/features/board/components/AnalysisPanel";
 import { cardState, nextPosition, wantsReviewPanel, withoutReviewFlag } from "@/features/board/lib/board";
 import { readsPerPr } from "@/features/board/lib/review";
+import { findQueuedMergeOrder } from "@/features/review/lib/queuedMergeOrder";
 import { CardStateIcon } from "@/features/board/components/CardStateIcon";
 import { boardTitle, useDocumentTitle } from "@/features/board/lib/documentTitle";
 import type { ConnectionState } from "@/features/board/lib/reconnect";
@@ -242,6 +245,7 @@ export function CardTerminalView({
 
   const card: BoardCard | null =
     cards?.find((c) => c.id === cardId) ?? openMutation.data ?? fetchedCard ?? null;
+  const queuedMergeOrder = card ? findQueuedMergeOrder(card) : undefined;
 
   /**
    * The card was DELETED — from the board, the sidebar, another tab.
@@ -929,6 +933,15 @@ export function CardTerminalView({
               </h2>
             </button>
           )}
+          {queuedMergeOrder ? (
+            <span
+              title={t("card.mergeQueued", { target: queuedMergeOrder.target })}
+              className={cn("inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-xs", BADGE_TEXT.info)}
+            >
+              <GitMerge aria-hidden className="h-3.5 w-3.5" />
+              {t("card.mergeQueuedShort")}
+            </span>
+          ) : null}
           <span className="hidden min-w-0 truncate text-xs text-muted-foreground/80 md:inline md:shrink-0">
         · {project.name}
       </span>

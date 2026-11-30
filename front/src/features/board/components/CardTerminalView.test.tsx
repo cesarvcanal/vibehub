@@ -1911,3 +1911,35 @@ describe("CardTerminalView — ?review=1 opens the panel", () => {
     expect(screen.queryByTestId("review-panel")).toBeNull();
   });
 });
+
+describe("CardTerminalView — merge guardado esperando a verificação", () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    serve();
+  });
+
+  it("com a ordem de merge guardada, o cabeçalho diz que o merge está na fila e, no tooltip, para qual branch e até quando", async () => {
+    renderWithCache([card({
+      openedAt: 10,
+      mergeOrder: { sha: "b3ca4b2", target: "main", prUrl: "https://github.com/o/r/pull/411", orderedBy: "u1", connectionId: "gh1", orderedAt: 1 },
+    })]);
+    const queued = await screen.findByText("merge queued");
+    expect(queued.closest("[title]")).toHaveAttribute("title", "merge into main queued: goes out once the PR's verification passes");
+  });
+
+  it("com o merge da ordem já rodando no card de análise, o cabeçalho deixa de falar em fila, como a barra lateral", async () => {
+    renderWithCache([card({
+      openedAt: 10,
+      analysisMerging: true,
+      mergeOrder: { sha: "b3ca4b2", target: "main", prUrl: "https://github.com/o/r/pull/411", orderedBy: "u1", connectionId: "gh1", orderedAt: 1 },
+    })]);
+    await screen.findByTestId("xterm");
+    expect(screen.queryByText("merge queued")).not.toBeInTheDocument();
+  });
+
+  it("sem ordem de merge guardada, o cabeçalho não fala em fila", async () => {
+    renderWithCache([card({ openedAt: 10 })]);
+    await screen.findByTestId("xterm");
+    expect(screen.queryByText("merge queued")).not.toBeInTheDocument();
+  });
+});
