@@ -525,10 +525,10 @@ async function clearMergeGateAfterUnreadCi(reviewId: string, sha: string, verdic
   mergeGateUnreadAt.set(reviewId, { sha, at: Date.now() });
   const unreadText = mergeGateUnreadText(sha, verdict.output, { stillRunning: verdict.pending === true, rereadMinutes: MERGE_GATE_REREAD_MS / 60_000 });
   const outcome = { landed: false };
-  const after = await mutateReview(reviewId, (x) => {
-    if (x.phase !== "ready" || x.reviewedSha !== sha) return;
-    delete x.mergeGate;
-    note(x, "system", unreadText, by ? { by } : {});
+  const after = await mutateReview(reviewId, (stored) => {
+    if (stored.phase !== "ready" || stored.reviewedSha !== sha) return;
+    delete stored.mergeGate;
+    note(stored, "system", unreadText, by ? { by } : {});
     outcome.landed = true;
   });
   logger.info(
