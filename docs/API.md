@@ -6,7 +6,7 @@ session cookie except the ones marked **public**. Errors are `{ "error": "messag
 status.
 
 **Coverage:** every HTTP and websocket route registered in `back/src/routes/*.ts` and
-`back/src/index.ts`, and every MCP tool registered in `back/src/mcp/*.ts`, has a line below. Those
+`back/src/server.ts`, and every MCP tool registered in `back/src/mcp/*.ts`, has a line below. Those
 files are the reference: when a line here and the code disagree, the code is right and this file is
 the bug. The access helper of each route (`requireOwner`, `requireSession`, `requireCardAccess`,
 `requireCardWork`, in `back/src/auth/`) is what the **owner** / **any session** / **view** / **work**

@@ -49,7 +49,7 @@ async function boot(): Promise<FastifyInstance> {
     sendToTerminal,
     waitTerminalReady: vi.fn(async () => ({ ready: true })),
   }));
-  const { buildServer } = await import("../index.js");
+  const { buildServer } = await import("../server.js");
   const server = await buildServer();
   await server.ready();
   return server;
