@@ -9,7 +9,7 @@ import {
 import { logger } from "../../utils/logger.js";
 
 export const BACKUP_SWITCH_CONTINUE_TEXT =
-  "A conta Claude deste card ficou sem limite de uso e o painel trocou de conta, com a mesma conversa. " +
+  "A conta Claude deste card recusou o turno e o painel trocou de conta, com a mesma conversa. " +
   "Isto NÃO é uma notificação automática: é a ordem de continuar. Retome o último pedido de onde parou.";
 
 export const BACKUP_CHAIN_EXHAUSTED_NOTE =

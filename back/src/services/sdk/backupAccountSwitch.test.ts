@@ -216,6 +216,16 @@ describe("troca automática para a conta reserva no chat nativo", () => {
     ));
   });
 
+  it("a ordem de continuar na reserva não diz que a conta ficou sem limite quando a recusa foi da organização", async () => {
+    const world = await boot({ backups: [["albert", "cesar"]], cardAccount: "albert" });
+    world.manager.sendAgentTurn(world.session, "abre o PR", ORDER);
+
+    world.refuseSubscription(0);
+
+    await vi.waitFor(() => expect(world.userWrites(1)).toHaveLength(1));
+    expect(world.userWrites(1)[0]).not.toContain("sem limite");
+  });
+
   it("cadeia esgotada: a aba aberta recebe o aviso na hora", async () => {
     const world = await boot({ backups: [["albert", "cesar"]], cardAccount: "albert" });
     world.manager.sendAgentTurn(world.session, "abre o PR", ORDER);
