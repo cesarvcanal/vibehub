@@ -355,10 +355,10 @@ describe("merge pelo painel da análise", () => {
     await vi.waitFor(() => expect(get.mock.calls.filter(([url]) => url === "/cards/c1/analysis").length).toBeGreaterThan(readsBefore));
   });
 
-  it("PR analisado sem CI: o painel diz que falta o CI no GitHub, não que os testes falharam", async () => {
-    renderPanel(aptRead({ mergeGate: { cardId: "c1", analysedSha: SHA, state: "failed", output: "o PR não tem CI no GitHub", at: 1, noCi: true } }));
+  it("PR analisado em repo sem verify:changed: o painel diz que falta o script, não que os testes falharam", async () => {
+    renderPanel(aptRead({ mergeGate: { cardId: "c1", analysedSha: SHA, state: "failed", output: "o repositório não tem o script verify:changed", at: 1, noVerifyScript: true } }));
     const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("O merge fica barrado: o PR não tem CI no GitHub");
+    expect(alert).toHaveTextContent("O merge fica barrado: o repositório não tem o script verify:changed");
     expect(alert).not.toHaveTextContent("Os testes do merge falharam");
   });
 
@@ -390,19 +390,19 @@ describe("merge pelo painel da análise", () => {
 
   it("último merge barrado no commit analisado: o painel diz o motivo e a saída antes do clique e oferece tentar de novo", async () => {
     renderPanel(aptRead({ lastMergeRefusal: {
-      cardId: "c1", analysedSha: doneReport().analysedSha, reason: "gate", output: "CI do PR vermelho: back", by: "mussa", at: 1,
+      cardId: "c1", analysedSha: doneReport().analysedSha, reason: "gate", output: "FAIL back/x.test.ts", by: "mussa", at: 1,
     } }));
-    expect(await screen.findByText("O último merge não saiu: o CI do PR ficou vermelho ou não terminou a tempo.")).toBeInTheDocument();
-    expect(screen.getByText("CI do PR vermelho: back")).toBeInTheDocument();
+    expect(await screen.findByText("O último merge não saiu: a verificação (verify:changed) ficou vermelha ou não chegou a rodar.")).toBeInTheDocument();
+    expect(screen.getByText("FAIL back/x.test.ts")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Tentar o merge do PR #312 de novo" })).toBeEnabled();
   });
 
-  it("último merge barrado porque o repo não tem CI: o painel diz que o merge exige o CI do GitHub", async () => {
+  it("último merge barrado porque o repo não tem verify:changed: o painel manda adicionar o script", async () => {
     renderPanel(aptRead({ lastMergeRefusal: {
-      cardId: "c1", analysedSha: doneReport().analysedSha, reason: "no_ci", output: "o PR não tem CI no GitHub", by: "mussa", at: 1,
+      cardId: "c1", analysedSha: doneReport().analysedSha, reason: "no_verify_script", output: "o repositório não tem o script verify:changed", by: "mussa", at: 1,
     } }));
     expect(await screen.findByText(
-      "O último merge não saiu: o PR não tem CI no GitHub, e o vibehub só mergeia com o CI do PR verde. Configure um workflow do GitHub Actions que rode em todo PR.",
+      "O último merge não saiu: o repositório não tem o script verify:changed. Adicione o script verify:changed ao package.json; o vibehub roda ele no commit que vai entrar e só mergeia com ele verde.",
     )).toBeInTheDocument();
   });
 
@@ -466,7 +466,7 @@ describe("aba Conversa: a correção depois da frota", () => {
       expect.stringContaining("Corrigindo f1 · Sessão SSO não expira com o token"),
       expect.stringContaining("f1 corrigido no commit 9f3e2c1 · Sessão SSO não expira com o token"),
       expect.stringContaining("Reconferência das correções: nada novo"),
-      expect.stringContaining("Entrega parada: o CI do PR não passou"),
+      expect.stringContaining("Entrega parada: a verificação do PR não passou"),
       expect.stringContaining("Relatório final · corrigidos: 1 · decididos: 0 · abertos: 1"),
     ]);
     expect(steps[4]).toHaveTextContent("lint: 12 erros em FormasPagamento.page.tsx");

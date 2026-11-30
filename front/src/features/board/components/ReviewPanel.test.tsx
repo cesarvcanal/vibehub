@@ -1123,15 +1123,15 @@ describe("ReviewPanel — merge", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
-  it("PR sem CI no GitHub: o painel diz que falta o CI e o Mergear fica travado, sem falar de testes que rodaram de novo", async () => {
+  it("repo sem verify:changed: o painel diz que falta o script e o Mergear fica travado, sem falar de testes que rodaram de novo", async () => {
     const sha = "a".repeat(40);
     open("mer", review({
       phase: "ready", reviewedSha: sha,
-      mergeGate: { sha, state: "failed", output: "o PR não tem CI no GitHub", at: 1, failures: 1, exhausted: true, noCi: true },
+      mergeGate: { sha, state: "failed", output: "o repositório não tem o script verify:changed", at: 1, failures: 1, exhausted: true, noVerifyScript: true },
     }));
     await loaded();
-    expect(screen.getByText("PR sem CI")).toBeInTheDocument();
-    expect(screen.getByRole("alert")).toHaveTextContent("GitHub Actions");
+    expect(screen.getByText("Repo sem verify:changed")).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("Adicione o script verify:changed ao package.json");
     expect(screen.getByRole("alert")).not.toHaveTextContent("rodarem de novo sozinhos");
     expect(screen.getByRole("button", { name: "Mergear na dev" })).toBeDisabled();
   });
