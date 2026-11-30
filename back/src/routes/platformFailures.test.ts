@@ -127,6 +127,35 @@ describe("rotas de falha da plataforma", () => {
     expect((await listFailureIds()).sort()).toEqual([investigatedFailure.id, untouchedFailure.id].sort());
   });
 
+  it("investigar uma falha com o card da investigação aberto devolve esse card sem mandar o brief de novo nem mexer na falha", async () => {
+    const { app, ...world } = await bootFailureWorld();
+    const failure = await recordFailure();
+    const firstInvestigation = (await app.inject({ method: "POST", url: `/api/platform-failures/${failure.id}/investigate`, headers: { cookie: world.ownerCookie } })).json();
+    expect(firstInvestigation.isNewInvestigation).toBe(true);
+    const platformFailuresService = await import("../services/platformFailures/platformFailures.js");
+    const failureBeforeReopen = await platformFailuresService.getPlatformFailure(failure.id);
+    const reopenResponse = await app.inject({ method: "POST", url: `/api/platform-failures/${failure.id}/investigate`, headers: { cookie: world.ownerCookie } });
+    expect(reopenResponse.statusCode).toBe(200);
+    expect(reopenResponse.json()).toMatchObject({ card: { id: firstInvestigation.card.id }, isNewInvestigation: false });
+    expect(sendToTerminal).toHaveBeenCalledTimes(1);
+    expect(await platformFailuresService.getPlatformFailure(failure.id)).toEqual(failureBeforeReopen);
+  });
+
+  it("investigar uma falha cujo card da investigação foi apagado abre card novo e diz que a investigação é nova", async () => {
+    const { app, ...world } = await bootFailureWorld();
+    const failure = await recordFailure();
+    const firstInvestigation = (await app.inject({ method: "POST", url: `/api/platform-failures/${failure.id}/investigate`, headers: { cookie: world.ownerCookie } })).json();
+    await (await import("../services/board/registry.js")).removeCard(firstInvestigation.card.id);
+    const reopenResponse = await app.inject({ method: "POST", url: `/api/platform-failures/${failure.id}/investigate`, headers: { cookie: world.ownerCookie } });
+    expect(reopenResponse.statusCode).toBe(200);
+    const { card: newCard, isNewInvestigation } = reopenResponse.json();
+    expect(newCard.id).not.toBe(firstInvestigation.card.id);
+    expect(isNewInvestigation).toBe(true);
+    expect(sendToTerminal).toHaveBeenCalledTimes(2);
+    const platformFailuresService = await import("../services/platformFailures/platformFailures.js");
+    expect(await platformFailuresService.getPlatformFailure(failure.id)).toMatchObject({ status: "investigating", investigationCardId: newCard.id });
+  });
+
   it("brief que não chega ao card libera a falha para investigar de novo, e o novo clique entrega", async () => {
     const { app, ...world } = await bootFailureWorld();
     const failure = await recordFailure();

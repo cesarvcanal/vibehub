@@ -3,6 +3,7 @@ import { act, cleanup, configure, screen, waitFor, within } from "@testing-libra
 import userEvent from "@testing-library/user-event";
 import { toast } from "sonner";
 import { renderApp, setupState } from "@/test/render";
+import { ProtectedRoute } from "@/components/ProtectedRoute";
 import { ReviewPanel } from "./ReviewPanel";
 import { LANGUAGE_KEY, setLanguage } from "@/i18n";
 import type { Finding, Review } from "@/api/types";
@@ -76,7 +77,7 @@ function serve() {
 function open(who: Who, r: Review | null, onClose = vi.fn()) {
   me = who;
   current = r;
-  const view = renderApp(<ReviewPanel cardId="c1" onClose={onClose} />);
+  const view = renderApp(<ProtectedRoute><ReviewPanel cardId="c1" onClose={onClose} /></ProtectedRoute>);
   return { ...view, onClose };
 }
 
@@ -562,7 +563,7 @@ describe("ReviewPanel — o que mostra", () => {
     const second = screen.getByText("Título do teste").closest("[data-testid=finding]") as HTMLElement;
     expect(within(second).getByText("sugestão")).toBeInTheDocument();
     expect(within(second).getByText("regra")).toBeInTheDocument();
-    expect(within(second).getByText("aberto")).toBeInTheDocument();
+    expect(within(second).queryByText("aberto")).toBeNull();
     const third = screen.getByText("Faz sentido?").closest("[data-testid=finding]") as HTMLElement;
     expect(within(third).getByText("dúvida")).toBeInTheDocument();
     expect(within(third).getByText("cenário")).toBeInTheDocument();
@@ -587,13 +588,30 @@ describe("ReviewPanel — o que mostra", () => {
     expect(screen.getByTestId("review-commits")).not.toHaveTextContent("andou");
   });
 
-  it("os cinco status têm o seu texto", async () => {
+  it.each([
+    ["reviewing", undefined, "O revisor ainda está lendo o PR. Os achados aparecem aqui quando ele fechar a rodada."],
+    ["ready", 1, "O revisor não apontou nenhum achado neste PR."],
+    ["merged", 1, "O revisor não apontou nenhum achado neste PR."],
+    ["cancelled", undefined, "A revisão foi cancelada antes de o revisor entregar a rodada."],
+    ["impasse", undefined, "O revisor parou antes de entregar a rodada: nenhum achado foi registrado."],
+    ["merged", undefined, "O revisor parou antes de entregar a rodada: nenhum achado foi registrado."],
+  ] as const)("sem achado na fase %s (rodada entregue: %s), a aba só diz que o PR saiu limpo se o revisor entregou a rodada", async (phase, lastSubmitRound, text) => {
+    open("rev", review({ phase, lastSubmitRound, findings: [] }));
+    await loaded();
+    await userEvent.click(screen.getByRole("tab", { name: /Achados/ }));
+    expect(screen.getByTestId("findings-empty")).toHaveTextContent(text);
+  });
+
+  it("os status que mudaram têm o seu texto; o 'aberto' de todo item pendente não se repete em cada card", async () => {
     const statuses: [Finding["status"], string][] = [
-      ["open", "aberto"], ["fixed", "corrigido"], ["contested", "contestado"],
+      ["fixed", "corrigido"], ["contested", "contestado"],
       ["accepted_risk", "risco aceito"], ["dropped", "descartado"],
     ];
     open("aut", review({
-      findings: statuses.map(([status], i) => finding({ id: `s${i}`, title: `item ${status}`, status, severity: "suggestion" })),
+      findings: [
+        ...statuses.map(([status], i) => finding({ id: `s${i}`, title: `item ${status}`, status, severity: "suggestion" })),
+        finding({ id: "o", title: "item open", status: "open", severity: "suggestion" }),
+      ],
     }));
     await loaded();
     await openResolved();
@@ -601,6 +619,8 @@ describe("ReviewPanel — o que mostra", () => {
       const row = screen.getByText(`item ${status}`).closest("[data-testid=finding]") as HTMLElement;
       expect(within(row).getByText(label)).toBeInTheDocument();
     }
+    const openRow = screen.getByText("item open").closest("[data-testid=finding]") as HTMLElement;
+    expect(within(openRow).queryByText("aberto")).toBeNull();
   });
 
   it("achado derrubado aparece riscado", async () => {
@@ -1103,15 +1123,15 @@ describe("ReviewPanel — merge", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
-  it("PR sem CI no GitHub: o painel diz que falta o CI e o Mergear fica travado, sem falar de testes que rodaram de novo", async () => {
+  it("repo sem verify:changed: o painel diz que falta o script e o Mergear fica travado, sem falar de testes que rodaram de novo", async () => {
     const sha = "a".repeat(40);
     open("mer", review({
       phase: "ready", reviewedSha: sha,
-      mergeGate: { sha, state: "failed", output: "o PR não tem CI no GitHub", at: 1, failures: 1, exhausted: true, noCi: true },
+      mergeGate: { sha, state: "failed", output: "o repositório não tem o script verify:changed", at: 1, failures: 1, exhausted: true, noVerifyScript: true },
     }));
     await loaded();
-    expect(screen.getByText("PR sem CI")).toBeInTheDocument();
-    expect(screen.getByRole("alert")).toHaveTextContent("GitHub Actions");
+    expect(screen.getByText("Repo sem verify:changed")).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("Adicione o script verify:changed ao package.json");
     expect(screen.getByRole("alert")).not.toHaveTextContent("rodarem de novo sozinhos");
     expect(screen.getByRole("button", { name: "Mergear na dev" })).toBeDisabled();
   });
@@ -1436,8 +1456,8 @@ describe("ReviewPanel — dúvidas e impasse", () => {
     open("rev", review({ phase: "fixing", findings: [doubt({ humanDecision: "block", humanAnswer: "Recusar o CPF repetido agora" })] }));
     await loaded();
     await userEvent.click(screen.getByRole("tab", { name: /Achados/ }));
-    expect(within(cardOf("O cálculo está certo?")).getByText("Recusar o CPF repetido agora")).toBeInTheDocument();
-    expect(within(cardOf("O cálculo está certo?")).getByText("Resposta de quem decidiu")).toBeInTheDocument();
+    expect(within(cardOf("O cálculo está certo?")).getByText(/^Resposta de quem decidiu:/).parentElement)
+      .toHaveTextContent("Resposta de quem decidiu: Recusar o CPF repetido agora");
   });
 
   it("'Decidir agora' leva à aba Achados", async () => {
@@ -1626,10 +1646,10 @@ describe("ReviewPanel — dúvidas e impasse", () => {
     }));
     await loaded();
     const card = cardOf("O cálculo está certo?");
-    expect(within(card).getByText("Onde").nextElementSibling).toHaveTextContent("src/a.ts:9");
-    expect(within(card).getByText("Por quê").nextElementSibling).toHaveTextContent("soma de centavos perde precisão");
-    expect(within(card).getByText("O problema").nextElementSibling).toHaveTextContent("O total do pedido sai com centavos a menos.");
-    expect(within(card).getByText("Como resolver").nextElementSibling).toHaveTextContent("trocar por Decimal");
+    expect(within(card).getAllByText("src/a.ts:9")).toHaveLength(2);
+    expect(within(card).getByText(/^Por quê:/).parentElement).toHaveTextContent("Por quê: cenário src/a.ts:9soma de centavos perde precisão");
+    expect(within(card).getByText(/^O problema:/).parentElement).toHaveTextContent("O problema: O total do pedido sai com centavos a menos.");
+    expect(within(card).getByText(/^Como resolver:/).parentElement).toHaveTextContent("Como resolver: trocar por Decimal");
   });
 
   it("problema longo no card vem recolhido, com ver mais / ver menos", async () => {

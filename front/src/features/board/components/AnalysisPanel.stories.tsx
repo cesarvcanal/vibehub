@@ -136,15 +136,15 @@ export const AptoMergeBarrado: Story = {
   },
 };
 
-export const AptoSemCiNoGithub: Story = {
-  name: "Apto · PR sem CI no GitHub",
+export const AptoSemVerifyScript: Story = {
+  name: "Apto · repo sem verify:changed",
   parameters: {
     analysis: {
       ...readModel(report({ findings: [fixedBlocking] }), "apt"),
       canMerge: true,
       mergeGate: {
-        cardId: CARD_ID, analysedSha: report().analysedSha, sha: "a".repeat(40), state: "failed", at: 1, noCi: true,
-        output: "o PR não tem CI no GitHub: o vibehub só mergeia com o CI do PR verde.",
+        cardId: CARD_ID, analysedSha: report().analysedSha, sha: "a".repeat(40), state: "failed", at: 1, noVerifyScript: true,
+        output: "o repositório não tem o script verify:changed: adicione o script verify:changed ao package.json da raiz.",
       },
     },
   },

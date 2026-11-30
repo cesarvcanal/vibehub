@@ -336,9 +336,10 @@ export function registerExternalTools(server: McpServer, user: PublicUser): void
     "vibehub_deliver",
     {
       description:
-        "Deliver a card: push its branch, open (or reuse) a pull request to `branch`, read the PR's GitHub CI " +
-        "and — ONLY when `authorized` is true and the CI is green — merge it with a merge commit. " +
-        "Returns { prUrl, merged, reason } ('merged', 'gate' = CI red, 'no_ci' = the PR has no GitHub CI, never merged, 'unauthorized' = PR " +
+        "Deliver a card: push its branch, open (or reuse) a pull request to `branch` and — ONLY when `authorized` is true — run " +
+        "the repo's verify:changed script on the commit that goes in and, when green, merge it with a merge commit. " +
+        "Returns { prUrl, merged, reason } ('merged', 'gate' = verification red, 'no_verify_script' = the repo has no verify:changed " +
+        "script in package.json, never merged, 'unauthorized' = PR " +
         "prepared but not told to merge, 'locked' = merge belongs to the reviewer). Pass " +
         "`authorized:true` ONLY when the user explicitly named where to ship ('sobe pra dev'); a " +
         "merge is a deploy, never a default. A PR under review: the push always happens; the merge only " +
@@ -346,7 +347,7 @@ export function registerExternalTools(server: McpServer, user: PublicUser): void
         "'head_moved' = new commits went back to the reviewer; 'conflict' = the PR conflicts with its base, " +
         "nothing merged until the branch receives the base). The merger's merge order that finds the review " +
         "not ready is recorded on it: it merges by itself once ready with no blocking item or question, Approve on " +
-        "GitHub and green CI (an automatic merge that fails waits for the merger's button); `concludeWhenMerged: true` " +
+        "GitHub and a green verification (an automatic merge that fails waits for the merger's button); `concludeWhenMerged: true` " +
         "(\"…e concluir o card\") records that the card moves to done then. The answer says what was recorded, and " +
         "when the conclusion was not. " + PR_DOCS_RULE,
       inputSchema: {
