@@ -8,8 +8,8 @@ import { tokenFor } from "../github/client.js";
 import { resolveIdentity } from "../github/identity.js";
 import { getUserGit } from "../../auth/userGit.js";
 import { getSettings } from "../settings/settings.js";
-import { assertGhToken } from "../accounts/token.js";
 import { redactSecrets } from "../../utils/redactSecrets.js";
+import { FULL_SHA_RE, cleanOutput, decoded, ghTokenPreamble } from "./runnerScript.js";
 import { activeReviewFor, activeReviewForPr } from "../review/store.js";
 import {
   validatePrDocs, canOpenPr, undocumentedOutput, freshComments, reviewPayload,
@@ -88,16 +88,6 @@ export interface GateResult {
   noCi?: true;
   pending?: true;
   unread?: true;
-}
-
-export const FULL_SHA_RE = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i;
-
-const OUTPUT_TAIL_BYTES = 4_000;
-
-export function cleanOutput(text: string): string {
-  const redacted = redactSecrets(String(text ?? ""));
-  const bytes = Buffer.from(redacted, "utf8");
-  return bytes.length <= OUTPUT_TAIL_BYTES ? redacted : "…\n" + bytes.subarray(bytes.length - OUTPUT_TAIL_BYTES).toString("utf8");
 }
 
 const NO_CI_OUTPUT =
@@ -188,19 +178,6 @@ export const CI_POLL_SECONDS = 20;
 export const CI_WAIT_SECONDS = 15 * 60;
 export const CI_APPEAR_SECONDS = 2 * 60;
 
-/** Lines that plant the connection token and export `GH_TOKEN` from it (token over stdin only). PURE. */
-export function ghTokenPreamble(token: string): string[] {
-  return [
-    "set -e",
-    // This script's OWN credential, never the card's token file: rewriting that file here raced the
-    // card's author switch (the next author's pushes would go out with this delivery's token).
-    `export GH_TOKEN=${shQuote(assertGhToken(token))}`,
-    // From here we handle failures ourselves and fold stderr in, so the output is capturable.
-    "set +e",
-    "exec 2>&1",
-  ];
-}
-
 /** Wraps a body of runner-side bash into the `docker exec -i … bash -s` heredoc. PURE. */
 function dockerBashScript(containerName: string, body: string[]): string {
   const DELIM = "VIBEHUB_DELIVER";
@@ -222,15 +199,6 @@ export function forgetDeletedRemoteBranch(branch: string): string {
   const remote = shQuote(`refs/heads/${branch}`);
   const tracking = shQuote(`refs/remotes/origin/${branch}`);
   return `git ls-remote --exit-code origin ${remote} >/dev/null 2>&1; if [ $? -eq 2 ]; then git update-ref -d ${tracking}; fi`;
-}
-
-/**
- * Free text (a PR title, body or review payload) as a shell expression that rebuilds it in the runner:
- * the text travels base64-encoded, so quotes, `$(…)`, backticks or a line equal to the heredoc
- * delimiter are never shell source. PURE.
- */
-function decoded(text: string): string {
-  return `printf '%s' '${Buffer.from(text, "utf8").toString("base64")}' | base64 -d`;
 }
 
 /**
