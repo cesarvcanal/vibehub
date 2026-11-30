@@ -109,7 +109,7 @@ export function buildBackendErrorReport(line: LogLine): PlatformFailureReport {
     component: readComponentOfFrame(backendFrames[0]) ?? requestedRoute ?? "backend",
     symptom,
     evidence: redactSecrets(evidenceLines.join("\n")),
-    ...(action ? { action } : {}),
+    ...(action ? { logAction: action } : {}),
   };
 }
 

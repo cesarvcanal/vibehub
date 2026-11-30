@@ -108,7 +108,7 @@ export async function recordPlatformFailure(report: PlatformFailureReport, now: 
       ...(report.reproduction ? { reproduction: report.reproduction } : {}),
       ...(report.hypothesis ? { hypothesis: report.hypothesis } : {}),
       ...(report.explanation ? { explanation: report.explanation } : {}),
-      ...(report.action ? { action: report.action } : {}),
+      ...(report.logAction ? { logAction: report.logAction } : {}),
       ...(report.cardId ? { originCardId: report.cardId } : {}),
       occurrences: 1,
       affectedCardIds: report.cardId ? [report.cardId] : [],
@@ -221,11 +221,14 @@ export async function releasePlatformFailureInvestigation(id: string, statusBefo
   return releasedFailure;
 }
 
-export async function resolveRecoveredPlatformFailures(alarmAction: string): Promise<void> {
+export async function resolveRecoveredPlatformFailures(alarmAction: string, now: number = Date.now()): Promise<void> {
   const recoveredFailures = await store.mutate((doc) => {
     const awaitingOwnerFailures = doc.failures.filter((failure) =>
-      failure.action === alarmAction && INVESTIGABLE_STATUSES.includes(failure.status));
-    for (const failure of awaitingOwnerFailures) failure.status = "resolved";
+      failure.logAction === alarmAction && INVESTIGABLE_STATUSES.includes(failure.status));
+    for (const failure of awaitingOwnerFailures) {
+      failure.status = "resolved";
+      failure.recoveredAt = now;
+    }
     return awaitingOwnerFailures.map((failure) => ({ ...failure }));
   });
   for (const failure of recoveredFailures) announceFailureChange({ failure });
