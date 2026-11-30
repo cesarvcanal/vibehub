@@ -291,6 +291,8 @@ export async function reviewRoutes(app: FastifyInstance): Promise<void> {
       const answer = req.body?.answer === undefined ? undefined : str(req.body.answer);
       const answerIsValid = answer === undefined || (answer !== "" && answer.length <= ANSWER_MAX_CHARS);
       if (!answerIsValid) return await reply.code(400).send({ error: `answer deve ser um texto de 1 a ${ANSWER_MAX_CHARS} caracteres` });
+      const answerGivesOrder = decision === "block" || decision === "keep";
+      if (answer !== undefined && !answerGivesOrder) return await reply.code(400).send({ error: "answer só vale com block ou keep" });
       try {
         return await reply.send({
           review: await decideQuestion(found.review.id, findingId, decision as Decision, found.user.username, answer),

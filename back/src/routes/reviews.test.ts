@@ -1313,11 +1313,11 @@ describe("decidir, tentar de novo e cancelar", () => {
   });
 
   it("a resposta de quem decide vai junto e chega gravada no achado", async () => {
-    const w = await world();
-    const review = await withQuestion(w);
-    const res = await decide(review.id, w.revisor, { findingId: "f1", decision: "block", answer: "  Renovar a sessão a cada passo  " });
-    expect(res.statusCode).toBe(200);
-    expect(res.json().review.findings[0]).toMatchObject({ humanDecision: "block", humanAnswer: "Renovar a sessão a cada passo" });
+    const people = await world();
+    const review = await withQuestion(people);
+    const response = await decide(review.id, people.revisor, { findingId: "f1", decision: "block", answer: "  Renovar a sessão a cada passo  " });
+    expect(response.statusCode).toBe(200);
+    expect(response.json().review.findings[0]).toMatchObject({ humanDecision: "block", humanAnswer: "Renovar a sessão a cada passo" });
   });
 
   it.each([
@@ -1325,12 +1325,20 @@ describe("decidir, tentar de novo e cancelar", () => {
     ["que não é texto", 42],
     ["longa demais", "x".repeat(2001)],
   ])("resposta %s é 400 e nada é decidido", async (_case, answer) => {
-    const w = await world();
-    const review = await withQuestion(w);
-    const res = await decide(review.id, w.revisor, { findingId: "f1", decision: "block", answer });
-    expect(res.statusCode).toBe(400);
-    expect(res.json()).toEqual({ error: "answer deve ser um texto de 1 a 2000 caracteres" });
+    const people = await world();
+    const review = await withQuestion(people);
+    const response = await decide(review.id, people.revisor, { findingId: "f1", decision: "block", answer });
+    expect(response.statusCode).toBe(400);
+    expect(response.json()).toEqual({ error: "answer deve ser um texto de 1 a 2000 caracteres" });
     expect((await (await store()).getReview(review.id))?.findings[0]?.humanDecision).toBeUndefined();
+  });
+
+  it.each(["drop", "accept_risk"])("resposta junto de %s é 400: só bloquear ou manter levam ordem ao autor", async (decision) => {
+    const people = await world();
+    const review = await withQuestion(people);
+    const response = await decide(review.id, people.revisor, { findingId: "f1", decision, answer: "faça X" });
+    expect(response.statusCode).toBe(400);
+    expect(response.json()).toEqual({ error: "answer só vale com block ou keep" });
   });
 
   it("owner também decide", async () => {
