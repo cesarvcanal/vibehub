@@ -855,7 +855,10 @@ export interface MergeOrder {
   sha: string;
   target: string;
   prUrl: string;
+  orderedBy: string;
+  connectionId: string;
   orderedAt: number;
+  claimedAt?: number;
 }
 
 /** What a board card carries about its review: the line of the block and of the sidebar. */
