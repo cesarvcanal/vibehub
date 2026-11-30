@@ -45,6 +45,7 @@ function formatRenewal(renewsAt: number, now: number): string {
 
 function refusalReason(from: string, refusal: Refusal): string {
   if (refusal.reason === "login") return `A conta ${from} não conseguiu entrar no Claude.`;
+  if (refusal.reason === "subscription_disabled") return `A organização da conta ${from} desativou o acesso por assinatura ao Claude Code.`;
   if (refusal.renewsAt === undefined) return `A conta ${from} ficou sem limite de uso.`;
   return `A conta ${from} ficou sem limite até ${formatRenewal(refusal.renewsAt, Date.now())}.`;
 }
