@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, onTestFinished, vi } from "vitest";
+import { execFileSync } from "node:child_process";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { PassThrough, Readable } from "node:stream";
 import { tmpdir } from "node:os";
@@ -8,6 +9,7 @@ import { firstRunSeedCommand } from "../accounts/firstRun.js";
 import { carryTranscriptsCommand } from "../accounts/carryTranscripts.js";
 import { oauthTokenGuard } from "../accounts/profiles.js";
 import { shQuote } from "../../runtime/host.js";
+import { ISOLATED_GIT_CONFIG } from "../../testkit/isolatedGit.js";
 import { runnerSettingsJson } from "../../runtime/runner.js";
 import type { DriverActivity } from "./agentState.js";
 
@@ -213,13 +215,12 @@ describe("path derivation (pure)", () => {
 
 describe("a branch do card nasce do origin/<origem> recém-buscado (git de verdade)", () => {
   it("clone antigo e prod andou no GitHub depois dele: o fetch roda logo antes do worktree add e o card nasce do tip novo, com upstream origin/prod", async () => {
-    const { execFileSync } = await import("node:child_process");
     const root = await mkdtemp(join(tmpdir(), "vibehub-open-fetch-"));
     onTestFinished(() => rm(root, { recursive: true, force: true }));
     const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
-    const gitEnv = { ...env, GIT_TERMINAL_PROMPT: "0", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" };
+    const gitEnv = { ...env, ...ISOLATED_GIT_CONFIG };
     const sh = (script: string) => execFileSync("bash", ["-c", script], { cwd: root, encoding: "utf8", env: gitEnv });
-    const commit = (m: string) => `git -c user.name=t -c user.email=t@t commit -q --allow-empty -m ${m}`;
+    const commit = (message: string) => `git -c user.name=t -c user.email=t@t commit -q --allow-empty -m ${message}`;
     sh(`git init -q --bare remote.git && git clone -q remote.git other 2>/dev/null && cd other && ${commit("base")} && git push -q origin HEAD:dev HEAD:prod`);
     sh("git clone -q remote.git repo");
     sh(`cd other && ${commit("hotfix-em-prod")} && git push -q origin HEAD:prod`);
@@ -230,14 +231,14 @@ describe("a branch do card nasce do origin/<origem> recém-buscado (git de verda
       repo: { dir: join(root, "repo"), branch: "card/x", base: "prod", cloneUrl: join(root, "remote.git") },
     });
     const lines = script.split("\n");
-    const from = lines.findIndex((l) => l.startsWith("CLONE_URL="));
-    const lastAdd = lines.findLastIndex((l) => l.includes("worktree add"));
-    const to = lines.findIndex((l, i) => i > lastAdd && l === "fi");
+    const from = lines.findIndex((line) => line.startsWith("CLONE_URL="));
+    const lastAdd = lines.findLastIndex((line) => line.includes("worktree add"));
+    const to = lines.findIndex((line, index) => index > lastAdd && line === "fi");
     const repoPart = lines.slice(from, to + 1);
-    const iFetch = repoPart.findIndex((l) => l.includes("fetch --prune origin"));
-    const iFirstAdd = repoPart.findIndex((l) => l.includes("worktree add"));
+    const iFetch = repoPart.findIndex((line) => line.includes("fetch --prune origin"));
+    const iFirstAdd = repoPart.findIndex((line) => line.includes("worktree add"));
     expect(iFetch).toBeGreaterThanOrEqual(0);
-    expect(repoPart.slice(iFetch + 1, iFirstAdd).every((l) => !l.includes("fetch"))).toBe(true);
+    expect(repoPart.slice(iFetch + 1, iFirstAdd).every((line) => !line.includes("fetch"))).toBe(true);
     sh(`set -e\n${repoPart.join("\n")}`);
     expect(sh(`git -C ${shQuote(cwd)} rev-parse HEAD`).trim()).toBe(tip);
     expect(sh(`git -C ${shQuote(cwd)} rev-parse --abbrev-ref '@{upstream}'`).trim()).toBe("origin/prod");
@@ -384,7 +385,7 @@ describe("openCard", () => {
     const iClone = lines.findIndex((l) => l.includes("git clone"));
     const iSetUrl = lines.findIndex((l) => l.includes("remote set-url"));
     const iGuard = lines.findIndex((l) => l.includes('if [ ! -d "$WT" ]; then'));
-    const iFetch = lines.findIndex((l) => l.includes("fetch --prune origin"));
+    const iFetch = lines.findIndex((line) => line.includes("fetch --prune origin"));
     const iWorktree = lines.findIndex((l) => l.includes("worktree add"));
     expect(iClone).toBeGreaterThanOrEqual(0);
     // set-url ALWAYS runs (cheap, and it is the legacy-credential scrub) — outside the guard

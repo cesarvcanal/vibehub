@@ -660,7 +660,7 @@ describe("deliver orchestration", () => {
     wire();
     const out = await deliver.deliver(card.id, { authorized: true });
     expect(out.branch).toBe(card.base);
-    expect(scripts().some((s) => s.includes(`--base '${card.base}'`))).toBe(true);
+    expect(scripts().some((script) => script.includes(`--base '${card.base}'`))).toBe(true);
   });
 });
 
@@ -671,7 +671,7 @@ describe("deliver respeita a branch de origem do card", () => {
     const card = await registry.createCard({ projectId: project.id, title: "hotfix" }, base ? { base } : {}, server);
     return { deliver, registry, project, card };
   }
-  const pushScript = () => scripts().find((s) => s.includes("git push "))!;
+  const pushScript = () => scripts().find((script) => script.includes("git push "))!;
 
   it("card criado de prod, sem branch: o PR vai para prod, não para a base do projeto", async () => {
     const { deliver, card } = await cardFrom("prod");
@@ -760,7 +760,7 @@ describe("buildBaseDivergenceStop (git de verdade): conta o que o PR para outro 
     const root = await mkdtemp(join(tmpdir(), "vibehub-base-stop-"));
     onTestFinished(() => rm(root, { recursive: true, force: true }));
     const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
-    const gitEnv = { ...env, GIT_TERMINAL_PROMPT: "0", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" };
+    const gitEnv = { ...env, ...ISOLATED_GIT_CONFIG };
     const sh = (cwd: string, script: string) => execFileSync("bash", ["-c", script], { cwd, encoding: "utf8", env: gitEnv });
     const commit = (file: string) => `echo ${file} > ${file} && git add ${file} && git -c user.name=t -c user.email=t@t commit -q -m ${file}`;
     sh(root, "git init -q --bare remote.git && git clone -q remote.git repo 2>/dev/null");
