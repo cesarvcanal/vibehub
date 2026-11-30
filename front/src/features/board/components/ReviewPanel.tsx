@@ -244,9 +244,7 @@ export function ReviewPanel({ cardId, prNumber: pr, onClose }: {
       onMerge={() => merge.mutate()}
       onRetry={() => act.mutate({ path: "retry" })}
       onCancel={cancel}
-      onDecide={(finding, decision, answer) => act.mutate({
-        path: "decide", body: answer === undefined ? { findingId: finding.id, decision } : { findingId: finding.id, decision, answer },
-      })}
+      onDecide={(finding, decision, answer) => act.mutate({ path: "decide", body: { findingId: finding.id, decision, answer } })}
       onDecideSuggestions={(choice, done) => act.mutate({ path: "suggestions", body: choice }, { onSuccess: done })}
       onClose={onClose}
     />

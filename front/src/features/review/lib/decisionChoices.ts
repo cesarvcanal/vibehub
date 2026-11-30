@@ -1,5 +1,5 @@
-import type { Finding, FindingDecision } from "../../../api/types";
-import type { DecisionChoice } from "../types/decisionChoice";
+import type { Finding, FindingDecision } from "@/api/types";
+import type { DecisionChoice } from "@/features/review/types/decisionChoice";
 
 const RECOMMENDED_GENERIC_DECISIONS: ReadonlySet<FindingDecision> = new Set(["block", "keep"]);
 

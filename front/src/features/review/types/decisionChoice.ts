@@ -1,4 +1,4 @@
-import type { FindingDecision } from "../../../api/types";
+import type { FindingDecision } from "@/api/types";
 
 export type DecisionChoice =
   | { kind: "answer"; decision: FindingDecision; answer: string; recommended: boolean }

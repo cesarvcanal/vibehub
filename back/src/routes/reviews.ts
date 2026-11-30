@@ -288,9 +288,8 @@ export async function reviewRoutes(app: FastifyInstance): Promise<void> {
       const decision = str(req.body?.decision);
       if (!findingId) return await reply.code(400).send({ error: "findingId obrigatório" });
       if (!DECISIONS.has(decision)) return await reply.code(400).send({ error: "decision deve ser block, drop, keep ou accept_risk" });
-      const rawAnswer = req.body?.answer;
-      const answer = typeof rawAnswer === "string" ? rawAnswer.trim() : rawAnswer;
-      const answerIsValid = answer === undefined || (typeof answer === "string" && answer !== "" && answer.length <= ANSWER_MAX_CHARS);
+      const answer = req.body?.answer === undefined ? undefined : str(req.body.answer);
+      const answerIsValid = answer === undefined || (answer !== "" && answer.length <= ANSWER_MAX_CHARS);
       if (!answerIsValid) return await reply.code(400).send({ error: `answer deve ser um texto de 1 a ${ANSWER_MAX_CHARS} caracteres` });
       try {
         return await reply.send({

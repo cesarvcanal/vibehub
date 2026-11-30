@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { Finding } from "../../../api/types";
-import { listDecisionChoices } from "./decisionChoices";
+import type { Finding } from "@/api/types";
+import { listDecisionChoices } from "@/features/review/lib/decisionChoices";
 
 const doubt = (overrides: Partial<Finding> = {}): Finding => ({
   id: "q1", severity: "question", title: "CPF repetido", status: "open", introducedInRound: 1, ...overrides,
