@@ -92,7 +92,7 @@ describe("checkStatusHookReach", () => {
     expect(info).toHaveBeenCalledTimes(1);
   });
 
-  it("the recovery log names the alarm it clears, so the platform failure of that alarm closes", async () => {
+  it("the recovery log carries the action of the alarm it recovers from", async () => {
     runScript.mockResolvedValueOnce({ stdout: "401", stderr: "" });
     await checkStatusHookReach();
     const info = vi.spyOn(logger, "info").mockImplementation(() => undefined as never);
@@ -106,7 +106,7 @@ describe("checkStatusHookReach", () => {
     expect(info.mock.calls[0]?.[0]).toMatchObject({ recoversAction: alarmFields.action });
   });
 
-  it("the first answering probe after a restart also logs the recovery, so an alarm raised before the restart closes", async () => {
+  it("the first answering probe after a restart also logs the recovery, carrying the alarm action", async () => {
     vi.resetModules();
     const { logger: freshLogger } = await import("../utils/logger.js");
     const { checkStatusHookReach: probeAfterRestart } = await import("./runner.js");
