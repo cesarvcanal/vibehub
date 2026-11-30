@@ -530,8 +530,8 @@ function pushedCommitLines(worktree: string, prUrl: string): string[] {
 }
 
 function reviewedCommitLines(reviewedSha: string): string[] {
-  const checksAlreadyRegistered = "WF=0";
-  return [checksAlreadyRegistered, `HEAD=${shQuote(reviewedSha)}`];
+  const workflowsUnknownWithoutWorktree = "WF=1";
+  return [workflowsUnknownWithoutWorktree, `HEAD=${shQuote(reviewedSha)}`];
 }
 
 /**

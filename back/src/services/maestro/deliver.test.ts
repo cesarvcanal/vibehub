@@ -1598,6 +1598,30 @@ describe("leituras e marcações do PR pela URL num card que ainda não abriu (s
     expect(await deliver.gateAtCommit(card.id, PR, REVIEWED)).toMatchObject({ passed: true, headSha: REVIEWED });
   });
 
+  it("gate no commit que a análise acabou de empurrar: espera os checks aparecerem, sem worktree, em vez de dizer que o PR não tem CI", async () => {
+    const { deliver, card } = await makeCard("acme/repo");
+    const root = await mkdtemp(join(tmpdir(), "vibehub-checks-late-"));
+    onTestFinished(() => rm(root, { recursive: true, force: true }));
+    await mkdir(join(root, "bin"));
+    await writeFile(join(root, "bin", "gh"), [
+      "#!/bin/bash",
+      'case "$*" in',
+      `  "pr view ${PR} --json headRefOid --jq"*) echo ${REVIEWED} ;;`,
+      `  "pr checks ${PR} --json name,bucket,link")`,
+      '    if [ -e "$ROOT/checks-read" ]; then echo \'[{"name":"back","bucket":"pass","link":""}]\'',
+      `    else touch "$ROOT/checks-read"; echo "${NO_CHECKS}"; fi ;;`,
+      "  *) echo \"gh falso não conhece: $*\"; exit 1 ;;",
+      "esac",
+    ].join("\n"), { mode: 0o755 });
+    await writeFile(join(root, "bin", "sleep"), "#!/bin/bash\n", { mode: 0o755 });
+    const PATH = `${join(root, "bin")}:${await pathWithFakeDocker()}`;
+    runScript.mockImplementation(async (script: string) => ({
+      stdout: execFileSync("bash", ["-c", script], { env: { PATH, ROOT: root }, encoding: "utf8" }),
+      stderr: "",
+    }));
+    expect(await deliver.gateAtCommit(card.id, PR, REVIEWED)).toMatchObject({ passed: true, headSha: REVIEWED });
+  });
+
   it("revisão aprovada sem repasse ao autor: o botão de merge mergeia o PR sem a worktree do card de correção", async () => {
     const { deliver, card } = await cardWithoutWorktreeAndFakeGh();
     const out = await deliver.deliver(card.id, { branch: "main", authorized: true, mergeOnly: true, expectedHeadSha: REVIEWED, gatePassed: true });
