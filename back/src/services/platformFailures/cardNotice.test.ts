@@ -11,7 +11,18 @@ async function fresh() {
   const env = await import("../../config/env.js");
   env.config.dataDir = dataDir;
   await (await import("../settings/settings.js")).updateSettings({ selfProjectId: "p-vibehub" });
-  return { failures: await import("./platformFailures.js"), notices: await import("./cardNotice.js") };
+  return {
+    failures: await import("./platformFailures.js"),
+    notices: await import("./cardNotice.js"),
+    registry: await import("../board/registry.js"),
+  };
+}
+
+type Registry = Awaited<ReturnType<typeof fresh>>["registry"];
+
+async function seedInvestigationCard(registry: Registry) {
+  const project = await registry.createProject({ name: "vibehub" });
+  return await registry.createCard({ projectId: project.id, title: "Falha da plataforma: medidor" });
 }
 
 const FAILURE: PlatformFailure = {
@@ -100,34 +111,28 @@ describe("aviso de falha para um card", () => {
   });
 
   it("falha em investigação leva ao dono o card da investigação ainda aberto, para abrir em vez de investigar de novo", async () => {
-    const { notices } = await fresh();
-    const registry = await import("../board/registry.js");
-    const project = await registry.createProject({ name: "vibehub" });
-    const investigationCard = await registry.createCard({ projectId: project.id, title: "Falha da plataforma: medidor" });
+    const { notices, registry } = await fresh();
+    const investigationCard = await seedInvestigationCard(registry);
     const investigatingFailure = { ...FAILURE, status: "investigating" as const, investigationCardId: investigationCard.id };
     expect(await notices.buildCardFailureNotice(investigatingFailure, "card-1", true))
-      .toMatchObject({ ongoingInvestigationCard: { id: investigationCard.id, projectId: project.id } });
+      .toMatchObject({ ongoingInvestigationCard: { id: investigationCard.id, projectId: investigationCard.projectId } });
     expect(await notices.buildCardFailureNotice(investigatingFailure, "card-1", false)).not.toHaveProperty("ongoingInvestigationCard");
   });
 
   it.each([
-    ["apagado", async (cardId: string) => { await (await import("../board/registry.js")).removeCard(cardId); }],
-    ["concluído", async (cardId: string) => { await (await import("../board/registry.js")).updateCard(cardId, { column: "done" }); }],
+    ["apagado", (registry: Registry, cardId: string) => registry.removeCard(cardId)],
+    ["concluído", (registry: Registry, cardId: string) => registry.updateCard(cardId, { column: "done" })],
   ])("card da investigação %s não vai no aviso: o dono pode investigar de novo", async (_state, leaveCard) => {
-    const { notices } = await fresh();
-    const registry = await import("../board/registry.js");
-    const project = await registry.createProject({ name: "vibehub" });
-    const investigationCard = await registry.createCard({ projectId: project.id, title: "Falha da plataforma: medidor" });
-    await leaveCard(investigationCard.id);
+    const { notices, registry } = await fresh();
+    const investigationCard = await seedInvestigationCard(registry);
+    await leaveCard(registry, investigationCard.id);
     const investigatingFailure = { ...FAILURE, status: "investigating" as const, investigationCardId: investigationCard.id };
     expect(await notices.buildCardFailureNotice(investigatingFailure, "card-1", true)).not.toHaveProperty("ongoingInvestigationCard");
   });
 
   it("o stream leva ao dono o card da investigação quando a falha entra em investigação", async () => {
-    const { failures, notices } = await fresh();
-    const registry = await import("../board/registry.js");
-    const project = await registry.createProject({ name: "vibehub" });
-    const investigationCard = await registry.createCard({ projectId: project.id, title: "Falha da plataforma: medidor" });
+    const { failures, notices, registry } = await fresh();
+    const investigationCard = await seedInvestigationCard(registry);
     const recorded = await failures.recordPlatformFailure(userReport("card-1"));
     const frames: { type: string; notice?: object }[] = [];
     onTestFinished(notices.streamCardFailureNotices("card-1", true, (frame) => frames.push(frame)));
@@ -136,7 +141,7 @@ describe("aviso de falha para um card", () => {
     await failures.setPlatformFailureInvestigationCard(recorded!.id, investigationCard.id);
     await vi.waitFor(() => expect(frames.at(-1)).toEqual({
       type: "platform_failure",
-      notice: expect.objectContaining({ status: "investigating", ongoingInvestigationCard: { id: investigationCard.id, projectId: project.id } }),
+      notice: expect.objectContaining({ status: "investigating", ongoingInvestigationCard: { id: investigationCard.id, projectId: investigationCard.projectId } }),
     }));
   });
 
