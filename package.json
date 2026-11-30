@@ -13,6 +13,7 @@
     "test:seq": "npm --prefix back run test && npm --prefix front run test",
     "build:seq": "npm --prefix back run build && npm --prefix front run build",
     "lint:changed": "node scripts/lint-changed.mjs",
+    "verify:changed": "sh scripts/verify-changed.sh",
     "test:lint": "vitest run"
   },
   "license": "MIT",

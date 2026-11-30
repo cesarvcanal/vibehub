@@ -52,7 +52,14 @@ const FINDINGS: Finding[] = [
     problem: "Quem lê o composer precisa abrir a função para entender que ela drena a fila de uploads; o nome não ajuda na próxima manutenção.",
     fix: "Renomear `pump` para `drainUploadQueue` e ajustar as três chamadas no mesmo arquivo.",
   }),
-  f({ id: "f6", severity: "question", title: "Trocar de card no meio do upload deveria cancelar o envio?" }),
+  f({
+    id: "f6", severity: "question", title: "Trocar de card no meio do upload deveria cancelar o envio?",
+    problem: "Hoje o upload continua em segundo plano e o anexo cai no card de origem. Quem troca de card pode achar que o envio sumiu.",
+    answerOptions: [
+      "Continuar o envio e avisar no card de origem quando terminar",
+      "Cancelar o envio ao trocar de card, com um aviso antes",
+    ],
+  }),
 ];
 
 const line = (o: Omit<ReviewEvent, "at"> & { min: number }): ReviewEvent => {
@@ -342,14 +349,14 @@ export const ConflitoQueAIaNaoResolveu: Story = {
   },
 };
 
-export const ProntoSemCiNoGithub: Story = {
-  name: "5d. Pronto, mas o PR não tem CI no GitHub",
+export const ProntoSemVerifyScript: Story = {
+  name: "5d. Pronto, mas o repo não tem o script verify:changed",
   args: {
     review: {
       ...READY,
       mergeGate: {
-        sha: "a".repeat(40), state: "failed", at: 1, failures: 1, exhausted: true, noCi: true,
-        output: "o PR não tem CI no GitHub: o vibehub só mergeia com o CI do PR verde.",
+        sha: "a".repeat(40), state: "failed", at: 1, failures: 1, exhausted: true, noVerifyScript: true,
+        output: "o repositório não tem o script verify:changed: adicione o script verify:changed ao package.json da raiz.",
       },
     },
     actions: { ...NO_ACTIONS, merge: true, retry: true, cancel: true, request: true },

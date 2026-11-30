@@ -87,12 +87,13 @@ describe("MCP server instructions (the maestro persona)", () => {
     expect(description).toContain("a push the person's GitHub account cannot make");
   });
 
-  it("o gate local saiu: não existe vibehub_gate, e o vibehub_deliver diz que o merge exige o CI do PR", () => {
+  it("o vibehub_deliver diz que o merge exige o verify:changed do repositório, e o CI do GitHub só informa", () => {
     const server = createMcpServer("test") as unknown as {
       _registeredTools?: Record<string, { description?: string }>;
     };
     expect(server._registeredTools?.["vibehub_gate"]).toBeUndefined();
-    expect(server._registeredTools?.["vibehub_deliver"]?.description).toMatch(/'no_ci'/);
+    expect(server._registeredTools?.["vibehub_deliver"]?.description).toMatch(/'no_verify_script'/);
+    expect(server._registeredTools?.["vibehub_deliver"]?.description).not.toMatch(/'no_ci'/);
     expect(INSTRUCTIONS).toMatch(/vibehub_deliver[^.]*already runs the gate/i);
   });
 

@@ -10,7 +10,8 @@ import { findUser } from "../../auth/users.js";
 import { cardLevel } from "../../auth/access.js";
 import { cardAccountSlug, getUserGit, linkedAccountSlug } from "../../auth/userGit.js";
 import { sendToTerminal, SEND_READY_WAIT_MS } from "../maestro/maestro.js";
-import { type GateResult, afterPrMerged, gateAtCommit, readPrApproval, readPrDiffUnchanged, readPrState, setPrPeople } from "../maestro/deliver.js";
+import { afterPrMerged, gateAtCommit, readPrApproval, readPrDiffUnchanged, readPrState, setPrPeople } from "../maestro/deliver.js";
+import type { GateResult } from "../maestro/verify.js";
 import type { MessageOrigin } from "../chat/provenance.js";
 import { eventsAfter, onCardEvent, recordMessage, type CardEvent, type Severity } from "../events/cardEvents.js";
 import { logger } from "../../utils/logger.js";
@@ -19,7 +20,7 @@ import {
   MAX_ROUNDS, MERGE_GATE_AUTO_RETRIES, mergeGateSelfHealing, applyAuthorResponses, applyReviewerVerdicts, autoMergeEligible, cardsToConclude, waivedText, type ReviewOrders, blockingOpen, normalizeSubmittedFindings, pendingImprovements, pendingQuestions,
   isReviewClosed, phaseAfterReviewerRound, reopensOnNewHead, IMPASSE_ROUNDS, type HeadMovedCause, type HeadMovedFrom,
   type AuthorAnswerStatus, type Finding, type FindingStatus, type Review, type ReviewEvent, type ReviewEventItem,
-  fleetRunForReaders, type ReviewFleetRun, type SubmittedFinding,
+  fleetRunForReaders, type ReviewFleetRun, type SubmittedFinding, readDistinctHubCardId,
 } from "./model.js";
 import { findActiveAnalysisCard } from "./analysisReport.js";
 import { plantPrAnalysisWorkflow } from "./analysisWorkflow.js";
@@ -29,9 +30,9 @@ import {
   activeReviewForPr, getReview, insertReview, listReviewsForCards, listReviewsWaitingUsageLimit, mutateReview, reviewByReviewerCard,
 } from "./store.js";
 import {
-  actionableForAuthor, approvePendingText, autoMergeFailedText, authorFixPrompt, authorMergeConflictPrompt, authorMergeGatePrompt, mergeConflictOutput, mergeGateFailedText, mergeGateUnreadText, authorQuestionNoticeText, authorSuggestionsPrompt, headMovedPrefix,
+  actionableForAuthor, approvePendingText, autoMergeFailedText, authorFixPrompt, authorMergeConflictPrompt, authorMergeGatePrompt, mergeConflictOutput, mergeGateFailedText, mergeGateNotRunText, authorQuestionNoticeText, authorSuggestionsPrompt, headMovedPrefix,
   impasseText, nudgePrefix, phaseNoticeText, questionNoticeText, reviewerApprovePrompt, reviewerDeltaPrompt,
-  reviewerRoundPrompt, TOOL_RESPOND, TOOL_SUBMIT, type UnreadCiReason,
+  reviewerRoundPrompt, TOOL_RESPOND, TOOL_SUBMIT,
 } from "./prompts.js";
 
 /**
@@ -188,7 +189,8 @@ async function namePeopleOnGithub(r: Review): Promise<void> {
 async function notifyBoth(r: Review, key: string, text: string, severity: Severity): Promise<void> {
   // The card that ATTACHED the PR (when it is not the author's) follows the review from there: it gets the same notice.
   const sides: [string, string][] = [[r.cardId, "author"], [r.reviewerCardId, "reviewer"]];
-  if (r.hubCardId && r.hubCardId !== r.cardId) sides.push([r.hubCardId, "hub"]);
+  const hubCardId = readDistinctHubCardId(r);
+  if (hubCardId) sides.push([hubCardId, "hub"]);
   for (const [cardId, who] of sides) {
     try {
       await recordMessage({ cardId, type: "info", severity, text, idempotencyKey: `${key}:${who}` });
@@ -402,7 +404,7 @@ const mergeGatesRunning = new Set<string>();
 
 export const MERGE_GATE_REREAD_MS = 5 * 60_000;
 
-const mergeGateUnreadAt = new Map<string, { sha: string; at: number }>();
+const mergeGateNotRunAt = new Map<string, { sha: string; at: number }>();
 
 /** Whether that review's merge gate is running now, in this process. */
 export function mergeGateRunning(reviewId: string): boolean {
@@ -418,37 +420,29 @@ function needsMergeGate(r: Review, again: boolean): boolean {
   if (r.phase !== "ready" || !r.reviewedSha || mergeGatesRunning.has(r.id)) return false;
   const gate = r.mergeGate?.sha === r.reviewedSha ? r.mergeGate : undefined;
   if (!gate) {
-    const unread = mergeGateUnreadAt.get(r.id);
-    return unread?.sha !== r.reviewedSha || Date.now() - unread.at >= MERGE_GATE_REREAD_MS;
+    const notRun = mergeGateNotRunAt.get(r.id);
+    return notRun?.sha !== r.reviewedSha || Date.now() - notRun.at >= MERGE_GATE_REREAD_MS;
   }
   if (gate.state === "running") return true;
   return again && gate.state === "failed";
 }
 
-type MergeVerdict = GateResult & { conflict?: true; gateDidNotRun?: true };
-
-const ciUnread = (verdict: MergeVerdict): boolean => verdict.unread === true || verdict.pending === true || verdict.gateDidNotRun === true;
-
-function unreadCiReason(verdict: MergeVerdict): UnreadCiReason {
-  if (verdict.gateDidNotRun) return "gateDidNotRun";
-  if (verdict.pending) return "stillRunning";
-  return "githubUnread";
-}
+type MergeVerdict = GateResult & { conflict?: true };
 
 async function readMergeVerdict(r: Review, sha: string): Promise<MergeVerdict> {
   try {
     const pr = await readPrState(r.cardId, r.prUrl);
     if (pr?.mergeable === "CONFLICTING") return { passed: false, conflict: true, output: mergeConflictOutput(r) };
-    return await gateAtCommit(r.cardId, r.prUrl, sha);
+    return await gateAtCommit(r.cardId, r.prUrl, sha, r.base);
   } catch (err) {
-    return { passed: false, output: `o gate não chegou a rodar: ${(err as Error).message}`, gateDidNotRun: true };
+    return { passed: false, output: `o gate não chegou a rodar: ${(err as Error).message}`, notRun: true };
   }
 }
 
 function mergeVerdictNote(r: Review, sha: string, verdict: MergeVerdict, exhausted: boolean): string {
   const commit = sha.slice(0, 7);
   if (verdict.passed) return `Testes do merge verdes no commit aprovado (${commit}): o merge sai na hora.`;
-  if (verdict.noCi) return `Merge recusado: o PR está sem CI no GitHub, e o vibehub só mergeia com o CI do PR verde. Configure o GitHub Actions do repo.`;
+  if (verdict.noVerifyScript) return "Merge recusado: o repositório não tem o script verify:changed. Adicione o script verify:changed ao package.json.";
   if (verdict.conflict && exhausted) {
     return `O PR segue em conflito com ${r.base} depois de ${MERGE_GATE_AUTO_RETRIES} ordens ao autor: o merge espera uma pessoa trazer a base.`;
   }
@@ -490,15 +484,15 @@ async function runMergeGate(r: Review, sha: string, opts: { again?: boolean; by?
     };
   });
   const verdict = await readMergeVerdict(r, sha);
-  if (ciUnread(verdict)) {
-    await clearMergeGateAfterUnreadCi(r.id, sha, verdict, opts.by);
+  if (verdict.notRun) {
+    await clearMergeGateAfterNotRun(r.id, sha, verdict, opts.by);
     return;
   }
-  mergeGateUnreadAt.delete(r.id);
+  mergeGateNotRunAt.delete(r.id);
   const outcome = { landed: false };
   const sameFailureKind = previous?.conflict === verdict.conflict;
   const failures = sameFailureKind ? failuresBefore + 1 : 1;
-  const exhausted = failures > MERGE_GATE_AUTO_RETRIES || verdict.noCi === true;
+  const exhausted = failures > MERGE_GATE_AUTO_RETRIES || verdict.noVerifyScript === true;
   const after = await mutateReview(r.id, (x) => {
     if (x.phase !== "ready" || x.reviewedSha !== sha) return;
     x.mergeGate = verdict.passed
@@ -506,7 +500,7 @@ async function runMergeGate(r: Review, sha: string, opts: { again?: boolean; by?
       : {
         sha, state: "failed", output: verdict.output, at: Date.now(), failures,
         ...(exhausted ? { exhausted: true as const } : {}), ...(verdict.conflict ? { conflict: true as const } : {}),
-        ...(verdict.noCi ? { noCi: true as const } : {}),
+        ...(verdict.noVerifyScript ? { noVerifyScript: true as const } : {}),
       };
     note(x, "system", mergeVerdictNote(x, sha, verdict, exhausted), opts.by ? { by: opts.by } : {});
     outcome.landed = true;
@@ -526,22 +520,22 @@ async function runMergeGate(r: Review, sha: string, opts: { again?: boolean; by?
   await sendMergeGateFailure(after);
 }
 
-async function clearMergeGateAfterUnreadCi(reviewId: string, sha: string, verdict: MergeVerdict, by: string | undefined): Promise<void> {
-  mergeGateUnreadAt.set(reviewId, { sha, at: Date.now() });
-  const unreadText = mergeGateUnreadText(sha, verdict.output, { reason: unreadCiReason(verdict), rereadMinutes: MERGE_GATE_REREAD_MS / 60_000 });
+async function clearMergeGateAfterNotRun(reviewId: string, sha: string, verdict: MergeVerdict, by: string | undefined): Promise<void> {
+  mergeGateNotRunAt.set(reviewId, { sha, at: Date.now() });
+  const notRunText = mergeGateNotRunText(sha, verdict.output, { rerunMinutes: MERGE_GATE_REREAD_MS / 60_000 });
   const outcome = { landed: false };
   const after = await mutateReview(reviewId, (stored) => {
     if (stored.phase !== "ready" || stored.reviewedSha !== sha) return;
     delete stored.mergeGate;
-    note(stored, "system", unreadText, by ? { by } : {});
+    note(stored, "system", notRunText, by ? { by } : {});
     outcome.landed = true;
   });
   logger.info(
-    { audit: true, action: "review.merge_gate", review: reviewId, sha, passed: false, unread: true, landed: outcome.landed, by },
-    "PR review merge gate could not read the CI",
+    { audit: true, action: "review.merge_gate", review: reviewId, sha, passed: false, notRun: true, landed: outcome.landed, by },
+    "PR review merge gate did not run",
   );
   if (outcome.landed) {
-    await notifyBoth(after, `review:${reviewId}:merge_gate_unread:${sha}`, `PR #${after.prNumber}: ${unreadText}`, "warning");
+    await notifyBoth(after, `review:${reviewId}:merge_gate_not_run:${sha}`, `PR #${after.prNumber}: ${notRunText}`, "warning");
   }
 }
 
@@ -1011,7 +1005,8 @@ export async function submitAuthorResponse(
     r.nudges = 0;
     delete r.usageLimitWait;
     delete r.usageLimitResumes;
-    r.round += 1;
+    if (r.round < MAX_ROUNDS) r.round += 1;
+    else r.lastSubmitRound = r.round - 1;
     r.phase = "reviewing";
     note(r, "system", `Rodada ${r.round} de ${MAX_ROUNDS}: o revisor confere só o diff.`);
     opened = true;
@@ -1105,7 +1100,9 @@ export async function requestSuggestions(reviewId: string, findingIds: string[],
  * In `impasse` with the reviewer's round delivered, for whatever reason, it moves to `ready` when the last
  * stuck item is released; without it, it only records (the way out is `retryReview`). Otherwise, it only records.
  */
-export async function decideQuestion(reviewId: string, findingId: string, decision: Decision, by: string): Promise<Review> {
+export async function decideQuestion(
+  reviewId: string, findingId: string, decision: Decision, by: string, answer?: string,
+): Promise<Review> {
   if (!["block", "drop", "keep", "accept_risk"].includes(decision)) throw new Error(`decisão inválida: ${String(decision)}`);
   let recompute = false as boolean;
   const after = await mutateReview(reviewId, (r) => {
@@ -1120,13 +1117,15 @@ export async function decideQuestion(reviewId: string, findingId: string, decisi
     if (f.severity === "question" && decision === "keep") {
       throw new Error(`keep vale para bloqueante travado; na dúvida ${findingId} decida block, drop ou accept_risk`);
     }
-    if (f.humanDecision === decision) return;
+    if (f.humanDecision === decision && f.humanAnswer === answer) return;
     f.humanDecision = decision;
+    if (answer === undefined) delete f.humanAnswer;
+    else f.humanAnswer = answer;
     if (decision === "accept_risk") f.status = "accepted_risk";
     else if (decision === "drop") f.status = "dropped";
     else if (f.status === "dropped" || f.status === "accepted_risk") f.status = "open";
     const said: Record<Decision, string> = { block: "bloqueia", keep: "mantém o bloqueio", drop: "retira", accept_risk: "aceita o risco" };
-    note(r, "human", `Decisão humana em ${findingId}: ${said[decision]}.`, { items: [{ id: f.id, status: f.status }], by });
+    note(r, "human", `Decisão humana em ${findingId}: ${said[decision]}.`, { items: [{ id: f.id, status: f.status, reply: answer }], by });
 
     if (r.phase === "reviewing") {
       // In the middle of the reviewer's round, what closes the phase is their submit.
@@ -1140,11 +1139,16 @@ export async function decideQuestion(reviewId: string, findingId: string, decisi
       // here would ask for an Approve of code nobody looked at (and a "fixed" without a commit would merge
       // the bug). The decision stays recorded; the way out is "tentar de novo", and the reviewer's submit honours it.
       if (r.lastSubmitRound !== r.round) return;
-      // With the round checked, the impasse (for whatever reason) leaves with the last released item;
-      // "manter" holds it (the dev resolves it by hand; the rest leaves through retryReview).
-      if (phaseAfterReviewerRound(r).phase !== "ready") return;
-      r.phase = "ready";
-      r.impasseReason = undefined;
+      const authorTakesHumanOrder = answer !== undefined && (decision === "keep" || decision === "block");
+      if (authorTakesHumanOrder) {
+        r.phase = "fixing";
+        r.impasseReason = undefined;
+        r.nudges = 0;
+      } else {
+        if (phaseAfterReviewerRound(r).phase !== "ready") return;
+        r.phase = "ready";
+        r.impasseReason = undefined;
+      }
     } else {
       return;
     }

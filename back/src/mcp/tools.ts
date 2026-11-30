@@ -91,9 +91,18 @@ export const reviewFinding = z.object({
   ...findingFields,
   // An empty ref is NOT refused here: the model downgrades that blocking to a suggestion (one rule, one place).
   proof: findingProof.optional().describe("required for blocking: without it the server downgrades the finding to a suggestion"),
+  answerOptions: z.array(z.string().trim().min(1).max(300)).min(2).max(3).optional()
+    .describe("required for question: 2 or 3 concrete answers the person picks from, the one you recommend first"),
   introducedInRound: z.number().int().min(1).max(MAX_ROUNDS).optional()
     .describe("round 2+: the current round, ONLY for a bug the author's own fix created"),
-}).superRefine(requireExplainedFinding);
+}).superRefine((finding, ctx) => {
+  requireExplainedFinding(finding, ctx);
+  if (finding.severity === "question" && !finding.answerOptions) {
+    ctx.addIssue({
+      code: "custom", path: ["answerOptions"], message: "answerOptions is required for question: 2 or 3 concrete answers, the recommended one first",
+    });
+  }
+});
 
 const analysisDimension = z.enum(ANALYSIS_DIMENSIONS);
 
@@ -569,12 +578,12 @@ export function registerMaestroTools(server: McpServer, actor: string): void {
     "vibehub_deliver",
     {
       description:
-        "Deliver a card: push its branch, open (or reuse) a pull request to `branch`, read the PR's GitHub CI, " +
-        "and — ONLY when `authorized` is true and the CI is green — merge the PR with a merge commit " +
+        "Deliver a card: push its branch, open (or reuse) a PR to `branch`, and ONLY when `authorized` is true run " +
+        "the repo's verify:changed on the commit that goes in and, if green, merge the PR with a merge commit " +
         "(never a squash). All git/gh runs as the GitHub account of whoever sent the card its latest order (else the project's). Returns { prUrl, " +
-        "merged, reason }: `reason` is 'merged', 'merge_queued' (CI running: " +
-        "do NOT end your turn till MERGED or the output says; never call again), 'gate' (CI red), " +
-        "'no_ci' (no GitHub CI: never merged from here; the repo needs a GitHub Actions workflow on every PR), 'unauthorized' " +
+        "merged, reason }: `reason` is 'merged', 'merge_queued' (verifying: " +
+        "do NOT end your turn till MERGED or the output says; never call again), 'gate' (verification red: fix, deliver again), " +
+        "'no_verify_script' (add a verify:changed script to package.json), 'unauthorized' " +
         "(prepared the PR but was not told to merge: ask the merge as an AskUserQuestion with the options " +
         "'Mergear em <branch> (recomendado)' and 'Não mergear agora'; when the PR declares a blocking item, ask " +
         "the OK for that item first, without recommending the merge), 'locked' (see below), or a git failure. Pass " +
@@ -835,7 +844,7 @@ export function registerMaestroTools(server: McpServer, actor: string): void {
         "anything. Anything left standing goes to the merger's button. When the person giving the order IS " +
         "the merger and already said to merge when it ends (\"terminando pode mergear\", \"mergeia quando " +
         "ficar pronto\"), pass `mergeWhenReady: true`: that order is recorded on the review, so an open " +
-        "SUGGESTION no longer holds the automatic merge (blocking items, questions, a missing Approve, red CI " +
+        "SUGGESTION no longer holds the automatic merge (blocking items, questions, a missing Approve, a red verification " +
         "still do) — never drop that order and leave the PR waiting for a button. \"…e concluir o card\" = " +
         "`concludeWhenMerged: true`: once merged — by itself, by the button or outside the panel — this card moves to " +
         "done by itself. A review ALREADY running (revisao_ativa) takes the same orders through vibehub_deliver " +

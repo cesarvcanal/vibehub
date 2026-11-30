@@ -1,9 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { screen } from "@testing-library/react";
-import { ProjectSidebar } from "@/features/board/components/ProjectSidebar";
-import type { BoardCard, BoardProject } from "@/features/board/api";
-import { renderApp, setupState } from "@/test/render";
-import { get } from "@/lib/api";
+import type { BoardCard } from "@/features/board/api";
+import { renderProjectSidebarWithMockedApi } from "@/test/renderProjectSidebar";
 import { LANGUAGE_KEY, setLanguage } from "@/i18n";
 
 vi.mock("@/lib/api", () => ({
@@ -15,37 +13,9 @@ vi.mock("@/lib/api", () => ({
   del: vi.fn(),
 }));
 
-const mockGet = vi.mocked(get);
-
-const project: BoardProject = { id: "p1", name: "erp-aux", baseBranch: "prod", position: 0, createdAt: 1 };
-
 const analysisCard = (over: Partial<BoardCard> = {}): BoardCard => ({
   id: "c1", projectId: "p1", title: "Análise PR #649", column: "waiting", openedAt: 1, tmuxSession: "vh-c1", worktreeSlug: "analise-649", createdAt: 1, ...over,
 });
-
-function renderSidebarWith(card: BoardCard) {
-  mockGet.mockImplementation((url: string) => {
-    if (url === "/setup/state") return Promise.resolve(setupState());
-    if (url === "/auth/me") return Promise.resolve({ user: { id: "u1", username: "mussa", role: "owner" } });
-    if (url === "/projects/p1/cards") return Promise.resolve({ cards: [card] });
-    return Promise.reject(new Error(`unexpected GET ${url}`));
-  });
-  renderApp(
-    <ProjectSidebar
-      projects={[project]}
-      selectedProjectId="p1"
-      selectedCardId={null}
-      mobileOpen={false}
-      onCloseMobile={vi.fn()}
-      onSelectProject={vi.fn()}
-      onOpenCard={vi.fn()}
-      onReorder={vi.fn()}
-      onNewProject={vi.fn()}
-      onNewCard={vi.fn()}
-      onDeleteProject={vi.fn()}
-    />,
-  );
-}
 
 describe("ProjectSidebar — merge da análise rodando no card", () => {
   beforeEach(() => {
@@ -59,13 +29,13 @@ describe("ProjectSidebar — merge da análise rodando no card", () => {
   });
 
   it("card com analysisMerging mostra a linha verde de merge rodando, fora do painel", async () => {
-    renderSidebarWith(analysisCard({ analysisMerging: true }));
+    renderProjectSidebarWithMockedApi([analysisCard({ analysisMerging: true })]);
     expect(await screen.findByText("Análise PR #649")).toBeInTheDocument();
     expect(screen.getByText("mergeando o PR…")).toBeInTheDocument();
   });
 
   it("card sem merge rodando não mostra a linha", async () => {
-    renderSidebarWith(analysisCard());
+    renderProjectSidebarWithMockedApi([analysisCard()]);
     expect(await screen.findByText("Análise PR #649")).toBeInTheDocument();
     expect(screen.queryByText("mergeando o PR…")).not.toBeInTheDocument();
   });

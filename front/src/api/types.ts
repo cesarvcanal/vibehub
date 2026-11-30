@@ -301,11 +301,13 @@ export interface PlatformFailureNotice {
   firstSeenAt: number;
   lastSeenAt: number;
   details?: Pick<PlatformFailure, "symptom" | "component" | "evidence" | "reproduction" | "hypothesis" | "narrative" | "narrativeUnavailable" | "investigationReport" | "previousInvestigationReport">;
+  hasOpenInvestigationCard?: true;
 }
 
 export interface PlatformFailureInvestigation {
   failure: PlatformFailure;
   card: { id: string; projectId: string; title: string };
+  isNewInvestigation: boolean;
 }
 
 export interface ScreenErrorReport {
@@ -855,6 +857,7 @@ export interface ReviewSummary {
   phase: ReviewPhase;
   /** 1-based; the server stops at 3. */
   round: number;
+  side?: "author" | "hub";
   /**
    * Doubts no human decided yet — only on a card's summary, and only when there is one. With the
    * review in `reviewing`, the line reads "aguardando decisão" instead of the AIs' round.
@@ -868,7 +871,7 @@ export interface ReviewSummary {
    * base while the author's AI brings it in (`conflict`) or past the orders it gets (`conflictFailed`): not
    * "ready to merge".
    */
-  mergeGateState?: "running" | "fixing" | "failed" | "conflict" | "conflictFailed" | "noCi";
+  mergeGateState?: "running" | "fixing" | "failed" | "conflict" | "conflictFailed" | "noVerifyScript";
 }
 
 export interface FindingProof {
@@ -893,6 +896,8 @@ export interface Finding {
   authorReply?: string;
   reviewerReply?: string;
   humanDecision?: FindingDecision;
+  answerOptions?: string[];
+  humanAnswer?: string;
   /** A suggestion someone already sent the author to apply; while it stays open it is not offered again. */
   requested?: { by: string; at: number };
 }
@@ -945,7 +950,7 @@ export interface AnalysisReadModel {
 
 export const DELIVER_REASONS = [
   "merged", "gate", "locked", "unauthorized", "push_failed", "pr_failed", "merge_failed", "conflict", "head_moved",
-  "review_active", "pushed", "undocumented", "comments_failed", "no_ci", "merge_queued",
+  "review_active", "pushed", "undocumented", "comments_failed", "no_verify_script", "merge_queued",
 ] as const;
 export type DeliverReason = (typeof DELIVER_REASONS)[number];
 
@@ -965,7 +970,7 @@ export interface AnalysisMergeGate {
   state: "running" | "passed" | "failed";
   output?: string;
   at: number;
-  noCi?: true;
+  noVerifyScript?: true;
 }
 
 export interface AnalysisMergeRefusal {
@@ -1077,7 +1082,7 @@ export interface MergeGate {
   conflict?: true;
   /** Past the automatic reruns: nothing runs it again without a person. */
   exhausted?: true;
-  noCi?: true;
+  noVerifyScript?: true;
 }
 
 export interface ReviewFleetAgent {

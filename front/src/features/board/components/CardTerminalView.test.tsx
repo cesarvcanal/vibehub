@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient } from "@tanstack/react-query";
-import { useLocation } from "react-router-dom";
+import { RouterSearch } from "@/test/RouterSearch";
 import { CardTerminalView } from "@/features/board/components/CardTerminalView";
 import { renderApp, testQueryClient } from "@/test/render";
 import { get, patch, post } from "@/lib/api";
@@ -1862,19 +1862,13 @@ describe("CardTerminalView — ?review=1 opens the panel", () => {
   });
   afterEach(() => localStorage.clear());
 
-  /** The URL the router holds, so a test can see what the card view did to it. */
-  function Url() {
-    const { search } = useLocation();
-    return <output data-testid="url">{search}</output>;
-  }
-
   function renderAt(route: string) {
     const client = testQueryClient();
     client.setQueryData(cardsKey(project.id), [withReview]);
     writeCardMode("c1", "terminal");
     return renderApp(
       <>
-        <Url />
+        <RouterSearch />
         <CardTerminalView project={project} cardId="c1" onBack={vi.fn()} />
       </>,
       { queryClient: client, route },

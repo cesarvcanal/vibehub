@@ -1,7 +1,7 @@
 import * as React from "react";
 import { Link } from "react-router-dom";
-import { Check, ChevronRight, ExternalLink, FileDiff, Loader2, SquareTerminal, X } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
+import { Check, ChevronRight, ExternalLink, FileDiff, ListChecks, Loader2, SquareTerminal, X } from "lucide-react";
+import { BADGE_ACCENT, BADGE_TEXT, Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import type { Finding, FindingDecision, FindingSeverity, Review, ReviewFleetRun, ReviewPhase, ReviewWorking } from "@/api/types";
 import type { RunAgentDetail } from "@/features/board/components/ReviewFleet";
@@ -16,6 +16,8 @@ import {
 import { formatResetAt } from "@/features/board/lib/planUsage";
 import { t as translate, useT } from "@/i18n";
 import { cn } from "@/lib/utils";
+import { listDecisionChoices } from "@/features/review/lib/decisionChoices";
+import type { DecisionChoice, DecisionStanding } from "@/features/review/types/decisionChoice";
 
 /**
  * What the PR review's panel DRAWS, from props alone: the review, who is working right now, who may
@@ -46,7 +48,7 @@ export interface ReviewPanelViewProps {
   onMerge: () => void;
   onRetry: () => void;
   onCancel: () => void;
-  onDecide: (finding: Finding, decision: FindingDecision) => void;
+  onDecide: (finding: Finding, decision: FindingDecision, answer?: string) => void;
   /** What to do with open suggestions: `apply` goes to the author's AI, `skip` leaves the list. */
   /** `done` runs only when the server took it: a refused send keeps the person's choices. */
   onDecideSuggestions: (choice: { apply: string[]; skip: string[] }, done: () => void) => void;
@@ -80,12 +82,11 @@ export function ReviewPanelView(props: ReviewPanelViewProps) {
   // waits for it to finish instead of racing it.
   const authorOnReadyPr = review.phase === "ready" && working.author;
 
-  const decisionsFor = (f: Finding): FindingDecision[] => {
-    if (!actions.decide) return [];
-    // Doubts wait for the human reviewer; in an impasse the stuck items wait for the same person.
-    if (pending.has(f.id)) return ["block", "accept_risk", "drop"];
-    if (stuck.has(f.id)) return f.severity === "blocking" && !keptStuck.has(f.id) ? ["keep", "accept_risk"] : ["accept_risk"];
-    return [];
+  const decisionStandingOf = (finding: Finding): DecisionStanding | null => {
+    if (!actions.decide) return null;
+    if (pending.has(finding.id)) return "pending";
+    if (!stuck.has(finding.id)) return null;
+    return finding.severity === "blocking" && !keptStuck.has(finding.id) ? "stuck" : "held";
   };
 
   return (
@@ -148,7 +149,7 @@ export function ReviewPanelView(props: ReviewPanelViewProps) {
         <FindingsList
           review={review}
           busy={busy}
-          decisionsFor={decisionsFor}
+          decisionStandingOf={decisionStandingOf}
           canRequest={actions.request}
           onDecide={onDecide}
           onDecideSuggestions={onDecideSuggestions}
@@ -355,14 +356,21 @@ export function TabButton({ active, onClick, children }: { active: boolean; onCl
  */
 const GROUPS: FindingSeverity[] = ["question", "blocking", "improvement", "suggestion", "refuted"];
 
+function emptyFindingsTextKey(review: Review): string {
+  if (review.lastSubmitRound !== undefined) return "review.list.empty.none";
+  if (review.phase === "reviewing") return "review.list.empty.reviewing";
+  if (review.phase === "cancelled") return "review.list.empty.cancelled";
+  return "review.list.empty.unsubmitted";
+}
+
 function FindingsList({
-  review, busy, decisionsFor, canRequest, onDecide, onDecideSuggestions,
+  review, busy, decisionStandingOf, canRequest, onDecide, onDecideSuggestions,
 }: {
   review: Review;
   busy: boolean;
-  decisionsFor: (f: Finding) => FindingDecision[];
+  decisionStandingOf: (f: Finding) => DecisionStanding | null;
   canRequest: boolean;
-  onDecide: (finding: Finding, decision: FindingDecision) => void;
+  onDecide: (finding: Finding, decision: FindingDecision, answer?: string) => void;
   onDecideSuggestions: (choice: { apply: string[]; skip: string[] }, done: () => void) => void;
 }) {
   const t = useT();
@@ -391,7 +399,14 @@ function FindingsList({
   const [showResolved, setShowResolved] = React.useState(false);
 
   if (review.findings.length === 0) {
-    return <p className="py-6 text-center text-xs text-muted-foreground">{t("review.list.empty")}</p>;
+    return (
+      <div data-testid="findings-empty" className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center">
+        <ListChecks aria-hidden className="h-6 w-6 text-muted-foreground/60" />
+        <p className="max-w-xs text-xs leading-relaxed text-muted-foreground">
+          {t(emptyFindingsTextKey(review))}
+        </p>
+      </div>
+    );
   }
   return (
     <div className="space-y-4 py-1 pr-1">
@@ -405,13 +420,12 @@ function FindingsList({
         const choosing = severity === "suggestion" && canRequest && openSuggestions.length > 0;
         return (
           <section key={severity} data-testid="finding-group" data-severity={severity} className="space-y-2">
-            <header className="space-y-0.5 pr-1">
-              <h4 className="flex items-baseline justify-between gap-2 text-xs font-semibold">
-                <span>
-                  {t(`review.group.${severity}`)} <span className="font-normal text-muted-foreground">({items.length})</span>
-                </span>
+            <header className={cn("space-y-0.5 border-l-2 pl-2 pr-1", BADGE_ACCENT[FINDING_SEVERITY_TONE[severity]])}>
+              <h4 className="flex items-baseline gap-1.5 text-[13px] font-semibold">
+                {t(`review.group.${severity}`)}{" "}
+                <span className="text-xs font-normal tabular-nums text-muted-foreground">({items.length})</span>
               </h4>
-              <p className="text-[11px] text-muted-foreground">{t(`review.group.${severity}.about`)}</p>
+              <p className="text-[11px] leading-snug text-muted-foreground">{t(`review.group.${severity}.about`)}</p>
             </header>
             {choosing ? (
               // Pinned while the list scrolls under it: with eight suggestions, the confirm must not
@@ -455,8 +469,8 @@ function FindingsList({
                   key={f.id}
                   finding={f}
                   busy={busy}
-                  decisions={decisionsFor(f)}
-                  onDecide={(d) => onDecide(f, d)}
+                  standing={decisionStandingOf(f)}
+                  onDecide={(decision, answer) => onDecide(f, decision, answer)}
                   suggestion={choosing && openSuggestions.includes(f.id) ? { choice: choices.get(f.id) ?? null, onChoose: (c) => choose(f.id, c) } : undefined}
                 />
               ))}
@@ -478,7 +492,7 @@ function FindingsList({
           {showResolved ? (
             <ul data-testid="findings-resolved" className="space-y-1.5 opacity-80">
               {resolved.map((f) => (
-                <FindingCard key={f.id} finding={f} busy={busy} decisions={decisionsFor(f)} onDecide={(d) => onDecide(f, d)} />
+                <FindingCard key={f.id} finding={f} busy={busy} standing={decisionStandingOf(f)} onDecide={(decision, answer) => onDecide(f, decision, answer)} />
               ))}
             </ul>
           ) : null}
@@ -509,6 +523,8 @@ function AutonomyLine({ review }: { review: Review }) {
 type SuggestionChoice = "apply" | "skip";
 const SUGGESTION_CHOICES: SuggestionChoice[] = ["apply", "skip"];
 
+const DECISION_ANSWER_MAX_CHARS = 2000;
+
 /** What each decision means, said where it is chosen: the title, and the one line of what follows. */
 const CHOICES: Record<FindingDecision, { title: string; desc: string }> = {
   block: { title: "review.choice.block.title", desc: "review.choice.block.desc" },
@@ -526,25 +542,26 @@ const CHOICES: Record<FindingDecision, { title: string; desc: string }> = {
  * person shows its choices — pick one, then confirm.
  */
 function FindingCard({
-  finding: f, decisions, busy, onDecide, suggestion,
+  finding: f, standing, busy, onDecide, suggestion,
 }: {
   finding: Finding;
-  decisions: FindingDecision[];
+  standing: DecisionStanding | null;
   busy: boolean;
-  onDecide: (decision: FindingDecision) => void;
+  onDecide: (decision: FindingDecision, answer?: string) => void;
   /** An open suggestion this person can decide: do it, or not. */
   suggestion?: { choice: SuggestionChoice | null; onChoose: (choice: SuggestionChoice) => void };
 }) {
   const t = useT();
   const [open, setOpen] = React.useState(false);
-  const [choice, setChoice] = React.useState<FindingDecision | null>(null);
   const replies = [
     f.authorReply ? { who: "author" as const, text: f.authorReply } : null,
     f.reviewerReply ? { who: "reviewer" as const, text: f.reviewerReply } : null,
   ].filter((r): r is { who: "author" | "reviewer"; text: string } => r !== null);
   const refuted = f.severity === "refuted";
   const closed = !findingIsOpen(f);
-  const deciding = decisions.length > 0;
+  const choices = listDecisionChoices(f, standing);
+  const deciding = choices.length > 0;
+  const severityTone = FINDING_SEVERITY_TONE[f.severity];
 
   return (
     <li
@@ -553,63 +570,61 @@ function FindingCard({
       data-status={f.status}
       data-deciding={deciding || undefined}
       className={cn(
-        "space-y-1.5 rounded-md border px-2.5 py-2 text-xs",
+        "space-y-1.5 rounded-md border border-l-2 px-3 py-2.5 text-xs",
         deciding ? "border-sky-500/50 bg-sky-500/5"
           : suggestion?.choice === "apply" ? "border-emerald-500/40 bg-emerald-500/5"
             : suggestion?.choice === "skip" ? "border-border/40 bg-card/20"
               : "border-border/60 bg-card/40",
+        BADGE_ACCENT[severityTone],
       )}
     >
-      <div className="flex items-start gap-2">
-        <div className="min-w-0 flex-1 space-y-1">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <Badge tone={FINDING_SEVERITY_TONE[f.severity]} className="px-1.5 text-[10px] font-semibold">
-              {t(`review.severity.${f.severity}`)}
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        <span className={cn("text-[11px] font-semibold", BADGE_TEXT[severityTone], refuted && "line-through")}>
+          {t(`review.severity.${f.severity}`)}
+        </span>
+        {f.commit ? <code className="font-mono text-[10px] text-muted-foreground">{f.commit.slice(0, 7)}</code> : null}
+        <span className="ml-auto flex flex-wrap items-center justify-end gap-1">
+          {f.requested && f.status === "open" ? (
+            <Badge
+              tone="info"
+              className="px-1.5 py-0 text-[10px] font-normal"
+              data-testid="finding-requested"
+              title={t("review.suggestions.requestedAt", { when: requestedAtText(f.requested.at) })}
+            >
+              {t("review.suggestions.requested", { by: f.requested.by })}
             </Badge>
-            {refuted ? null : (
-              <Badge tone={FINDING_STATUS_TONE[f.status]} className="px-1.5 text-[10px] transition-colors duration-500">
-                {t(`review.status.${f.status}`)}
-              </Badge>
-            )}
-            {f.commit ? <code className="font-mono text-[10px] text-muted-foreground">{f.commit.slice(0, 7)}</code> : null}
-            {f.requested && f.status === "open" ? (
-              <Badge
-                tone="info"
-                className="px-1.5 text-[10px]"
-                data-testid="finding-requested"
-                title={t("review.suggestions.requestedAt", { when: requestedAtText(f.requested.at) })}
-              >
-                {t("review.suggestions.requested", { by: f.requested.by })}
-              </Badge>
-            ) : null}
-          </div>
-          <p
-            className={cn(
-              "break-words text-[13px] font-medium leading-snug",
-              (refuted || closed || suggestion?.choice === "skip") && "text-muted-foreground",
-              (refuted || suggestion?.choice === "skip") && "line-through",
-            )}
-          >
-            {f.title}
-          </p>
-          {f.humanDecision === "keep" && !closed ? <p className="text-[11px] text-amber-300">{t("review.finding.kept")}</p> : null}
-          {f.problem ? <FindingText label={t("review.finding.problem")}>{f.problem}</FindingText> : null}
-          {f.fix ? <FindingText label={t("review.finding.fix")}>{f.fix}</FindingText> : null}
-          <dl className="space-y-0.5 text-[11px]">
-            {f.file ? (
-              <FindingFact label={t("review.finding.where")}>
-                <span className="break-all font-mono">{f.line !== undefined ? `${f.file}:${f.line}` : f.file}</span>
-              </FindingFact>
-            ) : null}
-            {f.proof ? (
-              <FindingFact label={t("review.finding.why")}>
-                {t(`review.proof.${f.proof.kind}`)} <span className="break-all font-mono">{f.proof.ref}</span>
-                {f.proof.detail ? <span className="block text-foreground/80">{f.proof.detail}</span> : null}
-              </FindingFact>
-            ) : null}
-          </dl>
-        </div>
+          ) : null}
+          {refuted || f.status === "open" ? null : (
+            <Badge tone={FINDING_STATUS_TONE[f.status]} className="px-1.5 py-0 text-[10px] font-normal transition-colors duration-500">
+              {t(`review.status.${f.status}`)}
+            </Badge>
+          )}
+        </span>
       </div>
+      <p
+        className={cn(
+          "break-words text-[13px] font-medium leading-snug",
+          (refuted || closed || suggestion?.choice === "skip") && "text-muted-foreground",
+          (refuted || suggestion?.choice === "skip") && "line-through",
+        )}
+      >
+        {f.title}
+      </p>
+      {f.file ? (
+        <code className="block break-all font-mono text-[10px] text-muted-foreground">{f.line !== undefined ? `${f.file}:${f.line}` : f.file}</code>
+      ) : null}
+      {f.humanDecision === "keep" && !closed ? <p className="text-[11px] text-amber-300">{t("review.finding.kept")}</p> : null}
+      {f.problem ? <FindingText label={t("review.finding.problem")}>{f.problem}</FindingText> : null}
+      {f.fix ? <FindingText label={t("review.finding.fix")}>{f.fix}</FindingText> : null}
+      {f.humanAnswer ? <FindingText label={t("review.finding.answer")}>{f.humanAnswer}</FindingText> : null}
+      {f.proof ? (
+        <p className="break-words text-[11px] text-muted-foreground">
+          <span>{t("review.finding.why")}: </span>
+          <span className="text-foreground/80">{t(`review.proof.${f.proof.kind}`)}</span>{" "}
+          <span className="break-all font-mono">{f.proof.ref}</span>
+          {f.proof.detail ? <span className="block text-foreground/80">{f.proof.detail}</span> : null}
+        </p>
+      ) : null}
 
       {replies.length > 0 ? (
         <div>
@@ -659,45 +674,86 @@ function FindingCard({
         </div>
       ) : null}
 
-      {deciding ? (
-        <fieldset className="space-y-1.5 rounded-md border border-sky-500/30 bg-background/40 p-2">
-          <legend className="px-1 text-[11px] font-semibold text-sky-300">{t("review.choice.legend")}</legend>
-          <div role="radiogroup" aria-label={t("review.choice.legend")} className="space-y-1">
-            {decisions.map((d) => (
-              <label
-                key={d}
-                className={cn(
-                  "flex cursor-pointer items-start gap-2 rounded-md border px-2 py-1.5 transition-colors",
-                  choice === d ? "border-sky-400/70 bg-sky-500/10" : "border-border/60 hover:bg-card/60",
-                )}
-              >
-                <input
-                  type="radio"
-                  name={`decision-${f.id}`}
-                  value={d}
-                  checked={choice === d}
-                  onChange={() => setChoice(d)}
-                  className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-sky-400"
-                />
-                <span className="min-w-0">
-                  <span className="block text-xs font-medium">{t(CHOICES[d].title)}</span>
-                  <span className="block text-[11px] text-muted-foreground">{t(CHOICES[d].desc)}</span>
-                </span>
-              </label>
-            ))}
-          </div>
-          <Button
-            type="button"
-            size="sm"
-            className="h-7 w-full text-xs"
-            disabled={busy || choice === null}
-            onClick={() => choice && onDecide(choice)}
-          >
-            {t("review.choice.confirm")}
-          </Button>
-        </fieldset>
-      ) : null}
+      {deciding ? <DecisionBox findingId={f.id} choices={choices} busy={busy} onDecide={onDecide} /> : null}
     </li>
+  );
+}
+
+function choiceTitle(choice: DecisionChoice, t: ReturnType<typeof useT>): string {
+  if (choice.kind === "comment") return t("review.choice.comment.title");
+  const title = choice.kind === "answer" ? choice.answer : t(CHOICES[choice.decision].title);
+  return choice.recommended ? `${title} ${t("review.choice.recommended")}` : title;
+}
+
+function choiceDescription(choice: DecisionChoice, t: ReturnType<typeof useT>): string {
+  if (choice.kind === "comment") return t("review.choice.comment.desc");
+  if (choice.kind === "answer") return t("review.choice.answer.desc");
+  return t(CHOICES[choice.decision].desc);
+}
+
+function DecisionBox({
+  findingId, choices, busy, onDecide,
+}: {
+  findingId: string;
+  choices: DecisionChoice[];
+  busy: boolean;
+  onDecide: (decision: FindingDecision, answer?: string) => void;
+}) {
+  const t = useT();
+  const [pickedKey, setPickedKey] = React.useState<string | null>(null);
+  const [comment, setComment] = React.useState("");
+  const picked = choices.find((choice) => choice.key === pickedKey) ?? null;
+  const trimmedComment = comment.trim();
+  const canConfirm = !busy && picked !== null && (picked.kind !== "comment" || trimmedComment !== "");
+
+  const confirm = () => {
+    if (!picked) return;
+    if (picked.kind === "answer") onDecide(picked.decision, picked.answer);
+    else if (picked.kind === "comment") onDecide(picked.decision, trimmedComment);
+    else onDecide(picked.decision);
+  };
+
+  return (
+    <fieldset className="space-y-1.5 rounded-md border border-sky-500/30 bg-background/40 p-2">
+      <legend className="px-1 text-[11px] font-semibold text-sky-300">{t("review.choice.legend")}</legend>
+      <div role="radiogroup" aria-label={t("review.choice.legend")} className="space-y-1">
+        {choices.map((choice) => (
+          <label
+            key={choice.key}
+            className={cn(
+              "flex cursor-pointer items-start gap-2 rounded-md border px-2 py-1.5 transition-colors",
+              pickedKey === choice.key ? "border-sky-400/70 bg-sky-500/10" : "border-border/60 hover:bg-card/60",
+            )}
+          >
+            <input
+              type="radio"
+              name={`decision-${findingId}`}
+              value={choice.key}
+              checked={pickedKey === choice.key}
+              onChange={() => setPickedKey(choice.key)}
+              className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-sky-400"
+            />
+            <span className="min-w-0">
+              <span data-choice-title className="block break-words text-xs font-medium">{choiceTitle(choice, t)}</span>
+              <span className="block text-[11px] text-muted-foreground">{choiceDescription(choice, t)}</span>
+            </span>
+          </label>
+        ))}
+      </div>
+      {picked?.kind === "comment" ? (
+        <textarea
+          aria-label={t("review.choice.comment.label")}
+          value={comment}
+          onChange={(event) => setComment(event.target.value)}
+          maxLength={DECISION_ANSWER_MAX_CHARS}
+          rows={3}
+          className="w-full resize-y rounded-md border border-input bg-background px-2 py-1.5 text-xs placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        />
+      ) : null}
+      <Button type="button" size="sm" className="h-7 w-full text-xs" disabled={!canConfirm} onClick={confirm}>
+        {t("review.choice.confirm")}
+      </Button>
+    </fieldset>
   );
 }
 
@@ -710,19 +766,12 @@ function FindingText({ label, children }: { label: string; children: string }) {
   const [open, setOpen] = React.useState(false);
   const long = children.length > FOLDED_TEXT_MIN_CHARS;
   return (
-    <div className="space-y-0.5 text-xs">
-      <p className="text-[11px] font-semibold text-muted-foreground">{label}</p>
-      <p className={cn("whitespace-pre-line break-words leading-relaxed text-foreground/90", long && !open && "line-clamp-4")}>{children}</p>
+    <div className="text-xs">
+      <p className={cn("whitespace-pre-line break-words leading-relaxed text-foreground/90", long && !open && "line-clamp-4")}>
+        <span className="text-muted-foreground">{label}: </span>
+        {children}
+      </p>
       {long ? <FoldedTextToggle isExpanded={open} onToggle={() => setOpen((wasOpen) => !wasOpen)} /> : null}
-    </div>
-  );
-}
-
-function FindingFact({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div className="flex gap-1.5">
-      <dt className="w-14 shrink-0 text-muted-foreground">{label}</dt>
-      <dd className="min-w-0 break-words">{children}</dd>
     </div>
   );
 }
@@ -840,10 +889,10 @@ function MergeGateBanner({ review }: { review: Review }) {
       </p>
     );
   }
-  if (status === "noCi") {
+  if (status === "noVerifyScript") {
     return (
       <p role="alert" className="shrink-0 rounded-md border border-destructive/40 bg-destructive/10 px-2.5 py-1.5 text-xs font-medium text-destructive">
-        {t("review.mergeGate.noCi")}
+        {t("review.mergeGate.noVerifyScript")}
       </p>
     );
   }
@@ -988,7 +1037,7 @@ function stageText(review: Review, authorWorking: boolean, t: typeof translate):
       if (gateStatus === "running") return t("review.stage.gateRunning");
       if (gateStatus === "conflict") return t("review.stage.gateConflict");
       if (gateStatus === "conflictFailed") return t("review.stage.gateConflictFailed");
-      if (gateStatus === "noCi") return t("review.stage.gateNoCi");
+      if (gateStatus === "noVerifyScript") return t("review.stage.gateNoVerifyScript");
       return t("review.stage.ready");
     }
     case "impasse":

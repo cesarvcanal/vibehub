@@ -11,8 +11,14 @@ describe("aviso de falha vindo do websocket", () => {
     expect(parsePlatformFailureNotice({ ...VALID, explanation: "texto leigo", details })).toEqual({ ...VALID, explanation: "texto leigo", details });
   });
 
+  it("aceita a marca de card da investigação aberto", () => {
+    expect(parsePlatformFailureNotice({ ...VALID, status: "investigating", hasOpenInvestigationCard: true }))
+      .toEqual({ ...VALID, status: "investigating", hasOpenInvestigationCard: true });
+  });
+
   it.each([
     ["sem id", { ...VALID, id: "" }],
+    ["marca de card da investigação aberto que não é true", { ...VALID, hasOpenInvestigationCard: "sim" }],
     ["origem desconhecida", { ...VALID, source: "telepathy" }],
     ["status desconhecido", { ...VALID, status: "lost" }],
     ["ocorrências que não são número", { ...VALID, occurrences: "2" }],
