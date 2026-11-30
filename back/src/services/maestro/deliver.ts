@@ -4,6 +4,7 @@ import {
   getCard, getCardWithProject, getProject, listCards, assertBranchName, listGithubConnections, recordCardPr, markCardPrMerged, type Card, type Project,
 } from "../board/registry.js";
 import { cardWorkPaths, cardBranch } from "../board/workspace.js";
+import { projectRepoKey } from "../import/import.js";
 import { tokenFor } from "../github/client.js";
 import { resolveIdentity } from "../github/identity.js";
 import { getUserGit } from "../../auth/userGit.js";
@@ -91,6 +92,8 @@ export interface GateResult {
 }
 
 export const FULL_SHA_RE = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i;
+
+const REPO_FULL_NAME_RE = /^[\w.-]+\/[\w.-]+$/;
 
 const OUTPUT_TAIL_BYTES = 4_000;
 
@@ -443,16 +446,16 @@ async function postPrComments(
  * Merge-only step (a)+(b): NO push — find the open PR from `branch` to `target` and print its head.
  * Filtered by head AND base (a card may have a PR to `dev` and another to `prod` from the same
  * branch; `gh pr view <branch>` would pick either). Emits `__VIBEHUB_DELIVER__ head <url> <sha>`, or
- * `__VIBEHUB_DELIVER__ error <stage>` (`nopr` = no open PR there). PURE.
+ * `__VIBEHUB_DELIVER__ error <stage>` (`nopr` = no open PR there). The repository is named (`repo`,
+ * `owner/repo`), not taken from a worktree: a fix card the review never opened has none. PURE.
  */
 export function buildResolvePrScript(
-  containerName: string, token: string, cwd: string, branch: string, target: string,
+  containerName: string, token: string, repo: string, branch: string, target: string,
 ): string {
-  assertSafeRemotePath(cwd);
+  if (!REPO_FULL_NAME_RE.test(repo)) throw new Error(`not a GitHub repository (owner/repo): ${repo}`);
   const body = [
     ...ghTokenPreamble(token),
-    `cd ${shQuote(cwd)} || { echo "${MARKER} error cwd"; exit 0; }`,
-    `if ! J=$(gh pr list --head ${shQuote(branch)} --base ${shQuote(target)} --state open --json url,headRefOid ` +
+    `if ! J=$(gh pr list --repo ${shQuote(repo)} --head ${shQuote(branch)} --base ${shQuote(target)} --state open --json url,headRefOid ` +
       `--jq '.[0] // empty | .url + " " + .headRefOid' 2>&1); then`,
     `  printf '%s\\n' "$J"; echo "${MARKER} error view"; exit 0;`,
     `fi`,
@@ -474,15 +477,11 @@ const MERGE_RETRY_SECONDS = 5;
  * call). A PR in conflict with its base is answered as `__VIBEHUB_DELIVER__ error conflict` without merging.
  * Otherwise emits `__VIBEHUB_DELIVER__ merged` or `__VIBEHUB_DELIVER__ error merge`. PURE.
  */
-export function buildMergeScript(
-  containerName: string, token: string, cwd: string, prUrl: string, matchHead: string,
-): string {
-  assertSafeRemotePath(cwd);
+export function buildMergeScript(containerName: string, token: string, prUrl: string, matchHead: string): string {
   if (!FULL_SHA_RE.test(matchHead)) throw new Error("the merge must be pinned to the full sha the gate passed on");
   const pin = shQuote(matchHead.toLowerCase());
   const body = [
     ...ghTokenPreamble(token),
-    `cd ${shQuote(cwd)} || { echo "${MARKER} error cwd"; exit 0; }`,
     // stderr is not captured: it already goes to the output (`exec 2>&1`), and a warning there must not
     // read as the PR having moved.
     `if ! PR_VIEW=$(gh pr view ${shQuote(prUrl)} --json headRefOid,number,mergeable,title --jq '.headRefOid, .number, .mergeable, .title'); then`,
@@ -521,30 +520,44 @@ export const PR_WORKFLOWS_DETECT = [
   `fi`,
 ].join("\n");
 
+export type CiCommit = { pushedFrom: string } | { reviewedSha: string };
+
+function pushedCommitLines(worktree: string, prUrl: string): string[] {
+  assertSafeRemotePath(worktree);
+  return [
+    `cd ${shQuote(worktree)} || { echo "${CI_MARKER} error"; exit 0; }`,
+    `BASE=$(gh pr view ${shQuote(prUrl)} --json baseRefName --jq .baseRefName 2>/dev/null)`,
+    PR_WORKFLOWS_DETECT,
+    `HEAD=$(git rev-parse HEAD)`,
+  ];
+}
+
+function reviewedCommitLines(reviewedSha: string): string[] {
+  const checksAlreadyRegistered = "WF=0";
+  return [checksAlreadyRegistered, `HEAD=${shQuote(reviewedSha)}`];
+}
+
 /**
  * Script for step (c) when the PR has CI: wait for the PR to point at the pushed commit, read `gh pr
  * checks` until nothing is pending (or the wait runs out), then print the last answer read, the reasons
  * GitHub gave each red job (`__VIBEHUB_CI__ annotation <job id> <message>`) and a marker naming the
  * commit it is about (`__VIBEHUB_CI__ done <sha>`). While checks have not been registered yet,
  * a repo with workflows keeps asking for `CI_APPEAR_SECONDS`; one without stops at once.
- * `headSha` replaces the worktree's HEAD as "the pushed commit" in merge-only mode, where nothing was
- * pushed and the commit that counts is the reviewed one. PURE.
+ * `commit` is the worktree whose HEAD was just pushed, or, in merge-only mode, the reviewed commit:
+ * nothing was pushed, it has been on the PR since before the review, and the script runs with no
+ * worktree at all (a fix card the review never opened has none). PURE.
  */
 export function buildCiChecksScript(
-  containerName: string, token: string, cwd: string, prUrl: string, headSha?: string,
+  containerName: string, token: string, prUrl: string, commit: CiCommit,
   opts: { waitForChecks?: boolean } = {},
 ): string {
-  assertSafeRemotePath(cwd);
   const runningChecks = opts.waitForChecks === false
     ? "break"
     : `[ "$i" -lt ${Math.ceil(CI_WAIT_SECONDS / CI_POLL_SECONDS)} ] || break`;
   const appearRounds = Math.ceil(CI_APPEAR_SECONDS / CI_POLL_SECONDS);
   const body = [
     ...ghTokenPreamble(token),
-    `cd ${shQuote(cwd)} || { echo "${CI_MARKER} error"; exit 0; }`,
-    `BASE=$(gh pr view ${shQuote(prUrl)} --json baseRefName --jq .baseRefName 2>/dev/null)`,
-    PR_WORKFLOWS_DETECT,
-    headSha ? `HEAD=${shQuote(headSha)}` : `HEAD=$(git rev-parse HEAD)`,
+    ...("pushedFrom" in commit ? pushedCommitLines(commit.pushedFrom, prUrl) : reviewedCommitLines(commit.reviewedSha)),
     `i=0`,
     `while :; do`,
     `  i=$((i+1))`,
@@ -1116,10 +1129,10 @@ export async function setPrPeople(cardId: string, prUrl: string, people: PrPeopl
 }
 
 async function ciGate(
-  container: string, token: string, cwd: string, prUrl: string, headSha?: string, opts: { waitForChecks?: boolean } = {},
+  container: string, token: string, prUrl: string, commit: CiCommit, opts: { waitForChecks?: boolean } = {},
 ): Promise<GateResult> {
   const out = await hostExecutor().runScript(
-    buildCiChecksScript(container, token, cwd, prUrl, headSha, opts),
+    buildCiChecksScript(container, token, prUrl, commit, opts),
     { timeoutMs: (CI_WAIT_SECONDS + 2 * CI_POLL_SECONDS) * 1000 + 60_000 },
   );
   const ci = parseCiChecks(out.stdout);
@@ -1145,9 +1158,8 @@ export async function readWorktreeHead(cardId: string): Promise<string | null> {
 export async function gateAtCommit(cardId: string, prUrl: string, sha: string): Promise<GateResult> {
   if (!FULL_SHA_RE.test(sha)) throw new Error("gateAtCommit requires the full sha of the reviewed commit");
   const { card, project } = await getCardWithProject(cardId);
-  const { cwd } = cardWorkPaths(project, card);
   const token = await cardConnectionToken(card, project);
-  return await ciGate(config.runner.container, token, cwd, prUrl, sha);
+  return await ciGate(config.runner.container, token, prUrl, { reviewedSha: sha });
 }
 
 /**
@@ -1290,8 +1302,12 @@ async function runDelivery(cardId: string, opts: DeliverOpts): Promise<DeliverRe
   let commented: Pick<DeliverResult, "comments"> = {};
   if (mergeOnly) {
     // (a)+(b) merge-only: nothing is pushed — the PR is read as GitHub has it.
+    const repo = projectRepoKey(project);
+    if (!repo) {
+      return { merged: false, reason: "pr_failed", branch: target, cardBranch: source, ...lock, output: "o projeto do card não tem repositório GitHub" };
+    }
     const out = await hostExecutor().runScript(
-      buildResolvePrScript(container, token, cwd, source, target),
+      buildResolvePrScript(container, token, repo, source, target),
       { timeoutMs: 120_000 },
     );
     const found = parseResolvePr(out.stdout);
@@ -1355,7 +1371,7 @@ async function runDelivery(cardId: string, opts: DeliverOpts): Promise<DeliverRe
 
   const gate: GateResult = mergeOnly && opts.gatePassed
     ? { passed: true, output: "" }
-    : await ciGate(container, token, cwd, prUrl, mergeOnly ? expectedHead : undefined, { waitForChecks: !queueWhileCiRuns }).catch((err: unknown): GateResult => {
+    : await ciGate(container, token, prUrl, mergeOnly ? { reviewedSha: expectedHead } : { pushedFrom: cwd }, { waitForChecks: !queueWhileCiRuns }).catch((err: unknown): GateResult => {
       logger.warn({ card: card.worktreeSlug, detail: (err as Error).message }, "gate could not run — treating as red");
       return { passed: false, output: (err as Error).message };
     });
@@ -1440,7 +1456,7 @@ async function runDelivery(cardId: string, opts: DeliverOpts): Promise<DeliverRe
     };
   }
   const mergeOut = await hostExecutor().runScript(
-    buildMergeScript(container, token, cwd, prUrl, pin),
+    buildMergeScript(container, token, prUrl, pin),
     { timeoutMs: 120_000 },
   );
   const { merged, output, movedTo, conflict } = parseMerge(mergeOut.stdout);

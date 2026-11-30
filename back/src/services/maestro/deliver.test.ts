@@ -76,9 +76,9 @@ function wireMergeOnly(head: string, over: { ci?: string; merge?: string; resolv
 const scripts = () => runScript.mock.calls.map((c) => (c as unknown as string[])[0]);
 const mergeRan = () => scripts().some((s) => s.includes("gh pr merge"));
 
-async function makeCard() {
+async function makeCard(repoFullName?: string) {
   const { deliver, registry } = await load();
-  const p = await registry.createProject({ name: "billing" });
+  const p = await registry.createProject({ name: "billing", repoFullName });
   const c = await registry.createCard({ projectId: p.id, title: "the fix" });
   return { deliver, registry, project: p, card: c };
 }
@@ -267,7 +267,7 @@ describe("push do card de análise numa PR que já foi mergeada (git de verdade)
 describe("buildMergeScript", () => {
   it("merges with a merge commit, never a squash, token over stdin", async () => {
     const { deliver } = await load();
-    const s = deliver.buildMergeScript("vibehub-runner", TOKEN, "/work/scratch/x", PR, HEAD_SHA);
+    const s = deliver.buildMergeScript("vibehub-runner", TOKEN, PR, HEAD_SHA);
     expect(s).toContain(`gh pr merge '${PR}' --merge --match-head-commit '${HEAD_SHA}'`);
     expect(s).not.toContain("--squash");
     const dockerLine = s.split("\n").find((l) => l.startsWith("docker exec")) ?? "";
@@ -276,7 +276,7 @@ describe("buildMergeScript", () => {
 
   it("always pinned: a merge without the full sha the gate passed on is refused before any shell", async () => {
     const { deliver } = await load();
-    const build = (sha: string) => deliver.buildMergeScript("vibehub-runner", TOKEN, "/work/scratch/x", PR, sha);
+    const build = (sha: string) => deliver.buildMergeScript("vibehub-runner", TOKEN, PR, sha);
     expect(() => build("")).toThrow(/sha/);
     expect(() => build("abc1234")).toThrow(/sha/);
     expect(() => build(`${HEAD_SHA}'; rm -rf /; '`)).toThrow(/sha/);
@@ -307,7 +307,7 @@ describe("buildMergeScript", () => {
       ].join("\n"), { mode: 0o755 });
       await writeFile(join(root, "bin", "sleep"), ["#!/bin/bash", 'echo "sleep $*" >> "$ROOT/log"'].join("\n"), { mode: 0o755 });
       await writeFile(join(root, "merge-errors"), mergeErrors.map((error) => `${error}\n`).join(""));
-      const lines = deliver.buildMergeScript("vibehub-runner", TOKEN, root, PR, pin).split("\n");
+      const lines = deliver.buildMergeScript("vibehub-runner", TOKEN, PR, pin).split("\n");
       const inner = lines.slice(lines.findIndex((l) => l.startsWith("docker exec")) + 1, -1).join("\n");
       const env = { PATH: `${join(root, "bin")}:${process.env.PATH}`, ROOT: root, FAKE_HEAD: prHead, FAKE_TITLE: prTitle, FAKE_VIEW_ERROR: viewError, FAKE_MERGEABLE: mergeable };
       const stdout = execFileSync("bash", ["-s"], { input: inner, env, encoding: "utf8" });
@@ -523,7 +523,7 @@ describe("parseCiChecks", () => {
 describe("buildCiChecksScript", () => {
   it("polls with the card's token over stdin, bounded, and waits for checks to appear only when the repo has workflows", async () => {
     const { deliver } = await load();
-    const s = deliver.buildCiChecksScript("vibehub-runner", TOKEN, "/work/scratch/x", PR);
+    const s = deliver.buildCiChecksScript("vibehub-runner", TOKEN, PR, { pushedFrom: "/work/scratch/x" });
     const dockerLine = s.split("\n").find((l) => l.startsWith("docker exec")) ?? "";
     expect(dockerLine).not.toContain(TOKEN);
     expect(s).toContain(`gh pr checks '${PR}' --json name,bucket,link`);
@@ -557,7 +557,7 @@ describe("buildCiChecksScript", () => {
       "esac",
     ].join("\n"), { mode: 0o755 });
     await writeFile(join(root, "bin", "git"), "#!/bin/bash\n[ \"$1\" = rev-parse ] && echo \"$FAKE_HEAD\"; exit 0\n", { mode: 0o755 });
-    const script = deliver.buildCiChecksScript("vibehub-runner", TOKEN, root, PR, undefined, { waitForChecks: false });
+    const script = deliver.buildCiChecksScript("vibehub-runner", TOKEN, PR, { pushedFrom: root }, { waitForChecks: false });
     const env = { PATH: `${join(root, "bin")}:${await pathWithFakeDocker()}`, ROOT: root, FAKE_HEAD: HEAD_SHA, FAKE_CHECKS: checks, FAKE_ANNOTATIONS: annotations };
     const stdout = execFileSync("bash", ["-c", script], { env, encoding: "utf8" });
     const ghCalls = await readFile(join(root, "log"), "utf8");
@@ -1056,8 +1056,16 @@ describe("deliver no modo só-merge (botão de merge da revisão de PR)", () => 
   const REVIEWED = "a".repeat(40);
   const MOVED = "b".repeat(40);
 
-  it("mergeOnly não dá push e recusa head_moved", async () => {
+  it("mergeOnly num projeto sem repositório GitHub recusa com o motivo, sem rodar script", async () => {
     const { deliver, card } = await makeCard();
+    wireMergeOnly(REVIEWED);
+    const out = await deliver.deliver(card.id, { branch: "dev", authorized: true, mergeOnly: true, expectedHeadSha: REVIEWED });
+    expect(out).toMatchObject({ merged: false, reason: "pr_failed", output: "o projeto do card não tem repositório GitHub" });
+    expect(runScript).not.toHaveBeenCalled();
+  });
+
+  it("mergeOnly não dá push e recusa head_moved", async () => {
+    const { deliver, card } = await makeCard("acme/repo");
     wireMergeOnly(MOVED);
     const out = await deliver.deliver(card.id, { branch: "dev", authorized: true, mergeOnly: true, expectedHeadSha: REVIEWED });
     expect(out).toMatchObject({ merged: false, reason: "head_moved", prUrl: PR, branch: "dev" });
@@ -1073,7 +1081,7 @@ describe("deliver no modo só-merge (botão de merge da revisão de PR)", () => 
   });
 
   it("mergeOnly com o head igual ao revisado: CI lido contra o sha revisado e merge preso a ele", async () => {
-    const { deliver, registry, card } = await makeCard();
+    const { deliver, registry, card } = await makeCard("acme/repo");
     wireMergeOnly(REVIEWED.toUpperCase());
     const out = await deliver.deliver(card.id, { branch: "dev", authorized: true, mergeOnly: true, expectedHeadSha: REVIEWED });
     expect(out).toMatchObject({ merged: true, reason: "merged", prUrl: PR, branch: "dev" });
@@ -1095,7 +1103,7 @@ describe("deliver no modo só-merge (botão de merge da revisão de PR)", () => 
   });
 
   it("mergeOnly com o gate já verde no sha revisado (gatePassed): mergeia sem esperar CI nem rodar a suíte", async () => {
-    const { deliver, card } = await makeCard();
+    const { deliver, card } = await makeCard("acme/repo");
     wireMergeOnly(REVIEWED, { ci: '[{"name":"back","bucket":"fail"}]' });
     const out = await deliver.deliver(card.id, { branch: "dev", authorized: true, mergeOnly: true, expectedHeadSha: REVIEWED, gatePassed: true });
     expect(out).toMatchObject({ merged: true, reason: "merged" });
@@ -1113,7 +1121,7 @@ describe("deliver no modo só-merge (botão de merge da revisão de PR)", () => 
   });
 
   it("mergeOnly: o merge grava mergedAt no PR do card (o PR #7 gravado pela entrega); head movido não grava", async () => {
-    const { deliver, registry, card } = await makeCard();
+    const { deliver, registry, card } = await makeCard("acme/repo");
     // the delivery that opened the PR recorded the base's slot
     wire({ push: `pushed\n__VIBEHUB_DELIVER__ pr ${PR}` });
     await deliver.deliver(card.id, { branch: "dev" });
@@ -1132,7 +1140,7 @@ describe("deliver no modo só-merge (botão de merge da revisão de PR)", () => 
   });
 
   it("mergeOnly: o PR andou durante o gate — head_moved (a revisão reabre), sem merge", async () => {
-    const { deliver, card } = await makeCard();
+    const { deliver, card } = await makeCard("acme/repo");
     wireMergeOnly(REVIEWED, { merge: `__VIBEHUB_DELIVER__ error head_moved ${MOVED}\n` });
     const out = await deliver.deliver(card.id, { branch: "dev", authorized: true, mergeOnly: true, expectedHeadSha: REVIEWED });
     expect(out).toMatchObject({ merged: false, reason: "head_moved", prUrl: PR });
@@ -1140,7 +1148,7 @@ describe("deliver no modo só-merge (botão de merge da revisão de PR)", () => 
   });
 
   it("mergeOnly sem CI: o merge do commit revisado é recusado com no_ci", async () => {
-    const { deliver, card } = await makeCard();
+    const { deliver, card } = await makeCard("acme/repo");
     wireMergeOnly(REVIEWED, { ci: NO_CHECKS });
     const out = await deliver.deliver(card.id, { branch: "dev", authorized: true, mergeOnly: true, expectedHeadSha: REVIEWED });
     expect(out).toMatchObject({ merged: false, reason: "no_ci" });
@@ -1148,7 +1156,7 @@ describe("deliver no modo só-merge (botão de merge da revisão de PR)", () => 
   });
 
   it("mergeOnly: gate vermelho continua barrando", async () => {
-    const { deliver, card } = await makeCard();
+    const { deliver, card } = await makeCard("acme/repo");
     wireMergeOnly(REVIEWED, { ci: '[{"name":"back","bucket":"fail"}]' });
     const out = await deliver.deliver(card.id, { branch: "dev", authorized: true, mergeOnly: true, expectedHeadSha: REVIEWED });
     expect(out).toMatchObject({ merged: false, reason: "gate" });
@@ -1156,7 +1164,7 @@ describe("deliver no modo só-merge (botão de merge da revisão de PR)", () => 
   });
 
   it("mergeOnly sem PR aberto para a base para em pr_failed, sem merge", async () => {
-    const { deliver, card } = await makeCard();
+    const { deliver, card } = await makeCard("acme/repo");
     wireMergeOnly(REVIEWED, { resolve: "__VIBEHUB_DELIVER__ error nopr\n" });
     const out = await deliver.deliver(card.id, { branch: "dev", authorized: true, mergeOnly: true, expectedHeadSha: REVIEWED });
     expect(out).toMatchObject({ merged: false, reason: "pr_failed" });
@@ -1164,7 +1172,7 @@ describe("deliver no modo só-merge (botão de merge da revisão de PR)", () => 
   });
 
   it("card locked mergeia pelo botão do responsável quando a base é a do card", async () => {
-    const { deliver, registry, card } = await makeCard();
+    const { deliver, registry, card } = await makeCard("acme/repo");
     await registry.updateCard(card.id, { base: "dev", locked: true });
     wireMergeOnly(REVIEWED);
     const out = await deliver.deliver(card.id, { branch: "dev", authorized: true, mergeOnly: true, expectedHeadSha: REVIEWED });
@@ -1174,7 +1182,7 @@ describe("deliver no modo só-merge (botão de merge da revisão de PR)", () => 
   });
 
   it("card locked: PR de outra base que não a do card continua locked, sem script nenhum", async () => {
-    const { deliver, registry, card } = await makeCard();
+    const { deliver, registry, card } = await makeCard("acme/repo");
     await registry.updateCard(card.id, { base: "dev", locked: true });
     wireMergeOnly(REVIEWED);
     const out = await deliver.deliver(card.id, { branch: "prod", authorized: true, mergeOnly: true, expectedHeadSha: REVIEWED });
@@ -1183,7 +1191,7 @@ describe("deliver no modo só-merge (botão de merge da revisão de PR)", () => 
   });
 
   it("connectionId: o só-merge sai com o token dessa conexão, não com o do ator do card", async () => {
-    const { deliver, registry, card } = await makeCard();
+    const { deliver, registry, card } = await makeCard("acme/repo");
     const ator = await registry.addGithubConnection({ label: "autor", login: "autor-gh" });
     const merger = await registry.addGithubConnection({ label: "merger", login: "merger-gh" });
     const { setUserGit } = await import("../../auth/userGit.js");
@@ -1199,7 +1207,7 @@ describe("deliver no modo só-merge (botão de merge da revisão de PR)", () => 
   });
 
   it("mergeOnly exige o sha completo do commit revisado", async () => {
-    const { deliver, card } = await makeCard();
+    const { deliver, card } = await makeCard("acme/repo");
     wireMergeOnly(REVIEWED);
     await expect(deliver.deliver(card.id, { authorized: true, mergeOnly: true })).rejects.toThrow(/expectedHeadSha/);
     await expect(deliver.deliver(card.id, { authorized: true, mergeOnly: true, expectedHeadSha: "abc1234" })).rejects.toThrow(/expectedHeadSha/);
@@ -1537,7 +1545,7 @@ describe("leituras e marcações do PR pela URL num card que ainda não abriu (s
   const side = (commits: object[], files: string[]) => JSON.stringify({ unknown: false, commits, files });
 
   async function cardWithoutWorktreeAndFakeGh() {
-    const made = await makeCard();
+    const made = await makeCard("acme/repo");
     const root = await mkdtemp(join(tmpdir(), "vibehub-pr-by-url-"));
     onTestFinished(() => rm(root, { recursive: true, force: true }));
     await mkdir(join(root, "bin"));
@@ -1548,11 +1556,17 @@ describe("leituras e marcações do PR pela URL num card que ainda não abriu (s
       `  "pr view ${PR} --json reviews"*) echo "[]" ;;`,
       `  "pr edit ${PR} --add-assignee"*) ;;`,
       `  "repo view acme/repo"*) echo main ;;`,
+      `  "pr list --repo acme/repo --head "*" --base main "*"--json url,headRefOid"*) echo "${PR} ${REVIEWED}" ;;`,
       `  "pr list --repo acme/repo"*) echo 0 ;;`,
       `  "api -X DELETE repos/acme/repo/git/refs/heads/"*) ;;`,
       `  "api repos/acme/repo/compare/main...${REVIEWED} "*) echo '${side([PR_COMMIT], ["src/auth.ts"])}' ;;`,
       `  "api repos/acme/repo/compare/main...${HEAD} "*) echo '${side([PR_COMMIT, BASE_MERGE], ["src/auth.ts"])}' ;;`,
       `  "api repos/acme/repo/compare/${REVIEWED}...${HEAD} "*) echo '${side([BASE_MERGE], ["src/billing.ts"])}' ;;`,
+      `  "pr view ${PR} --json baseRefName"*) echo main ;;`,
+      `  "pr view ${PR} --json headRefOid --jq"*) echo ${REVIEWED} ;;`,
+      `  "pr checks ${PR} --json name,bucket,link") echo '[{"name":"back","bucket":"pass","link":""}]' ;;`,
+      `  "pr view ${PR} --json headRefOid,number,mergeable,title"*) printf '%s\\n' ${REVIEWED} 7 MERGEABLE "fix: x" ;;`,
+      `  "pr merge ${PR} --merge"*) echo Merged ;;`,
       "  *) echo \"gh falso não conhece: $*\"; exit 1 ;;",
       "esac",
     ].join("\n"), { mode: 0o755 });
@@ -1578,11 +1592,22 @@ describe("leituras e marcações do PR pela URL num card que ainda não abriu (s
     const { deliver, card } = await cardWithoutWorktreeAndFakeGh();
     expect(await run(deliver, card.id)).toEqual(expected);
   });
+
+  it("revisão aprovada sem repasse ao autor: o gate do merge lê o CI do commit aprovado sem a worktree do card de correção", async () => {
+    const { deliver, card } = await cardWithoutWorktreeAndFakeGh();
+    expect(await deliver.gateAtCommit(card.id, PR, REVIEWED)).toMatchObject({ passed: true, headSha: REVIEWED });
+  });
+
+  it("revisão aprovada sem repasse ao autor: o botão de merge mergeia o PR sem a worktree do card de correção", async () => {
+    const { deliver, card } = await cardWithoutWorktreeAndFakeGh();
+    const out = await deliver.deliver(card.id, { branch: "main", authorized: true, mergeOnly: true, expectedHeadSha: REVIEWED, gatePassed: true });
+    expect(out).toMatchObject({ merged: true, reason: "merged", prUrl: PR });
+  });
 });
 
 describe("deliver com revisão de PR ativa no card", () => {
   async function withActiveReview(phase: "reviewing" | "fixing" | "ready" | "merged" | "cancelled" = "reviewing") {
-    const made = await makeCard();
+    const made = await makeCard("acme/repo");
     const store = await import("../review/store.js");
     const now = Date.now();
     await store.insertReview({
@@ -1658,7 +1683,7 @@ describe("deliver com revisão de PR ativa no card", () => {
   });
 
   it("caso real (PR #649): o botão da análise mergeia em só-merge, sem push, achando a PR pela branch dela e preso ao commit analisado", async () => {
-    const { deliver, registry, project } = await makeCard();
+    const { deliver, registry, project } = await makeCard("acme/repo");
     const analysis = await registry.createAnalysisCard({ projectId: project.id, accountSlug: undefined, prBranch: "feat-7", title: "Análise PR #7" });
     wireMergeOnly(HEAD_SHA);
     const out = await deliver.deliver(analysis.id, { branch: "dev", authorized: true, mergeOnly: true, expectedHeadSha: HEAD_SHA, gatePassed: true });
@@ -1678,7 +1703,7 @@ describe("deliver com revisão de PR ativa no card", () => {
   });
 
   it("o só-merge da análise não mergeia a PR de um card bloqueado", async () => {
-    const { deliver, registry, project, card } = await makeCard();
+    const { deliver, registry, project, card } = await makeCard("acme/repo");
     await registry.updateCard(card.id, { base: "dev", locked: true });
     await registry.recordCardPr(card.id, { number: 7, url: PR, base: "dev", branch: "card/x" });
     const analysis = await registry.createAnalysisCard({ projectId: project.id, accountSlug: undefined, prBranch: "card/x", title: "Análise PR #7" });
@@ -2001,7 +2026,7 @@ describe("deliver abre PR documentado (diretriz de PR de todo repositório)", ()
   });
 
   it("só-merge ignora documentação: não empurra, não escreve no PR", async () => {
-    const { deliver, card } = await makeCard();
+    const { deliver, card } = await makeCard("acme/repo");
     const sha = "a".repeat(40);
     runScript.mockImplementation(async (script: string) => {
       if (script.includes("gh pr merge")) return { stdout: "__VIBEHUB_DELIVER__ merged\n", stderr: "" };
