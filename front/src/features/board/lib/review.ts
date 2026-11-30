@@ -91,7 +91,7 @@ export function reviewPill(
       if (live.gate === "running") return { key: "review.pill.gateRunning", tone: "info" };
       if (live.gate === "conflict") return { key: "review.pill.gateConflict", tone: "warn" };
       if (live.gate === "conflictFailed") return { key: "review.pill.gateConflictFailed", tone: "critical" };
-      if (live.gate === "noCi") return { key: "review.pill.gateNoCi", tone: "critical" };
+      if (live.gate === "noVerifyScript") return { key: "review.pill.gateNoVerifyScript", tone: "critical" };
       return { key: "review.pill.ready", tone: "ok" };
     // Blue = needs a person, the same colour the mockup gives it.
     case "impasse":
@@ -326,7 +326,7 @@ export function mergeGateOf(review: Pick<Review, "reviewedSha" | "mergeGate">): 
   return review.mergeGate && review.mergeGate.sha === review.reviewedSha ? review.mergeGate : undefined;
 }
 
-export type MergeGateStatus = "running" | "fixing" | "failed" | "conflict" | "conflictFailed" | "noCi";
+export type MergeGateStatus = "running" | "fixing" | "failed" | "conflict" | "conflictFailed" | "noVerifyScript";
 
 /**
  * Where the merge gate on the approved commit holds the merge: running, red while the author's AI fixes
@@ -340,7 +340,7 @@ export function mergeGateStatus(review: Pick<Review, "reviewedSha" | "mergeGate"
   const gate = mergeGateOf(review);
   if (gate?.state === "running") return "running";
   if (gate?.state !== "failed") return undefined;
-  if (gate.noCi) return "noCi";
+  if (gate.noVerifyScript) return "noVerifyScript";
   if (gate.conflict) return gate.exhausted ? "conflictFailed" : "conflict";
   return gate.exhausted || (gate.autoRetried && gate.failures === undefined) ? "failed" : "fixing";
 }
@@ -418,7 +418,7 @@ interface MergeErrorBody {
 }
 
 /**
- * Sorts a failed `POST /api/reviews/:id/merge`. The request waits for CI (up to ~15 min), so "no
+ * Sorts a failed `POST /api/reviews/:id/merge`. The request waits for the verification (up to ~20 min), so "no
  * answer" is not "refused": the panel keeps reading the review and calls it a success if it turns
  * `merged`; so is the 409 `merging` (a merge is already running). `head_moved` is the 409 the server
  * answers when the PR moved after the approval — and it has already put the review back, which the

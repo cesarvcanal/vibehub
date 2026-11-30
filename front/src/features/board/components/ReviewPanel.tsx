@@ -22,7 +22,7 @@ import { t as translate, useT } from "@/i18n";
  * It READS one thing — the card's review (`GET /api/cards/:id/review`, the active one or the last)
  * — and offers the human moves the server allows, to the people the server lets make them:
  *
- *  - **merge**: the merger and nobody else, only in `ready`. The request waits for CI (up to ~15 min),
+ *  - **merge**: the merger and nobody else, only in `ready`. The request waits for the verification (up to ~20 min),
  *    so while it is open the button reads "Mergeando…" and the panel KEEPS READING: a proxy that
  *    gives up on the long request is not a refusal, and if the review turns `merged` meanwhile that
  *    is the success;
