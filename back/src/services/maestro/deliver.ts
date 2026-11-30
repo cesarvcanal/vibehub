@@ -444,8 +444,7 @@ async function postPrComments(
  * Merge-only step (a)+(b): NO push — find the open PR from `branch` to `target` and print its head.
  * Filtered by head AND base (a card may have a PR to `dev` and another to `prod` from the same
  * branch; `gh pr view <branch>` would pick either). Emits `__VIBEHUB_DELIVER__ head <url> <sha>`, or
- * `__VIBEHUB_DELIVER__ error <stage>` (`nopr` = no open PR there). The repository is named (`repo`,
- * `owner/repo`), not taken from a worktree: a fix card the review never opened has none. PURE.
+ * `__VIBEHUB_DELIVER__ error <stage>` (`nopr` = no open PR there). PURE.
  */
 export function buildResolvePrScript(
   containerName: string, token: string, repo: string, branch: string, target: string,
@@ -540,10 +539,7 @@ function reviewedCommitLines(reviewedSha: string): string[] {
  * checks` until nothing is pending (or the wait runs out), then print the last answer read, the reasons
  * GitHub gave each red job (`__VIBEHUB_CI__ annotation <job id> <message>`) and a marker naming the
  * commit it is about (`__VIBEHUB_CI__ done <sha>`). While checks have not been registered yet,
- * a repo with workflows keeps asking for `CI_APPEAR_SECONDS`; one without stops at once.
- * `commit` is the worktree whose HEAD was just pushed, or, in merge-only mode, the reviewed commit:
- * nothing was pushed, it has been on the PR since before the review, and the script runs with no
- * worktree at all (a fix card the review never opened has none). PURE.
+ * a repo with workflows keeps asking for `CI_APPEAR_SECONDS`; one without stops at once. PURE.
  */
 export function buildCiChecksScript(
   containerName: string, token: string, prUrl: string, commit: CiCommit,
