@@ -1960,6 +1960,8 @@ export const en: Record<string, string> = {
   "platformFailures.openingInvestigation": "Opening the investigation card…",
   "platformFailures.dismissing": "Marking as not a bug…",
   "platformFailures.openInvestigationCard": "Open card",
+  "platformFailures.openOngoingInvestigationCard": "Open the investigation card",
+  "platformFailures.investigatingInOngoingCard": "Being investigated in a card of the vibehub project. Open the card to follow it.",
   "platformFailures.loadError": "Could not load vibehub's failures",
   "platformFailures.plain.backend_error": "vibehub had an internal error while working. Something on screen may not have updated or finished.",
   "platformFailures.plain.slow_turn": "The agent's answers are taking longer than usual to start.",

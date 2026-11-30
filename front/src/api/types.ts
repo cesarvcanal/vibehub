@@ -301,11 +301,13 @@ export interface PlatformFailureNotice {
   firstSeenAt: number;
   lastSeenAt: number;
   details?: Pick<PlatformFailure, "symptom" | "component" | "evidence" | "reproduction" | "hypothesis" | "narrative" | "narrativeUnavailable" | "investigationReport" | "previousInvestigationReport">;
+  hasOpenInvestigationCard?: true;
 }
 
 export interface PlatformFailureInvestigation {
   failure: PlatformFailure;
   card: { id: string; projectId: string; title: string };
+  isNewInvestigation: boolean;
 }
 
 export interface ScreenErrorReport {

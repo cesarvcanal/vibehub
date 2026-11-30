@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { toast } from "sonner";
+import { RouterSearch } from "@/test/RouterSearch";
 import { renderApp } from "@/test/render";
 import { resetLanguage, setLanguage } from "@/i18n";
 import type { PlatformFailureNotice } from "@/api/types";
@@ -116,6 +118,45 @@ describe("aviso de falha do vibehub dentro do card", () => {
     await userEvent.click(await screen.findByRole("button", { name: /ver detalhes/i }));
     await userEvent.click(await screen.findByRole("button", { name: /investigar e corrigir/i }));
     await waitFor(() => expect(post).toHaveBeenCalledWith("/platform-failures/f-medidor/investigate"));
+  });
+
+  it("falha em investigação com o card dela aberto: o dono abre o card que o servidor devolve, sem investigar de novo", async () => {
+    signInAs("owner");
+    post.mockResolvedValueOnce({
+      failure: { ...MEDIDOR, status: "investigating" }, card: { id: "fix-1", projectId: "p-vh", title: "Falha da plataforma: medidor" }, isNewInvestigation: false,
+    });
+    const investigatingNotice: PlatformFailureNotice = { ...MEDIDOR, status: "investigating", hasOpenInvestigationCard: true };
+    renderApp(<><CardFailureNotice cardId="card-1" notices={[investigatingNotice]} /><RouterSearch /></>);
+    await userEvent.click(await screen.findByRole("button", { name: /ver detalhes/i }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).queryByRole("button", { name: /investigar/i })).toBeNull();
+    expect(within(dialog).queryByText(/investigue de novo/i)).toBeNull();
+    await userEvent.click(within(dialog).getByRole("button", { name: /abrir card da investigação/i }));
+    await waitFor(() => expect(screen.getByTestId("url").textContent).toMatch(/project=p-vh.*card=fix-1/));
+    expect(post).toHaveBeenCalledWith("/platform-failures/f-medidor/investigate");
+  });
+
+  it.each([
+    [true, 1],
+    [false, 0],
+  ])("abrir o card da investigação avisa que a investigação é nova só quando o servidor abriu uma (nova: %s)", async (isNewInvestigation, toastCount) => {
+    signInAs("owner");
+    post.mockResolvedValueOnce({
+      failure: { ...MEDIDOR, status: "investigating" }, card: { id: "fix-2", projectId: "p-vh", title: "Falha da plataforma: medidor" }, isNewInvestigation,
+    });
+    renderApp(<><CardFailureNotice cardId="card-1" notices={[{ ...MEDIDOR, status: "investigating", hasOpenInvestigationCard: true }]} /><RouterSearch /></>);
+    await userEvent.click(await screen.findByRole("button", { name: /ver detalhes/i }));
+    await userEvent.click(await screen.findByRole("button", { name: /abrir card da investigação/i }));
+    await waitFor(() => expect(screen.getByTestId("url").textContent).toMatch(/card=fix-2/));
+    expect(vi.mocked(toast.success)).toHaveBeenCalledTimes(toastCount);
+  });
+
+  it("falha em investigação cujo card sumiu: o dono pode investigar de novo", async () => {
+    signInAs("owner");
+    renderNotice([{ ...MEDIDOR, status: "investigating" }]);
+    await userEvent.click(await screen.findByRole("button", { name: /ver detalhes/i }));
+    expect(await screen.findByRole("button", { name: /investigar de novo/i })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /abrir card da investigação/i })).toBeNull();
   });
 
   it("dono descarta pelo aviso do card", async () => {
