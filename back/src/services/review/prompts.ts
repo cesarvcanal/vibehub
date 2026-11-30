@@ -104,6 +104,7 @@ function findingLine(f: Finding): string {
   const blocks = [
     f.problem ? `\n    problema: ${quotedBlock(f.problem, "      ")}` : "",
     f.fix ? `\n    como resolver: ${quotedBlock(f.fix, "      ")}` : "",
+    f.humanAnswer ? `\n    resposta de quem decidiu (faça o que ela diz): ${quotedBlock(f.humanAnswer, "      ")}` : "",
   ].join("");
   return `${head}\n    ${parts.join("; ")}${blocks}`;
 }
@@ -163,7 +164,7 @@ const FINDING_CLASSES = [
 
 const FINDING_FIELDS =
   "findings: [{ severity: \"blocking\" | \"improvement\" | \"suggestion\" | \"question\" | \"refuted\", title, problem, file?, line?, " +
-  "proof?: { kind: \"failing_test\" | \"rule\" | \"scenario\", ref, detail? }, fix }]";
+  "proof?: { kind: \"failing_test\" | \"rule\" | \"scenario\", ref, detail? }, fix, answerOptions? }]";
 
 function classification(): string {
   return [
@@ -190,6 +191,9 @@ function classification(): string {
       "acontece se ficar assim (quem é afetado, o que quebra ou piora). Nada de jargão solto nem só o nome da função.",
     "- fix: como resolver, de forma concreta: o que mudar, em qual arquivo/função e o resultado esperado — o bastante " +
       "para a IA do autor aplicar sem adivinhar. Obrigatório em todo blocking, improvement e suggestion.",
+    "- answerOptions: obrigatório em question: 2 ou 3 respostas concretas para a pessoa escolher no painel, cada uma " +
+      "uma frase com o que o autor fará se ela for a escolhida; a primeira é a que você recomenda. Descartar e um " +
+      "comentário livre o painel já oferece: não os repita como opção.",
   ].join("\n");
 }
 

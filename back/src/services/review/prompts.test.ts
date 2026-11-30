@@ -103,6 +103,24 @@ describe("prompts da revisão: achado explicado", () => {
     expect(authorSuggestionsPrompt(review([f]), [f], { by: "cesar" })).not.toContain("problema:");
   });
 
+  it("o revisor é instruído a dar 2 ou 3 respostas concretas a cada dúvida, a recomendada primeiro", () => {
+    const text = reviewerRoundPrompt(review());
+    expect(text).toMatch(/answerOptions\?/);
+    expect(text).toMatch(/- answerOptions: obrigatório em question: 2 ou 3 respostas concretas/);
+    expect(text).toMatch(/a primeira é a que você recomenda/);
+  });
+
+  it("a IA do autor e o revisor leem o que a pessoa respondeu à dúvida, como a ordem a cumprir", () => {
+    const answeredDoubt: Finding = {
+      id: "f1", severity: "question", title: "CPF repetido", status: "open", introducedInRound: 1, problem: "p",
+      answerOptions: ["Recusar o CPF repetido agora", "Registrar como pendência"], humanDecision: "block",
+      humanAnswer: "Recusar o CPF repetido agora",
+    };
+    const said = "resposta de quem decidiu (faça o que ela diz): Recusar o CPF repetido agora";
+    expect(authorFixPrompt(review([answeredDoubt]))).toContain(said);
+    expect(reviewerDeltaPrompt({ ...review([answeredDoubt]), round: 2 })).toContain(said);
+  });
+
   it("sugestão já pedida ao autor sai marcada no texto, com quem pediu", () => {
     const f: Finding = {
       id: "f1", severity: "suggestion", title: "t", status: "open", introducedInRound: 1, requested: { by: "mussa", at: 1 },

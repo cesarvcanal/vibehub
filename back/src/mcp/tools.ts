@@ -91,9 +91,18 @@ export const reviewFinding = z.object({
   ...findingFields,
   // An empty ref is NOT refused here: the model downgrades that blocking to a suggestion (one rule, one place).
   proof: findingProof.optional().describe("required for blocking: without it the server downgrades the finding to a suggestion"),
+  answerOptions: z.array(z.string().trim().min(1).max(300)).min(2).max(3).optional()
+    .describe("required for question: 2 or 3 concrete answers the person picks from, the one you recommend first"),
   introducedInRound: z.number().int().min(1).max(MAX_ROUNDS).optional()
     .describe("round 2+: the current round, ONLY for a bug the author's own fix created"),
-}).superRefine(requireExplainedFinding);
+}).superRefine((finding, ctx) => {
+  requireExplainedFinding(finding, ctx);
+  if (finding.severity === "question" && !finding.answerOptions) {
+    ctx.addIssue({
+      code: "custom", path: ["answerOptions"], message: "answerOptions is required for question: 2 or 3 concrete answers, the recommended one first",
+    });
+  }
+});
 
 const analysisDimension = z.enum(ANALYSIS_DIMENSIONS);
 

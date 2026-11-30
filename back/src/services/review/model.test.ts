@@ -67,7 +67,7 @@ describe("normalizeSubmittedFindings", () => {
 
   it("campos do servidor enviados pela IA não chegam ao resultado", () => {
     const sujo = {
-      severity: "question", title: "q", humanDecision: "keep", commit: "abc",
+      severity: "question", title: "q", humanDecision: "keep", humanAnswer: "faça X", commit: "abc",
       authorReply: "x", reviewerReply: "y", status: "fixed", introducedInRound: 1,
     } as unknown as Parameters<typeof normalizeSubmittedFindings>[0][number];
     const [f] = normalizeSubmittedFindings([sujo], 1, []);
@@ -80,6 +80,17 @@ describe("normalizeSubmittedFindings", () => {
     const [f] = normalizeSubmittedFindings(
       [{ severity: "blocking", title: "t", file: "a.ts", line: 3, proof, fix: "troque" }], 1, []);
     expect(f).toMatchObject({ file: "a.ts", line: 3, proof, fix: "troque", severity: "blocking" });
+  });
+
+  it("as opções de resposta do revisor ficam só na dúvida: é a única que espera a escolha de uma pessoa", () => {
+    const answerOptions = ["Recusar o CPF repetido agora", "Registrar como pendência deliberada"];
+    const proof = { kind: "rule" as const, ref: "r" };
+    const [question, blocking] = normalizeSubmittedFindings([
+      { severity: "question", title: "q", answerOptions },
+      { severity: "blocking", title: "b", proof, fix: "f", answerOptions },
+    ], 1, []);
+    expect(question.answerOptions).toEqual(answerOptions);
+    expect(blocking).not.toHaveProperty("answerOptions");
   });
 
   it("item com id já existente é pulado (é veredito, não achado novo)", () => {

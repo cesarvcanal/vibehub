@@ -1005,7 +1005,8 @@ export async function submitAuthorResponse(
     r.nudges = 0;
     delete r.usageLimitWait;
     delete r.usageLimitResumes;
-    r.round += 1;
+    if (r.round < MAX_ROUNDS) r.round += 1;
+    else r.lastSubmitRound = r.round - 1;
     r.phase = "reviewing";
     note(r, "system", `Rodada ${r.round} de ${MAX_ROUNDS}: o revisor confere só o diff.`);
     opened = true;
@@ -1099,7 +1100,9 @@ export async function requestSuggestions(reviewId: string, findingIds: string[],
  * In `impasse` with the reviewer's round delivered, for whatever reason, it moves to `ready` when the last
  * stuck item is released; without it, it only records (the way out is `retryReview`). Otherwise, it only records.
  */
-export async function decideQuestion(reviewId: string, findingId: string, decision: Decision, by: string): Promise<Review> {
+export async function decideQuestion(
+  reviewId: string, findingId: string, decision: Decision, by: string, answer?: string,
+): Promise<Review> {
   if (!["block", "drop", "keep", "accept_risk"].includes(decision)) throw new Error(`decisão inválida: ${String(decision)}`);
   let recompute = false as boolean;
   const after = await mutateReview(reviewId, (r) => {
@@ -1114,13 +1117,15 @@ export async function decideQuestion(reviewId: string, findingId: string, decisi
     if (f.severity === "question" && decision === "keep") {
       throw new Error(`keep vale para bloqueante travado; na dúvida ${findingId} decida block, drop ou accept_risk`);
     }
-    if (f.humanDecision === decision) return;
+    if (f.humanDecision === decision && f.humanAnswer === answer) return;
     f.humanDecision = decision;
+    if (answer === undefined) delete f.humanAnswer;
+    else f.humanAnswer = answer;
     if (decision === "accept_risk") f.status = "accepted_risk";
     else if (decision === "drop") f.status = "dropped";
     else if (f.status === "dropped" || f.status === "accepted_risk") f.status = "open";
     const said: Record<Decision, string> = { block: "bloqueia", keep: "mantém o bloqueio", drop: "retira", accept_risk: "aceita o risco" };
-    note(r, "human", `Decisão humana em ${findingId}: ${said[decision]}.`, { items: [{ id: f.id, status: f.status }], by });
+    note(r, "human", `Decisão humana em ${findingId}: ${said[decision]}.`, { items: [{ id: f.id, status: f.status, reply: answer }], by });
 
     if (r.phase === "reviewing") {
       // In the middle of the reviewer's round, what closes the phase is their submit.
@@ -1134,11 +1139,16 @@ export async function decideQuestion(reviewId: string, findingId: string, decisi
       // here would ask for an Approve of code nobody looked at (and a "fixed" without a commit would merge
       // the bug). The decision stays recorded; the way out is "tentar de novo", and the reviewer's submit honours it.
       if (r.lastSubmitRound !== r.round) return;
-      // With the round checked, the impasse (for whatever reason) leaves with the last released item;
-      // "manter" holds it (the dev resolves it by hand; the rest leaves through retryReview).
-      if (phaseAfterReviewerRound(r).phase !== "ready") return;
-      r.phase = "ready";
-      r.impasseReason = undefined;
+      const authorTakesHumanOrder = answer !== undefined && (decision === "keep" || decision === "block");
+      if (authorTakesHumanOrder) {
+        r.phase = "fixing";
+        r.impasseReason = undefined;
+        r.nudges = 0;
+      } else {
+        if (phaseAfterReviewerRound(r).phase !== "ready") return;
+        r.phase = "ready";
+        r.impasseReason = undefined;
+      }
     } else {
       return;
     }

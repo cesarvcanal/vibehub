@@ -16,6 +16,8 @@ import {
 import { formatResetAt } from "@/features/board/lib/planUsage";
 import { t as translate, useT } from "@/i18n";
 import { cn } from "@/lib/utils";
+import { listDecisionChoices } from "@/features/review/lib/decisionChoices";
+import type { DecisionChoice, DecisionStanding } from "@/features/review/types/decisionChoice";
 
 /**
  * What the PR review's panel DRAWS, from props alone: the review, who is working right now, who may
@@ -46,7 +48,7 @@ export interface ReviewPanelViewProps {
   onMerge: () => void;
   onRetry: () => void;
   onCancel: () => void;
-  onDecide: (finding: Finding, decision: FindingDecision) => void;
+  onDecide: (finding: Finding, decision: FindingDecision, answer?: string) => void;
   /** What to do with open suggestions: `apply` goes to the author's AI, `skip` leaves the list. */
   /** `done` runs only when the server took it: a refused send keeps the person's choices. */
   onDecideSuggestions: (choice: { apply: string[]; skip: string[] }, done: () => void) => void;
@@ -80,12 +82,11 @@ export function ReviewPanelView(props: ReviewPanelViewProps) {
   // waits for it to finish instead of racing it.
   const authorOnReadyPr = review.phase === "ready" && working.author;
 
-  const decisionsFor = (f: Finding): FindingDecision[] => {
-    if (!actions.decide) return [];
-    // Doubts wait for the human reviewer; in an impasse the stuck items wait for the same person.
-    if (pending.has(f.id)) return ["block", "accept_risk", "drop"];
-    if (stuck.has(f.id)) return f.severity === "blocking" && !keptStuck.has(f.id) ? ["keep", "accept_risk"] : ["accept_risk"];
-    return [];
+  const decisionStandingOf = (finding: Finding): DecisionStanding | null => {
+    if (!actions.decide) return null;
+    if (pending.has(finding.id)) return "pending";
+    if (!stuck.has(finding.id)) return null;
+    return finding.severity === "blocking" && !keptStuck.has(finding.id) ? "stuck" : "held";
   };
 
   return (
@@ -148,7 +149,7 @@ export function ReviewPanelView(props: ReviewPanelViewProps) {
         <FindingsList
           review={review}
           busy={busy}
-          decisionsFor={decisionsFor}
+          decisionStandingOf={decisionStandingOf}
           canRequest={actions.request}
           onDecide={onDecide}
           onDecideSuggestions={onDecideSuggestions}
@@ -363,13 +364,13 @@ function emptyFindingsTextKey(review: Review): string {
 }
 
 function FindingsList({
-  review, busy, decisionsFor, canRequest, onDecide, onDecideSuggestions,
+  review, busy, decisionStandingOf, canRequest, onDecide, onDecideSuggestions,
 }: {
   review: Review;
   busy: boolean;
-  decisionsFor: (f: Finding) => FindingDecision[];
+  decisionStandingOf: (f: Finding) => DecisionStanding | null;
   canRequest: boolean;
-  onDecide: (finding: Finding, decision: FindingDecision) => void;
+  onDecide: (finding: Finding, decision: FindingDecision, answer?: string) => void;
   onDecideSuggestions: (choice: { apply: string[]; skip: string[] }, done: () => void) => void;
 }) {
   const t = useT();
@@ -468,8 +469,8 @@ function FindingsList({
                   key={f.id}
                   finding={f}
                   busy={busy}
-                  decisions={decisionsFor(f)}
-                  onDecide={(d) => onDecide(f, d)}
+                  standing={decisionStandingOf(f)}
+                  onDecide={(decision, answer) => onDecide(f, decision, answer)}
                   suggestion={choosing && openSuggestions.includes(f.id) ? { choice: choices.get(f.id) ?? null, onChoose: (c) => choose(f.id, c) } : undefined}
                 />
               ))}
@@ -491,7 +492,7 @@ function FindingsList({
           {showResolved ? (
             <ul data-testid="findings-resolved" className="space-y-1.5 opacity-80">
               {resolved.map((f) => (
-                <FindingCard key={f.id} finding={f} busy={busy} decisions={decisionsFor(f)} onDecide={(d) => onDecide(f, d)} />
+                <FindingCard key={f.id} finding={f} busy={busy} standing={decisionStandingOf(f)} onDecide={(decision, answer) => onDecide(f, decision, answer)} />
               ))}
             </ul>
           ) : null}
@@ -522,6 +523,8 @@ function AutonomyLine({ review }: { review: Review }) {
 type SuggestionChoice = "apply" | "skip";
 const SUGGESTION_CHOICES: SuggestionChoice[] = ["apply", "skip"];
 
+const DECISION_ANSWER_MAX_CHARS = 2000;
+
 /** What each decision means, said where it is chosen: the title, and the one line of what follows. */
 const CHOICES: Record<FindingDecision, { title: string; desc: string }> = {
   block: { title: "review.choice.block.title", desc: "review.choice.block.desc" },
@@ -539,25 +542,25 @@ const CHOICES: Record<FindingDecision, { title: string; desc: string }> = {
  * person shows its choices — pick one, then confirm.
  */
 function FindingCard({
-  finding: f, decisions, busy, onDecide, suggestion,
+  finding: f, standing, busy, onDecide, suggestion,
 }: {
   finding: Finding;
-  decisions: FindingDecision[];
+  standing: DecisionStanding | null;
   busy: boolean;
-  onDecide: (decision: FindingDecision) => void;
+  onDecide: (decision: FindingDecision, answer?: string) => void;
   /** An open suggestion this person can decide: do it, or not. */
   suggestion?: { choice: SuggestionChoice | null; onChoose: (choice: SuggestionChoice) => void };
 }) {
   const t = useT();
   const [open, setOpen] = React.useState(false);
-  const [choice, setChoice] = React.useState<FindingDecision | null>(null);
   const replies = [
     f.authorReply ? { who: "author" as const, text: f.authorReply } : null,
     f.reviewerReply ? { who: "reviewer" as const, text: f.reviewerReply } : null,
   ].filter((r): r is { who: "author" | "reviewer"; text: string } => r !== null);
   const refuted = f.severity === "refuted";
   const closed = !findingIsOpen(f);
-  const deciding = decisions.length > 0;
+  const choices = listDecisionChoices(f, standing);
+  const deciding = choices.length > 0;
   const severityTone = FINDING_SEVERITY_TONE[f.severity];
 
   return (
@@ -613,6 +616,7 @@ function FindingCard({
       {f.humanDecision === "keep" && !closed ? <p className="text-[11px] text-amber-300">{t("review.finding.kept")}</p> : null}
       {f.problem ? <FindingText label={t("review.finding.problem")}>{f.problem}</FindingText> : null}
       {f.fix ? <FindingText label={t("review.finding.fix")}>{f.fix}</FindingText> : null}
+      {f.humanAnswer ? <FindingText label={t("review.finding.answer")}>{f.humanAnswer}</FindingText> : null}
       {f.proof ? (
         <p className="break-words text-[11px] text-muted-foreground">
           <span>{t("review.finding.why")}: </span>
@@ -670,45 +674,86 @@ function FindingCard({
         </div>
       ) : null}
 
-      {deciding ? (
-        <fieldset className="space-y-1.5 rounded-md border border-sky-500/30 bg-background/40 p-2">
-          <legend className="px-1 text-[11px] font-semibold text-sky-300">{t("review.choice.legend")}</legend>
-          <div role="radiogroup" aria-label={t("review.choice.legend")} className="space-y-1">
-            {decisions.map((d) => (
-              <label
-                key={d}
-                className={cn(
-                  "flex cursor-pointer items-start gap-2 rounded-md border px-2 py-1.5 transition-colors",
-                  choice === d ? "border-sky-400/70 bg-sky-500/10" : "border-border/60 hover:bg-card/60",
-                )}
-              >
-                <input
-                  type="radio"
-                  name={`decision-${f.id}`}
-                  value={d}
-                  checked={choice === d}
-                  onChange={() => setChoice(d)}
-                  className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-sky-400"
-                />
-                <span className="min-w-0">
-                  <span className="block text-xs font-medium">{t(CHOICES[d].title)}</span>
-                  <span className="block text-[11px] text-muted-foreground">{t(CHOICES[d].desc)}</span>
-                </span>
-              </label>
-            ))}
-          </div>
-          <Button
-            type="button"
-            size="sm"
-            className="h-7 w-full text-xs"
-            disabled={busy || choice === null}
-            onClick={() => choice && onDecide(choice)}
-          >
-            {t("review.choice.confirm")}
-          </Button>
-        </fieldset>
-      ) : null}
+      {deciding ? <DecisionBox findingId={f.id} choices={choices} busy={busy} onDecide={onDecide} /> : null}
     </li>
+  );
+}
+
+function choiceTitle(choice: DecisionChoice, t: ReturnType<typeof useT>): string {
+  if (choice.kind === "comment") return t("review.choice.comment.title");
+  const title = choice.kind === "answer" ? choice.answer : t(CHOICES[choice.decision].title);
+  return choice.recommended ? `${title} ${t("review.choice.recommended")}` : title;
+}
+
+function choiceDescription(choice: DecisionChoice, t: ReturnType<typeof useT>): string {
+  if (choice.kind === "comment") return t("review.choice.comment.desc");
+  if (choice.kind === "answer") return t("review.choice.answer.desc");
+  return t(CHOICES[choice.decision].desc);
+}
+
+function DecisionBox({
+  findingId, choices, busy, onDecide,
+}: {
+  findingId: string;
+  choices: DecisionChoice[];
+  busy: boolean;
+  onDecide: (decision: FindingDecision, answer?: string) => void;
+}) {
+  const t = useT();
+  const [pickedKey, setPickedKey] = React.useState<string | null>(null);
+  const [comment, setComment] = React.useState("");
+  const picked = choices.find((choice) => choice.key === pickedKey) ?? null;
+  const trimmedComment = comment.trim();
+  const canConfirm = !busy && picked !== null && (picked.kind !== "comment" || trimmedComment !== "");
+
+  const confirm = () => {
+    if (!picked) return;
+    if (picked.kind === "answer") onDecide(picked.decision, picked.answer);
+    else if (picked.kind === "comment") onDecide(picked.decision, trimmedComment);
+    else onDecide(picked.decision);
+  };
+
+  return (
+    <fieldset className="space-y-1.5 rounded-md border border-sky-500/30 bg-background/40 p-2">
+      <legend className="px-1 text-[11px] font-semibold text-sky-300">{t("review.choice.legend")}</legend>
+      <div role="radiogroup" aria-label={t("review.choice.legend")} className="space-y-1">
+        {choices.map((choice) => (
+          <label
+            key={choice.key}
+            className={cn(
+              "flex cursor-pointer items-start gap-2 rounded-md border px-2 py-1.5 transition-colors",
+              pickedKey === choice.key ? "border-sky-400/70 bg-sky-500/10" : "border-border/60 hover:bg-card/60",
+            )}
+          >
+            <input
+              type="radio"
+              name={`decision-${findingId}`}
+              value={choice.key}
+              checked={pickedKey === choice.key}
+              onChange={() => setPickedKey(choice.key)}
+              className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-sky-400"
+            />
+            <span className="min-w-0">
+              <span data-choice-title className="block break-words text-xs font-medium">{choiceTitle(choice, t)}</span>
+              <span className="block text-[11px] text-muted-foreground">{choiceDescription(choice, t)}</span>
+            </span>
+          </label>
+        ))}
+      </div>
+      {picked?.kind === "comment" ? (
+        <textarea
+          aria-label={t("review.choice.comment.label")}
+          value={comment}
+          onChange={(event) => setComment(event.target.value)}
+          maxLength={DECISION_ANSWER_MAX_CHARS}
+          rows={3}
+          className="w-full resize-y rounded-md border border-input bg-background px-2 py-1.5 text-xs placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        />
+      ) : null}
+      <Button type="button" size="sm" className="h-7 w-full text-xs" disabled={!canConfirm} onClick={confirm}>
+        {t("review.choice.confirm")}
+      </Button>
+    </fieldset>
   );
 }
 
