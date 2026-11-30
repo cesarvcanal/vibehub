@@ -1912,7 +1912,7 @@ describe("CardTerminalView — ?review=1 opens the panel", () => {
   });
 });
 
-describe("CardTerminalView — merge guardado esperando o CI", () => {
+describe("CardTerminalView — merge guardado esperando a verificação", () => {
   beforeEach(() => {
     vi.resetAllMocks();
     serve();
@@ -1924,7 +1924,7 @@ describe("CardTerminalView — merge guardado esperando o CI", () => {
       mergeOrder: { sha: "b3ca4b2", target: "main", prUrl: "https://github.com/o/r/pull/411", orderedAt: 1 },
     })]);
     const queued = await screen.findByText("merge queued");
-    expect(queued.closest("[title]")).toHaveAttribute("title", "merge into main queued: goes out once the PR's CI is green");
+    expect(queued.closest("[title]")).toHaveAttribute("title", "merge into main queued: goes out once the PR's verification passes");
   });
 
   it("sem ordem de merge guardada, o cabeçalho não fala em fila", async () => {
