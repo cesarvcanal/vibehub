@@ -41,6 +41,7 @@ import { sendError, type ErrorStatusRule } from "./httpError.js";
 
 type Decision = "block" | "drop" | "keep" | "accept_risk";
 const DECISIONS: ReadonlySet<string> = new Set<Decision>(["block", "drop", "keep", "accept_risk"]);
+const ANSWER_MAX_CHARS = 2000;
 
 interface StartBody {
   prNumber?: unknown;
@@ -278,7 +279,7 @@ export async function reviewRoutes(app: FastifyInstance): Promise<void> {
   }
   const isOwner = (u: PublicUser) => u.role === "owner";
 
-  app.post<{ Params: { id: string }; Body: { findingId?: unknown; decision?: unknown } }>(
+  app.post<{ Params: { id: string }; Body: { findingId?: unknown; decision?: unknown; answer?: unknown } }>(
     "/api/reviews/:id/decide", { preHandler: requireSession },
     async (req, reply) => {
       const found = await reviewFor(req.params.id, await requestUser(req), (r, u) => u.id === r.reviewerUserId || isOwner(u), reply);
@@ -287,8 +288,14 @@ export async function reviewRoutes(app: FastifyInstance): Promise<void> {
       const decision = str(req.body?.decision);
       if (!findingId) return await reply.code(400).send({ error: "findingId obrigatório" });
       if (!DECISIONS.has(decision)) return await reply.code(400).send({ error: "decision deve ser block, drop, keep ou accept_risk" });
+      const rawAnswer = req.body?.answer;
+      const answer = typeof rawAnswer === "string" ? rawAnswer.trim() : rawAnswer;
+      const answerIsValid = answer === undefined || (typeof answer === "string" && answer !== "" && answer.length <= ANSWER_MAX_CHARS);
+      if (!answerIsValid) return await reply.code(400).send({ error: `answer deve ser um texto de 1 a ${ANSWER_MAX_CHARS} caracteres` });
       try {
-        return await reply.send({ review: await decideQuestion(found.review.id, findingId, decision as Decision, found.user.username) });
+        return await reply.send({
+          review: await decideQuestion(found.review.id, findingId, decision as Decision, found.user.username, answer),
+        });
       } catch (err) {
         return await sendError(reply, err, { rules: [REVIEW_NOT_FOUND, [/não há decisão pendente/, 409]] });
       }
