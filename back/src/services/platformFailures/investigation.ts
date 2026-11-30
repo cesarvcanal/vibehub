@@ -16,6 +16,7 @@ import type { FailureInvestigationReportInput, PlatformFailure, PlatformFailureS
 interface PlatformFailureInvestigation {
   failure: PlatformFailure;
   card: { id: string; projectId: string; title: string };
+  isNewInvestigation: boolean;
 }
 
 const PLATFORM_FAILURE_ORIGIN: MessageOrigin = { kind: "system", name: "falha da plataforma" };
@@ -134,7 +135,7 @@ async function sendInvestigationBrief(
     await releasePlatformFailureInvestigation(failure.id, statusBeforeClaim);
     throw err;
   }
-  return { failure: { ...failure, investigationCardId: card.id }, card: summarizeCard(card) };
+  return { failure: { ...failure, investigationCardId: card.id }, card: summarizeCard(card), isNewInvestigation: true };
 }
 
 async function investigatePlatformFailure(failureId: string, owner: PublicUser): Promise<PlatformFailureInvestigation> {
@@ -148,10 +149,10 @@ async function investigatePlatformFailure(failureId: string, owner: PublicUser):
   const wasAlreadyInvestigating = statusBeforeClaim === "investigating";
   const previousCard = failure.investigationCardId ? await registry.getCard(failure.investigationCardId) : undefined;
   const ongoingCard = isOpenCard(previousCard) ? previousCard : undefined;
-  if (wasAlreadyInvestigating && ongoingCard) return { failure, card: summarizeCard(ongoingCard) };
+  if (wasAlreadyInvestigating && ongoingCard) return { failure, card: summarizeCard(ongoingCard), isNewInvestigation: false };
   if (wasAlreadyInvestigating && previousCard) {
     const settledFailure = await settleInvestigationOfCard(previousCard.id);
-    if (settledFailure?.status === "resolved") return { failure: settledFailure, card: summarizeCard(previousCard) };
+    if (settledFailure?.status === "resolved") return { failure: settledFailure, card: summarizeCard(previousCard), isNewInvestigation: false };
     return await investigatePlatformFailure(failureId, owner);
   }
   const investigationCard = ongoingCard ?? await createInvestigationCard(failure, owner, selfProject.id);
