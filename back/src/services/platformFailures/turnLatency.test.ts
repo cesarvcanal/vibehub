@@ -204,6 +204,7 @@ describe("turno parado", () => {
     ["compactação", (at: number) => noteTurnEvent("card-1", { type: "compaction", phase: "started" }, at)],
     ["limite de uso da conta", (at: number) => noteTurnEvent("card-1", { type: "usage_limited" }, at)],
     ["login da conta caído", (at: number) => noteTurnEvent("card-1", { type: "login_failed" }, at)],
+    ["acesso por assinatura desativado pela organização da conta", (at: number) => noteTurnEvent("card-1", { type: "subscription_disabled" }, at)],
     ["stop do usuário", (at: number) => noteUserStop("card-1", "erp-feat", at)],
   ])("turno com %s não é marcado parado: a espera tem outro aviso", (_cause, disturb) => {
     noteTurnSent("card-1", 0);
