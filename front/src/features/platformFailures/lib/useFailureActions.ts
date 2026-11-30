@@ -23,22 +23,27 @@ export function useFailureActions(failureId: string, { leavesListOnSuccess }: { 
   };
   const openInvestigationCard = ({ card }: PlatformFailureInvestigation) =>
     navigate(`${Paths.BOARD}?${writeLocation({ projectId: card.projectId, cardId: card.id })}`);
+  const announceInvestigationStarted = (investigation: PlatformFailureInvestigation) =>
+    toast.success(translate("platformFailures.investigationStarted", { title: investigation.card.title }), {
+      action: {
+        label: translate("platformFailures.openInvestigationCard"),
+        onClick: () => openInvestigationCard(investigation),
+      },
+    });
   const investigate = useMutation({
     mutationFn: () => platformFailuresApi.investigate(failureId),
     onSuccess: (investigation) => {
-      toast.success(translate("platformFailures.investigationStarted", { title: investigation.card.title }), {
-        action: {
-          label: translate("platformFailures.openInvestigationCard"),
-          onClick: () => openInvestigationCard(investigation),
-        },
-      });
+      announceInvestigationStarted(investigation);
       leaveList();
     },
     onError: (error) => toast.error(apiErrorMessage(error)),
   });
   const openOngoingInvestigation = useMutation({
     mutationFn: () => platformFailuresApi.investigate(failureId),
-    onSuccess: openInvestigationCard,
+    onSuccess: (investigation) => {
+      if (investigation.isNewInvestigation) announceInvestigationStarted(investigation);
+      openInvestigationCard(investigation);
+    },
     onError: (error) => toast.error(apiErrorMessage(error)),
   });
   const dismiss = useMutation({

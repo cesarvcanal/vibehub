@@ -305,6 +305,7 @@ export interface PlatformFailureNotice {
 export interface PlatformFailureInvestigation {
   failure: PlatformFailure;
   card: { id: string; projectId: string; title: string };
+  isNewInvestigation: boolean;
 }
 
 export interface ScreenErrorReport {
