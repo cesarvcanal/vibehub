@@ -48,7 +48,7 @@ export async function buildServer() {
   // limitation: `logger: false` also silences the Fastify default error handler, the only trace of a crashed route
   const requestsLoggedAsFailed = new WeakSet<FastifyRequest>();
   app.addHook("onError", async (req, _reply, err) => {
-    const status = (err as { statusCode?: number }).statusCode ?? 500;
+    const status = err.statusCode ?? 500;
     if (status < 500) return;
     requestsLoggedAsFailed.add(req);
     logger.error({ err, method: req.method, route: req.routeOptions.url }, "request failed");
