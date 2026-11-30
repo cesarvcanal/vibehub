@@ -1011,7 +1011,8 @@ export async function submitAuthorResponse(
     r.nudges = 0;
     delete r.usageLimitWait;
     delete r.usageLimitResumes;
-    r.round += 1;
+    if (r.round < MAX_ROUNDS) r.round += 1;
+    else r.lastSubmitRound = r.round - 1;
     r.phase = "reviewing";
     note(r, "system", `Rodada ${r.round} de ${MAX_ROUNDS}: o revisor confere só o diff.`);
     opened = true;
@@ -1144,11 +1145,16 @@ export async function decideQuestion(
       // here would ask for an Approve of code nobody looked at (and a "fixed" without a commit would merge
       // the bug). The decision stays recorded; the way out is "tentar de novo", and the reviewer's submit honours it.
       if (r.lastSubmitRound !== r.round) return;
-      // With the round checked, the impasse (for whatever reason) leaves with the last released item;
-      // "manter" holds it (the dev resolves it by hand; the rest leaves through retryReview).
-      if (phaseAfterReviewerRound(r).phase !== "ready") return;
-      r.phase = "ready";
-      r.impasseReason = undefined;
+      const authorTakesHumanOrder = answer !== undefined && (decision === "keep" || decision === "block");
+      if (authorTakesHumanOrder) {
+        r.phase = "fixing";
+        r.impasseReason = undefined;
+        r.nudges = 0;
+      } else {
+        if (phaseAfterReviewerRound(r).phase !== "ready") return;
+        r.phase = "ready";
+        r.impasseReason = undefined;
+      }
     } else {
       return;
     }

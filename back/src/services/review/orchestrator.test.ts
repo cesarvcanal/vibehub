@@ -1283,36 +1283,36 @@ describe("resposta do autor", () => {
 
 describe("decisão humana com a resposta de quem decidiu", () => {
   it("a resposta escolhida chega à IA do autor como ordem e fica na conversa", async () => {
-    const o = await load();
-    const { review } = await started(o);
-    await o.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [QUESTION], headSha: SHA1, summary: "uma dúvida" });
+    const orchestratorHarness = await load();
+    const { review } = await started(orchestratorHarness);
+    await orchestratorHarness.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [QUESTION], headSha: SHA1, summary: "uma dúvida" });
 
-    const after = await o.orch.decideQuestion(review.id, "f1", "block", "u-revisor", "Renovar a sessão a cada passo do checkout");
+    const after = await orchestratorHarness.orch.decideQuestion(review.id, "f1", "block", "u-revisor", "Renovar a sessão a cada passo do checkout");
     expect(after.findings[0]).toMatchObject({ humanDecision: "block", humanAnswer: "Renovar a sessão a cada passo do checkout" });
     expect(lastText()).toContain("resposta de quem decidiu (faça o que ela diz): Renovar a sessão a cada passo do checkout");
     const humanNote = after.log.find((event) => event.who === "human");
     expect(humanNote?.items).toEqual([{ id: "f1", status: "open", reply: "Renovar a sessão a cada passo do checkout" }]);
   });
 
-  it("a mesma decisão com outra resposta troca a ordem; decidir de novo sem resposta apaga a anterior", async () => {
-    const o = await load();
-    const { review } = await started(o);
-    await o.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [QUESTION], headSha: SHA1, summary: "uma dúvida" });
-    await o.orch.decideQuestion(review.id, "f1", "block", "u-revisor", "Renovar a sessão");
+  it("a mesma decisão com outra resposta grava a resposta nova; decidir de novo sem resposta apaga a anterior", async () => {
+    const orchestratorHarness = await load();
+    const { review } = await started(orchestratorHarness);
+    await orchestratorHarness.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [QUESTION], headSha: SHA1, summary: "uma dúvida" });
+    await orchestratorHarness.orch.decideQuestion(review.id, "f1", "block", "u-revisor", "Renovar a sessão");
 
-    const changed = await o.orch.decideQuestion(review.id, "f1", "block", "u-revisor", "Avisar antes de expirar");
+    const changed = await orchestratorHarness.orch.decideQuestion(review.id, "f1", "block", "u-revisor", "Avisar antes de expirar");
     expect(changed.findings[0]?.humanAnswer).toBe("Avisar antes de expirar");
-    const dropped = await o.orch.decideQuestion(review.id, "f1", "drop", "u-revisor");
+    const dropped = await orchestratorHarness.orch.decideQuestion(review.id, "f1", "drop", "u-revisor");
     expect(dropped.findings[0]).toMatchObject({ humanDecision: "drop", status: "dropped" });
     expect(dropped.findings[0]).not.toHaveProperty("humanAnswer");
   });
 
   it("repetir a mesma decisão com a mesma resposta não grava nada de novo", async () => {
-    const o = await load();
-    const { review } = await started(o);
-    await o.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [QUESTION], headSha: SHA1, summary: "uma dúvida" });
-    const first = await o.orch.decideQuestion(review.id, "f1", "block", "u-revisor", "Renovar a sessão");
-    const again = await o.orch.decideQuestion(review.id, "f1", "block", "u-revisor", "Renovar a sessão");
+    const orchestratorHarness = await load();
+    const { review } = await started(orchestratorHarness);
+    await orchestratorHarness.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [QUESTION], headSha: SHA1, summary: "uma dúvida" });
+    const first = await orchestratorHarness.orch.decideQuestion(review.id, "f1", "block", "u-revisor", "Renovar a sessão");
+    const again = await orchestratorHarness.orch.decideQuestion(review.id, "f1", "block", "u-revisor", "Renovar a sessão");
     expect(again.log).toHaveLength(first.log.length);
   });
 });
@@ -1405,6 +1405,35 @@ describe("decisão humana", () => {
     expect(done.phase).toBe("ready");
     expect(send).toHaveBeenCalledTimes(1);
     expect(lastText()).toContain("--approve");
+  });
+
+  it("impasse por rodadas: o comentário de quem decide dá um turno ao autor, e o revisor confere na mesma última rodada", async () => {
+    const orchestratorHarness = await load();
+    const { author, review } = await started(orchestratorHarness);
+    await orchestratorHarness.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [BLOCKER], headSha: SHA1, summary: "r1" });
+    for (const round of [1, 2]) {
+      await orchestratorHarness.orch.submitAuthorResponse(author.id, { round, items: [{ id: "f1", status: "contested", reply: "prova" }], headSha: SHA2 });
+      await orchestratorHarness.orch.submitReviewerRound(review.reviewerCardId, {
+        round: round + 1, findings: [], verdicts: [{ id: "f1", status: "open" }], headSha: SHA2, summary: "segue",
+      });
+    }
+    expect((await orchestratorHarness.store.getReview(review.id))?.phase).toBe("impasse");
+    send.mockClear();
+
+    const ordered = await orchestratorHarness.orch.decideQuestion(review.id, "f1", "keep", "u-revisor", "Corrija com o teto de 500");
+    expect(ordered).toMatchObject({ phase: "fixing", round: 3 });
+    expect(ordered.impasseReason).toBeUndefined();
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(lastText()).toContain("resposta de quem decidiu (faça o que ela diz): Corrija com o teto de 500");
+
+    const answered = await orchestratorHarness.orch.submitAuthorResponse(author.id, {
+      round: 3, items: [{ id: "f1", status: "fixed", commit: "abc1234", reply: "teto de 500" }], headSha: SHA2,
+    });
+    expect(answered).toMatchObject({ phase: "reviewing", round: 3 });
+    const checked = await orchestratorHarness.orch.submitReviewerRound(review.reviewerCardId, {
+      round: 3, findings: [], verdicts: [{ id: "f1", status: "fixed" }], headSha: SHA2, summary: "ok",
+    });
+    expect(checked.phase).toBe("ready");
   });
 
   it("decidir item em impasse por falha, com a rodada do revisor entregue, recalcula a fase", async () => {

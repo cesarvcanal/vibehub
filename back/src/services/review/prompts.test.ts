@@ -110,14 +110,14 @@ describe("prompts da revisão: achado explicado", () => {
   });
 
   it("a IA do autor e o revisor leem o que a pessoa respondeu à dúvida, como a ordem a cumprir", () => {
-    const f: Finding = {
+    const answeredDoubt: Finding = {
       id: "f1", severity: "question", title: "CPF repetido", status: "open", introducedInRound: 1, problem: "p",
       answerOptions: ["Recusar o CPF repetido agora", "Registrar como pendência"], humanDecision: "block",
       humanAnswer: "Recusar o CPF repetido agora",
     };
     const said = "resposta de quem decidiu (faça o que ela diz): Recusar o CPF repetido agora";
-    expect(authorFixPrompt(review([f]))).toContain(said);
-    expect(reviewerDeltaPrompt({ ...review([f]), round: 2 })).toContain(said);
+    expect(authorFixPrompt(review([answeredDoubt]))).toContain(said);
+    expect(reviewerDeltaPrompt({ ...review([answeredDoubt]), round: 2 })).toContain(said);
   });
 
   it("sugestão já pedida ao autor sai marcada no texto, com quem pediu", () => {
