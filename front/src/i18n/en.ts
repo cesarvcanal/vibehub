@@ -509,6 +509,7 @@ export const en: Record<string, string> = {
   "chat.subscriptionDisabled": "The organization of the Claude account “{name}” disabled subscription access to Claude Code. The chat will not answer until access is enabled again or the account is switched.",
   "chat.subscriptionDisabledUnknown": "The organization of this card's Claude account disabled subscription access to Claude Code. The chat will not answer until access is enabled again or the account is switched.",
   "chat.loginAskOwner": "Ask the panel owner to reconnect it.",
+  "chat.subscriptionAskOwner": "Ask the panel owner to enable access or switch this card's account.",
   "chat.loading": "Loading the conversation…",
   "chat.empty": "No messages yet",
   "chat.emptyHint": "This is the same session as the terminal: what you send here is typed at its prompt.",

@@ -510,6 +510,7 @@ export const ptBR: Record<string, string> = {
   "chat.subscriptionDisabled": "A organização da conta Claude “{name}” desativou o acesso por assinatura ao Claude Code. O chat não responde até o acesso ser liberado ou a conta ser trocada.",
   "chat.subscriptionDisabledUnknown": "A organização da conta Claude deste card desativou o acesso por assinatura ao Claude Code. O chat não responde até o acesso ser liberado ou a conta ser trocada.",
   "chat.loginAskOwner": "Peça ao dono do painel para reconectar a conta.",
+  "chat.subscriptionAskOwner": "Peça ao dono do painel para liberar o acesso ou trocar a conta do card.",
   "chat.loading": "Carregando a conversa…",
   "chat.empty": "Nenhuma mensagem ainda",
   "chat.emptyHint": "É a mesma sessão do terminal: o que você mandar aqui é digitado no prompt dele.",

@@ -203,9 +203,9 @@ export const OUTBOX_TICK_MS = 2_000;
 /** The longest streamed tokens wait for an animation frame (a hidden tab gets none). */
 const DELTA_FLUSH_MAX_MS = 100;
 
-const ACCOUNT_ACCESS_LOSS_TEXT: Record<AccountAccessLoss, { named: string; unknown: string }> = {
-  login_failed: { named: "chat.loginFailed", unknown: "chat.loginFailedUnknown" },
-  subscription_disabled: { named: "chat.subscriptionDisabled", unknown: "chat.subscriptionDisabledUnknown" },
+const ACCOUNT_ACCESS_LOSS_TEXT: Record<AccountAccessLoss, { named: string; unknown: string; askOwner: string }> = {
+  login_failed: { named: "chat.loginFailed", unknown: "chat.loginFailedUnknown", askOwner: "chat.loginAskOwner" },
+  subscription_disabled: { named: "chat.subscriptionDisabled", unknown: "chat.subscriptionDisabledUnknown", askOwner: "chat.subscriptionAskOwner" },
 };
 
 export interface SdkChatViewProps {
@@ -1760,7 +1760,7 @@ export function SdkChatView({
             {account
               ? t(ACCOUNT_ACCESS_LOSS_TEXT[state.accountAccessLoss].named, { name: account.name })
               : t(ACCOUNT_ACCESS_LOSS_TEXT[state.accountAccessLoss].unknown)}
-            {isOwner && account ? null : <> {t("chat.loginAskOwner")}</>}
+            {isOwner && account ? null : <> {t(ACCOUNT_ACCESS_LOSS_TEXT[state.accountAccessLoss].askOwner)}</>}
           </span>
           {isOwner && account ? (
             <Button type="button" size="sm" variant="destructive" className="h-7 shrink-0 px-2 text-xs" onClick={() => setLoginAccount(account)}>
