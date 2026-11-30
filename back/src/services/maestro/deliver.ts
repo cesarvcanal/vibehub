@@ -3,7 +3,7 @@ import { config } from "../../config/env.js";
 import {
   getCard, getCardWithProject, getProject, listCards, assertBranchName, listGithubConnections, recordCardPr, markCardPrMerged, type Card, type Project,
 } from "../board/registry.js";
-import { cardWorkPaths, cardBranch } from "../board/workspace.js";
+import { cardWorkPaths, cardBranch, provisionMissingWorktree } from "../board/workspace.js";
 import { tokenFor } from "../github/client.js";
 import { resolveIdentity } from "../github/identity.js";
 import { getUserGit } from "../../auth/userGit.js";
@@ -938,6 +938,13 @@ export async function readWorktreeHead(cardId: string): Promise<string | null> {
 export async function gateAtCommit(cardId: string, prUrl: string, sha: string, base: string): Promise<GateResult> {
   if (!FULL_SHA_RE.test(sha)) throw new Error("gateAtCommit requires the full sha of the reviewed commit");
   const { card, project } = await getCardWithProject(cardId);
+  const worktreeFailure = await provisionMissingWorktree(card.id).then(() => null, (err: unknown) => (err as Error).message);
+  if (worktreeFailure !== null) {
+    return {
+      passed: false, notRun: true,
+      output: `a verificação não rodou: a worktree do card não pôde ser preparada no runner (${cleanOutput(worktreeFailure)}). Não é vermelho do código.`,
+    };
+  }
   const { cwd } = cardWorkPaths(project, card);
   const token = await cardConnectionToken(card, project);
   return await verifyCommit({ cardId: card.id, cwd, token, prUrl, sha, base }, { rerunFailed: true }).done;
@@ -1086,6 +1093,7 @@ async function runDelivery(cardId: string, opts: DeliverOpts): Promise<DeliverRe
   let commented: Pick<DeliverResult, "comments"> = {};
   if (mergeOnly) {
     // (a)+(b) merge-only: nothing is pushed — the PR is read as GitHub has it.
+    await provisionMissingWorktree(card.id);
     const out = await hostExecutor().runScript(
       buildResolvePrScript(container, token, cwd, source, target),
       { timeoutMs: 120_000 },

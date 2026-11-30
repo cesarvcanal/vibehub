@@ -49,10 +49,13 @@ const VERIFY_GREEN = "ok\n__VIBEHUB_VERIFY__ commented\n__VIBEHUB_VERIFY__ pass 
 const VERIFY_RED = "FAIL back/x.test.ts\n__VIBEHUB_VERIFY__ fail 1 30\n";
 const VERIFY_MISSING = "__VIBEHUB_VERIFY__ missing\n";
 
-function wire(over: { push?: string; merge?: string; verify?: string; worktreeHead?: string; comments?: string; review?: string } = {}) {
+function wire(
+  over: { push?: string; merge?: string; verify?: string; worktreeHead?: string; comments?: string; review?: string; worktreeMissing?: boolean } = {},
+) {
   const push = over.push ?? `pushed\n__VIBEHUB_DELIVER__ pr ${PR}`;
   const merge = over.merge ?? "Merged\n__VIBEHUB_DELIVER__ merged\n";
   runScript.mockImplementation(async (script: string) => {
+    if (script.includes("VIBEHUB_WS_PROBE")) return { stdout: over.worktreeMissing ? "missing\n" : "present\n", stderr: "" };
     if (script.includes("/comments' --paginate")) return { stdout: over.comments ?? `__VIBEHUB_DELIVER__ prcomments ${HEAD_SHA} `, stderr: "" };
     if (script.includes("/reviews' --input")) return { stdout: over.review ?? "__VIBEHUB_DELIVER__ review ok", stderr: "" };
     if (script.includes("gh pr merge")) return { stdout: merge, stderr: "" };
@@ -76,9 +79,9 @@ function wireMergeOnly(head: string, over: { verify?: string; merge?: string; re
 const scripts = () => runScript.mock.calls.map((c) => (c as unknown as string[])[0]);
 const mergeRan = () => scripts().some((s) => s.includes("gh pr merge"));
 
-async function makeCard() {
+async function makeCard(repoFullName?: string) {
   const { deliver, registry } = await load();
-  const p = await registry.createProject({ name: "billing" });
+  const p = await registry.createProject({ name: "billing", repoFullName });
   const c = await registry.createCard({ projectId: p.id, title: "the fix" });
   return { deliver, registry, project: p, card: c };
 }
@@ -930,7 +933,7 @@ describe("deliver no modo só-merge (botão de merge da revisão de PR)", () => 
     wireMergeOnly(REVIEWED, { resolve: "__VIBEHUB_DELIVER__ error nopr\n" });
     const out = await deliver.deliver(card.id, { branch: "dev", authorized: true, mergeOnly: true, expectedHeadSha: REVIEWED });
     expect(out).toMatchObject({ merged: false, reason: "pr_failed" });
-    expect(runScript).toHaveBeenCalledOnce();
+    expect(scripts().filter((script) => !script.includes("VIBEHUB_WS_PROBE"))).toHaveLength(1);
   });
 
   it("card locked mergeia pelo botão do responsável quando a base é a do card", async () => {
@@ -1286,6 +1289,58 @@ describe("gateAtCommit (a verificação do merge da revisão e da análise, no c
     wire();
     await expect(deliver.gateAtCommit(card.id, PR, "abc1234", "dev")).rejects.toThrow(/sha/);
     expect(runScript).not.toHaveBeenCalled();
+  });
+
+  it("revisão aprovada sem repasse ao autor: o card de correção que nunca abriu ganha a worktree antes da verificação", async () => {
+    const { deliver, card } = await makeCard("acme/repo");
+    wire({ worktreeMissing: true });
+    expect(await deliver.gateAtCommit(card.id, PR, SHA, "dev")).toMatchObject({ passed: true });
+    const provisionIndex = scripts().findIndex((script) => script.includes("worktree add"));
+    expect(provisionIndex).toBeGreaterThan(-1);
+    expect(provisionIndex).toBeLessThan(scripts().findIndex((script) => script.includes("__VIBEHUB_VERIFY__")));
+  });
+
+  it("o Claude que o provisionamento sobe no card que nunca abriu é encerrado: só a worktree fica", async () => {
+    const { deliver, card } = await makeCard("acme/repo");
+    wire({ worktreeMissing: true });
+    await deliver.gateAtCommit(card.id, PR, SHA, "dev");
+    const provisionIndex = scripts().findIndex((script) => script.includes("worktree add"));
+    const killIndex = scripts().findIndex((script) => script.includes(`tmux kill-session -t '${card.tmuxSession}'`));
+    expect(killIndex).toBeGreaterThan(provisionIndex);
+    expect(killIndex).toBeLessThan(scripts().findIndex((script) => script.includes("__VIBEHUB_VERIFY__")));
+  });
+
+  it("provisionamento que falha chega a quem pediu a verificação, com o motivo, e nada é verificado", async () => {
+    const { deliver, card } = await makeCard("acme/repo");
+    wire({ worktreeMissing: true });
+    const wired = runScript.getMockImplementation()!;
+    runScript.mockImplementation(async (script: string) => {
+      if (script.includes("worktree add")) throw new Error("fatal: could not read Username for 'https://github.com'");
+      return await wired(script);
+    });
+    expect(await deliver.gateAtCommit(card.id, PR, SHA, "dev")).toMatchObject({
+      passed: false, notRun: true, output: expect.stringContaining("could not read Username"),
+    });
+    expect(scripts().some((script) => script.includes("__VIBEHUB_VERIFY__"))).toBe(false);
+  });
+
+  it("card com a worktree no lugar: só a sondagem, nada é provisionado", async () => {
+    const { deliver, card } = await makeCard("acme/repo");
+    wire();
+    await deliver.gateAtCommit(card.id, PR, SHA, "dev");
+    expect(scripts().some((script) => script.includes("VIBEHUB_WS_PROBE"))).toBe(true);
+    expect(scripts().some((script) => script.includes("worktree add"))).toBe(false);
+  });
+});
+
+describe("botão de merge da revisão num card de correção que nunca abriu", () => {
+  it("o só-merge provisiona a worktree antes de procurar o PR e verificar", async () => {
+    const { deliver, card } = await makeCard("acme/repo");
+    wire({ worktreeMissing: true });
+    await deliver.deliver(card.id, { branch: "dev", authorized: true, mergeOnly: true, expectedHeadSha: HEAD_SHA });
+    const provisionIndex = scripts().findIndex((script) => script.includes("worktree add"));
+    expect(provisionIndex).toBeGreaterThan(-1);
+    expect(provisionIndex).toBeLessThan(scripts().findIndex((script) => script.includes("gh pr list")));
   });
 });
 
