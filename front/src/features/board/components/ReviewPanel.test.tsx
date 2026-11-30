@@ -3,6 +3,7 @@ import { act, cleanup, configure, screen, waitFor, within } from "@testing-libra
 import userEvent from "@testing-library/user-event";
 import { toast } from "sonner";
 import { renderApp, setupState } from "@/test/render";
+import { ProtectedRoute } from "@/components/ProtectedRoute";
 import { ReviewPanel } from "./ReviewPanel";
 import { LANGUAGE_KEY, setLanguage } from "@/i18n";
 import type { Finding, Review } from "@/api/types";
@@ -76,7 +77,7 @@ function serve() {
 function open(who: Who, r: Review | null, onClose = vi.fn()) {
   me = who;
   current = r;
-  const view = renderApp(<ReviewPanel cardId="c1" onClose={onClose} />);
+  const view = renderApp(<ProtectedRoute><ReviewPanel cardId="c1" onClose={onClose} /></ProtectedRoute>);
   return { ...view, onClose };
 }
 
