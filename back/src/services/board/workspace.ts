@@ -689,7 +689,7 @@ interface ProvisionResult {
  * The card can be DELETED while its open script runs (a clone takes minutes; the purge does not
  * wait for the provisioning lock). Its purge then killed and erased what existed at the time — and
  * the script went on to create the worktree and a tmux session with `claude` in it, for a card
- * nobody can see any more and that no sweep would ever kill. So whoever provisioned it tears it
+ * nobody can see any more. So whoever provisioned it tears it
  * down, and THROWS "card not found" when it did. Still there = returns, nothing touched.
  *
  * A teardown that fails (typically the runner that just failed the script) is logged, not thrown:
@@ -1393,7 +1393,7 @@ export function buildKillSessionScript(containerName: string, sessions: string[]
  * script, which ends the card's sessions in its own exec right before erasing (see
  * {@link purgeCardWorkspace}). Every line is `|| true`-shaped. PURE.
  */
-function killSessionLines(sessions: readonly string[]): string[] {
+export function killSessionLines(sessions: readonly string[]): string[] {
   return [
     // Every pid whose ancestry reaches a pane pid, panes included. One ps snapshot per pane; awk
     // walks each pid up the ppid chain (pgrep is not guaranteed in the image). A pid whose chain
@@ -1453,8 +1453,7 @@ export interface KillSessionOpts {
  * one-second grace — which is the burst the purge's sequential loop exists to avoid.
  *
  * The card DELETE uses this one: a kill that did not happen there is a `claude` left running for a
- * card that no longer exists, and nothing else ever kills it (the orphan sweep erases files, not
- * sessions) — so the purge must report it instead of claiming a clean deletion.
+ * card that no longer exists — so the purge must report it instead of claiming a clean deletion.
  */
 export async function killCardSessionOrThrow(
   cards: Card | readonly Card[],
@@ -2183,10 +2182,7 @@ export function buildCardPurgeScript(o: CardPurgeScriptOpts): string {
   const legacyTaskOutputs = `/tmp/claude-[0-9]*/${shQuote(transcriptDirName)}`;
   const inner: string[] = [
     ...killSessionLines(o.sessions),
-    `CARD_PIDS=$(grep -lsxzF ${shQuote(`VIBEHUB_CARD_ID=${o.cardId}`)} /proc/[0-9]*/environ | cut -d/ -f3 | ` +
-      `while read -r PROCESS_ID; do [ "$PROCESS_ID" = 1 ] || [ "$PROCESS_ID" = "$$" ] || [ "$(cat "/proc/$PROCESS_ID/comm" 2>/dev/null)" = ${shQuote(TMUX_SERVER_COMM)} ] || echo "$PROCESS_ID"; done)`,
-    '[ -n "$CARD_PIDS" ] && kill -TERM $CARD_PIDS 2>/dev/null || true',
-    'if [ -n "$CARD_PIDS" ]; then sleep 1; kill -KILL $CARD_PIDS 2>/dev/null || true; fi',
+    ...killCardProcessLines([o.cardId]),
     `FREED_KB=$(timeout ${PURGE_MEASURE_TIMEOUT_S} du -skxc ${[o.cwd, uploads, tmpDir, o.browserDataDir].map(shQuote).join(" ")} ${legacyTaskOutputs}` +
       ` ${DEFAULT_CLAUDE_DIR}/projects/${shQuote(transcriptDirName)} ${CLAUDE_PROFILES_DIR}/*/projects/${shQuote(transcriptDirName)}` +
       ` 2>/dev/null | awk -F '\\t' '$2 == "total" {print $1}')`,
@@ -2255,8 +2251,21 @@ export function buildCardPurgeScript(o: CardPurgeScriptOpts): string {
   ].join("\n");
 }
 
+export function killCardProcessLines(cardIds: readonly string[]): string[] {
+  const invalidCardId = cardIds.find((cardId) => !CARD_ID_RE.test(cardId));
+  if (invalidCardId !== undefined) throw new Error(`invalid card id for a process kill: '${invalidCardId}'`);
+  if (cardIds.length === 0) return [];
+  const environPatterns = cardIds.map((cardId) => `-e ${shQuote(`VIBEHUB_CARD_ID=${cardId}`)}`).join(" ");
+  return [
+    `CARD_PIDS=$(grep -lsxzF ${environPatterns} /proc/[0-9]*/environ | cut -d/ -f3 | ` +
+      `while read -r PROCESS_ID; do [ "$PROCESS_ID" = 1 ] || [ "$PROCESS_ID" = "$$" ] || [ "$(cat "/proc/$PROCESS_ID/comm" 2>/dev/null)" = ${shQuote(TMUX_SERVER_COMM)} ] || echo "$PROCESS_ID"; done)`,
+    '[ -n "$CARD_PIDS" ] && kill -TERM $CARD_PIDS 2>/dev/null || true',
+    'if [ -n "$CARD_PIDS" ]; then sleep 1; kill -KILL $CARD_PIDS 2>/dev/null || true; fi',
+  ];
+}
+
 const PURGE_FREED_MARKER = "VIBEHUB_PURGE_FREED_KB";
-const TMUX_SERVER_COMM = "tmux: server";
+export const TMUX_SERVER_COMM = "tmux: server";
 const PURGE_MEASURE_TIMEOUT_S = 60;
 
 export function parsePurgeFreedBytes(stdout: string): number | undefined {
