@@ -1295,17 +1295,41 @@ describe("gateAtCommit (a verificação do merge da revisão e da análise, no c
     const { deliver, card } = await makeCard("acme/repo");
     wire({ worktreeMissing: true });
     expect(await deliver.gateAtCommit(card.id, PR, SHA, "dev")).toMatchObject({ passed: true });
-    const openAt = scripts().findIndex((s) => s.includes("worktree add"));
-    expect(openAt).toBeGreaterThan(-1);
-    expect(openAt).toBeLessThan(scripts().findIndex((s) => s.includes("__VIBEHUB_VERIFY__")));
+    const provisionIndex = scripts().findIndex((script) => script.includes("worktree add"));
+    expect(provisionIndex).toBeGreaterThan(-1);
+    expect(provisionIndex).toBeLessThan(scripts().findIndex((script) => script.includes("__VIBEHUB_VERIFY__")));
+  });
+
+  it("o Claude que o provisionamento sobe no card que nunca abriu é encerrado: só a worktree fica", async () => {
+    const { deliver, card } = await makeCard("acme/repo");
+    wire({ worktreeMissing: true });
+    await deliver.gateAtCommit(card.id, PR, SHA, "dev");
+    const provisionIndex = scripts().findIndex((script) => script.includes("worktree add"));
+    const killIndex = scripts().findIndex((script) => script.includes(`tmux kill-session -t '${card.tmuxSession}'`));
+    expect(killIndex).toBeGreaterThan(provisionIndex);
+    expect(killIndex).toBeLessThan(scripts().findIndex((script) => script.includes("__VIBEHUB_VERIFY__")));
+  });
+
+  it("provisionamento que falha chega a quem pediu a verificação, com o motivo, e nada é verificado", async () => {
+    const { deliver, card } = await makeCard("acme/repo");
+    wire({ worktreeMissing: true });
+    const wired = runScript.getMockImplementation()!;
+    runScript.mockImplementation(async (script: string) => {
+      if (script.includes("worktree add")) throw new Error("fatal: could not read Username for 'https://github.com'");
+      return await wired(script);
+    });
+    expect(await deliver.gateAtCommit(card.id, PR, SHA, "dev")).toMatchObject({
+      passed: false, notRun: true, output: expect.stringContaining("could not read Username"),
+    });
+    expect(scripts().some((script) => script.includes("__VIBEHUB_VERIFY__"))).toBe(false);
   });
 
   it("card com a worktree no lugar: só a sondagem, nada é provisionado", async () => {
     const { deliver, card } = await makeCard("acme/repo");
     wire();
     await deliver.gateAtCommit(card.id, PR, SHA, "dev");
-    expect(scripts().some((s) => s.includes("VIBEHUB_WS_PROBE"))).toBe(true);
-    expect(scripts().some((s) => s.includes("worktree add"))).toBe(false);
+    expect(scripts().some((script) => script.includes("VIBEHUB_WS_PROBE"))).toBe(true);
+    expect(scripts().some((script) => script.includes("worktree add"))).toBe(false);
   });
 });
 
@@ -1314,9 +1338,9 @@ describe("botão de merge da revisão num card de correção que nunca abriu", (
     const { deliver, card } = await makeCard("acme/repo");
     wire({ worktreeMissing: true });
     await deliver.deliver(card.id, { branch: "dev", authorized: true, mergeOnly: true, expectedHeadSha: HEAD_SHA });
-    const openAt = scripts().findIndex((s) => s.includes("worktree add"));
-    expect(openAt).toBeGreaterThan(-1);
-    expect(openAt).toBeLessThan(scripts().findIndex((s) => s.includes("gh pr list")));
+    const provisionIndex = scripts().findIndex((script) => script.includes("worktree add"));
+    expect(provisionIndex).toBeGreaterThan(-1);
+    expect(provisionIndex).toBeLessThan(scripts().findIndex((script) => script.includes("gh pr list")));
   });
 });
 

@@ -914,6 +914,16 @@ export async function restoreMissingWorkspace(cardId: string): Promise<boolean> 
   }
 }
 
+export async function provisionMissingWorktree(cardId: string): Promise<void> {
+  const { card, project } = await getCardWithProject(cardId);
+  const { cwd } = cardWorkPaths(project, card);
+  const { stdout } = await hostExecutor().runScript(buildWorkspaceProbeScript(config.runner.container, cwd), { timeoutMs: 15_000 });
+  if (stdout.trim() !== "missing") return;
+  const { card: provisioned } = await provisionWorkspace(cardId);
+  await killCardSessionOrThrow(provisioned);
+  logger.info({ audit: true, action: "card.worktree.provisioned", card: card.worktreeSlug }, "worktree provisioned for a card that never opened");
+}
+
 export const UPLOAD_MAX_BYTES = 1024 ** 3;
 export const UPLOAD_SERVE_MAX_BYTES = 10 * 1024 * 1024;
 export const UPLOAD_STALL_MS = 60_000;
