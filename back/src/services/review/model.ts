@@ -108,7 +108,7 @@ export interface MergeGate {
   /** The failure went past {@link MERGE_GATE_AUTO_RETRIES} automatic retries: nobody runs it again without a person. */
   exhausted?: true;
   conflict?: true;
-  noCi?: true;
+  noVerifyScript?: true;
 }
 
 /**
@@ -393,6 +393,18 @@ export function canMergeReview(
 export interface ReviewOrders {
   mergeAuthorized?: boolean;
   concludeWhenMerged?: boolean;
+}
+
+export type ReviewSide = "author" | "hub";
+
+export function readDistinctHubCardId(review: Pick<Review, "cardId" | "hubCardId">): string | undefined {
+  return review.hubCardId !== undefined && review.hubCardId !== review.cardId ? review.hubCardId : undefined;
+}
+
+export function readReviewSide(review: Pick<Review, "cardId" | "hubCardId">, cardId: string): ReviewSide | undefined {
+  const hubCardId = readDistinctHubCardId(review);
+  if (cardId === review.cardId && hubCardId) return "author";
+  return cardId === hubCardId ? "hub" : undefined;
 }
 
 /** The cards that go to `done` when the review is merged, legacy flag included ({@link Review.concludeCardIds}). PURE. */

@@ -12,16 +12,17 @@ function review(findings: Finding[] = []): Review {
   };
 }
 
-describe("CI do merge vermelho: o que o autor recebe", () => {
-  it("CI ainda rodando, não lido ou instável não pede commit: espera ou roda o job de novo, e o vibehub relê o CI ao fim do turno", () => {
+describe("verificação do merge vermelha: o que o autor recebe", () => {
+  it("diz o comando que falhou com a base do PR, traz o fim da saída e lembra que a verificação roda na worktree dele", () => {
     const text = authorMergeGatePrompt({
       ...review(), phase: "ready", reviewedSha: "a".repeat(40),
-      mergeGate: { sha: "a".repeat(40), state: "failed", output: "CI do PR ainda rodando: back", at: 1 },
+      mergeGate: { sha: "a".repeat(40), state: "failed", output: "FAIL back/src/x.test.ts", at: 1 },
     });
-    expect(text).toContain("CI do PR ainda rodando: back");
-    expect(text).toMatch(/ainda rodando ou não foi lido/);
-    expect(text).toContain("gh run rerun");
-    expect(text).toMatch(/ao fim do seu turno o vibehub lê o CI de novo/);
+    expect(text).toContain("npm run verify:changed -- origin/main");
+    expect(text).toContain("FAIL back/src/x.test.ts");
+    expect(text).toMatch(/deixe-a no commit que subiu, sem mudança não commitada/);
+    expect(text).toMatch(/ao fim do seu turno o vibehub roda a verificação de novo/);
+    expect(text).not.toMatch(/gh run rerun|GitHub Actions/);
   });
 });
 
@@ -165,11 +166,12 @@ describe("prompts da revisão: o merge por ordem", () => {
 });
 
 describe("prompts da revisão: tempo de cada rodada", () => {
-  it("revisor e autor testam por recorte e deixam a suíte inteira com o CI", () => {
+  it("revisor e autor testam por recorte e sabem que antes do merge o vibehub roda o verify:changed, sem mandar ler o CI", () => {
     const delta = { ...review(), round: 2, reviewedSha: "a".repeat(40) };
     for (const text of [reviewerRoundPrompt(review()), reviewerDeltaPrompt(delta), authorFixPrompt(review())]) {
       expect(text).toMatch(/rode só os testes do que o PR tocou/);
-      expect(text).toMatch(/A suíte inteira é do CI: confira com `gh pr checks`/);
+      expect(text).toMatch(/antes do merge o vibehub roda o verify:changed do repositório/);
+      expect(text).not.toMatch(/gh pr checks|do CI/);
     }
   });
 
@@ -311,7 +313,7 @@ describe("prompt da análise de PR", () => {
 
   it("correção entregue depois do done grava o done de novo, para o selo acompanhar", async () => {
     const { analysisPrompt } = await import("./prompts.js");
-    expect(analysisPrompt(input)).toContain("toda correção entregue depois do done (CI vermelho, reconferência) grava o done de novo");
+    expect(analysisPrompt(input)).toContain("toda correção entregue depois do done (verificação vermelha, reconferência) grava o done de novo");
   });
 
   it("parte do código atual da PR e lê as regras do repositório antes de julgar", async () => {

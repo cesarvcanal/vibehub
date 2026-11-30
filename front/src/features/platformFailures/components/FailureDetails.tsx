@@ -12,7 +12,7 @@ import { formatFailureInstant } from "../lib/formatFailureInstant";
 import { useFailureActions } from "../lib/useFailureActions";
 
 type FailureForDetails = Pick<
-  PlatformFailureNotice, "id" | "source" | "status" | "explanation" | "occurrences" | "firstSeenAt" | "lastSeenAt" | "details"
+  PlatformFailureNotice, "id" | "source" | "status" | "explanation" | "occurrences" | "firstSeenAt" | "lastSeenAt" | "details" | "hasOpenInvestigationCard"
 >;
 
 const TRIGGER_TONES: Record<FailureTrigger, BadgeTone> = { system: "critical", person: "warn", unknown: "muted" };
@@ -33,8 +33,21 @@ function BusyLabel({ isBusy, idleLabel, busyLabel }: { isBusy: boolean; idleLabe
 
 function FailureActions({ failure, actions }: { failure: FailureForDetails; actions: ReturnType<typeof useFailureActions> }) {
   const t = useT();
-  const { investigate, dismiss, isBusy, isLeaving } = actions;
+  const { investigate, openOngoingInvestigation, dismiss, isBusy, isLeaving } = actions;
   const areActionsLocked = isBusy || isLeaving;
+  if (failure.hasOpenInvestigationCard) {
+    return (
+      <div className="flex flex-wrap justify-end gap-2 pt-1">
+        <Button size="sm" disabled={areActionsLocked} onClick={() => openOngoingInvestigation.mutate()}>
+          <BusyLabel
+            isBusy={openOngoingInvestigation.isPending}
+            idleLabel={t("platformFailures.openOngoingInvestigationCard")}
+            busyLabel={t("platformFailures.openingInvestigation")}
+          />
+        </Button>
+      </div>
+    );
+  }
   const canDismiss = failure.status === "open" || failure.status === "concluded_without_fix";
   return (
     <div className="flex flex-wrap justify-end gap-2 pt-1">
@@ -130,8 +143,14 @@ function InvestigationConclusion({ report }: { report: FailureInvestigationRepor
   );
 }
 
-function FailureStatusLine({ status, isOwner, hasReport }: { status: PlatformFailureNotice["status"]; isOwner: boolean; hasReport: boolean }) {
+function FailureStatusLine({ status, isOwner, hasReport, hasOpenInvestigationCard }: {
+  status: PlatformFailureNotice["status"];
+  isOwner: boolean;
+  hasReport: boolean;
+  hasOpenInvestigationCard: boolean;
+}) {
   const t = useT();
+  if (hasOpenInvestigationCard) return <p className="text-xs text-muted-foreground">{t("platformFailures.investigatingInOngoingCard")}</p>;
   if (status === "investigating") return <p className="text-xs text-muted-foreground">{t("platformFailures.investigating")}</p>;
   if (status === "concluded_without_fix" && !hasReport) {
     return <p className="text-xs text-muted-foreground">{t("platformFailures.concludedWithoutReport")}</p>;
@@ -186,7 +205,12 @@ export function FailureDetails({ failure, isOwner, affectedCardCount, leavesList
       {!report && details?.narrativeUnavailable ? (
         <p className="text-xs text-muted-foreground">{t(`platformFailures.narrativeUnavailable.${details.narrativeUnavailable}`)}</p>
       ) : null}
-      <FailureStatusLine status={failure.status} isOwner={isOwner} hasReport={report !== undefined} />
+      <FailureStatusLine
+        status={failure.status}
+        isOwner={isOwner}
+        hasReport={report !== undefined}
+        hasOpenInvestigationCard={failure.hasOpenInvestigationCard === true}
+      />
       {details ? (
         <details className="space-y-2 text-xs">
           <summary className="cursor-pointer text-muted-foreground">{t("platformFailures.technicalDetails")}</summary>

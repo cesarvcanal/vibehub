@@ -109,5 +109,10 @@ export function buildBackendErrorReport(line: LogLine): PlatformFailureReport {
     component: readComponentOfFrame(backendFrames[0]) ?? requestedRoute ?? "backend",
     symptom,
     evidence: redactSecrets(evidenceLines.join("\n")),
+    ...(action ? { logAction: action } : {}),
   };
+}
+
+export function readRecoveredAction(line: LogLine): string | undefined {
+  return readTextField(line.fields, "recoversAction");
 }

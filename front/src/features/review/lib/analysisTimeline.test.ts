@@ -61,6 +61,13 @@ describe("linhas da linha do tempo da correção", () => {
     expect(ptBR[`analysis.timeline.delivered.${reason}`]).toBeTruthy();
   });
 
+  it("entrega gravada antes do verify:changed, parada por PR sem CI no GitHub, segue com texto nos dois idiomas", () => {
+    const recordedBeforeVerifyScript = { kind: "delivered", reason: "no_ci", stopped: true } as unknown as AnalysisTimelineEvent;
+    const [row] = analysisTimelineRows(entriesOf(recordedBeforeVerifyScript), FINDINGS, { cardWorking: false });
+    expect(en[row!.textKey as keyof typeof en]).toBeTruthy();
+    expect(ptBR[row!.textKey as keyof typeof ptBR]).toBeTruthy();
+  });
+
   it("o relatório final traz a contagem de corrigidos, decididos e abertos", () => {
     const [row] = analysisTimelineRows(entriesOf({ kind: "report", stage: "done", fixed: 4, decided: 1, open: 2 }), FINDINGS, { cardWorking: false });
     expect(row).toMatchObject({ textKey: "analysis.timeline.done", vars: { fixed: 4, decided: 1, open: 2 } });

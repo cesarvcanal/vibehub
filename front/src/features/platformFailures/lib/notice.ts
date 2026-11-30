@@ -81,6 +81,8 @@ export function parsePlatformFailureNotice(value: unknown): PlatformFailureNotic
   const explanation = readOptionalText(value, "explanation");
   const details = value.details === undefined ? undefined : parseNoticeDetails(value.details);
   if (details === null) return null;
+  const { hasOpenInvestigationCard } = value;
+  if (hasOpenInvestigationCard !== undefined && hasOpenInvestigationCard !== true) return null;
   return {
     id,
     source: source as PlatformFailureSource,
@@ -90,6 +92,7 @@ export function parsePlatformFailureNotice(value: unknown): PlatformFailureNotic
     firstSeenAt,
     lastSeenAt,
     ...(details ? { details } : {}),
+    ...(hasOpenInvestigationCard ? { hasOpenInvestigationCard } : {}),
   };
 }
 

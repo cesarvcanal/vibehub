@@ -350,10 +350,10 @@ describe("deliverCard — o vibehub_deliver com revisão de PR ativa", () => {
     expect(out.output).toMatch(/rodada 3/);
   });
 
-  it("revisão barrada por PR sem CI: o deliver do card volta no_ci, não gate", async () => {
+  it("revisão barrada por repo sem verify:changed: o deliver do card volta no_verify_script, não gate", async () => {
     const { deliverCard, card } = await cardUnderReview("ready", "u-m");
-    mergeAnswer = { kind: "refused", status: 409, reason: "no_ci", error: "o PR não tem CI no GitHub" };
-    expect(await deliverCard(card.id, { branch: "dev", authorized: true, from: card.id })).toMatchObject({ merged: false, reason: "no_ci" });
+    mergeAnswer = { kind: "refused", status: 409, reason: "no_verify_script", error: "o repositório não tem o script verify:changed" };
+    expect(await deliverCard(card.id, { branch: "dev", authorized: true, from: card.id })).toMatchObject({ merged: false, reason: "no_verify_script" });
   });
 
   it("CI vermelho volta gate com o que falhou; outra recusa do merge volta review_active com o motivo", async () => {
@@ -470,7 +470,7 @@ describe("deliverCard — merge feito pelo próprio card o conclui", () => {
   });
 });
 
-describe("deliverCard — ordem de merge com o CI ainda rodando fica guardada no card", () => {
+describe("deliverCard — ordem de merge com a verificação na fila fica guardada no card", () => {
   const QUEUED_SHA = "c".repeat(40);
   const queuedAnswer: DeliverResult = {
     prUrl: PR, merged: false, reason: "merge_queued", branch: "main", cardBranch: "card/x", queuedSha: QUEUED_SHA, output: "CI do PR ainda rodando: back",
@@ -488,7 +488,7 @@ describe("deliverCard — ordem de merge com o CI ainda rodando fica guardada no
     const { deliverCard, registry, card, connection } = await cardWithConnection();
     deliverAnswer = queuedAnswer;
     const out = await deliverCard(card.id, { branch: "main", authorized: true, by: "mussa", from: card.id });
-    expect(deliver).toHaveBeenCalledWith(card.id, expect.objectContaining({ authorized: true, queueWhileCiRuns: true }));
+    expect(deliver).toHaveBeenCalledWith(card.id, expect.objectContaining({ authorized: true, queueWhileVerifying: true }));
     expect((await registry.getCard(card.id))?.mergeOrder).toMatchObject({
       sha: QUEUED_SHA, target: "main", prUrl: PR, orderedBy: "mussa", connectionId: connection.id, orderedAt: expect.any(Number),
     });
@@ -500,7 +500,7 @@ describe("deliverCard — ordem de merge com o CI ainda rodando fica guardada no
     deliverAnswer = queuedAnswer;
     const out = await deliverCard(card.id, { branch: "main", authorized: true, by: "mussa", from: card.id });
     expect(out.output).toContain("Não encerre o turno");
-    expect(out.output).toContain(`gh pr checks ${PR} --watch`);
+    expect(out.output).toContain("verify:changed");
     expect(out.output).toContain(`gh pr view ${PR} --json state`);
     expect(out.output).toContain(QUEUED_SHA.slice(0, 7));
     expect(out.output).toContain("Não chame o vibehub_deliver de novo enquanto a ordem está guardada");
@@ -512,14 +512,15 @@ describe("deliverCard — ordem de merge com o CI ainda rodando fica guardada no
     deliverAnswer = queuedAnswer;
     const out = await deliverCard(card.id, { branch: "main", authorized: true, by: "mussa", from: card.id });
     expect(out.output).toContain(`gh pr view ${PR} --json state,mergeable`);
-    expect(out.output).toContain("CI vermelho ou PR CONFLICTING: a ordem cai");
-    expect(out.output).toContain("CI verde e PR ainda OPEN 3 min depois, ou CI ainda rodando depois de 60 min");
+    expect(out.output).toContain("Verificação vermelha ou PR CONFLICTING: a ordem cai");
+    expect(out.output).toContain("PR ainda OPEN depois de 60 min");
+    expect(out.output).not.toContain("gh pr checks");
     expect(out.output).toContain("a cada 1 min");
     expect(out.output).toContain("até 6 h");
     expect(out.output).not.toContain("com a mesma ordem");
   });
 
-  it("o acompanhamento do CI roda em comandos de até 5 min, abaixo do limite em que um card mudo deixa de contar como trabalhando", async () => {
+  it("o acompanhamento do merge roda em comandos de até 5 min, abaixo do limite em que um card mudo deixa de contar como trabalhando", async () => {
     const { deliverCard, card } = await cardWithConnection();
     deliverAnswer = queuedAnswer;
     const out = await deliverCard(card.id, { branch: "main", authorized: true, by: "mussa", from: card.id });
@@ -530,13 +531,13 @@ describe("deliverCard — ordem de merge com o CI ainda rodando fica guardada no
     const { deliverCard, registry, card } = await cardWithConnection();
     deliverAnswer = { ...queuedAnswer, reason: "gate" };
     await deliverCard(card.id, { branch: "main", authorized: true, by: "mussa", from: "outro-card" });
-    expect(deliver).toHaveBeenCalledWith(card.id, expect.not.objectContaining({ queueWhileCiRuns: true }));
+    expect(deliver).toHaveBeenCalledWith(card.id, expect.not.objectContaining({ queueWhileVerifying: true }));
     expect((await registry.getCard(card.id))?.mergeOrder).toBeUndefined();
   });
 
   it.each([
     ["mergeou", { prUrl: PR, merged: true, reason: "merged", branch: "main", cardBranch: "card/x" }],
-    ["CI vermelho", { prUrl: PR, merged: false, reason: "gate", branch: "main", cardBranch: "card/x" }],
+    ["verificação vermelha", { prUrl: PR, merged: false, reason: "gate", branch: "main", cardBranch: "card/x" }],
   ] as const)("nova ordem do próprio card que %s apaga a ordem guardada antes", async (_case, answer) => {
     const { deliverCard, registry, card } = await cardWithConnection();
     deliverAnswer = queuedAnswer;
@@ -555,7 +556,7 @@ describe("deliverCard — ordem de merge com o CI ainda rodando fica guardada no
     await saveDoneReport(analysis.id, "e".repeat(40));
     deliverAnswer = { ...queuedAnswer, cardBranch: "feat-7" };
     await modules.deliverCard(analysis.id, { branch: "main", authorized: true, by: "mussa", from: analysis.id });
-    expect(deliver).toHaveBeenCalledWith(analysis.id, expect.objectContaining({ queueWhileCiRuns: true }));
+    expect(deliver).toHaveBeenCalledWith(analysis.id, expect.objectContaining({ queueWhileVerifying: true }));
     expect((await modules.registry.getCard(analysis.id))?.mergeOrder).toMatchObject({ sha: QUEUED_SHA });
     expect(await analysisStore.getAnalysisMergeRefusal(analysis.id)).toBeUndefined();
   });

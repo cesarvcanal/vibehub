@@ -4,6 +4,8 @@ import {
   applyReviewerVerdicts,
   autoMergeEligible,
   fleetRunForReaders,
+  readDistinctHubCardId,
+  readReviewSide,
   waivedSuggestions,
   blockingOpen,
   normalizeSubmittedFindings,
@@ -293,5 +295,27 @@ describe("fleetRunForReaders — o que a tela da revisão recebe da frota", () =
       agents: [{ id: "a1", label: "revisão: tests", phase: "Revisão", model, status: "running", toolCount: 0 }],
     });
     expect(run.agents[0]).toMatchObject({ model, modelLabel });
+  });
+});
+
+describe("readDistinctHubCardId: o card que anexou o PR só conta quando não é o que corrige", () => {
+  it.each([
+    [{ cardId: "fix", hubCardId: "hub" }, "hub"],
+    [{ cardId: "own", hubCardId: "own" }, undefined],
+    [{ cardId: "own" }, undefined],
+  ])("%o → %s", (review, expected) => {
+    expect(readDistinctHubCardId(review)).toBe(expected);
+  });
+});
+
+describe("readReviewSide: o papel de um card na revisão de um PR anexado", () => {
+  it.each([
+    [{ cardId: "fix", hubCardId: "hub" }, "fix", "author"],
+    [{ cardId: "fix", hubCardId: "hub" }, "hub", "hub"],
+    [{ cardId: "fix", hubCardId: "hub" }, "other", undefined],
+    [{ cardId: "own", hubCardId: "own" }, "own", undefined],
+    [{ cardId: "own" }, "own", undefined],
+  ])("%o visto do card %s → %s", (review, cardId, expected) => {
+    expect(readReviewSide(review, cardId)).toBe(expected);
   });
 });
