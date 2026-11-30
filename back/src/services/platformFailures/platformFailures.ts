@@ -221,11 +221,13 @@ export async function releasePlatformFailureInvestigation(id: string, statusBefo
 }
 
 export async function setPlatformFailureInvestigationCard(id: string, cardId: string): Promise<PlatformFailure> {
-  return await store.mutate((doc) => {
+  const investigatedFailure = await store.mutate((doc) => {
     const failure = findFailureIn(doc, id);
     failure.investigationCardId = cardId;
     return { ...failure };
   });
+  announceFailureChange({ failure: investigatedFailure });
+  return investigatedFailure;
 }
 
 export async function saveFailureInvestigationReport(
