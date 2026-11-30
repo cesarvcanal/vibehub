@@ -2091,11 +2091,6 @@ describe("compactação — o medidor de contexto", () => {
   });
 });
 
-/**
- * THE ACCOUNT'S LOGIN DIED: state of the session, not a row — what the chat's reconnect warning reads. It comes
- * and goes with the back's frames, and a `ready` (a new driver) zeroes it: the back resends it right behind if
- * the login is still dead.
- */
 describe.each([
   { accessLossType: "login_failed", scenario: "o login da conta do card morreu" },
   { accessLossType: "subscription_disabled", scenario: "a organização da conta desativou o acesso por assinatura" },

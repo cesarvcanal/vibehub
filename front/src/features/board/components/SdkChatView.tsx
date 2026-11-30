@@ -1750,8 +1750,6 @@ export function SdkChatView({
 
       {/* The interrupt button lives INSIDE the composer — right column, above the microphone —
           in the same seat as the transcript chat's stop. The interrupt frame is still this view's. */}
-      {/* THE ACCOUNT'S LOGIN DIED: the CLI's "Failed to authenticate…" alone read as one more line of the
-          conversation. This says it is the ACCOUNT, which one, and — for the owner — reconnects it right here. */}
       {state.accountAccessLoss ? (
         <div
           data-testid="login-alert"

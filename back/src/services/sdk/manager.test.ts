@@ -3122,12 +3122,6 @@ describe("usage_limited — a conta do card ficou sem limite de uso", () => {
   });
 });
 
-/**
- * THE ACCOUNT'S LOGIN DIED (production, 2026-11-17): the CLI answered "Failed to authenticate: OAuth session expired
- * and could not be refreshed" and the screen showed it as one more line of the conversation — nothing said the
- * ACCOUNT needed reconnecting, and a tab opened later did not know at all. Session state, like the limit warning:
- * resent to whoever connects, never recorded, and gone with the first turn that works again.
- */
 describe.each([
   { accessLossType: "login_failed", scenario: "o login da conta do card morreu" },
   { accessLossType: "subscription_disabled", scenario: "a organização da conta desativou o acesso por assinatura" },

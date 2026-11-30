@@ -843,8 +843,8 @@ function applyDriverEvent(session: DriverSession, event: DriverEvent): void {
   const accountAccessLoss = event.type === "login_failed" || event.type === "subscription_disabled" ? event.type : null;
   if (accountAccessLoss) session.accountAccessLoss = accountAccessLoss;
   if (accountAccessLoss || event.type === "usage_limited") session.accountRefusedTurn = true;
-  const loginRestored = event.type === "result" && session.accountAccessLoss !== null && !event.isError && event.subtype !== "aborted";
-  if (loginRestored) session.accountAccessLoss = null;
+  const accountAccessRestored = event.type === "result" && session.accountAccessLoss !== null && !event.isError && event.subtype !== "aborted";
+  if (accountAccessRestored) session.accountAccessLoss = null;
   if (event.type === "result" && !event.isError && event.subtype !== "aborted") session.usageLimit = undefined;
   if (event.type === "usage_limited") {
     const refusal = normalizeRateLimit(event.rateLimit);
@@ -1037,7 +1037,7 @@ function applyDriverEvent(session: DriverSession, event: DriverEvent): void {
     emitSystemNote(session, NOTE_CONVERSATION_CLEARED);
   }
   if (interruptNoteToFlush) emitSystemNote(session, interruptNoteToFlush);
-  if (loginRestored) broadcast(session, { type: "login_restored" });
+  if (accountAccessRestored) broadcast(session, { type: "login_restored" });
   // History + mirror dedupe are MANAGER duties, not socket duties: they must keep happening while
   // no page is open — that is the whole point of the detach.
   noteDriverEventFor(session.cardId, event);
@@ -2264,8 +2264,6 @@ export function attachSocket(
     sendFrame(socket, { type: "rate_limit", ...info });
   }
 
-  // The dead login too: a tab opened after the failure must say that the ACCOUNT needs reconnecting, not just
-  // show the CLI's sentence somewhere up in the conversation.
   if (session.accountAccessLoss) sendFrame(socket, { type: session.accountAccessLoss });
 
   // The context meter too: the reading only comes at the end of a turn, and whoever opens the stopped card
