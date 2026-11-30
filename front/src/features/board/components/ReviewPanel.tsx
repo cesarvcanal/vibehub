@@ -26,7 +26,7 @@ import { t as translate, useT } from "@/i18n";
  *    so while it is open the button reads "Mergeando…" and the panel KEEPS READING: a proxy that
  *    gives up on the long request is not a refusal, and if the review turns `merged` meanwhile that
  *    is the success;
- *  - **decide** (a doubt: block/drop; a stuck item: keep/accept risk): the reviewer or an owner;
+ *  - **decide** (a doubt or a stuck item): the reviewer or an owner;
  *  - **try again** (an impasse that is a failure, an Approve that never got out, or an AI's turn that
  *    stalled) and **cancel**.
  *
@@ -107,7 +107,7 @@ export function ReviewPanel({ cardId, prNumber: pr, onClose }: {
   const act = useMutation({
     mutationFn: ({ path, body }: {
       path: string;
-      body?: { findingId: string; decision: FindingDecision } | { apply: string[]; skip: string[] };
+      body?: { findingId: string; decision: FindingDecision; answer?: string } | { apply: string[]; skip: string[] };
     }) => {
       const url = `/reviews/${encodeURIComponent(review!.id)}/${path}`;
       return body === undefined ? post<{ review: Review }>(url) : post<{ review: Review }>(url, body);
@@ -244,7 +244,9 @@ export function ReviewPanel({ cardId, prNumber: pr, onClose }: {
       onMerge={() => merge.mutate()}
       onRetry={() => act.mutate({ path: "retry" })}
       onCancel={cancel}
-      onDecide={(finding, decision) => act.mutate({ path: "decide", body: { findingId: finding.id, decision } })}
+      onDecide={(finding, decision, answer) => act.mutate({
+        path: "decide", body: answer === undefined ? { findingId: finding.id, decision } : { findingId: finding.id, decision, answer },
+      })}
       onDecideSuggestions={(choice, done) => act.mutate({ path: "suggestions", body: choice }, { onSuccess: done })}
       onClose={onClose}
     />
