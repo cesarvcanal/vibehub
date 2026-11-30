@@ -78,11 +78,11 @@ async function runForReal(
 }
 
 describe("buildVerifyScript executado de verdade (git e npm de verdade, gh falso)", () => {
-  it("verde: roda o verify:changed do repo com a branch base, devolve o commit verificado e comenta no PR o comando, o tempo e o resultado", async () => {
+  it("verde: roda o verify:changed do repo com a branch base e comenta no PR o comando, o tempo e o resultado", async () => {
     const verify = await loadVerify();
     const worktree = await createWorktree({ "verify:changed": "node -e \"console.log('base=' + process.argv[1])\"" });
     const { result, ghCalls } = await runForReal(verify, worktree, { base: "dev" });
-    expect(result).toMatchObject({ passed: true, headSha: worktree.sha });
+    expect(result).toMatchObject({ passed: true });
     expect(result.output).toContain("npm run verify:changed -- origin/dev");
     expect(ghCalls).toContain(`gh pr comment ${PR} --body-file -`);
     expect(ghCalls).toContain(worktree.sha.slice(0, 7));
@@ -102,7 +102,7 @@ describe("buildVerifyScript executado de verdade (git e npm de verdade, gh falso
     const verify = await loadVerify();
     const worktree = await createWorktree({ "verify:changed": "node -e \"console.log('FAIL src/x.test.ts'); process.exit(3)\"" });
     const { result, ghCalls } = await runForReal(verify, worktree);
-    expect(result).toMatchObject({ passed: false, headSha: worktree.sha });
+    expect(result).toMatchObject({ passed: false });
     expect(result.notRun).toBeUndefined();
     expect(result.output).toContain("FAIL src/x.test.ts");
     expect(result.output).toContain("código 3");
@@ -188,7 +188,7 @@ describe("buildVerifyScript executado de verdade (git e npm de verdade, gh falso
     const startedAt = Date.now();
     const { result } = await runForReal(verify, worktree, { timeoutMs });
     expect(Date.now() - startedAt).toBeLessThan(20_000);
-    expect(result).toMatchObject({ passed: false, headSha: worktree.sha });
+    expect(result).toMatchObject({ passed: false });
     expect(result.output).toContain("passou do prazo");
   }, 30_000);
 

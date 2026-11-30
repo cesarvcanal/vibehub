@@ -71,12 +71,17 @@ async function runMergeOrder(cardId: string, now: number): Promise<void> {
       `Mergeado: a verificação ficou verde e a ordem de merge guardada saiu em ${order.target} (commit ${shortSha}). ${concluded}`.trim());
     return;
   }
-  const why = result.reason === "head_moved"
-    ? `o PR recebeu commit novo depois da ordem (${result.output ?? "outro commit"}). A ordem voltou para você: entregue de novo para mergear o commit novo.`
-    : result.reason === "gate"
-      ? `A verificação não passou: corrija o que ela aponta, rode de novo o que falhou e entregue o commit novo.\n\n${result.output ?? "sem detalhe"}`
-      : `${result.reason}: ${result.output ?? "sem detalhe"}`;
-  await dropMergeOrder(card, order, result.reason, `A ordem de merge guardada caiu sem merge do commit ${shortSha}. ${why}`);
+  await dropMergeOrder(card, order, result.reason, `A ordem de merge guardada caiu sem merge do commit ${shortSha}. ${describeDroppedOrder(result)}`);
+}
+
+function describeDroppedOrder(result: DeliverResult): string {
+  if (result.reason === "head_moved") {
+    return `o PR recebeu commit novo depois da ordem (${result.output ?? "outro commit"}). A ordem voltou para você: entregue de novo para mergear o commit novo.`;
+  }
+  if (result.reason === "gate") {
+    return `A verificação não passou: corrija o que ela aponta, rode de novo o que falhou e entregue o commit novo.\n\n${result.output ?? "sem detalhe"}`;
+  }
+  return `${result.reason}: ${result.output ?? "sem detalhe"}`;
 }
 
 function deliverMergeOrder(card: Card, order: MergeOrder): Promise<DeliverResult> {

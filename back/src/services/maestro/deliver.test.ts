@@ -1246,7 +1246,7 @@ describe("gateAtCommit (a verificação do merge da revisão e da análise, no c
   it("roda a verificação presa ao sha aprovado e com a base do PR", async () => {
     const { deliver, card } = await makeCard();
     wire();
-    expect(await deliver.gateAtCommit(card.id, PR, SHA, "dev")).toMatchObject({ passed: true, headSha: SHA });
+    expect(await deliver.gateAtCommit(card.id, PR, SHA, "dev")).toMatchObject({ passed: true });
     const verifyScript = scripts().find((s) => s.includes("__VIBEHUB_VERIFY__")) ?? "";
     expect(verifyScript).toContain(`= '${SHA}' ]`);
     expect(verifyScript).toContain("-- 'origin/dev'");

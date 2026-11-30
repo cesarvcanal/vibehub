@@ -10,7 +10,6 @@ import { FULL_SHA_RE, cleanOutput, decoded, ghTokenPreamble } from "./runnerScri
 export interface GateResult {
   passed: boolean;
   output: string;
-  headSha?: string;
   noVerifyScript?: true;
   notRun?: true;
   pending?: true;
@@ -48,7 +47,9 @@ export function verifyCommand(base: string): string {
   return `npm run ${VERIFY_SCRIPT_NAME} -- origin/${base}`;
 }
 
-const formatDuration = (seconds: number): string => `${Math.floor(seconds / 60)} min ${seconds % 60} s`;
+function formatDuration(seconds: number): string {
+  return `${Math.floor(seconds / 60)} min ${seconds % 60} s`;
+}
 
 export function buildVerifyScript(containerName: string, target: VerifyTarget, timeoutMs: number = VERIFY_TIMEOUT_MS): string {
   assertSafeRemotePath(target.cwd);
@@ -129,14 +130,14 @@ export function parseVerifyRun(stdout: string, target: VerifyTarget): GateResult
   if (passed) {
     const commentNote = marker("commented") ? "" : "; o comentário com o resultado não entrou no PR";
     return {
-      passed: true, headSha: sha,
+      passed: true,
       output: `\`${command}\` verde no commit ${commit} em ${formatDuration(Number(passed[1]))}${commentNote}`,
     };
   }
   const timedOut = marker("timeout");
   if (timedOut) {
     return {
-      passed: false, headSha: sha,
+      passed: false,
       output: `\`${command}\` passou do prazo no commit ${commit} (${formatDuration(Number(timedOut[1]))}) e foi encerrado, com todos ` +
         `os processos dele mortos no runner. Fim da saída:\n${log}`,
     };
@@ -145,7 +146,7 @@ export function parseVerifyRun(stdout: string, target: VerifyTarget): GateResult
   if (failed) {
     const [code, seconds] = String(failed[1]).split(" ");
     return {
-      passed: false, headSha: sha,
+      passed: false,
       output: `\`${command}\` saiu com código ${code} no commit ${commit} em ${formatDuration(Number(seconds))}. Fim da saída:\n${log}`,
     };
   }

@@ -953,13 +953,12 @@ export async function setPrPeople(cardId: string, prUrl: string, people: PrPeopl
   return result;
 }
 
-function readHeadScript(cwd: string): string {
-  assertSafeRemotePath(cwd);
-  return `docker exec ${shQuote(config.runner.container)} git -C ${shQuote(cwd)} rev-parse HEAD`;
-}
-
 async function readHeadAt(cwd: string): Promise<string | null> {
-  const out = await hostExecutor().runScript(readHeadScript(cwd), { timeoutMs: 30_000 });
+  assertSafeRemotePath(cwd);
+  const out = await hostExecutor().runScript(
+    `docker exec ${shQuote(config.runner.container)} git -C ${shQuote(cwd)} rev-parse HEAD`,
+    { timeoutMs: 30_000 },
+  );
   return FULL_SHA_RE.test(out.stdout.trim()) ? out.stdout.trim().toLowerCase() : null;
 }
 
@@ -1270,20 +1269,19 @@ async function runDelivery(cardId: string, opts: DeliverOpts): Promise<DeliverRe
     };
   }
 
-  const pin = verifiedSha;
   const mergeOut = await hostExecutor().runScript(
-    buildMergeScript(container, token, cwd, prUrl, pin),
+    buildMergeScript(container, token, cwd, prUrl, verifiedSha),
     { timeoutMs: 120_000 },
   );
   const { merged, output, movedTo, conflict } = parseMerge(mergeOut.stdout);
   logger.info(
-    { audit: true, action: "maestro.deliver", card: card.worktreeSlug, merged, target, mergeOnly, pin, ...(movedTo ? { movedTo } : {}), by: opts.by },
+    { audit: true, action: "maestro.deliver", card: card.worktreeSlug, merged, target, mergeOnly, pin: verifiedSha, ...(movedTo ? { movedTo } : {}), by: opts.by },
     merged ? "deliver merged the PR" : "deliver could not merge the PR",
   );
   if (movedTo) {
     return {
       prUrl, merged: false, reason: "head_moved", branch: target, cardBranch: source, ...lock, ...commented,
-      output: `o PR está em ${movedTo.slice(0, 7)}, ${mergeOnly ? "a revisão aprovou" : "a verificação passou em"} ${pin.slice(0, 7)}`,
+      output: `o PR está em ${movedTo.slice(0, 7)}, ${mergeOnly ? "a revisão aprovou" : "a verificação passou em"} ${verifiedSha.slice(0, 7)}`,
     };
   }
   if (conflict) {
