@@ -131,6 +131,7 @@ import {
   toolHeadline,
   toolLiveLabel,
   turnHasRoomForMore,
+  type AccountAccessLoss,
   type SdkActivity,
   type SdkChatState,
   cancelledText,
@@ -201,6 +202,11 @@ export const OUTBOX_TICK_MS = 2_000;
 
 /** The longest streamed tokens wait for an animation frame (a hidden tab gets none). */
 const DELTA_FLUSH_MAX_MS = 100;
+
+const ACCOUNT_ACCESS_LOSS_TEXT: Record<AccountAccessLoss, { named: string; unknown: string }> = {
+  login_failed: { named: "chat.loginFailed", unknown: "chat.loginFailedUnknown" },
+  subscription_disabled: { named: "chat.subscriptionDisabled", unknown: "chat.subscriptionDisabledUnknown" },
+};
 
 export interface SdkChatViewProps {
   cardId: string;
@@ -1746,14 +1752,16 @@ export function SdkChatView({
           in the same seat as the transcript chat's stop. The interrupt frame is still this view's. */}
       {/* THE ACCOUNT'S LOGIN DIED: the CLI's "Failed to authenticate…" alone read as one more line of the
           conversation. This says it is the ACCOUNT, which one, and — for the owner — reconnects it right here. */}
-      {state.loginFailed ? (
+      {state.accountAccessLoss ? (
         <div
           data-testid="login-alert"
           role="alert"
           className="mt-1.5 flex items-center gap-2 rounded-md border border-destructive/50 bg-destructive/10 px-3 py-2 text-xs text-destructive"
         >
           <span className="min-w-0 flex-1">
-            {account ? t("chat.loginFailed", { name: account.name }) : t("chat.loginFailedUnknown")}
+            {account
+              ? t(ACCOUNT_ACCESS_LOSS_TEXT[state.accountAccessLoss].named, { name: account.name })
+              : t(ACCOUNT_ACCESS_LOSS_TEXT[state.accountAccessLoss].unknown)}
             {isOwner && account ? null : <> {t("chat.loginAskOwner")}</>}
           </span>
           {isOwner && account ? (

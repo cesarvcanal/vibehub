@@ -507,6 +507,8 @@ export const ptBR: Record<string, string> = {
   "chat.loginFailed": "A conta Claude “{name}” perdeu o login (expirou e não renovou). O chat não responde até ela ser reconectada.",
   "chat.loginFailedUnknown": "A conta Claude deste card perdeu o login (expirou e não renovou). O chat não responde até ela ser reconectada.",
   "chat.loginReconnect": "Reconectar",
+  "chat.subscriptionDisabled": "A organização da conta Claude “{name}” desativou o acesso por assinatura ao Claude Code. O chat não responde até o acesso ser liberado ou a conta ser trocada.",
+  "chat.subscriptionDisabledUnknown": "A organização da conta Claude deste card desativou o acesso por assinatura ao Claude Code. O chat não responde até o acesso ser liberado ou a conta ser trocada.",
   "chat.loginAskOwner": "Peça ao dono do painel para reconectar a conta.",
   "chat.loading": "Carregando a conversa…",
   "chat.empty": "Nenhuma mensagem ainda",

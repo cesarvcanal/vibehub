@@ -506,6 +506,8 @@ export const en: Record<string, string> = {
   "chat.loginFailed": "The Claude account “{name}” lost its login (it expired and could not be renewed). The chat will not answer until it is reconnected.",
   "chat.loginFailedUnknown": "This card's Claude account lost its login (it expired and could not be renewed). The chat will not answer until it is reconnected.",
   "chat.loginReconnect": "Reconnect",
+  "chat.subscriptionDisabled": "The organization of the Claude account “{name}” disabled subscription access to Claude Code. The chat will not answer until access is enabled again or the account is switched.",
+  "chat.subscriptionDisabledUnknown": "The organization of this card's Claude account disabled subscription access to Claude Code. The chat will not answer until access is enabled again or the account is switched.",
   "chat.loginAskOwner": "Ask the panel owner to reconnect it.",
   "chat.loading": "Loading the conversation…",
   "chat.empty": "No messages yet",
