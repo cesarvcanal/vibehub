@@ -57,7 +57,7 @@ async function boot(): Promise<FastifyInstance> {
       }),
     };
   });
-  const { buildServer } = await import("../index.js");
+  const { buildServer } = await import("../server.js");
   const server = await buildServer();
   await server.listen({ port: 0, host: "127.0.0.1" });
   appPort = (server.server.address() as AddressInfo).port;

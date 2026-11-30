@@ -67,7 +67,7 @@ async function boot() {
   const other = await registry.createProject({ name: "bank" });
   const card = await registry.createCard({ projectId: project.id, title: "login" });
   const elsewhere = await registry.createCard({ projectId: other.id, title: "extrato" });
-  const { buildServer } = await import("../index.js");
+  const { buildServer } = await import("../server.js");
   app = await buildServer();
   await app.listen({ port: 0, host: "127.0.0.1" });
   const address = app.server.address();

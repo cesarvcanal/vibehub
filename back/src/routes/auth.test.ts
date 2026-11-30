@@ -32,7 +32,7 @@ async function boot(trustProxy: string | number | false = false): Promise<Fastif
       container: "vibehub-runner", host: "this machine",
     })),
   }));
-  const { buildServer } = await import("../index.js");
+  const { buildServer } = await import("../server.js");
   const server = await buildServer();
   await server.ready();
   return server;

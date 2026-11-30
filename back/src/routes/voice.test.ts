@@ -28,7 +28,7 @@ async function boot(): Promise<FastifyInstance> {
   env.config.insecureCookies = true;
   env.config.voiceLive = { enabled: true, apiKey: KEY };
   live = await import("../services/voice/live.js");
-  const { buildServer } = await import("../index.js");
+  const { buildServer } = await import("../server.js");
   const server = await buildServer();
   await server.ready();
   return server;

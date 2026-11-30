@@ -1,38 +1,9 @@
-import { fileURLToPath, pathToFileURL } from "node:url";
-import { dirname, resolve, join } from "node:path";
-import { existsSync } from "node:fs";
+import { pathToFileURL } from "node:url";
 import { mkdir } from "node:fs/promises";
-import Fastify, { type FastifyRequest } from "fastify";
-import cookie from "@fastify/cookie";
-import cors from "@fastify/cors";
-import websocket from "@fastify/websocket";
-import fastifyStatic from "@fastify/static";
-import { config, fastifyTrustProxy, trustProxyBootWarning } from "./config/env.js";
+import { config, trustProxyBootWarning } from "./config/env.js";
 import { logger } from "./utils/logger.js";
 import { logUnownedRejections } from "./utils/processGuards.js";
-import { authRoutes } from "./routes/auth.js";
-import { usersRoutes } from "./routes/users.js";
-import { sharesRoutes } from "./routes/shares.js";
-import { reviewRoutes } from "./routes/reviews.js";
-import { prAnalysisRoutes } from "./routes/prAnalysis.js";
-import { settingsRoutes } from "./routes/settings.js";
-import { platformFailureRoutes } from "./routes/platformFailures.js";
-import { githubRoutes } from "./routes/github.js";
-import { runnerRoutes } from "./routes/runner.js";
-import { boardRoutes } from "./routes/board.js";
-import { sessionRoutes } from "./routes/session.js";
-import { agentRoutes } from "./routes/agent.js";
-import { mcpRoutes } from "./routes/mcp.js";
-import { oauthRoutes } from "./routes/oauth.js";
-import { credentialsRoutes } from "./routes/credentials.js";
-import { cardSessionRoutes } from "./routes/cardSession.js";
-import { chatRoutes } from "./routes/chat.js";
-import { accountLoginRoutes } from "./routes/accountLogin.js";
-import { previewRoutes, installPreviewUpgrade } from "./routes/preview.js";
-import { trackSessionSockets } from "./auth/sessionSockets.js";
-import { cardSdkRoutes } from "./routes/cardSdk.js";
-import { voiceRoutes } from "./routes/voice.js";
-import { ensurePreviewOwner } from "./auth/previewProxyAuth.js";
+import { buildServer } from "./server.js";
 import { startPauseReconciler, sweepCardUploads, sweepIdleCards } from "./services/board/workspace.js";
 import { reconcileStaleWorking } from "./services/board/status.js";
 import { clearStaleVoiceCalls } from "./services/board/registry.js";
@@ -53,117 +24,6 @@ import { watchAccountRefusals } from "./services/sdk/backupAccountSwitch.js";
 import { backfillPendingQuestions } from "./services/sdk/pendingQuestion.js";
 import { onDriverCrashWithWork } from "./services/sdk/manager.js";
 import { restartSessionsIfSpecChanged } from "./services/board/sessionSpec.js";
-
-/**
- * The vibehub server: one process serving the API, the websocket terminals, and (in production) the
- * built UI. No database — state is JSON files plus an encrypted vault under VIBEHUB_DATA_DIR.
- */
-export async function buildServer() {
-  const app = Fastify({
-    logger: false,
-    bodyLimit: 16 * 1024 * 1024,
-    // Behind a gateway, `req.ip` must be the client it forwarded for — the sign-in ceilings are
-    // keyed on it (routes/auth.ts). False by default: a direct install trusts no header.
-    trustProxy: fastifyTrustProxy(config.trustProxy),
-  });
-
-  await app.register(cookie);
-  await app.register(cors, { origin: true, credentials: true });
-  // Terminals and the VNC bridge. perMessageDeflate is OFF on purpose: a terminal sends MANY tiny
-  // frames (one keystroke, one echo) and per-message compression only adds latency and CPU at that
-  // size — there is nothing to compress in a single byte. It is also the `ws` default, but stated
-  // here so it cannot come back by accident. TCP_NODELAY for the same path is set in the route.
-  await app.register(websocket, {
-    options: { maxPayload: 16 * 1024 * 1024, perMessageDeflate: false },
-  });
-
-  // `logger: false` above silences Fastify's own logger — and with it the default error handler's
-  // only trace of a crashed route. A 5xx is the server's fault and lands in the app log here; the
-  // response itself is untouched (still the default handler's). A 4xx is the client's and does not.
-  const requestsLoggedAsFailed = new WeakSet<FastifyRequest>();
-  app.addHook("onError", async (req, _reply, err) => {
-    const status = (err as { statusCode?: number }).statusCode ?? 500;
-    // The route PATTERN, not req.url: the same failure groups across card ids, and whatever a query
-    // string carries (a search term, a path) stays out of the log.
-    if (status < 500) return;
-    requestsLoggedAsFailed.add(req);
-    logger.error({ err, method: req.method, route: req.routeOptions.url }, "request failed");
-  });
-  app.addHook("onResponse", async (req, reply) => {
-    const isUnloggedServerError = reply.statusCode >= 500 && !requestsLoggedAsFailed.has(req);
-    if (!isUnloggedServerError) return;
-    const route = req.routeOptions.url;
-    logger.error({ method: req.method, route, status: reply.statusCode, detail: `${reply.statusCode} ${req.method} ${route}` }, "request answered with a server error");
-  });
-
-  app.get("/api/health", async () => ({ ok: true, version: "0.1.0" }));
-  // Dev only: a preview-proxied instance must not be a fresh install that funnels into the wizard.
-  if (config.previewProxyAuth) await ensurePreviewOwner();
-
-  await app.register(authRoutes);
-  await app.register(usersRoutes);
-  await app.register(sharesRoutes);
-  await app.register(settingsRoutes);
-  await app.register(platformFailureRoutes);
-  await app.register(githubRoutes);
-  await app.register(runnerRoutes);
-  await app.register(boardRoutes);
-  await app.register(reviewRoutes);
-  await app.register(prAnalysisRoutes);
-  await app.register(sessionRoutes);
-  await app.register(agentRoutes);
-  await app.register(mcpRoutes);
-  await app.register(oauthRoutes);
-  await app.register(credentialsRoutes);
-  await app.register(cardSessionRoutes);
-  await app.register(chatRoutes);
-  await app.register(accountLoginRoutes);
-  await app.register(previewRoutes);
-  await app.register(voiceRoutes);
-
-  // Preview websockets (vite HMR) ride the same `upgrade` event @fastify/websocket owns; the
-  // interceptor wraps its listener once everything is registered. The open-socket registry comes
-  // AFTER it, as a listener of its own, so it sees every upgrade — tunnels included — and a revoked
-  // session can end the sockets it already opened (auth/sessionSockets.ts).
-  app.addHook("onReady", async () => {
-    installPreviewUpgrade(app.server);
-    trackSessionSockets(app.server);
-  });
-  await app.register(cardSdkRoutes);
-
-  const staticDir = process.env.VIBEHUB_STATIC_DIR
-    ? resolve(process.env.VIBEHUB_STATIC_DIR)
-    : resolve(dirname(fileURLToPath(import.meta.url)), "..", "public");
-
-  // In production the API also serves the built UI, so one container is the whole product. In dev
-  // the Vite server owns the UI and this directory simply does not exist. Check for it explicitly:
-  // @fastify/static accepts a missing root without complaining, and every non-API request would
-  // then 404 through sendFile with no explanation of why.
-  const hasBuiltUi = existsSync(join(staticDir, "index.html"));
-  if (hasBuiltUi) {
-    await app.register(fastifyStatic, { root: staticDir, wildcard: false });
-  } else {
-    logger.info({ staticDir }, "no built UI found — serving the API only (normal in development)");
-  }
-
-  // Paths that are API surface, so an unknown one answers JSON instead of quietly rendering the UI.
-  // `/mcp` lives outside `/api` because MCP clients expect a root-level endpoint — without this, a
-  // build that lost the route would hand an MCP client a page of HTML and a 200. The same goes for
-  // the OAuth door in front of it (`/oauth`, `/.well-known`): a client probing a metadata URL we do
-  // not serve must get a 404, not the app's HTML.
-  const isApiPath = (url: string): boolean =>
-    url.startsWith("/api") || url.startsWith("/mcp") || url.startsWith("/oauth") || url.startsWith("/.well-known");
-
-  app.setNotFoundHandler(async (req, reply) => {
-    if (isApiPath(req.url) || !hasBuiltUi) {
-      return await reply.code(404).send({ error: "not found" });
-    }
-    // Client-side routing: any other path renders the app and lets the router decide.
-    return await reply.sendFile("index.html");
-  });
-
-  return app;
-}
 
 /**
  * How often the idle sweep runs. Not the threshold — that is `idleHibernateMinutes` in settings and
@@ -341,7 +201,6 @@ export function isEntryPoint(moduleUrl: string, argv1: string | undefined): bool
   return moduleUrl === pathToFileURL(argv1).href;
 }
 
-// Only run when executed directly — tests import buildServer().
 if (isEntryPoint(import.meta.url, process.argv[1])) {
   main().catch((err: unknown) => {
     logger.error({ err }, "vibehub failed to start");
