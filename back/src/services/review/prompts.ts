@@ -569,6 +569,16 @@ export function mergeGateFailedText(r: Review): string {
   return `PR #${r.prNumber}: os testes do merge falharam no commit aprovado — a IA do autor está corrigindo, e eles rodam de novo sozinhos.`;
 }
 
+export function mergeGateUnreadText(sha: string, output: string, opts: { stillRunning: boolean; rereadMinutes: number }): string {
+  const commit = sha.slice(0, 7);
+  const nextRead = `o painel da revisão aberto lê o CI de novo a cada ${opts.rereadMinutes} min, e o Mergear lê na hora.`;
+  if (opts.stillRunning) {
+    return `O CI do PR ainda estava rodando no commit aprovado (${commit}) quando a espera acabou: não é teste vermelho; ${nextRead}`;
+  }
+  return `Não consegui ler o CI do PR no GitHub no commit aprovado (${commit}): ${clipLine(output, 300)}. Não é teste vermelho; ${nextRead} ` +
+    "Se o erro for de credencial (401, Bad credentials), reconecte o GitHub de quem é dono do card do autor.";
+}
+
 export function authorMergeGatePrompt(r: Review): string {
   return [
     header(r),

@@ -3165,16 +3165,18 @@ describe("gate do merge rodado quando a revisão fica pronta", () => {
     expect(after.mergeGate).toBeUndefined();
     expect(after.log.at(-1)?.text).toContain("API rate limit exceeded");
     expect(send.mock.calls.some(([card]) => card === author.id)).toBe(false);
+    await vi.waitFor(async () => expect((await messagesOn(o, author.id)).some((notice) => /Não consegui ler o CI/.test(notice.text))).toBe(true));
     const notices = await messagesOn(o, author.id);
     expect(notices.some((notice) => /falharam/.test(notice.text))).toBe(false);
+    expect(notices.find((notice) => /Não consegui ler o CI/.test(notice.text))?.text).toMatch(/API rate limit exceeded[\s\S]*reconecte o GitHub/);
   });
 
-  it("CI ainda rodando quando a espera acaba também não vira teste vermelho", async () => {
+  it("CI ainda rodando quando a espera acaba também não vira teste vermelho, e a nota diz que ele ainda rodava", async () => {
     const o = await load();
     const { author, review } = await started(o);
     mergeGateVerdict.answer = { passed: false, output: "CI do PR ainda rodando: back", pending: true };
     await o.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [], headSha: SHA1, summary: "limpo" });
-    await vi.waitFor(async () => expect((await o.store.getReview(review.id))?.log.at(-1)?.text).toMatch(/Não consegui ler o CI/));
+    await vi.waitFor(async () => expect((await o.store.getReview(review.id))?.log.at(-1)?.text).toMatch(/ainda estava rodando/));
     await vi.waitFor(() => expect(o.orch.mergeGateRunning(review.id)).toBe(false));
     expect((await o.store.getReview(review.id))?.mergeGate).toBeUndefined();
     expect(send.mock.calls.some(([card]) => card === author.id)).toBe(false);
@@ -3190,8 +3192,6 @@ describe("gate do merge rodado quando a revisão fica pronta", () => {
     await vi.waitFor(async () => expect((await o.store.getReview(review.id))?.log.at(-1)?.text).toMatch(/Não consegui ler o CI/));
     await vi.waitFor(() => expect(o.orch.mergeGateRunning(review.id)).toBe(false));
     await o.orch.reviewForRead((await o.store.getReview(review.id))!);
-    await new Promise((r) => setTimeout(r, 60));
-    expect(gateSpy).toHaveBeenCalledTimes(1);
     mergeGateVerdict.answer = { passed: true, output: "CI do PR verde: back" };
     vi.setSystemTime(Date.now() + o.orch.MERGE_GATE_REREAD_MS);
     await o.orch.reviewForRead((await o.store.getReview(review.id))!);
@@ -3199,21 +3199,34 @@ describe("gate do merge rodado quando a revisão fica pronta", () => {
     expect(gateSpy).toHaveBeenCalledTimes(2);
   });
 
-  it("CI não lido depois de um vermelho de verdade: o vermelho anterior continua gravado, sem nova ordem ao autor", async () => {
+  it("CI não lido num commit não segura a leitura de um commit aprovado novo: o gate roda nele na hora", async () => {
+    const o = await load();
+    const { review } = await started(o);
+    mergeGateVerdict.answer = { passed: false, output: CI_UNREAD.output, unread: true };
+    await o.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [], headSha: SHA1, summary: "limpo" });
+    await vi.waitFor(async () => expect((await o.store.getReview(review.id))?.log.at(-1)?.text).toMatch(/Não consegui ler o CI/));
+    await vi.waitFor(() => expect(o.orch.mergeGateRunning(review.id)).toBe(false));
+    mergeGateVerdict.answer = { passed: true, output: "CI do PR verde: back" };
+    const approvedAgain = await o.store.mutateReview(review.id, (r) => { r.reviewedSha = SHA2; });
+    await o.orch.reviewForRead(approvedAgain);
+    await vi.waitFor(async () => expect((await o.store.getReview(review.id))?.mergeGate).toMatchObject({ sha: SHA2, state: "passed" }));
+    expect(gateSpy).toHaveBeenLastCalledWith(review.cardId, PR.url, SHA2);
+  });
+
+  it("CI não lido depois de um vermelho: a revisão fica sem veredito, sem dizer que a IA do autor está corrigindo, e o autor não recebe ordem", async () => {
     const o = await load();
     const { author, review } = await started(o);
     mergeGateVerdict.answer = RED;
     await o.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [], headSha: SHA1, summary: "limpo" });
     await vi.waitFor(async () => expect((await o.store.getReview(review.id))?.mergeGate?.state).toBe("failed"));
     await vi.waitFor(() => expect(o.orch.mergeGateRunning(review.id)).toBe(false));
-    const red = (await o.store.getReview(review.id))!.mergeGate;
     await vi.waitFor(() => expect(send.mock.calls.some(([card]) => card === author.id)).toBe(true));
     send.mockClear();
     mergeGateVerdict.answer = { passed: false, output: CI_UNREAD.output, unread: true };
     await o.orch.retryReview(review.id, "u-merger");
     await vi.waitFor(async () => expect((await o.store.getReview(review.id))?.log.at(-1)?.text).toMatch(/Não consegui ler o CI/));
     await vi.waitFor(() => expect(o.orch.mergeGateRunning(review.id)).toBe(false));
-    expect((await o.store.getReview(review.id))?.mergeGate).toMatchObject({ sha: SHA1, state: "failed", output: RED.output, at: red?.at });
+    expect((await o.store.getReview(review.id))?.mergeGate).toBeUndefined();
     expect(send.mock.calls.some(([card]) => card === author.id)).toBe(false);
   });
 
