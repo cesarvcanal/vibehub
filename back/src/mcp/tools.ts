@@ -579,7 +579,7 @@ export function registerMaestroTools(server: McpServer, actor: string): void {
     "vibehub_deliver",
     {
       description:
-        "Deliver a card: push its branch, open (or reuse) a PR to `branch` (absent = the card's `base`, the branch it was cut from), and ONLY when `authorized` is true run " +
+        "Deliver a card: push its branch, open (or reuse) a PR to `branch`, and ONLY when `authorized` is true run " +
         "the repo's verify:changed on the commit that goes in and, if green, merge the PR with a merge commit " +
         "(never a squash). All git/gh runs as the GitHub account of whoever sent the card its latest order (else the project's). Returns { prUrl, " +
         "merged, reason }: `reason` is 'merged', 'merge_queued' (verifying: " +
@@ -587,9 +587,7 @@ export function registerMaestroTools(server: McpServer, actor: string): void {
         "'no_verify_script' (add a verify:changed script to package.json), 'unauthorized' " +
         "(prepared the PR but was not told to merge: ask the merge as an AskUserQuestion with the options " +
         "'Mergear em <branch> (recomendado)' and 'Não mergear agora'; when the PR declares a blocking item, ask " +
-        "the OK for that item first, without recommending the merge), 'locked' (see below), 'base_divergente' (`branch` is not the card's base: nothing pushed, the output " +
-        "counts the commits and files it would carry; repeat with `confirmTarget: true` only when the user confirms that " +
-        "target), or a git failure. Pass " +
+        "the OK for that item first, without recommending the merge), 'locked' (see below), or a git failure. Pass " +
         "`authorized:true` ONLY when the user named where to ship (e.g. 'sobe pra dev'); NEVER by " +
         "default — a merge is a deploy. A cherry-pick is a separate operation. A LOCKED card answers { reason: 'locked', locked: true }: the " +
         "PR goes to that card's own base whatever `branch` said, and it is NEVER merged from here — " +
@@ -608,7 +606,8 @@ export function registerMaestroTools(server: McpServer, actor: string): void {
         card: z.string().describe("id of the card to deliver (from vibehub_list_terminals)"),
         branch: z.string().optional().describe("target branch for the PR / merge. Absent = the branch the card was cut from (its `base`, listed by vibehub_list_terminals)."),
         confirmTarget: z.boolean().optional().describe(
-          "true = the user explicitly confirmed `branch` although the card was cut from another base. Without it such a delivery stops with 'base_divergente'.",
+          "true = the user explicitly confirmed `branch` although the card was cut from another base. Without it such a " +
+          "delivery stops with 'base_divergente': nothing pushed, and the output counts the commits and files the PR would carry.",
         ),
         authorized: z.boolean().optional().describe("true = merge (deploy). Only when the user named the target. Never default true."),
         from: z.string().optional().describe(

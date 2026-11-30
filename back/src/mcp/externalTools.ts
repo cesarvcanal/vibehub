@@ -337,13 +337,11 @@ export function registerExternalTools(server: McpServer, user: PublicUser): void
     "vibehub_deliver",
     {
       description:
-        "Deliver a card: push its branch, open (or reuse) a pull request to `branch` (absent = the branch the card was cut from) and — ONLY when `authorized` is true — run " +
+        "Deliver a card: push its branch, open (or reuse) a pull request to `branch` and — ONLY when `authorized` is true — run " +
         "the repo's verify:changed script on the commit that goes in and, when green, merge it with a merge commit. " +
         "Returns { prUrl, merged, reason } ('merged', 'gate' = verification red, 'no_verify_script' = the repo has no verify:changed " +
         "script in package.json, never merged, 'unauthorized' = PR " +
-        "prepared but not told to merge, 'locked' = merge belongs to the reviewer, 'base_divergente' = `branch` is not the card's base: nothing " +
-        "pushed, the output counts the commits and files the PR would carry; repeat with `confirmTarget: true` only " +
-        "when the user confirms that target). Pass " +
+        "prepared but not told to merge, 'locked' = merge belongs to the reviewer, 'base_divergente' = see `confirmTarget`). Pass " +
         "`authorized:true` ONLY when the user explicitly named where to ship ('sobe pra dev'); a " +
         "merge is a deploy, never a default. A PR under review: the push always happens; the merge only " +
         "when you are the review's merger and it is ready ('review_active' otherwise, naming who merges; " +
@@ -357,7 +355,8 @@ export function registerExternalTools(server: McpServer, user: PublicUser): void
         cardId: z.string().describe("id of the card to deliver (from vibehub_list_terminals)"),
         branch: z.string().optional().describe("target branch. Absent = the branch the card was cut from (its `base`)."),
         confirmTarget: z.boolean().optional().describe(
-          "true = the user explicitly confirmed `branch` although the card was cut from another base. Without it such a delivery stops with 'base_divergente'.",
+          "true = the user explicitly confirmed `branch` although the card was cut from another base. Without it such a " +
+          "delivery stops with 'base_divergente': nothing pushed, and the output counts the commits and files the PR would carry.",
         ),
         authorized: z.boolean().optional().describe("true = merge (deploy). Only when the user named the target."),
         concludeWhenMerged: z.boolean().optional().describe(
