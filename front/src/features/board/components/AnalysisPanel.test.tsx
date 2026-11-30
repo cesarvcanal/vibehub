@@ -178,25 +178,42 @@ describe("painel da análise de PR", () => {
     expect(screen.queryByRole("list", { name: "Dimensões revisadas" })).not.toBeInTheDocument();
   });
 
-  it("card sem relatório ainda diz que a frota não gravou e aponta o painel de workflow", async () => {
+  it("card sem relatório ainda mostra as dimensões que a frota vai julgar e aponta a conversa ao vivo", async () => {
     renderPanel({ analysis: null });
-    expect(await screen.findByText(
-      "A frota de agentes ainda não gravou o relatório. O andamento aparece no painel de workflow do card.",
+    await userEvent.click(await screen.findByRole("tab", { name: "Relatório" }));
+    const pending = await screen.findByRole("status", { name: "O relatório sai quando a frota terminar" });
+    expect(within(pending).getByText(
+      "Cada dimensão que o PR toca recebe aqui o veredito dos agentes. Enquanto isso, acompanhe a frota ao vivo na aba Conversa.",
     )).toBeInTheDocument();
+    const dimensionNames = within(pending).getAllByRole("listitem").map((item) => item.textContent);
+    expect(dimensionNames).toEqual(["Correção", "Segurança", "Performance", "Contratos", "Testes", "Regras do repo"]);
   });
 
-  it("enquanto a leitura não chega, diz carregando e nada do relatório", async () => {
-    renderPanel(new Promise<CardAnalysisResponse>(() => {}));
-    expect(await screen.findByText("Carregando")).toBeInTheDocument();
-    expect(screen.queryByText(/A frota de agentes ainda não gravou o relatório/)).not.toBeInTheDocument();
+  it.each<[string, CardStateKind]>([["parado", "paused"], ["concluído", "done"]])(
+    "card %s sem relatório não anima a frota rodando: diz que ela não rodou, como a conversa",
+    async (_case, kind) => {
+      renderPanel({ analysis: null }, undefined, undefined, { kind, label: kind });
+      await userEvent.click(await screen.findByRole("tab", { name: "Relatório" }));
+      expect(await screen.findAllByText("A frota de agentes não rodou neste card.")).not.toHaveLength(0);
+      expect(screen.queryByRole("status", { name: "O relatório sai quando a frota terminar" })).not.toBeInTheDocument();
+    },
+  );
+
+  it("enquanto a leitura não chega, o relatório e a conversa mostram o esqueleto da tela, sem o texto cru de carregando", async () => {
+    renderPanel(new Promise<CardAnalysisResponse>(() => {}), undefined, () => new Promise<AnalysisConversationResponse>(() => {}));
+    expect(await screen.findByRole("status", { name: "Carregando a conversa da frota" })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("tab", { name: "Relatório" }));
+    expect(await screen.findByRole("status", { name: "Carregando o relatório" })).toBeInTheDocument();
+    expect(screen.queryByText("Carregando")).not.toBeInTheDocument();
+    expect(screen.queryByRole("status", { name: "O relatório sai quando a frota terminar" })).not.toBeInTheDocument();
     expect(screen.queryByRole("list", { name: "Dimensões revisadas" })).not.toBeInTheDocument();
   });
 
-  it("leitura que falhou mostra o erro do servidor, nunca o painel vazio de sem relatório", async () => {
+  it("leitura que falhou mostra o erro do servidor, nunca o esqueleto nem o painel de sem relatório", async () => {
     renderPanel(Promise.reject(apiReject(500, "analysis store unreadable")));
     expect(await screen.findByText("analysis store unreadable")).toBeInTheDocument();
-    expect(screen.queryByText("Carregando")).not.toBeInTheDocument();
-    expect(screen.queryByText(/A frota de agentes ainda não gravou o relatório/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("status", { name: "Carregando o relatório" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("status", { name: "O relatório sai quando a frota terminar" })).not.toBeInTheDocument();
   });
 
   it("o botão de fechar fecha o painel", async () => {
@@ -534,7 +551,7 @@ describe("aba Conversa: a frota conversando como um chat em grupo", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     onTestFinished(() => { vi.useRealTimers(); });
     renderPanel({ analysis: null }, undefined, () => ({ conversation: null }), stateOf("your_turn"));
-    expect(await screen.findByText("A frota de agentes não rodou neste card.")).toBeInTheDocument();
+    expect(await within(await screen.findByRole("tabpanel")).findByText("A frota de agentes não rodou neste card.")).toBeInTheDocument();
     expect(screen.queryByRole("status", { name: "Reunindo a frota de agentes" })).not.toBeInTheDocument();
     const readsBefore = get.mock.calls.filter(([url]) => url === "/cards/c1/analysis/conversation").length;
     await vi.advanceTimersByTimeAsync(20_000);

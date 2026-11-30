@@ -113,23 +113,25 @@ function Avatar({ speaker }: { speaker: ChatSpeaker }) {
   return <ToneAvatar tone={agentTone(role)} isVerification={role.kind === "verification"} />;
 }
 
-function ToneAvatar({ tone, isVerification, className, style }: {
+export function ToneAvatar({ tone, isVerification, className, gatherIndex }: {
   tone: AgentTone;
   isVerification: boolean;
   className?: string;
-  style?: React.CSSProperties;
+  gatherIndex?: number;
 }) {
   const toneStyle = TONE_STYLE[tone];
   const Icon = toneStyle.icon;
+  const gathers = gatherIndex !== undefined;
   return (
     <span
       aria-hidden="true"
       data-tone={tone}
       data-verification={isVerification}
-      style={style}
+      style={gathers ? { animationDelay: `${gatherIndex * GATHER_STAGGER_MS}ms` } : undefined}
       className={cn(
         "grid h-7 w-7 shrink-0 place-items-center rounded-full",
         isVerification ? cn("border-2 bg-background", toneStyle.outline) : cn("text-background", toneStyle.solid),
+        gathers && "animate-fleet-gather motion-reduce:animate-none",
         className,
       )}
     >
@@ -158,8 +160,8 @@ export function FleetGathering({ title, body }: { title: string; body: string })
               key={tone}
               tone={tone}
               isVerification={false}
-              className="animate-fleet-gather ring-2 ring-background motion-reduce:animate-none"
-              style={{ animationDelay: `${index * GATHER_STAGGER_MS}ms` }}
+              className="ring-2 ring-background"
+              gatherIndex={index}
             />
           ))}
         </div>
@@ -169,19 +171,43 @@ export function FleetGathering({ title, body }: { title: string; body: string })
         </p>
         <p className="max-w-[34ch] text-xs leading-relaxed text-muted-foreground">{body}</p>
       </div>
-      <ol aria-hidden="true" className="flex min-w-0 flex-col gap-2.5">
-        {GHOST_BUBBLES.map((bubble) => (
-          <li key={bubble.tone} className={cn("flex items-end gap-2", bubble.fade)}>
-            <ToneAvatar tone={bubble.tone} isVerification={false} className="opacity-60" />
-            <div className="flex animate-pulse flex-col gap-1.5 rounded-xl rounded-bl-sm bg-muted px-2.5 py-2 motion-reduce:animate-none">
-              {bubble.lineWidths.map((width, lineIndex) => (
-                <span key={`${width}-${lineIndex}`} className={cn("h-2 max-w-full rounded-full bg-muted-foreground/30", width)} />
-              ))}
-            </div>
-          </li>
-        ))}
-      </ol>
+      <GhostBubbles />
     </section>
+  );
+}
+
+export function FleetChatSkeleton() {
+  const t = useT();
+  return (
+    <section role="status" aria-label={t("analysis.conversation.loading")} className="flex min-w-0 flex-col gap-3">
+      <div aria-hidden="true" className="flex items-center gap-1.5">
+        <span className="h-3.5 w-3.5 animate-pulse rounded-full bg-sky-400/40 motion-reduce:animate-none" />
+        <span className="h-2.5 w-52 max-w-full animate-pulse rounded-full bg-muted-foreground/25 motion-reduce:animate-none" />
+      </div>
+      <GhostBubbles avatarsGather />
+    </section>
+  );
+}
+
+function GhostBubbles({ avatarsGather = false }: { avatarsGather?: boolean }) {
+  return (
+    <ol aria-hidden="true" className="flex min-w-0 flex-col gap-2.5">
+      {GHOST_BUBBLES.map((bubble, index) => (
+        <li key={bubble.tone} className={cn("flex items-end gap-2", bubble.fade)}>
+          <ToneAvatar
+            tone={bubble.tone}
+            isVerification={false}
+            className={avatarsGather ? undefined : "opacity-60"}
+            gatherIndex={avatarsGather ? index : undefined}
+          />
+          <div className="flex animate-pulse flex-col gap-1.5 rounded-xl rounded-bl-sm bg-muted px-2.5 py-2 motion-reduce:animate-none">
+            {bubble.lineWidths.map((width, lineIndex) => (
+              <span key={`${width}-${lineIndex}`} className={cn("h-2 max-w-full rounded-full bg-muted-foreground/30", width)} />
+            ))}
+          </div>
+        </li>
+      ))}
+    </ol>
   );
 }
 

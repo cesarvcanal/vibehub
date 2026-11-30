@@ -11,10 +11,11 @@ import { AnalysisConversation } from "@/features/board/components/AnalysisConver
 import { Markdown } from "@/features/board/components/ChatView";
 import { PanelFrame, TabButton } from "@/features/board/components/ReviewPanelView";
 import { boardApi } from "@/features/board/api";
-import { analysisProgress, cardAnalysisKey, type AnalysisProgress } from "@/features/board/lib/analysis";
+import { analysisProgress, cardAnalysisKey, cardMayRunFleet, type AnalysisProgress } from "@/features/board/lib/analysis";
 import type { CardState } from "@/features/board/lib/board";
 import { mergeFailure } from "@/features/board/lib/review";
 import { useCardAnalysis } from "@/features/board/lib/useCardAnalysis";
+import { AnalysisReportLoading, AnalysisReportPending } from "@/features/review/components/AnalysisReportPlaceholder";
 import { apiErrorMessage } from "@/lib/apiError";
 import { useT, type Translate } from "@/i18n";
 import { cn } from "@/lib/utils";
@@ -70,9 +71,13 @@ export function AnalysisPanel({ cardId, cardState, onClose }: { cardId: string; 
         <TabButton active={tab === "report"} onClick={() => setTab("report")}>{t("analysis.tab.report")}</TabButton>
       </div>
       <div role="tabpanel" hidden={tab !== "report"} className={cn("min-h-0 flex-1 flex-col gap-3", tab === "report" ? "flex" : "hidden")}>
-        {analysisQuery.isPending ? <p className="text-xs text-muted-foreground">{t("common.loading")}</p> : null}
+        {analysisQuery.isPending ? <AnalysisReportLoading /> : null}
         {analysisQuery.isError ? <p className="text-xs text-destructive">{apiErrorMessage(analysisQuery.error)}</p> : null}
-        {read && !read.analysis ? <p className="text-xs text-muted-foreground">{t("analysis.panel.empty")}</p> : null}
+        {read && !read.analysis ? (
+          cardMayRunFleet(cardState?.kind)
+            ? <AnalysisReportPending />
+            : <p className="text-xs text-muted-foreground">{t("analysis.conversation.empty")}</p>
+        ) : null}
         {read?.analysis ? <AnalysisBody read={read} /> : null}
       </div>
       {tab === "conversation" ? (

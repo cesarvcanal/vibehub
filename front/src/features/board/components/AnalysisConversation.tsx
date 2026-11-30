@@ -3,9 +3,9 @@ import { useQuery } from "@tanstack/react-query";
 import { CheckCircle2, Loader2 } from "lucide-react";
 import type { AnalysisConversation as Conversation, AnalysisReadModel } from "@/api/types";
 import { boardApi } from "@/features/board/api";
-import { FleetChat, FleetGathering } from "@/features/board/components/FleetChat";
+import { FleetChat, FleetChatSkeleton, FleetGathering } from "@/features/board/components/FleetChat";
 import { JumpToLatest, useStickToBottom } from "@/features/board/components/JumpToLatest";
-import { cardAnalysisConversationKey } from "@/features/board/lib/analysis";
+import { cardAnalysisConversationKey, cardMayRunFleet } from "@/features/board/lib/analysis";
 import type { CardStateKind } from "@/features/board/lib/board";
 import { analysisFleetChat, type FleetChatEntry } from "@/features/board/lib/fleetChat";
 import { AnalysisTimeline } from "@/features/review/components/AnalysisTimeline";
@@ -19,8 +19,7 @@ export function AnalysisConversation({ cardId, read, cardState }: {
   read?: AnalysisReadModel;
   cardState: CardStateKind | undefined;
 }) {
-  const cardMayRunFleet = cardState === undefined || cardState === "working";
-  const fleetMayStillCome = read === undefined && cardMayRunFleet;
+  const fleetMayStillCome = read === undefined && cardMayRunFleet(cardState);
   const conversationQuery = useQuery({
     queryKey: cardAnalysisConversationKey(cardId),
     queryFn: () => boardApi.readAnalysisConversation(cardId),
@@ -69,7 +68,7 @@ function FleetSection({ isPending, error, conversation, entries, fleetMayStillCo
   speechesArriveLive: boolean;
 }) {
   const t = useT();
-  if (isPending) return <p className="text-xs text-muted-foreground">{t("common.loading")}</p>;
+  if (isPending) return <FleetChatSkeleton />;
   if (error) return <p className="text-xs text-destructive">{apiErrorMessage(error)}</p>;
   if (conversation) return <FleetConversation conversation={conversation} entries={entries} speechesArriveLive={speechesArriveLive} />;
   if (!fleetMayStillCome) return <p className="text-xs text-muted-foreground">{t("analysis.conversation.empty")}</p>;
