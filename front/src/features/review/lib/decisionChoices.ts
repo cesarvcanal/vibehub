@@ -1,22 +1,23 @@
 import type { Finding, FindingDecision } from "@/api/types";
-import type { DecisionChoice } from "@/features/review/types/decisionChoice";
+import type { DecisionChoice, DecisionStanding } from "@/features/review/types/decisionChoice";
 
-const RECOMMENDED_GENERIC_DECISIONS: ReadonlySet<FindingDecision> = new Set(["block", "keep"]);
+const DROP: DecisionChoice = { key: "drop", kind: "decision", decision: "drop", recommended: false };
+const ACCEPT_RISK: DecisionChoice = { key: "accept_risk", kind: "decision", decision: "accept_risk", recommended: false };
 
-export function listDecisionChoices(finding: Finding, decisions: FindingDecision[]): DecisionChoice[] {
-  if (decisions.length === 0) return [];
+export function listDecisionChoices(finding: Finding, standing: DecisionStanding | null): DecisionChoice[] {
+  if (standing === null) return [];
   const commentDecision: FindingDecision = finding.severity === "question" ? "block" : "keep";
-  const comment: DecisionChoice = { kind: "comment", decision: commentDecision };
-  const answerOptions = decisions.includes("block") ? finding.answerOptions ?? [] : [];
-  if (answerOptions.length > 0) {
-    const answers = answerOptions.map((answer, index): DecisionChoice => (
-      { kind: "answer", decision: "block", answer, recommended: index === 0 }
-    ));
-    const drop: DecisionChoice[] = decisions.includes("drop") ? [{ kind: "decision", decision: "drop", recommended: false }] : [];
-    return [...answers, ...drop, comment];
+  const comment: DecisionChoice = { key: "comment", kind: "comment", decision: commentDecision };
+  if (standing === "held") return [ACCEPT_RISK, DROP, comment];
+  if (standing === "stuck") {
+    return [{ key: "keep", kind: "decision", decision: "keep", recommended: true }, ACCEPT_RISK, DROP, comment];
   }
-  const generic = decisions.map((decision, index): DecisionChoice => (
-    { kind: "decision", decision, recommended: index === 0 && RECOMMENDED_GENERIC_DECISIONS.has(decision) }
+  const answerOptions = finding.answerOptions ?? [];
+  if (answerOptions.length === 0) {
+    return [{ key: "block", kind: "decision", decision: "block", recommended: true }, ACCEPT_RISK, DROP, comment];
+  }
+  const answers = answerOptions.map((answer, index): DecisionChoice => (
+    { key: `answer-${index}`, kind: "answer", decision: "block", answer, recommended: index === 0 }
   ));
-  return [...generic, comment];
+  return [...answers, DROP, comment];
 }

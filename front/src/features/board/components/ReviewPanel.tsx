@@ -26,7 +26,6 @@ import { t as translate, useT } from "@/i18n";
  *    so while it is open the button reads "Mergeando…" and the panel KEEPS READING: a proxy that
  *    gives up on the long request is not a refusal, and if the review turns `merged` meanwhile that
  *    is the success;
- *  - **decide** (a doubt or a stuck item): the reviewer or an owner;
  *  - **try again** (an impasse that is a failure, an Approve that never got out, or an AI's turn that
  *    stalled) and **cancel**.
  *

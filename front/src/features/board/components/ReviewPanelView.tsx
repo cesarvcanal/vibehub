@@ -17,7 +17,7 @@ import { formatResetAt } from "@/features/board/lib/planUsage";
 import { t as translate, useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { listDecisionChoices } from "@/features/review/lib/decisionChoices";
-import type { DecisionChoice } from "@/features/review/types/decisionChoice";
+import type { DecisionChoice, DecisionStanding } from "@/features/review/types/decisionChoice";
 
 /**
  * What the PR review's panel DRAWS, from props alone: the review, who is working right now, who may
@@ -82,12 +82,11 @@ export function ReviewPanelView(props: ReviewPanelViewProps) {
   // waits for it to finish instead of racing it.
   const authorOnReadyPr = review.phase === "ready" && working.author;
 
-  const decisionsFor = (f: Finding): FindingDecision[] => {
-    if (!actions.decide) return [];
-    // Doubts wait for the human reviewer; in an impasse the stuck items wait for the same person.
-    if (pending.has(f.id)) return ["block", "accept_risk", "drop"];
-    if (stuck.has(f.id)) return f.severity === "blocking" && !keptStuck.has(f.id) ? ["keep", "accept_risk", "drop"] : ["accept_risk", "drop"];
-    return [];
+  const decisionStandingOf = (finding: Finding): DecisionStanding | null => {
+    if (!actions.decide) return null;
+    if (pending.has(finding.id)) return "pending";
+    if (!stuck.has(finding.id)) return null;
+    return finding.severity === "blocking" && !keptStuck.has(finding.id) ? "stuck" : "held";
   };
 
   return (
@@ -150,7 +149,7 @@ export function ReviewPanelView(props: ReviewPanelViewProps) {
         <FindingsList
           review={review}
           busy={busy}
-          decisionsFor={decisionsFor}
+          decisionStandingOf={decisionStandingOf}
           canRequest={actions.request}
           onDecide={onDecide}
           onDecideSuggestions={onDecideSuggestions}
@@ -358,11 +357,11 @@ export function TabButton({ active, onClick, children }: { active: boolean; onCl
 const GROUPS: FindingSeverity[] = ["question", "blocking", "improvement", "suggestion", "refuted"];
 
 function FindingsList({
-  review, busy, decisionsFor, canRequest, onDecide, onDecideSuggestions,
+  review, busy, decisionStandingOf, canRequest, onDecide, onDecideSuggestions,
 }: {
   review: Review;
   busy: boolean;
-  decisionsFor: (f: Finding) => FindingDecision[];
+  decisionStandingOf: (f: Finding) => DecisionStanding | null;
   canRequest: boolean;
   onDecide: (finding: Finding, decision: FindingDecision, answer?: string) => void;
   onDecideSuggestions: (choice: { apply: string[]; skip: string[] }, done: () => void) => void;
@@ -457,7 +456,7 @@ function FindingsList({
                   key={f.id}
                   finding={f}
                   busy={busy}
-                  decisions={decisionsFor(f)}
+                  standing={decisionStandingOf(f)}
                   onDecide={(decision, answer) => onDecide(f, decision, answer)}
                   suggestion={choosing && openSuggestions.includes(f.id) ? { choice: choices.get(f.id) ?? null, onChoose: (c) => choose(f.id, c) } : undefined}
                 />
@@ -480,7 +479,7 @@ function FindingsList({
           {showResolved ? (
             <ul data-testid="findings-resolved" className="space-y-1.5 opacity-80">
               {resolved.map((f) => (
-                <FindingCard key={f.id} finding={f} busy={busy} decisions={decisionsFor(f)} onDecide={(decision, answer) => onDecide(f, decision, answer)} />
+                <FindingCard key={f.id} finding={f} busy={busy} standing={decisionStandingOf(f)} onDecide={(decision, answer) => onDecide(f, decision, answer)} />
               ))}
             </ul>
           ) : null}
@@ -530,10 +529,10 @@ const CHOICES: Record<FindingDecision, { title: string; desc: string }> = {
  * person shows its choices — pick one, then confirm.
  */
 function FindingCard({
-  finding: f, decisions, busy, onDecide, suggestion,
+  finding: f, standing, busy, onDecide, suggestion,
 }: {
   finding: Finding;
-  decisions: FindingDecision[];
+  standing: DecisionStanding | null;
   busy: boolean;
   onDecide: (decision: FindingDecision, answer?: string) => void;
   /** An open suggestion this person can decide: do it, or not. */
@@ -547,7 +546,7 @@ function FindingCard({
   ].filter((r): r is { who: "author" | "reviewer"; text: string } => r !== null);
   const refuted = f.severity === "refuted";
   const closed = !findingIsOpen(f);
-  const choices = listDecisionChoices(f, decisions);
+  const choices = listDecisionChoices(f, standing);
   const deciding = choices.length > 0;
 
   return (
@@ -690,9 +689,9 @@ function DecisionBox({
   onDecide: (decision: FindingDecision, answer?: string) => void;
 }) {
   const t = useT();
-  const [pickedIndex, setPickedIndex] = React.useState<number | null>(null);
+  const [pickedKey, setPickedKey] = React.useState<string | null>(null);
   const [comment, setComment] = React.useState("");
-  const picked = pickedIndex === null ? null : choices[pickedIndex] ?? null;
+  const picked = choices.find((choice) => choice.key === pickedKey) ?? null;
   const trimmedComment = comment.trim();
   const canConfirm = !busy && picked !== null && (picked.kind !== "comment" || trimmedComment !== "");
 
@@ -707,20 +706,20 @@ function DecisionBox({
     <fieldset className="space-y-1.5 rounded-md border border-sky-500/30 bg-background/40 p-2">
       <legend className="px-1 text-[11px] font-semibold text-sky-300">{t("review.choice.legend")}</legend>
       <div role="radiogroup" aria-label={t("review.choice.legend")} className="space-y-1">
-        {choices.map((choice, index) => (
+        {choices.map((choice) => (
           <label
-            key={choice.kind === "answer" ? `answer-${index}` : `${choice.kind}-${choice.decision}`}
+            key={choice.key}
             className={cn(
               "flex cursor-pointer items-start gap-2 rounded-md border px-2 py-1.5 transition-colors",
-              pickedIndex === index ? "border-sky-400/70 bg-sky-500/10" : "border-border/60 hover:bg-card/60",
+              pickedKey === choice.key ? "border-sky-400/70 bg-sky-500/10" : "border-border/60 hover:bg-card/60",
             )}
           >
             <input
               type="radio"
               name={`decision-${findingId}`}
-              value={index}
-              checked={pickedIndex === index}
-              onChange={() => setPickedIndex(index)}
+              value={choice.key}
+              checked={pickedKey === choice.key}
+              onChange={() => setPickedKey(choice.key)}
               className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-sky-400"
             />
             <span className="min-w-0">

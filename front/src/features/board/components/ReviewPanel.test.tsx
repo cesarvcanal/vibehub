@@ -1555,6 +1555,20 @@ describe("ReviewPanel — dúvidas e impasse", () => {
     expect(post).toHaveBeenLastCalledWith("/reviews/r1/decide", { findingId: "a", decision: "keep", answer: "Corrija com o teto de 500" });
   });
 
+  it("depois de manter o bloqueio, a caixa volta sem nenhuma escolha marcada: o clique seguinte não libera o item sem querer", async () => {
+    const stuckFinding = finding({ id: "a", title: "Travado aberto" });
+    const otherStuckFinding = finding({ id: "b", title: "Outro travado" });
+    const stuckReview = review({ phase: "impasse", round: 3, impasseReason: "rodadas", findings: [stuckFinding, otherStuckFinding] });
+    open("rev", stuckReview);
+    await loaded();
+    post.mockImplementation(async () => ({ review: { ...stuckReview, findings: [{ ...stuckFinding, humanDecision: "keep" }, otherStuckFinding] } }));
+    await decide("Travado aberto", /Manter o bloqueio/);
+    await waitFor(() => expect(within(cardOf("Travado aberto")).queryByRole("radio", { name: /Manter o bloqueio/ })).toBeNull());
+    const card = cardOf("Travado aberto");
+    expect(within(card).getAllByRole("radio").filter((radio) => (radio as HTMLInputElement).checked)).toHaveLength(0);
+    expect(within(card).getByRole("button", { name: "Confirmar decisão" })).toBeDisabled();
+  });
+
   it("impasse: quem não é revisor nem owner vê por quem espera, sem as escolhas", async () => {
     for (const who of ["aut", "mer", "co"] as const) {
       open(who, review({ phase: "impasse", round: 3, impasseReason: "rodadas", findings: [finding()] }));
