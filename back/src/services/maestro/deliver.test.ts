@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, onTestFinished, vi } from "vitest";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -523,12 +523,12 @@ describe("buildCiChecksScript", () => {
       "esac",
     ].join("\n"), { mode: 0o755 });
     await writeFile(join(root, "bin", "git"), "#!/bin/bash\n[ \"$1\" = rev-parse ] && echo \"$FAKE_HEAD\"; exit 0\n", { mode: 0o755 });
-    const lines = deliver.buildCiChecksScript("vibehub-runner", TOKEN, root, PR, undefined, { waitForChecks: false }).split("\n");
-    const inner = lines.slice(lines.findIndex((l) => l.startsWith("docker exec")) + 1, -1).join("\n");
+    const scriptLines = deliver.buildCiChecksScript("vibehub-runner", TOKEN, root, PR, undefined, { waitForChecks: false }).split("\n");
+    const containerBody = scriptLines.slice(scriptLines.findIndex((line) => line.startsWith("docker exec")) + 1, -1).join("\n");
     const env = { PATH: `${join(root, "bin")}:${process.env.PATH}`, ROOT: root, FAKE_HEAD: HEAD_SHA, FAKE_CHECKS: checks, FAKE_ANNOTATIONS: annotations };
-    const stdout = execFileSync("bash", ["-s"], { input: inner, env, encoding: "utf8" });
-    const log = execFileSync("bash", ["-c", `cat '${join(root, "log")}'`], { encoding: "utf8" });
-    return { log, parsed: deliver.parseCiChecks(stdout) };
+    const stdout = execFileSync("bash", ["-s"], { input: containerBody, env, encoding: "utf8" });
+    const ghCalls = await readFile(join(root, "log"), "utf8");
+    return { ghCalls, parsed: deliver.parseCiChecks(stdout) };
   }
 
   it("executado de verdade (erp-aux #673): job que o GitHub não iniciou por cobrança sai com o motivo, não só com o nome do job", async () => {
@@ -544,9 +544,9 @@ describe("buildCiChecksScript", () => {
   });
 
   it("executado de verdade: CI verde não pede anotação nenhuma ao GitHub", async () => {
-    const { log, parsed } = await runChecksBodyWithFakeGh('[{"name":"back","bucket":"pass","link":"https://github.com/o/r/actions/runs/1/job/2"}]', "[]");
+    const { ghCalls, parsed } = await runChecksBodyWithFakeGh('[{"name":"back","bucket":"pass","link":"https://github.com/o/r/actions/runs/1/job/2"}]', "[]");
     expect(parsed.verdict).toBe("pass");
-    expect(log).not.toContain("annotations");
+    expect(ghCalls).not.toContain("annotations");
   });
 });
 
