@@ -21,6 +21,14 @@ export const BADGE_TEXT: Record<BadgeTone, string> = {
   info: "text-sky-400",
 };
 
+export const BADGE_ACCENT: Record<BadgeTone, string> = {
+  ok: "border-l-emerald-500/70",
+  warn: "border-l-amber-400/70",
+  critical: "border-l-destructive/80",
+  muted: "border-l-muted-foreground/40",
+  info: "border-l-sky-400/70",
+};
+
 export interface BadgeProps extends React.HTMLAttributes<HTMLSpanElement> {
   tone?: BadgeTone;
 }
