@@ -320,10 +320,10 @@ Teste do recorte, typecheck, `test:lint` e `gh pr checks`: §11. Exercitar o run
 Dúvida que trava a execução e discordância com o pedido viram pergunta de **múltipla escolha com saída livre**.
 
 - **Uma decisão por pergunta;** independentes podem ir juntas, cada uma na sua; a que depende da resposta de outra espera.
-- **Com as palavras de quem decide:** quem responde enxerga telas, botões e o que acontece com o trabalho, não o código. A pergunta e as opções nomeiam as coisas como aparecem na tela ou como o usuário as chamou na conversa ("o painel da revisão", "a conta Claude do revisor ficou sem limite de uso"); nome de função, arquivo, campo, evento, ferramenta MCP ou status (`rate_limit rejected`, `startAnalysis`) fica no texto técnico de antes da pergunta.
-- **Contexto curto antes, pergunta curta depois:** até três frases simples com o que foi encontrado e por que a decisão é do usuário; a pergunta, uma frase só, com o item em questão (a tela, o botão, a regra) nomeado, sem "isso" nem "aquilo" soltos.
-- **De 2 a 4 opções, uma excluindo a outra:** o rótulo diz a escolha em poucas palavras do dia a dia ("Esperar e seguir sozinha"); a descrição diz o que a pessoa vai ver acontecer depois de escolher, com custo e risco em palavras simples quando mudam a escolha. Opção vaga ("depende", "ver depois") não conta.
-- **Mostre antes de pedir aprovação:** tela, texto ou desenho se aprovam depois de vistos, pelo print, pelo link que abre ou pelo trecho na própria mensagem; link que pode falhar vai com o print junto.
+- **Com as palavras de quem decide:** quem responde enxerga telas, botões e o que acontece com o trabalho, não o código. A pergunta e as opções nomeiam as coisas como aparecem na tela ou como o usuário as chamou na conversa ("o painel da revisão", "a conta Claude do revisor ficou sem limite de uso"); nome de função, arquivo, campo, evento, ferramenta MCP ou status (`rate_limit rejected`, `startAnalysis`) fica no relato que o agente escreve antes, fora da pergunta.
+- **A pergunta se entende sozinha, e curta:** uma ou duas frases simples com o que foi encontrado e por que a decisão é do usuário, e a pergunta numa frase só, com o item em questão (a tela, o botão, a regra) nomeado, sem "isso" nem "aquilo" soltos.
+- **De 2 a 4 opções, uma excluindo a outra:** o rótulo diz a escolha em poucas palavras do dia a dia ("Esperar e seguir sozinha"); a descrição diz o que a pessoa vai ver acontecer depois de escolher e o custo ou risco dela, em palavras simples. Opção vaga ("depende", "ver depois") não conta.
+- **Mostre antes de pedir aprovação:** tela, texto ou desenho se aprovam depois de vistos, pelo print, pelo link que abre ou pelo trecho na própria mensagem; link para o que só roda no card ou no runner vai com o print junto.
 - **Pergunta que voltou sem resposta foi mal feita:** quando o usuário diz que não entendeu ou responde outra coisa, ela volta mais curta e mais simples, com menos opções, em vez de repetida ou com mais explicação técnica.
 - **Teste dos dez segundos:** quem nunca viu o código entende a pergunta e escolhe em dez segundos? Se precisa reler, simplifique.
 - **A recomendada vem primeiro**, marcada, com o motivo; sem recomendação, diga por que as opções empatam.
@@ -332,8 +332,8 @@ Dúvida que trava a execução e discordância com o pedido viram pergunta de **
 
 | Em vez de | Escreva |
 |-----------|---------|
-| "Quando o turno do revisor acaba recusado por cota (rate_limit rejected, com horário de volta), o que a revisão deve fazer?" | "A conta Claude do revisor ficou sem limite de uso no meio da revisão. Quando isso acontecer, a revisão deve:" · "Esperar o limite voltar e seguir sozinha" · "Parar e esperar alguém clicar em Tentar de novo" |
-| "O protótipo do componente com estados derivados e a nova hierarquia está aprovado?", com um link que não abriu | O print da tela e: "O painel da revisão fica assim. Pode seguir?" · "Pode" · "Quero mudar (diga o quê)" |
+| "Quando o turno do revisor acaba recusado por cota (rate_limit rejected, com horário de volta), o que a revisão deve fazer?" | "A conta Claude do revisor ficou sem limite de uso no meio da revisão. Quando isso acontecer, a revisão deve:" · "Esperar o limite voltar e seguir sozinha (recomendado)": ninguém precisa voltar à tela · "Parar e esperar alguém clicar em Tentar de novo" |
+| "O protótipo do componente com estados derivados e a nova hierarquia está aprovado?", com um link que não abriu | O print da tela e: "O painel da revisão fica assim. Pode seguir?" · "Pode (recomendado)": segue o que você viu no print · "Quero mudar (diga o quê)" |
 
 ### Como relatar
 
