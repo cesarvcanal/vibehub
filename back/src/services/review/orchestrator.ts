@@ -19,7 +19,7 @@ import {
   MAX_ROUNDS, MERGE_GATE_AUTO_RETRIES, mergeGateSelfHealing, applyAuthorResponses, applyReviewerVerdicts, autoMergeEligible, cardsToConclude, waivedText, type ReviewOrders, blockingOpen, normalizeSubmittedFindings, pendingImprovements, pendingQuestions,
   isReviewClosed, phaseAfterReviewerRound, reopensOnNewHead, IMPASSE_ROUNDS, type HeadMovedCause, type HeadMovedFrom,
   type AuthorAnswerStatus, type Finding, type FindingStatus, type Review, type ReviewEvent, type ReviewEventItem,
-  fleetRunForReaders, type ReviewFleetRun, type SubmittedFinding,
+  fleetRunForReaders, type ReviewFleetRun, type SubmittedFinding, distinctHubCardId,
 } from "./model.js";
 import { findActiveAnalysisCard } from "./analysisReport.js";
 import { plantPrAnalysisWorkflow } from "./analysisWorkflow.js";
@@ -188,7 +188,8 @@ async function namePeopleOnGithub(r: Review): Promise<void> {
 async function notifyBoth(r: Review, key: string, text: string, severity: Severity): Promise<void> {
   // The card that ATTACHED the PR (when it is not the author's) follows the review from there: it gets the same notice.
   const sides: [string, string][] = [[r.cardId, "author"], [r.reviewerCardId, "reviewer"]];
-  if (r.hubCardId && r.hubCardId !== r.cardId) sides.push([r.hubCardId, "hub"]);
+  const hubCardId = distinctHubCardId(r);
+  if (hubCardId) sides.push([hubCardId, "hub"]);
   for (const [cardId, who] of sides) {
     try {
       await recordMessage({ cardId, type: "info", severity, text, idempotencyKey: `${key}:${who}` });
