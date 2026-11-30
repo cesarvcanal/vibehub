@@ -1912,7 +1912,7 @@ export function onDriverCrashWithWork(listener: CrashListener): () => void {
 
 export type AccountTurnOutcome =
   | { kind: "answered" }
-  | { kind: "refused"; reason: "usage_limit" | "login" | "subscription_disabled"; renewsAt?: number };
+  | { kind: "refused"; reason: registry.AccountRefusal["reason"]; renewsAt?: number };
 
 type AccountOutcomeListener = (cardId: string, outcome: AccountTurnOutcome, driver: DriverSession) => void;
 const accountOutcomeListeners = new Set<AccountOutcomeListener>();
