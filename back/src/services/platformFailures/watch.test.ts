@@ -140,3 +140,53 @@ describe("vigia das falhas da plataforma", () => {
     expect(recordSpy).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("alarme que o próprio backend registra como recuperado", () => {
+  const ALARM_ACTION = "runner.statusHook.unreachable";
+
+  it.each([
+    { statusBeforeRecovery: "open", concludeBeforeRecovery: false },
+    { statusBeforeRecovery: "concluded_without_fix", concludeBeforeRecovery: true },
+  ])("a falha $statusBeforeRecovery sai do painel como resolvida", async ({ concludeBeforeRecovery }) => {
+    const { logger, watch, failures } = await fresh();
+    onTestFinished(watch.startPlatformFailureWatch());
+    logger.error({ action: ALARM_ACTION }, "the runner cannot reach the status URL");
+    await watch.waitForPlatformFailureWatch();
+    const [alarmFailure] = await failures.listActivePlatformFailures();
+    if (concludeBeforeRecovery) {
+      await failures.claimPlatformFailureInvestigation(alarmFailure!.id);
+      await failures.setPlatformFailureInvestigationCard(alarmFailure!.id, "card-investigacao");
+      await failures.settlePlatformFailureInvestigation("card-investigacao", { merged: false });
+    }
+    logger.info({ recoversAction: ALARM_ACTION }, "the runner reaches the status URL again");
+    await watch.waitForPlatformFailureWatch();
+    expect(await failures.listActivePlatformFailures()).toEqual([]);
+    expect(await failures.getPlatformFailure(alarmFailure!.id)).toMatchObject({ status: "resolved" });
+  });
+
+  it("a recuperação não fecha a falha em investigação nem o alarme de outra ação", async () => {
+    const { logger, watch, failures } = await fresh();
+    onTestFinished(watch.startPlatformFailureWatch());
+    logger.error({ action: ALARM_ACTION }, "the runner cannot reach the status URL");
+    logger.error({ action: "other.alarm" }, "another alarm");
+    await watch.waitForPlatformFailureWatch();
+    const investigatedFailure = (await failures.listActivePlatformFailures()).find((failure) => failure.action === ALARM_ACTION);
+    await failures.claimPlatformFailureInvestigation(investigatedFailure!.id);
+    logger.info({ recoversAction: ALARM_ACTION }, "the runner reaches the status URL again");
+    await watch.waitForPlatformFailureWatch();
+    expect((await failures.listActivePlatformFailures()).map((failure) => [failure.action, failure.status]).sort())
+      .toEqual([["other.alarm", "open"], [ALARM_ACTION, "investigating"]]);
+  });
+
+  it("o alarme que volta depois da recuperação abre uma falha nova no painel", async () => {
+    const { logger, watch, failures } = await fresh();
+    onTestFinished(watch.startPlatformFailureWatch());
+    logger.error({ action: ALARM_ACTION }, "the runner cannot reach the status URL");
+    await watch.waitForPlatformFailureWatch();
+    logger.info({ recoversAction: ALARM_ACTION }, "the runner reaches the status URL again");
+    await watch.waitForPlatformFailureWatch();
+    logger.error({ action: ALARM_ACTION }, "the runner cannot reach the status URL");
+    await watch.waitForPlatformFailureWatch();
+    expect(await failures.listActivePlatformFailures()).toMatchObject([{ status: "open", occurrences: 1 }]);
+  });
+});
