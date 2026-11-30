@@ -97,7 +97,10 @@ export function useVoiceDelegation({ call, rows, agentTurn, deliverToAgent, runA
         return;
       }
       answerToolCall(toolCall.callId, { ok: true, status: handOver.status });
-      const slowTimer = setTimeout(() => appendContext(DELEGATION_SLOW), DELEGATION_SLOW_MS);
+      const slowTimer = setTimeout(() => {
+        const agentStillWorking = pending.current.some((ask) => ask.anchor === handOver.anchor && ask.recovery.stalledSince === null);
+        if (agentStillWorking) announceContext(aboutRequestForVoice(asked, DELEGATION_SLOW));
+      }, DELEGATION_SLOW_MS);
       pending.current.push({ asked, anchor: handOver.anchor, slowTimer, recovery: NO_RECOVERY });
       followPendingAsksRef.current();
     };
@@ -111,7 +114,7 @@ export function useVoiceDelegation({ call, rows, agentTurn, deliverToAgent, runA
         (err: unknown) => answerToolCall(toolCall.callId, { error: apiErrorMessage(err) }),
       );
     });
-  }, [onToolCall, answerToolCall, appendContext]);
+  }, [onToolCall, answerToolCall, announceContext]);
 
   const clearPending = React.useCallback((): void => {
     for (const { slowTimer } of pending.current) clearTimeout(slowTimer);

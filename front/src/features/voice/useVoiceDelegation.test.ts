@@ -155,17 +155,19 @@ describe("useVoiceDelegation — pergunta ao agente do card", () => {
     expect(call.appendContext).not.toHaveBeenCalledWith(expect.stringContaining("12 verdes."));
   });
 
-  it("pedido sem resultado depois do prazo: a voz fica sabendo, uma vez, que o agente ainda não terminou", () => {
+  it("pedido sem resultado depois do prazo: a voz fala, uma vez e pelo canal falado, que o agente ainda não terminou aquele pedido", () => {
     vi.useFakeTimers();
     onTestFinished(() => {
       vi.useRealTimers();
     });
     const { call, ask } = setup();
     ask("call_9", "Rode os testes.");
+    const slowNotice = aboutRequestForVoice("Rode os testes.", DELEGATION_SLOW);
     act(() => vi.advanceTimersByTime(DELEGATION_SLOW_MS - 1));
-    expect(call.appendContext).not.toHaveBeenCalledWith(DELEGATION_SLOW);
+    expect(call.announceContext).not.toHaveBeenCalledWith(slowNotice);
     act(() => vi.advanceTimersByTime(DELEGATION_SLOW_MS * 3));
-    expect(call.appendContext.mock.calls.filter(([text]) => text === DELEGATION_SLOW)).toHaveLength(1);
+    expect(call.announceContext.mock.calls.filter(([text]) => text === slowNotice)).toHaveLength(1);
+    expect(call.appendContext.mock.calls.filter(([text]) => text.includes(DELEGATION_SLOW))).toEqual([]);
   });
 
   it("desmontar o chat ou terminar a chamada com um pedido pendente cancela o aviso de demora", () => {
@@ -181,8 +183,9 @@ describe("useVoiceDelegation — pergunta ao agente do card", () => {
     second.call.snap = { ...second.call.snap, state: "idle" };
     second.view.rerender({});
     act(() => vi.advanceTimersByTime(DELEGATION_SLOW_MS * 2));
-    expect(first.call.appendContext).not.toHaveBeenCalledWith(DELEGATION_SLOW);
-    expect(second.call.appendContext).not.toHaveBeenCalledWith(DELEGATION_SLOW);
+    const slowNotice = aboutRequestForVoice("Rode os testes.", DELEGATION_SLOW);
+    expect(first.call.announceContext).not.toHaveBeenCalledWith(slowNotice);
+    expect(second.call.announceContext).not.toHaveBeenCalledWith(slowNotice);
   });
 });
 
@@ -213,7 +216,10 @@ describe("useVoiceDelegation — pedido que ficou sem resposta (interrupção, d
     act(() => vi.advanceTimersByTime(DELEGATION_RECOVERY_MS * 2));
     view.rerender({ rows: [requestRow, { kind: "note", id: "n1", text: "retomando…" }, { kind: "assistant", id: "a1", text: "12 verdes.", streaming: false }], agentTurn: "idle" });
     expect(deliveredTexts(deliverToAgent)).toHaveLength(1);
-    expect(call.announceContext.mock.calls).toEqual([[expect.stringContaining("12 verdes.")]]);
+    expect(call.announceContext.mock.calls).toEqual([
+      [aboutRequestForVoice("Rode os testes do back.", DELEGATION_SLOW)],
+      [expect.stringContaining("12 verdes.")],
+    ]);
   });
 
   it("sem retomada no prazo, a voz diz a falha uma vez, sem pergunta, e nada vai de novo ao agente", () => {
