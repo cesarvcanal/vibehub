@@ -3,6 +3,7 @@ import {
   applyAuthorResponses,
   applyReviewerVerdicts,
   autoMergeEligible,
+  distinctHubCardId,
   fleetRunForReaders,
   waivedSuggestions,
   blockingOpen,
@@ -293,5 +294,15 @@ describe("fleetRunForReaders — o que a tela da revisão recebe da frota", () =
       agents: [{ id: "a1", label: "revisão: tests", phase: "Revisão", model, status: "running", toolCount: 0 }],
     });
     expect(run.agents[0]).toMatchObject({ model, modelLabel });
+  });
+});
+
+describe("distinctHubCardId: o card que anexou o PR só conta quando não é o que corrige", () => {
+  it.each([
+    [{ cardId: "fix", hubCardId: "hub" }, "hub"],
+    [{ cardId: "own", hubCardId: "own" }, undefined],
+    [{ cardId: "own" }, undefined],
+  ])("%o → %s", (review, expected) => {
+    expect(distinctHubCardId(review)).toBe(expected);
   });
 });

@@ -395,6 +395,10 @@ export interface ReviewOrders {
   concludeWhenMerged?: boolean;
 }
 
+export function distinctHubCardId(review: Pick<Review, "cardId" | "hubCardId">): string | undefined {
+  return review.hubCardId !== undefined && review.hubCardId !== review.cardId ? review.hubCardId : undefined;
+}
+
 /** The cards that go to `done` when the review is merged, legacy flag included ({@link Review.concludeCardIds}). PURE. */
 export function cardsToConclude(review: Review): string[] {
   if (review.concludeCardIds) return review.concludeCardIds;

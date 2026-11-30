@@ -11,7 +11,7 @@ import { reportCardStatus } from "../services/board/status.js";
 import { purgeRemovedCards } from "../services/board/purge.js";
 import { runnerToken } from "../runtime/runner.js";
 import { listReviewsFollowedBy } from "../services/review/store.js";
-import { mergeGateSelfHealing, pendingQuestions, type MergeGate, type Review } from "../services/review/model.js";
+import { distinctHubCardId, mergeGateSelfHealing, pendingQuestions, type MergeGate, type Review } from "../services/review/model.js";
 import { logger } from "../utils/logger.js";
 import { isBusy } from "../services/maestro/maestro.js";
 import { isAnalysisMerging } from "../services/review/analysisMerge.js";
@@ -33,6 +33,7 @@ import type { PublicUser } from "../auth/users.js";
  * "aguardando decisão" instead of the orange "rodada N/3" that means the AIs are on it.
  */
 type ReviewSummary = Pick<Review, "id" | "prNumber" | "phase" | "round"> & {
+  side?: "author" | "hub";
   pendingQuestions?: number;
   authorWorking?: boolean;
   /**
@@ -68,7 +69,8 @@ async function withReviewSummary(cards: registry.Card[]): Promise<BoardCard[]> {
   for (const r of await listReviewsFollowedBy(cards.map((c) => c.id))) {
     if (r.phase === "cancelled") continue;
     keep(r.cardId, r);
-    if (r.hubCardId && r.hubCardId !== r.cardId) keep(r.hubCardId, r);
+    const hubCardId = distinctHubCardId(r);
+    if (hubCardId) keep(hubCardId, r);
   }
   return cards.map((card) => withAnalysisMerging(card)).map((c) => {
     const perPr = [...(latest.get(c.id)?.values() ?? [])].sort((a, b) => b.createdAt - a.createdAt);
@@ -76,6 +78,7 @@ async function withReviewSummary(cards: registry.Card[]): Promise<BoardCard[]> {
     const summaries = perPr.map((r) => {
       const waiting = pendingQuestions(r.findings).length;
       const review: ReviewSummary = { id: r.id, prNumber: r.prNumber, phase: r.phase, round: r.round };
+      if (distinctHubCardId(r)) review.side = r.cardId === c.id ? "author" : "hub";
       if (waiting > 0) review.pendingQuestions = waiting;
       // Ready, with the author's AI in a turn (hooks or native chat): the line says "IA trabalhando". Only when
       // the author is THIS card; an attached PR's is another one, and the line reads that live.
