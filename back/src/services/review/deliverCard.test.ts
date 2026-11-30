@@ -234,8 +234,19 @@ describe("deliverCard — o vibehub_deliver com revisão de PR ativa", () => {
     });
     deliverAnswer = { prUrl: PR, merged: true, reason: "merged", branch: "dev", cardBranch: "card/x" };
     expect(await deliverCard(card.id, { branch: "dev", authorized: true, from: card.id })).toMatchObject({ merged: true, reason: "merged" });
-    expect(deliver).toHaveBeenLastCalledWith(card.id, { branch: "dev", authorized: true, from: card.id });
+    expect(deliver).toHaveBeenLastCalledWith(card.id, { branch: "dev", authorized: true, from: card.id, confirmTarget: true });
     expect(mergeReviewedPr).not.toHaveBeenCalled();
+  });
+
+  it("a revisão fechou durante um push sem alvo dito: o deliver de sempre mira a base da revisão, nunca a branch de origem do card", async () => {
+    const { deliverCard, store, card } = await cardUnderReview("ready", "u-a");
+    deliver.mockImplementationOnce(async () => {
+      await store.mutateReview("rev-1", (r) => { r.phase = "cancelled"; });
+      return pushedResult;
+    });
+    deliverAnswer = { prUrl: PR, merged: true, reason: "merged", branch: "dev", cardBranch: "card/x" };
+    await deliverCard(card.id, { authorized: true, from: card.id });
+    expect(deliver).toHaveBeenLastCalledWith(card.id, expect.objectContaining({ branch: "dev", confirmTarget: true }));
   });
 
   it("ordem de outro papel da revisão (revisor, autor) no próprio card: o merge sai na conta de QUEM mandou", async () => {

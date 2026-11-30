@@ -83,7 +83,7 @@ async function deliverUnderReview(cardId: string, opts: DeliverCardOpts): Promis
   if (pushed.reason !== "pushed") return plain(pushed);
   // The push can take minutes: the review may have moved in the meantime (become ready, closed).
   const now = await getReview(review.id);
-  if (!now || isReviewClosed(now.phase)) return plain(await deliver(cardId, opts));
+  if (!now || isReviewClosed(now.phase)) return plain(await deliver(cardId, { ...opts, branch: target, confirmTarget: true }));
   const card = await getCard(cardId);
   const ownCard = opts.from === cardId;
   const orderedBy = ownCard ? mergeOrderedBy(now, card) : undefined;
