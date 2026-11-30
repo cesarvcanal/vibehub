@@ -1,6 +1,6 @@
 import { logger } from "../../utils/logger.js";
 import * as registry from "../board/registry.js";
-import { isOpenInvestigationCard } from "./investigation.js";
+import { isOpenCard } from "./investigation.js";
 import { PLATFORM_FAILURE_LOG_MARK } from "./backendError.js";
 import { listActivePlatformFailuresOfCard, onPlatformFailureChange, type PlatformFailureChange } from "./platformFailures.js";
 import type { PlatformFailure } from "./types.js";
@@ -23,7 +23,7 @@ export type CardFailureNoticeFrame =
 
 async function readHasOpenInvestigationCard(failure: PlatformFailure): Promise<boolean> {
   if (failure.status !== "investigating" || !failure.investigationCardId) return false;
-  return isOpenInvestigationCard(await registry.getCard(failure.investigationCardId));
+  return isOpenCard(await registry.getCard(failure.investigationCardId));
 }
 
 export async function buildCardFailureNotice(failure: PlatformFailure, cardId: string, viewerIsOwner: boolean): Promise<PlatformFailureNotice> {
@@ -59,10 +59,10 @@ export function streamCardFailureNotices(cardId: string, viewerIsOwner: boolean,
   const isChangeOfThisCard = ({ failure, newForCardId }: PlatformFailureChange) => newForCardId === undefined
     ? shownFailureIds.has(failure.id) || failure.affectedCardIds.includes(cardId)
     : newForCardId === cardId;
-  const sendQueue = { queue: Promise.resolve() };
+  const pending = { queue: Promise.resolve() };
   const sendInOrder = (buildFrame: () => Promise<CardFailureNoticeFrame>) => {
-    const next = sendQueue.queue.then(buildFrame).then(send);
-    sendQueue.queue = next.catch((err: unknown) => {
+    const next = pending.queue.then(buildFrame).then(send);
+    pending.queue = next.catch((err: unknown) => {
       logger.warn({ ...PLATFORM_FAILURE_LOG_MARK, card: cardId, detail: (err as Error).message }, "could not send the platform failures of a card");
     });
   };
