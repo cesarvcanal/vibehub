@@ -587,6 +587,20 @@ describe("ReviewPanel — o que mostra", () => {
     expect(screen.getByTestId("review-commits")).not.toHaveTextContent("andou");
   });
 
+  it.each([
+    ["reviewing", undefined, "O revisor ainda está lendo o PR. Os achados aparecem aqui quando ele fechar a rodada."],
+    ["ready", 1, "O revisor não apontou nenhum achado neste PR."],
+    ["merged", 1, "O revisor não apontou nenhum achado neste PR."],
+    ["cancelled", undefined, "A revisão foi cancelada antes de o revisor entregar a rodada."],
+    ["impasse", undefined, "O revisor parou antes de entregar a rodada: nenhum achado foi registrado."],
+    ["merged", undefined, "O revisor parou antes de entregar a rodada: nenhum achado foi registrado."],
+  ] as const)("sem achado na fase %s (rodada entregue: %s), a aba só diz que o PR saiu limpo se o revisor entregou a rodada", async (phase, lastSubmitRound, text) => {
+    open("rev", review({ phase, lastSubmitRound, findings: [] }));
+    await loaded();
+    await userEvent.click(screen.getByRole("tab", { name: /Achados/ }));
+    expect(screen.getByTestId("findings-empty")).toHaveTextContent(text);
+  });
+
   it("os status que mudaram têm o seu texto; o 'aberto' de todo item pendente não se repete em cada card", async () => {
     const statuses: [Finding["status"], string][] = [
       ["fixed", "corrigido"], ["contested", "contestado"],

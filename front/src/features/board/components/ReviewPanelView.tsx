@@ -1,6 +1,6 @@
 import * as React from "react";
 import { Link } from "react-router-dom";
-import { Check, ChevronRight, ExternalLink, FileDiff, Loader2, SquareTerminal, X } from "lucide-react";
+import { Check, ChevronRight, ExternalLink, FileDiff, ListChecks, Loader2, SquareTerminal, X } from "lucide-react";
 import { BADGE_ACCENT, BADGE_TEXT, Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import type { Finding, FindingDecision, FindingSeverity, Review, ReviewFleetRun, ReviewPhase, ReviewWorking } from "@/api/types";
@@ -355,6 +355,13 @@ export function TabButton({ active, onClick, children }: { active: boolean; onCl
  */
 const GROUPS: FindingSeverity[] = ["question", "blocking", "improvement", "suggestion", "refuted"];
 
+function emptyFindingsTextKey(review: Review): string {
+  if (review.lastSubmitRound !== undefined) return "review.list.empty.none";
+  if (review.phase === "reviewing") return "review.list.empty.reviewing";
+  if (review.phase === "cancelled") return "review.list.empty.cancelled";
+  return "review.list.empty.unsubmitted";
+}
+
 function FindingsList({
   review, busy, decisionsFor, canRequest, onDecide, onDecideSuggestions,
 }: {
@@ -391,7 +398,14 @@ function FindingsList({
   const [showResolved, setShowResolved] = React.useState(false);
 
   if (review.findings.length === 0) {
-    return <p className="py-6 text-center text-xs text-muted-foreground">{t("review.list.empty")}</p>;
+    return (
+      <div data-testid="findings-empty" className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center">
+        <ListChecks aria-hidden className="h-6 w-6 text-muted-foreground/60" />
+        <p className="max-w-xs text-xs leading-relaxed text-muted-foreground">
+          {t(emptyFindingsTextKey(review))}
+        </p>
+      </div>
+    );
   }
   return (
     <div className="space-y-4 py-1 pr-1">
