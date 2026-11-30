@@ -1093,7 +1093,7 @@ function createToolInputTracker(throttleMs) {
 async function runStream() {
   // The sign-in this CLI is born with — the newest one in the profile, read NOW (see `applyAuth`).
   streamAuth = applyAuth();
-  streamLoginFailed = false;
+  streamSignInRefused = false;
   const options = baseOptions();
   const projectsRoot = join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"), "projects");
   if (lastSessionId && !sessionTranscriptExists(projectsRoot, lastSessionId)) {
@@ -1228,8 +1228,13 @@ async function runStream() {
         if (msg.uuid && parent === null) lastAssistantUuid = msg.uuid;
         if (msg.error === "authentication_failed") {
           // The CLI's own words still go to the conversation below; this is what tells the screen it is the ACCOUNT.
-          streamLoginFailed = true;
+          streamSignInRefused = true;
           emit({ type: "login_failed" });
+        }
+        // external: SDK 0.3.300 SDKAssistantMessageError lists "oauth_org_not_allowed"; CLI 2.1.332 sends it when the account's organization disabled subscription access to Claude Code.
+        if (msg.error === "oauth_org_not_allowed") {
+          streamSignInRefused = true;
+          emit({ type: "subscription_disabled" });
         }
         // external: CLI 0.3.300 binary: api_error_params.rate_limit_info "says which and when it resets" on a usage-limit refusal.
         if (msg.error === "rate_limit" && parent === null) {
@@ -2069,11 +2074,8 @@ function authFingerprint(facts, token) {
 /** The sign-in the OPEN stream's CLI was born with (null = no stream yet). */
 let streamAuth = null;
 
-/**
- * The OPEN stream's CLI answered `authentication_failed`: its login is dead (the OAuth stopped renewing, the
- * token was revoked). Born false with each CLI, in `runStream`.
- */
-let streamLoginFailed = false;
+// eslint-disable-next-line no-restricted-syntax -- live state of the open CLI: set when its sign-in is refused, reset by runStream for each new CLI
+let streamSignInRefused = false;
 
 /**
  * A SIGN-IN CHANGED since the open stream started (someone logged in, or saved a new token): the
@@ -2087,7 +2089,7 @@ let streamLoginFailed = false;
  */
 async function reauthIfChanged() {
   if (!currentQuery || turnActive) return;
-  if (backgroundTasksOwner !== null && !streamLoginFailed) return;
+  if (backgroundTasksOwner !== null && !streamSignInRefused) return;
   const facts = readAuthFacts();
   if (authFingerprint(facts, decideAuth(facts).token) === streamAuth) return;
   try {

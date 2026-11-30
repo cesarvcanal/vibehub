@@ -23,7 +23,7 @@ import { mergeTaskEvent, taskSnapshot, toolResultEvent, type AgentTaskEvent, typ
 import { isHarnessFiller } from "../chat/chat.js";
 import {
   NOTE_CONVERSATION_CLEARED, appendStoppedTasksNotice, buildLateAnswerText, buildOrphanAnswerText, mergePeerAnswers, buildSupersedeText, interruptNote, normalizeSlashCommands, withBtwCommand, parseDriverLine, parseSdkClientFrame, parseTypingFrame, parseVoiceCallFrame, parseQueuedNoteFrame, parseQuestionDraftFrame, isEmptyQuestionDraft, parseWorkflowFeedFrame, parseDetailFrame, encodeControl,
-  type BackgroundTaskInfo, type CatalogEvent, type DriverControl, type DriverEvent, type EffortAckEvent, type QuestionAnswerControl, type QuestionDraft, type StopHow, type UserQuestionItem,
+  type AccountAccessLossEvent, type BackgroundTaskInfo, type CatalogEvent, type DriverControl, type DriverEvent, type EffortAckEvent, type QuestionAnswerControl, type QuestionDraft, type StopHow, type UserQuestionItem,
   type WorkflowFeedEvent, type WorkflowFeedRequest, type DetailRequest, type ResultEvent,
 } from "./protocol.js";
 import type { MessageOrigin } from "../chat/provenance.js";
@@ -142,12 +142,7 @@ export interface DriverSession {
    * Session state: resent to whoever connects later, never recorded.
    */
   rateLimits: Map<string, RateLimitInfo>;
-  /**
-   * The account's LOGIN DIED in this driver (`login_failed`): what the chat's reconnect warning reads. Session
-   * state like the limit warning: resent to whoever connects, never recorded, and cleared by the first turn that
-   * works again (that one sends `login_restored`).
-   */
-  loginFailed: boolean;
+  accountAccessLoss: AccountAccessLossEvent["type"] | null;
   accountRefusedTurn: boolean;
   fleetViewedAt?: number;
   usageLimit?: CardUsageLimit;
@@ -845,11 +840,11 @@ function applyDriverEvent(session: DriverSession, event: DriverEvent): void {
     syncInflightMarker(session);
     maybeScheduleIdleStop(session);
   }
-  if (event.type === "login_failed") session.loginFailed = true;
-  if (event.type === "login_failed" || event.type === "usage_limited") session.accountRefusedTurn = true;
-  // A turn that WORKED after the login died: the account is back. Only the screen's warning has to go.
-  const loginRestored = event.type === "result" && session.loginFailed && !event.isError && event.subtype !== "aborted";
-  if (loginRestored) session.loginFailed = false;
+  const accountAccessLoss = event.type === "login_failed" || event.type === "subscription_disabled" ? event.type : null;
+  if (accountAccessLoss) session.accountAccessLoss = accountAccessLoss;
+  if (accountAccessLoss || event.type === "usage_limited") session.accountRefusedTurn = true;
+  const accountAccessRestored = event.type === "result" && session.accountAccessLoss !== null && !event.isError && event.subtype !== "aborted";
+  if (accountAccessRestored) session.accountAccessLoss = null;
   if (event.type === "result" && !event.isError && event.subtype !== "aborted") session.usageLimit = undefined;
   if (event.type === "usage_limited") {
     const refusal = normalizeRateLimit(event.rateLimit);
@@ -1042,7 +1037,7 @@ function applyDriverEvent(session: DriverSession, event: DriverEvent): void {
     emitSystemNote(session, NOTE_CONVERSATION_CLEARED);
   }
   if (interruptNoteToFlush) emitSystemNote(session, interruptNoteToFlush);
-  if (loginRestored) broadcast(session, { type: "login_restored" });
+  if (accountAccessRestored) broadcast(session, { type: "login_restored" });
   // History + mirror dedupe are MANAGER duties, not socket duties: they must keep happening while
   // no page is open — that is the whole point of the detach.
   noteDriverEventFor(session.cardId, event);
@@ -1240,7 +1235,7 @@ export function ensureDriverSession(opts: EnsureDriverOpts): DriverSession {
     sentTextByShownText: new Map(),
     tasks: new Map(),
     rateLimits: new Map(),
-    loginFailed: false,
+    accountAccessLoss: null,
     accountRefusedTurn: false,
     rewinds: [],
     idleTimer: null,
@@ -1917,7 +1912,7 @@ export function onDriverCrashWithWork(listener: CrashListener): () => void {
 
 export type AccountTurnOutcome =
   | { kind: "answered" }
-  | { kind: "refused"; reason: "usage_limit" | "login"; renewsAt?: number };
+  | { kind: "refused"; reason: registry.AccountRefusal["reason"]; renewsAt?: number };
 
 type AccountOutcomeListener = (cardId: string, outcome: AccountTurnOutcome, driver: DriverSession) => void;
 const accountOutcomeListeners = new Set<AccountOutcomeListener>();
@@ -1934,7 +1929,8 @@ function accountTurnOutcome(session: DriverSession, event: ResultEvent): Account
     const renewsAt = session.usageLimit.resetsAt;
     return { kind: "refused", reason: "usage_limit", ...(renewsAt !== undefined ? { renewsAt } : {}) };
   }
-  return session.loginFailed ? { kind: "refused", reason: "login" } : null;
+  if (session.accountAccessLoss === "subscription_disabled") return { kind: "refused", reason: "subscription_disabled" };
+  return session.accountAccessLoss === "login_failed" ? { kind: "refused", reason: "login" } : null;
 }
 
 function noteAccountOutcome(session: DriverSession, event: ResultEvent): void {
@@ -2268,9 +2264,7 @@ export function attachSocket(
     sendFrame(socket, { type: "rate_limit", ...info });
   }
 
-  // The dead login too: a tab opened after the failure must say that the ACCOUNT needs reconnecting, not just
-  // show the CLI's sentence somewhere up in the conversation.
-  if (session.loginFailed) sendFrame(socket, { type: "login_failed" });
+  if (session.accountAccessLoss) sendFrame(socket, { type: session.accountAccessLoss });
 
   // The context meter too: the reading only comes at the end of a turn, and whoever opens the stopped card
   // needs to see how much the conversation already takes without sending any message.

@@ -20,7 +20,7 @@ export interface StalledTurn {
 type SlowTurnsListener = (cardId: string, slowTurns: SlowTurn[]) => void;
 
 const FIRST_OUTPUT_EVENTS: ReadonlySet<DriverEvent["type"]> = new Set(["assistant_delta", "assistant_text", "thinking_delta", "thinking", "tool_use_start", "tool_use"]);
-const WAIT_DISTURBING_EVENTS: ReadonlySet<DriverEvent["type"]> = new Set(["user_question", "permission_request", "usage_limited", "login_failed"]);
+const WAIT_DISTURBING_EVENTS: ReadonlySet<DriverEvent["type"]> = new Set(["user_question", "permission_request", "usage_limited", "login_failed", "subscription_disabled"]);
 const WAIT_ENDING_EVENTS: ReadonlySet<DriverEvent["type"]> = new Set(["question_result", "permission"]);
 const AGENT_SIGNAL_EVENTS: ReadonlySet<DriverEvent["type"]> = new Set([...FIRST_OUTPUT_EVENTS, "tool_input_progress", "tool_progress", "tool_result"]);
 

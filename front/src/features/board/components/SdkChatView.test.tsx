@@ -6213,6 +6213,36 @@ describe("SdkChatView — o login da conta morreu", () => {
     expect(screen.queryByTestId("login-alert")).toBeNull();
   });
 
+  it("conta cuja organização desativou o acesso por assinatura: o aviso diz isso, não login expirado, e o dono tem o Reconectar", async () => {
+    renderSdkChat({ account: { slug: "tech", name: "Tech" } });
+    const ws = await socket();
+    ws.accept();
+    await signedIn();
+    ws.deliver({ type: "ready" });
+
+    ws.deliver({ type: "subscription_disabled" });
+    const alert = screen.getByTestId("login-alert");
+    expect(alert).toHaveTextContent("The organization of the Claude account “Tech” disabled subscription access to Claude Code");
+    expect(alert).not.toHaveTextContent("lost its login");
+    expect(within(alert).getByRole("button", { name: "Reconnect" })).toBeInTheDocument();
+
+    ws.deliver({ type: "login_restored" });
+    expect(screen.queryByTestId("login-alert")).toBeNull();
+  });
+
+  it("quem não é dono, com o acesso desativado pela organização, é mandado pedir a liberação ou a troca de conta, não a reconexão", async () => {
+    me = MEMBER;
+    renderSdkChat({ account: { slug: "tech", name: "Tech" } });
+    const ws = await socket();
+    ws.accept();
+    await signedIn();
+    ws.deliver({ type: "ready" });
+    ws.deliver({ type: "subscription_disabled" });
+    const alert = screen.getByTestId("login-alert");
+    expect(alert).toHaveTextContent("Ask the panel owner to enable access or switch this card's account.");
+    expect(alert).not.toHaveTextContent("reconnect it");
+  });
+
   it("quem não é dono vê o aviso, sem o botão (o login é rota do dono), e sabe a quem pedir", async () => {
     me = MEMBER;
     renderSdkChat({ account: { slug: "tech", name: "Tech" } });

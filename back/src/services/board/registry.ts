@@ -2166,7 +2166,7 @@ export async function updateCard(id: string, patch: UpdateCardInput): Promise<Ca
 }
 
 export interface AccountRefusal {
-  reason: "usage_limit" | "login";
+  reason: "usage_limit" | "login" | "subscription_disabled";
   renewsAt?: number;
 }
 
