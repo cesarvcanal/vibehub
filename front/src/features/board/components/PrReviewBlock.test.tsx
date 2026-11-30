@@ -491,6 +491,25 @@ describe("PrReviewBlocks", () => {
       expect(onOpenPanel).toHaveBeenCalledWith(599);
     });
 
+    it("caso real (PR #633): com a leitura ao vivo na tela, o card que anexou segue dizendo 'acompanha' e o de correção 'corrige'", async () => {
+      perPr = { 633: { review: fullReview({ id: "r633", prNumber: 633, phase: "reviewing", round: 1, cardId: "fix", hubCardId: "c1" }) } };
+      live = { review: fullReview({ id: "r633", prNumber: 553, phase: "reviewing", round: 1, cardId: "c1", hubCardId: "hub" }) };
+      const hubView = renderApp(
+        <PrReviewBlocks card={{ id: "c1", prs: [attached(633)], review: reviewOf({ id: "r633", prNumber: 633, phase: "reviewing", round: 1, side: "hub" }) }} onOpenPanel={() => {}} />,
+      );
+      await waitFor(() => expect(prGets).toContain(633));
+      expect(await screen.findByText("rodada 1/3")).toBeInTheDocument();
+      expect(screen.getByText("acompanha")).toBeInTheDocument();
+      hubView.unmount();
+
+      renderApp(
+        <PrReviewBlocks card={{ id: "c1", prs: [PR], review: reviewOf({ id: "r633", prNumber: 553, phase: "reviewing", round: 1, side: "author" }) }} onOpenPanel={() => {}} />,
+      );
+      await waitFor(() => expect(reviewGets).toBeGreaterThan(0));
+      expect(await screen.findByText("rodada 1/3")).toBeInTheDocument();
+      expect(screen.getByText("corrige")).toBeInTheDocument();
+    });
+
     it("a leitura de um PR dizendo mergeado tira só a linha dele", async () => {
       perPr = { 599: { review: fullReview({ id: "r8", prNumber: 599, phase: "merged" }) } };
       renderApp(
