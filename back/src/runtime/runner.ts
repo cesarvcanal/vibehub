@@ -52,7 +52,7 @@ export function statusProbeVerdict(stdout: string): "reachable" | "unreachable" 
 const UNREACHABLE_PROBES_BEFORE_ALARM = 2;
 const STATUS_HOOK_UNREACHABLE_ACTION = "runner.statusHook.unreachable";
 
-const statusHookReach = { unreachableProbesInARow: 0 };
+const statusHookReach = { unreachableProbesInARow: 0, hasAnsweredSinceStart: false };
 
 /**
  * Checks that the runner reaches the status URL every card's hooks POST to, and SAYS SO when it does
@@ -75,8 +75,10 @@ export async function checkStatusHookReach(): Promise<boolean> {
   if (verdict === "unknown") return false;
   if (verdict === "reachable") {
     const wasAlarmed = statusHookReach.unreachableProbesInARow >= UNREACHABLE_PROBES_BEFORE_ALARM;
+    const mayCloseAlarmOfPreviousProcess = !statusHookReach.hasAnsweredSinceStart;
     statusHookReach.unreachableProbesInARow = 0;
-    if (wasAlarmed) {
+    statusHookReach.hasAnsweredSinceStart = true;
+    if (wasAlarmed || mayCloseAlarmOfPreviousProcess) {
       logger.info(
         { audit: true, action: "runner.statusHook.reachable", recoversAction: STATUS_HOOK_UNREACHABLE_ACTION, url },
         "the runner reaches the status URL again",
