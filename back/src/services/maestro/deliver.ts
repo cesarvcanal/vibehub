@@ -180,6 +180,7 @@ const FAILED_CHECK_RUNS_JQ =
   `capture("^https://github\\\\.com/(?<repo>[A-Za-z0-9._-]+/[A-Za-z0-9._-]+)/actions/runs/[0-9]+/job/(?<job>[0-9]+)$") | "\\(.repo)/check-runs/\\(.job)"`;
 const FAILURE_ANNOTATIONS_JQ = `.[] | select(.annotation_level == "failure") | .message | split("\\n")[0]`;
 const CI_ANNOTATIONS_PER_JOB = 3;
+const CI_ANNOTATION_MAX_CHARS = 300;
 
 /** How often the CI checks are re-read while some are still running. */
 export const CI_POLL_SECONDS = 20;
@@ -588,7 +589,7 @@ export function buildCiChecksScript(
 export function parseCiChecks(
   stdout: string,
 ): { verdict: "none" | "pass" | "fail" | "pending" | "error"; output: string; headSha?: string } {
-  if (stdout.includes(`${CI_MARKER} stale`)) {
+  if (new RegExp(`^${CI_MARKER} stale$`, "m").test(stdout)) {
     return { verdict: "pending", output: "o PR ainda não aponta para o commit enviado — o CI dele não foi lido" };
   }
   const body = stdout.replace(new RegExp(`${CI_MARKER} \\S+.*`, "g"), "").trim();
@@ -608,7 +609,7 @@ export function parseCiChecks(
   const failed = named(["fail", "cancel"]);
   if (failed.length) {
     const annotations = [...stdout.matchAll(new RegExp(`^${CI_MARKER} annotation (\\d+) (.+)$`, "gm"))]
-      .map(([, checkRunId, message]) => ({ checkRunId, message: cleanOutput(message ?? "") }));
+      .map(([, checkRunId, message]) => ({ checkRunId, message: redactSecrets(message ?? "").slice(0, CI_ANNOTATION_MAX_CHARS) }));
     const annotationLines = (link: string) => annotations
       .filter((annotation) => link.endsWith(`/job/${annotation.checkRunId}`))
       .map((annotation) => `\n    ${annotation.message}`)
@@ -618,7 +619,7 @@ export function parseCiChecks(
       .map((c) => `\n  ${c.name || "?"}: ${c.link}${annotationLines(String(c.link))}`);
     return { verdict: "fail", output: `CI do PR vermelho: ${failed.join(", ")}${links.join("")}` };
   }
-  const headSha = new RegExp(`${CI_MARKER} done ([0-9a-fA-F]{40,64})\\b`).exec(stdout)?.[1]?.toLowerCase();
+  const headSha = new RegExp(`^${CI_MARKER} done ([0-9a-fA-F]{40,64})\\b`, "m").exec(stdout)?.[1]?.toLowerCase();
   const pending = named(["pending"]);
   if (pending.length) return { verdict: "pending", output: `CI do PR ainda rodando: ${pending.join(", ")}`, ...(headSha ? { headSha } : {}) };
   return { verdict: "pass", output: `CI do PR verde: ${checks.map((c) => c.name || "?").join(", ")}`, ...(headSha ? { headSha } : {}) };

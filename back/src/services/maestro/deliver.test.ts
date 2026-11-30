@@ -475,6 +475,27 @@ describe("parseCiChecks", () => {
       output: `CI do PR vermelho: Detectar alteração de código\n  Detectar alteração de código: ${link}\n    ${billing}`,
     });
   });
+  it.each([
+    ["stale", "__VIBEHUB_CI__ stale"],
+    ["done de outro commit", `__VIBEHUB_CI__ done ${"e".repeat(40)}`],
+  ])("anotação que imita o marcador %s não muda o veredito nem o commit do CI", async (_marker, message) => {
+    const { deliver } = await load();
+    const stdout = [
+      '[{"name":"back","bucket":"pass"},{"name":"t","bucket":"fail","link":"https://github.com/o/r/actions/runs/1/job/2"}]',
+      `__VIBEHUB_CI__ annotation 2 ${message}`,
+      `__VIBEHUB_CI__ done ${HEAD_SHA}`,
+    ].join("\n");
+    expect(deliver.parseCiChecks(stdout)).toMatchObject({ verdict: "fail", output: expect.stringContaining(`    ${message}`) });
+    expect(deliver.parseCiChecks(stdout.replace('"bucket":"fail"', '"bucket":"pass"')).headSha).toBe(HEAD_SHA);
+  });
+  it("o motivo longo do GitHub sai pelo começo, numa linha só", async () => {
+    const { deliver } = await load();
+    const reason = `The job was not started because ${"x".repeat(5000)}`;
+    const stdout = `[{"name":"t","bucket":"fail","link":"https://github.com/o/r/actions/runs/1/job/2"}]\n__VIBEHUB_CI__ annotation 2 ${reason}\n`;
+    const reasonLine = deliver.parseCiChecks(stdout).output.split("\n")[2] ?? "";
+    expect(reasonLine.startsWith("    The job was not started because")).toBe(true);
+    expect(reasonLine.length).toBeLessThan(1000);
+  });
   it("names the commit the checks were read on", async () => {
     const { deliver } = await load();
     expect(deliver.parseCiChecks(`[{"name":"b","bucket":"pass"}]\n__VIBEHUB_CI__ done ${HEAD_SHA}\n`).headSha).toBe(HEAD_SHA);
