@@ -768,15 +768,15 @@ describe("the sweep's scripts", () => {
 
   it("mata os terminais e os processos do card morto antes de apagar os arquivos dele", () => {
     const gone = "bbbbbbbb-0000-0000-0000-000000000000";
-    const s = purge.buildOrphanPurgeScript(CONTAINER, [
+    const sweepScript = purge.buildOrphanPurgeScript(CONTAINER, [
       { kind: "upload", path: `/work/.uploads/${gone}`, mtimeMs: 0 },
       { kind: "session", path: "card-bbbbbbbb", mtimeMs: 0 },
       { kind: "process", path: gone, mtimeMs: 0 },
     ]);
-    expect(s).toContain("tmux kill-session -t 'card-bbbbbbbb'");
-    expect(s).toContain(`'VIBEHUB_CARD_ID=${gone}'`);
-    expect(s.indexOf("tmux kill-session")).toBeLessThan(s.indexOf("rm -rf"));
-    expect(s.indexOf("VIBEHUB_CARD_ID=")).toBeLessThan(s.indexOf("rm -rf"));
+    expect(sweepScript).toContain("tmux kill-session -t 'card-bbbbbbbb'");
+    expect(sweepScript).toContain(`'VIBEHUB_CARD_ID=${gone}'`);
+    expect(sweepScript.indexOf("tmux kill-session")).toBeLessThan(sweepScript.indexOf("rm -rf"));
+    expect(sweepScript.indexOf("VIBEHUB_CARD_ID=")).toBeLessThan(sweepScript.indexOf("rm -rf"));
   });
 
   it("o script mata de verdade o processo do card morto e deixa o do card vivo", async () => {

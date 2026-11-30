@@ -263,17 +263,13 @@ const LIST_DELIM = "VIBEHUB_ORPHAN_LIST";
 const SWEEP_DELIM = "VIBEHUB_ORPHAN_SWEEP";
 const CLAUDE_JSON_DELIM = "VIBEHUB_ORPHAN_CLAUDE_JSON";
 
-export type OrphanKind =
-  | "upload"
-  | "browser"
-  | "gh"
-  | "git"
-  | "transcript"
-  | "worktree"
-  | "tmp"
-  | "task-output"
-  | "session"
-  | "process";
+const ORPHAN_KINDS = [
+  "upload", "browser", "gh", "git", "transcript", "worktree", "tmp", "task-output", "session", "process",
+] as const;
+
+export type OrphanKind = (typeof ORPHAN_KINDS)[number];
+
+const ORPHAN_KIND_SET: ReadonlySet<string> = new Set(ORPHAN_KINDS);
 
 const RUNNER_PROCESS_KINDS: ReadonlySet<OrphanKind> = new Set<OrphanKind>(["session", "process"]);
 
@@ -329,6 +325,13 @@ export async function liveCardArtifacts(): Promise<LiveCardArtifacts> {
   return live;
 }
 
+const PROCESS_ENVIRON_SEPARATOR = "VIBEHUB_ORPHAN_ENVIRONS";
+
+const YOUNGEST_CARD_PROCESS_AWK = String.raw`$0 == separator { environs = 1; next }
+!environs { processId = $1; elapsedSeconds = $2; $1 = ""; $2 = ""; sub(/^ +/, ""); if (processId != 1 && $0 != server) startedAt[processId] = now - elapsedSeconds; next }
+match($0, /^\/proc\/[0-9]+\/environ:VIBEHUB_CARD_ID=/) { split($0, pathParts, "/"); processId = pathParts[3]; cardId = substr($0, RLENGTH + 1); if ((processId in startedAt) && (!(cardId in youngest) || startedAt[processId] > youngest[cardId])) youngest[cardId] = startedAt[processId] }
+END { for (cardId in youngest) printf "process\t%s\t%d\n", cardId, youngest[cardId] }`;
+
 /**
  * Read-only script: every candidate artifact in the runner with its mtime. `find -printf` (GNU
  * findutils, present in the runner image); every branch tolerates absence. PURE.
@@ -357,17 +360,6 @@ export function buildOrphanListScript(containerName: string): string {
   ].join("\n");
 }
 
-const PROCESS_ENVIRON_SEPARATOR = "VIBEHUB_ORPHAN_ENVIRONS";
-
-const YOUNGEST_CARD_PROCESS_AWK = String.raw`$0 == separator { environs = 1; next }
-!environs { processId = $1; elapsedSeconds = $2; $1 = ""; $2 = ""; sub(/^ +/, ""); if (processId != 1 && $0 != server) startedAt[processId] = now - elapsedSeconds; next }
-match($0, /^\/proc\/[0-9]+\/environ:VIBEHUB_CARD_ID=/) { split($0, pathParts, "/"); processId = pathParts[3]; cardId = substr($0, RLENGTH + 1); if ((processId in startedAt) && (!(cardId in youngest) || startedAt[processId] > youngest[cardId])) youngest[cardId] = startedAt[processId] }
-END { for (cardId in youngest) printf "process\t%s\t%d\n", cardId, youngest[cardId] }`;
-
-const ORPHAN_KINDS: ReadonlySet<string> = new Set<OrphanKind>([
-  "upload", "browser", "gh", "git", "transcript", "worktree", "tmp", "task-output", "session", "process",
-]);
-
 /** Parses the listing (`kind \t path \t mtime-seconds`). Anything malformed is skipped. PURE. */
 export function parseOrphanListing(stdout: string): OrphanEntry[] {
   const out: OrphanEntry[] = [];
@@ -375,11 +367,12 @@ export function parseOrphanListing(stdout: string): OrphanEntry[] {
     const parts = line.trim().split("\t");
     if (parts.length < 3) continue;
     const [kind, path, mtime] = parts as [string, string, string];
-    if (!ORPHAN_KINDS.has(kind)) continue;
-    if (!RUNNER_PROCESS_KINDS.has(kind as OrphanKind) && !path.startsWith("/")) continue;
+    if (!ORPHAN_KIND_SET.has(kind)) continue;
+    const orphanKind = kind as OrphanKind;
+    if (!RUNNER_PROCESS_KINDS.has(orphanKind) && !path.startsWith("/")) continue;
     const seconds = Number.parseFloat(mtime);
     if (!Number.isFinite(seconds)) continue;
-    out.push({ kind: kind as OrphanKind, path, mtimeMs: Math.round(seconds * 1000) });
+    out.push({ kind: orphanKind, path, mtimeMs: Math.round(seconds * 1000) });
   }
   return out;
 }
