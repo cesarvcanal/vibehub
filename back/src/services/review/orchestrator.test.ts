@@ -3469,6 +3469,24 @@ describe("gate do merge rodado quando a revisão fica pronta", () => {
     expect(gateSpy).toHaveBeenCalledTimes(2);
   });
 
+  it("caso real (PR #672): com o gate rodando, várias leituras do painel seguidas não abrem um segundo gate", async () => {
+    const o = await load();
+    const { review } = await started(o);
+    const gateHeld = Promise.withResolvers<void>();
+    gateGate = gateHeld.promise;
+    await o.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [], headSha: SHA1, summary: "limpo" });
+    await vi.waitFor(() => expect(gateSpy).toHaveBeenCalledTimes(1));
+    for (const panelRead of [1, 2, 3]) {
+      await o.orch.reviewForRead((await o.store.getReview(review.id))!);
+      await new Promise((settle) => setTimeout(settle, 20));
+      expect({ panelRead, gates: gateSpy.mock.calls.length }).toEqual({ panelRead, gates: 1 });
+    }
+    expect(o.orch.mergeGateRunning(review.id)).toBe(true);
+    gateHeld.resolve();
+    await vi.waitFor(async () => expect((await o.store.getReview(review.id))?.mergeGate?.state).toBe("passed"));
+    expect(o.orch.mergeGateRunning(review.id)).toBe(false);
+  });
+
   it("o PR andou enquanto o gate rodava: o veredito velho não pousa na revisão reaberta", async () => {
     const o = await load();
     const { review } = await started(o);

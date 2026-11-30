@@ -459,56 +459,62 @@ function mergeVerdictNote(r: Review, sha: string, verdict: MergeVerdict, exhaust
  * not even run (runner down, card gone) is red with the reason. Never throws.
  */
 async function checkMergeGate(reviewId: string, opts: { again?: boolean; by?: string } = {}): Promise<void> {
-  let sha = "";
   try {
     const r = await getReview(reviewId);
     if (!r || !needsMergeGate(r, opts.again === true)) return;
-    sha = r.reviewedSha as string;
+    const sha = r.reviewedSha as string;
     mergeGatesRunning.add(reviewId);
-    const previous = r.mergeGate?.sha === sha ? r.mergeGate : undefined;
-    const failuresBefore = previous?.failures ?? (previous?.state === "failed" ? 1 : 0);
-    await mutateReview(reviewId, (x) => {
-      x.mergeGate = {
-        sha, state: "running", at: Date.now(),
-        ...(failuresBefore ? { failures: failuresBefore } : {}), ...(previous?.conflict ? { conflict: true as const } : {}),
-      };
-    });
-    const verdict = await readMergeVerdict(r, sha);
-    if (ciUnread(verdict)) {
-      await keepMergeGateAfterUnreadCi(reviewId, sha, previous?.state === "failed" ? previous : undefined, verdict, opts.by);
-      return;
-    }
-    let landed = false as boolean;
-    const sameFailureKind = previous?.conflict === verdict.conflict;
-    const failures = sameFailureKind ? failuresBefore + 1 : 1;
-    const exhausted = failures > MERGE_GATE_AUTO_RETRIES || verdict.noCi === true;
-    const after = await mutateReview(reviewId, (x) => {
-      if (x.phase !== "ready" || x.reviewedSha !== sha) return;
-      x.mergeGate = verdict.passed
-        ? { sha, state: "passed", at: Date.now() }
-        : {
-          sha, state: "failed", output: verdict.output, at: Date.now(), failures,
-          ...(exhausted ? { exhausted: true as const } : {}), ...(verdict.conflict ? { conflict: true as const } : {}),
-          ...(verdict.noCi ? { noCi: true as const } : {}),
-        };
-      note(x, "system", mergeVerdictNote(x, sha, verdict, exhausted), opts.by ? { by: opts.by } : {});
-      landed = true;
-    });
-    logger.info(
-      { audit: true, action: "review.merge_gate", review: reviewId, sha, passed: verdict.passed, landed, again: opts.again === true, by: opts.by },
-      verdict.passed ? "PR review merge gate passed" : "PR review merge gate failed",
-    );
-    if (!landed) return;
-    if (verdict.passed) {
-      if (autoMergeEligible(after) && (await reviewerApproved(after))) await autoMerge(after);
-      return;
-    }
-    await sendMergeGateFailure(after);
+    await runMergeGate(r, sha, opts)
+      .catch((err: unknown) => logger.warn({ review: reviewId, sha, detail: (err as Error).message }, "PR review merge gate failed to run"))
+      .finally(() => mergeGatesRunning.delete(reviewId));
   } catch (err) {
-    logger.warn({ review: reviewId, sha, detail: (err as Error).message }, "PR review merge gate failed to run");
-  } finally {
-    mergeGatesRunning.delete(reviewId);
+    logger.warn({ review: reviewId, detail: (err as Error).message }, "PR review merge gate could not read the review");
   }
+}
+
+async function runMergeGate(r: Review, sha: string, opts: { again?: boolean; by?: string }): Promise<void> {
+  const previous = r.mergeGate?.sha === sha ? r.mergeGate : undefined;
+  const failuresBefore = previous?.failures ?? (previous?.state === "failed" ? 1 : 0);
+  await mutateReview(r.id, (x) => {
+    x.mergeGate = {
+      sha, state: "running", at: Date.now(),
+      ...(failuresBefore ? { failures: failuresBefore } : {}), ...(previous?.conflict ? { conflict: true as const } : {}),
+    };
+  });
+  const verdict = await readMergeVerdict(r, sha);
+  if (ciUnread(verdict)) {
+    await keepMergeGateAfterUnreadCi(r.id, sha, previous?.state === "failed" ? previous : undefined, verdict, opts.by);
+    return;
+  }
+  const outcome = { landed: false };
+  const sameFailureKind = previous?.conflict === verdict.conflict;
+  const failures = sameFailureKind ? failuresBefore + 1 : 1;
+  const exhausted = failures > MERGE_GATE_AUTO_RETRIES || verdict.noCi === true;
+  const after = await mutateReview(r.id, (x) => {
+    if (x.phase !== "ready" || x.reviewedSha !== sha) return;
+    x.mergeGate = verdict.passed
+      ? { sha, state: "passed", at: Date.now() }
+      : {
+        sha, state: "failed", output: verdict.output, at: Date.now(), failures,
+        ...(exhausted ? { exhausted: true as const } : {}), ...(verdict.conflict ? { conflict: true as const } : {}),
+        ...(verdict.noCi ? { noCi: true as const } : {}),
+      };
+    note(x, "system", mergeVerdictNote(x, sha, verdict, exhausted), opts.by ? { by: opts.by } : {});
+    outcome.landed = true;
+  });
+  logger.info(
+    {
+      audit: true, action: "review.merge_gate", review: r.id, sha, passed: verdict.passed, landed: outcome.landed,
+      again: opts.again === true, by: opts.by,
+    },
+    verdict.passed ? "PR review merge gate passed" : "PR review merge gate failed",
+  );
+  if (!outcome.landed) return;
+  if (verdict.passed) {
+    if (autoMergeEligible(after) && (await reviewerApproved(after))) await autoMerge(after);
+    return;
+  }
+  await sendMergeGateFailure(after);
 }
 
 async function keepMergeGateAfterUnreadCi(
