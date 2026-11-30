@@ -174,7 +174,7 @@ export interface DeliverOpts {
 
 const MARKER = "__VIBEHUB_DELIVER__";
 const CI_MARKER = "__VIBEHUB_CI__";
-// external: a job link's id is its check run id, whose annotations carry why GitHub failed it, e.g. a job never started for billing (docs.github.com, REST "List check run annotations")
+// external: a job's id is its check run id (REST "Get a job for a workflow run" returns check_run_url …/check-runs/<job id>, checked 2026-11-30), whose annotations ("List check run annotations") say why GitHub failed it
 const FAILED_CHECK_RUNS_JQ =
   `.[] | select(.bucket == "fail" or .bucket == "cancel") | .link // "" | ` +
   `capture("^https://github\\\\.com/(?<repo>[A-Za-z0-9._-]+/[A-Za-z0-9._-]+)/actions/runs/[0-9]+/job/(?<job>[0-9]+)$") | "\\(.repo)/check-runs/\\(.job)"`;
@@ -523,8 +523,9 @@ export const PR_WORKFLOWS_DETECT = [
 
 /**
  * Script for step (c) when the PR has CI: wait for the PR to point at the pushed commit, read `gh pr
- * checks` until nothing is pending (or the wait runs out), then print the last answer read and a marker
- * naming the commit it is about (`__VIBEHUB_CI__ done <sha>`). While checks have not been registered yet,
+ * checks` until nothing is pending (or the wait runs out), then print the last answer read, the reasons
+ * GitHub gave each red job (`__VIBEHUB_CI__ annotation <job id> <message>`) and a marker naming the
+ * commit it is about (`__VIBEHUB_CI__ done <sha>`). While checks have not been registered yet,
  * a repo with workflows keeps asking for `CI_APPEAR_SECONDS`; one without stops at once.
  * `headSha` replaces the worktree's HEAD as "the pushed commit" in merge-only mode, where nothing was
  * pushed and the commit that counts is the reviewed one. PURE.
@@ -565,8 +566,8 @@ export function buildCiChecksScript(
     `done`,
     `printf '%s\n' "$J"`,
     `case "$J" in *'"bucket":"fail"'*|*'"bucket":"cancel"'*)`,
-    `  for RUN in $(gh pr checks ${shQuote(prUrl)} --json bucket,link --jq ${shQuote(FAILED_CHECK_RUNS_JQ)} 2>/dev/null); do`,
-    `    gh api "repos/$RUN/annotations" --jq ${shQuote(FAILURE_ANNOTATIONS_JQ)} 2>/dev/null | head -n ${CI_ANNOTATIONS_PER_JOB} | sed "s|^|${CI_MARKER} annotation \${RUN##*/} |"`,
+    `  for CHECK_RUN_PATH in $(gh pr checks ${shQuote(prUrl)} --json bucket,link --jq ${shQuote(FAILED_CHECK_RUNS_JQ)} 2>/dev/null); do`,
+    `    gh api "repos/$CHECK_RUN_PATH/annotations" --jq ${shQuote(FAILURE_ANNOTATIONS_JQ)} 2>/dev/null | head -n ${CI_ANNOTATIONS_PER_JOB} | sed "s|^|${CI_MARKER} annotation \${CHECK_RUN_PATH##*/} |"`,
     `  done ;;`,
     `esac`,
     // The commit these checks are about: the merge is pinned to it.
@@ -579,7 +580,8 @@ export function buildCiChecksScript(
  * The CI verdict from what `gh pr checks --json name,bucket,link` printed:
  *  - `pass`: every check passed or was skipped — on `headSha`, the commit the script read them for;
  *  - `fail`: some check failed or was cancelled (named in `output`, each with its job link when GitHub
- *    gave one — the red then points straight at the log that failed);
+ *    gave one, and under it the reasons GitHub annotated on that job — the red then points straight at
+ *    the log that failed, or says why the job never ran);
  *  - `pending`: checks still running when the wait ran out, or the PR never moved to the pushed
  *    commit (`stale`) — red either way;
  *  - `error`: any other answer (GitHub down, rate limit, a revoked token, the script died) — the CI
