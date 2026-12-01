@@ -18,7 +18,7 @@ import { logger } from "../../utils/logger.js";
 import { clipLine } from "../../utils/clipLine.js";
 import {
   MAX_ROUNDS, MERGE_GATE_AUTO_RETRIES, mergeGateSelfHealing, applyAuthorResponses, applyReviewerVerdicts, autoMergeEligible, cardsToConclude, waivedText, type ReviewOrders, blockingOpen, normalizeSubmittedFindings, pendingImprovements, pendingQuestions,
-  isReviewClosed, phaseAfterReviewerRound, reopensOnNewHead, IMPASSE_ROUNDS, type HeadMovedCause, type HeadMovedFrom,
+  isOpen, isReviewClosed, phaseAfterReviewerRound, reopensOnNewHead, IMPASSE_ROUNDS, type HeadMovedCause, type HeadMovedFrom,
   type AuthorAnswerStatus, type Finding, type FindingStatus, type IgnoredAnswer, type IgnoredAnswerReason, type Review, type ReviewEvent, type ReviewEventItem,
   fleetRunForReaders, type ReviewFleetRun, type SubmittedFinding, readDistinctHubCardId,
 } from "./model.js";
@@ -915,7 +915,7 @@ const isInFixingRound = (r: Review): boolean => r.phase === "fixing" && r.lastRe
 export async function listStandingFindingsForAuthor(authorCardId: string, reviewId?: string) {
   const review = await authorReview(authorCardId, reviewId);
   const inFixingRound = isInFixingRound(review);
-  const standing = review.findings.filter((f) => f.severity !== "refuted" && (f.status === "open" || f.status === "contested"));
+  const standing = review.findings.filter((f) => f.severity !== "refuted" && isOpen(f));
   return {
     review: review.id, phase: review.phase, round: review.round, inFixingRound,
     findings: standing.map((f) => ({

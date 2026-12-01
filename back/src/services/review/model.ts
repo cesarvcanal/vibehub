@@ -336,7 +336,7 @@ export function applyAuthorResponses(
   return out;
 }
 
-const isOpen = (f: Finding): boolean => f.status === "open" || f.status === "contested";
+export const isOpen = (f: Finding): boolean => f.status === "open" || f.status === "contested";
 
 /** Blocking findings still standing (open or disputed). */
 export function blockingOpen(findings: Finding[]): Finding[] {
