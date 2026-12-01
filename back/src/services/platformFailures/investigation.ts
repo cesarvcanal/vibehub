@@ -152,7 +152,8 @@ async function investigatePlatformFailure(failureId: string, owner: PublicUser):
   if (wasAlreadyInvestigating && ongoingCard) return { failure, card: summarizeCard(ongoingCard), isNewInvestigation: false };
   if (wasAlreadyInvestigating && previousCard) {
     const settledFailure = await settleInvestigationOfCard(previousCard.id);
-    if (settledFailure?.status === "resolved") return { failure: settledFailure, card: summarizeCard(previousCard), isNewInvestigation: false };
+    const isClosedBySettlement = settledFailure?.status === "resolved" || settledFailure?.status === "dismissed";
+    if (settledFailure && isClosedBySettlement) return { failure: settledFailure, card: summarizeCard(previousCard), isNewInvestigation: false };
     return await investigatePlatformFailure(failureId, owner);
   }
   const investigationCard = ongoingCard ?? await createInvestigationCard(failure, owner, selfProject.id);
