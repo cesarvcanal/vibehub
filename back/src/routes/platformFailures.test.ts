@@ -199,6 +199,22 @@ describe("rotas de falha da plataforma", () => {
     expect((await app.inject({ method: "GET", url: "/api/platform-failures", headers: { cookie: world.ownerCookie } })).json().failures).toEqual([]);
   });
 
+  it("investigar de novo uma falha presa cujo card concluiu 'não é bug' tira a falha da lista, sem abrir card novo", async () => {
+    const { app, ...world } = await bootFailureWorld();
+    const failure = await recordFailure();
+    const firstInvestigation = (await app.inject({ method: "POST", url: `/api/platform-failures/${failure.id}/investigate`, headers: { cookie: world.ownerCookie } })).json();
+    const platformFailuresService = await import("../services/platformFailures/platformFailures.js");
+    await platformFailuresService.saveFailureInvestigationReport(firstInvestigation.card.id, {
+      verdict: "not_a_bug", conclusion: "Queda do provedor.", howItHappened: "h", cause: "c", resolution: "r",
+    });
+    await app.inject({ method: "PATCH", url: `/api/cards/${firstInvestigation.card.id}`, headers: { cookie: world.ownerCookie }, payload: { column: "done" } });
+    const secondInvestigationResponse = await app.inject({ method: "POST", url: `/api/platform-failures/${failure.id}/investigate`, headers: { cookie: world.ownerCookie } });
+    expect(secondInvestigationResponse.statusCode).toBe(200);
+    expect(secondInvestigationResponse.json()).toMatchObject({ failure: { id: failure.id, status: "dismissed" }, card: { id: firstInvestigation.card.id } });
+    expect(sendToTerminal).toHaveBeenCalledTimes(1);
+    expect((await app.inject({ method: "GET", url: "/api/platform-failures", headers: { cookie: world.ownerCookie } })).json().failures).toEqual([]);
+  });
+
   it("investigar de novo uma falha presa cujo card foi concluído sem merge abre card novo e a falha segue em investigação nele", async () => {
     const { app, ...world } = await bootFailureWorld();
     const failure = await recordFailure();
