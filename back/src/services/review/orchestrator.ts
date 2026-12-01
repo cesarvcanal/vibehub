@@ -18,8 +18,8 @@ import { logger } from "../../utils/logger.js";
 import { clipLine } from "../../utils/clipLine.js";
 import {
   MAX_ROUNDS, MERGE_GATE_AUTO_RETRIES, mergeGateSelfHealing, applyAuthorResponses, applyReviewerVerdicts, autoMergeEligible, cardsToConclude, waivedText, type ReviewOrders, blockingOpen, normalizeSubmittedFindings, pendingImprovements, pendingQuestions,
-  isReviewClosed, phaseAfterReviewerRound, reopensOnNewHead, IMPASSE_ROUNDS, type HeadMovedCause, type HeadMovedFrom,
-  type AuthorAnswerStatus, type Finding, type FindingStatus, type Review, type ReviewEvent, type ReviewEventItem,
+  isOpen, isReviewClosed, phaseAfterReviewerRound, reopensOnNewHead, IMPASSE_ROUNDS, type HeadMovedCause, type HeadMovedFrom,
+  type AuthorAnswerStatus, type Finding, type FindingStatus, type IgnoredAnswer, type IgnoredAnswerReason, type Review, type ReviewEvent, type ReviewEventItem,
   fleetRunForReaders, type ReviewFleetRun, type SubmittedFinding, readDistinctHubCardId,
 } from "./model.js";
 import { findActiveAnalysisCard } from "./analysisReport.js";
@@ -98,7 +98,9 @@ const REPLY_MAX = 600;
  * A message in the review log. `items` are the findings it is about, with each one's answer at that
  * moment (it is what the AIs' conversation shows round by round); `by`, who did it, in a human message.
  */
-function note(r: Review, who: ReviewEvent["who"], text: string, extra: { items?: ReviewEventItem[]; by?: string } = {}): void {
+function note(
+  r: Review, who: ReviewEvent["who"], text: string, extra: { items?: ReviewEventItem[]; ignored?: IgnoredAnswer[]; by?: string } = {},
+): void {
   const event: ReviewEvent = { at: Date.now(), round: r.round, who, text: clipLine(text, 400) };
   const items = (extra.items ?? []).map((it) => {
     const item: ReviewEventItem = { id: it.id, status: it.status };
@@ -108,6 +110,7 @@ function note(r: Review, who: ReviewEvent["who"], text: string, extra: { items?:
     return item;
   });
   if (items.length) event.items = items;
+  if (extra.ignored?.length) event.ignored = extra.ignored;
   if (extra.by) event.by = extra.by;
   r.log.push(event);
 }
@@ -842,7 +845,7 @@ export async function submitReviewerRound(
     const skipped = verdicts.filter(overridesHuman).map((v) => `${v.id} (${v.status})`);
     const applied = verdicts.filter((v) => !overridesHuman(v));
     const judged = applyReviewerVerdicts(r, applied);
-    const added = normalizeSubmittedFindings(payload.findings, r.round, r.findings);
+    const added = normalizeSubmittedFindings(payload.findings, r.round, r.findings).map((finding) => ({ ...finding, introducedAtSha: headSha }));
     r.findings = [...judged, ...added];
     r.reviewedSha = headSha;
     r.prHeadSha = headSha;
@@ -899,6 +902,45 @@ const answerableSuggestion = (f: Finding): boolean =>
 /** A question the author can resolve or explain: no human decided it, and it is still standing. */
 const answerableQuestion = (f: Finding): boolean => pendingQuestions([f]).length > 0;
 
+const acceptsAuthorAnswer = (finding: Finding, inFixingRound: boolean): boolean =>
+  answerableSuggestion(finding) || answerableQuestion(finding) || (inFixingRound && actionableForAuthor(finding));
+
+const isInFixingRound = (review: Review): boolean => review.phase === "fixing" && review.lastRespondRound !== review.round;
+
+function readIgnoredReason(review: Review, finding: Finding | undefined, inFixingRound: boolean): IgnoredAnswerReason {
+  if (!finding) return "unknown";
+  if (inFixingRound || !actionableForAuthor(finding)) return "not_awaiting_author";
+  return isInFixingRound(review) ? "stale_round" : "outside_fixing_round";
+}
+
+function readAwaitingReviewerIds(review: Review): Set<string> {
+  const lastMentionBy = (who: ReviewEvent["who"]) => new Map(
+    review.log.flatMap((event, index) => (event.who === who ? (event.items ?? []).map((item) => [item.id, index] as const) : [])),
+  );
+  const lastAuthorMention = lastMentionBy("author");
+  const lastReviewerMention = lastMentionBy("reviewer");
+  return new Set([...lastAuthorMention].filter(([findingId, index]) => index > (lastReviewerMention.get(findingId) ?? -1)).map(([findingId]) => findingId));
+}
+
+export async function listStandingFindingsForAuthor(authorCardId: string, reviewId?: string) {
+  const review = await authorReview(authorCardId, reviewId);
+  const inFixingRound = isInFixingRound(review);
+  const awaitingReviewerIds = readAwaitingReviewerIds(review);
+  const standing = review.findings.filter((finding) => finding.severity !== "refuted" && isOpen(finding));
+  return {
+    review: review.id, phase: review.phase, round: review.round, inFixingRound,
+    findings: standing.map((finding) => ({
+      id: finding.id, severity: finding.severity, status: finding.status, title: finding.title,
+      ...(finding.file !== undefined ? { file: finding.file } : {}),
+      ...(finding.line !== undefined ? { line: finding.line } : {}),
+      introducedInRound: finding.introducedInRound,
+      ...(finding.introducedAtSha !== undefined ? { introducedAtSha: finding.introducedAtSha } : {}),
+      awaitingReviewer: awaitingReviewerIds.has(finding.id),
+      acceptsAnswerNow: acceptsAuthorAnswer(finding, inFixingRound),
+    })),
+  };
+}
+
 /** "2 corrigido(s), 1 contestado(s), 1 não vai(ão) aplicar" — only what happened. */
 function answerCounts(items: AuthorAnswer[]): string {
   const n = (status: AuthorAnswerStatus) => items.filter((it) => it.status === status).length;
@@ -941,7 +983,7 @@ export async function submitAuthorResponse(
         "precisa de resposta nesta mesma chamada (fixed com o commit, ou wontfix com o motivo)",
     );
   }
-  const fresh = (r: Review) => r.phase === "fixing" && payload.round === r.round && r.lastRespondRound !== payload.round;
+  const fresh = (r: Review) => isInFixingRound(r) && payload.round === r.round;
   // The improvement is the author's turn: a round that closed without answering it would leave it pending,
   // and the next phase would give the turn to the author again for the same improvement. Whoever answers the round answers them all.
   const skipped = fresh(review) ? pendingImprovements(review.findings).filter((f) => !answeredIds.has(f.id)).map((f) => f.id) : [];
@@ -952,12 +994,12 @@ export async function submitAuthorResponse(
     );
   }
   // In the round, what blocks and the suggestions count; outside it, only the suggestions. The rest goes to the log.
-  const answerableIn = (r: Review) => {
-    const round = fresh(r);
-    const known = new Map(r.findings.map((f) => [f.id, f]));
-    return (it: AuthorAnswer) => {
-      const f = known.get(it.id);
-      return !!f && (answerableSuggestion(f) || answerableQuestion(f) || (round && actionableForAuthor(f)));
+  const answerableIn = (review: Review) => {
+    const inFixingRound = fresh(review);
+    const known = new Map(review.findings.map((finding) => [finding.id, finding]));
+    return (answer: AuthorAnswer) => {
+      const finding = known.get(answer.id);
+      return !!finding && acceptsAuthorAnswer(finding, inFixingRound);
     };
   };
   // The refusals apply before the mutation, and only to what it will accept: a malformed answer to an
@@ -967,7 +1009,7 @@ export async function submitAuthorResponse(
   let opened = false as boolean;
   const after = await mutateReview(review.id, (r) => {
     if (isReviewClosed(r.phase)) return;
-    const round = fresh(r);
+    const inFixingRound = fresh(r);
     const known = new Map(r.findings.map((f) => [f.id, f]));
     const answerable = answerableIn(r);
     // Outside the round, the same answer again does not record another message.
@@ -975,23 +1017,26 @@ export async function submitAuthorResponse(
       const f = known.get(it.id)!;
       return f.status !== it.status || f.authorReply !== it.reply || (it.commit !== undefined && f.commit !== it.commit);
     };
-    const allowed = payload.items.filter((it) => answerable(it) && (round || changed(it)));
-    const ignored = payload.items.filter((it) => !answerable(it)).map((it) => it.id);
-    if (!round && allowed.length === 0 && ignored.length === 0) return;
+    const allowed = payload.items.filter((it) => answerable(it) && (inFixingRound || changed(it)));
+    const ignored = payload.items
+      .filter((it) => !answerable(it))
+      .map((it): IgnoredAnswer => ({ id: it.id, reason: readIgnoredReason(r, known.get(it.id), inFixingRound) }));
+    if (!inFixingRound && allowed.length === 0 && ignored.length === 0) return;
     // Outside the round, an answer to a QUESTION with the review waiting for a decision: the reviewer checks
     // (next round, or an extra check of the last one) instead of the question sitting there waiting for people.
-    const doubts = !round && r.phase === "reviewing" && r.lastSubmitRound === r.round &&
+    const doubts = !inFixingRound && r.phase === "reviewing" && r.lastSubmitRound === r.round &&
       allowed.some((it) => known.get(it.id)!.severity === "question");
-    if (allowed.length || round) {
+    if (allowed.length || inFixingRound) {
       r.findings = applyAuthorResponses(r, allowed);
       r.prHeadSha = headSha;
-      const what = round ? "" : doubts ? "Dúvidas e sugestões respondidas: " : "Sugestões respondidas: ";
+      const what = inFixingRound ? "" : doubts ? "Dúvidas e sugestões respondidas: " : "Sugestões respondidas: ";
       note(r, "author", `${what}${answerCounts(allowed)}; head ${headSha.slice(0, 7)}.`, { items: allowed });
     }
     if (ignored.length) {
-      note(r, "system", round
-        ? `Respostas ignoradas (id desconhecido ou item que não espera resposta do autor): ${ignored.join(", ")}.`
-        : `Fora da rodada de correção só as respostas a sugestões valem; ignoradas: ${ignored.join(", ")}.`);
+      const ignoredIds = ignored.map((it) => it.id).join(", ");
+      note(r, "system", inFixingRound
+        ? `Respostas ignoradas (id desconhecido ou item que não espera resposta do autor): ${ignoredIds}.`
+        : `Fora da rodada de correção só as respostas a sugestões valem; ignoradas: ${ignoredIds}.`, { ignored });
     }
     if (doubts) {
       if (r.round < MAX_ROUNDS) r.round += 1;
@@ -1000,7 +1045,7 @@ export async function submitAuthorResponse(
       opened = true;
       return;
     }
-    if (!round) return;
+    if (!inFixingRound) return;
     r.lastRespondRound = r.round;
     r.nudges = 0;
     delete r.usageLimitWait;
@@ -1733,6 +1778,22 @@ export function startReviewOrchestrator(
     for (const t of timers) clearTimeout(t);
     timers.clear();
     for (const reviewId of [...usageResume.timers.keys()]) cancelUsageResume(reviewId);
+  };
+}
+
+export function readAuthorAnswerOutcome(review: Review, since: number, answeredIds: string[]) {
+  const titleOf = new Map(review.findings.map((finding) => [finding.id, finding.title]));
+  const written = review.log.filter((event) => event.at >= since);
+  const recordedItems = written.filter((event) => event.who === "author").flatMap((event) => event.items ?? []);
+  const recordedById = new Map(recordedItems.map((item) => [item.id, item]));
+  const ignoredById = new Map(written.flatMap((event) => event.ignored ?? []).map((ignored) => [ignored.id, ignored]));
+  return {
+    answered: recordedItems.length,
+    recorded: [...recordedById.values()].map((item) => ({ id: item.id, title: titleOf.get(item.id), status: item.status })),
+    ignored: [...ignoredById.values()].map((ignored) => ({
+      id: ignored.id, ...(titleOf.has(ignored.id) ? { title: titleOf.get(ignored.id) } : {}), reason: ignored.reason,
+    })),
+    unchanged: [...new Set(answeredIds)].filter((id) => !recordedById.has(id) && !ignoredById.has(id)),
   };
 }
 

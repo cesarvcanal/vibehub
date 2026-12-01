@@ -10,7 +10,7 @@ import { ENTER, ReviewConversation } from "@/features/board/components/ReviewCon
 import { FOLDED_TEXT_MIN_CHARS, FoldedTextToggle } from "@/components/FoldedTextToggle";
 import { cardHref } from "@/features/board/lib/board";
 import {
-  FINDING_SEVERITY_TONE, FINDING_STATUS_TONE, IMPASSE_ROUNDS, REVIEW_MAX_ROUNDS, autonomySummary, awaitingDecision, findingIsOpen,
+  FINDING_SEVERITY_TONE, FINDING_STATUS_TONE, IMPASSE_ROUNDS, REVIEW_MAX_ROUNDS, awaitingDecision, findingIsOpen,
   MERGE_GATE_AUTO_RETRIES, mergeGateOf, mergeGateStatus, pendingQuestions, requestedAtText, reviewIsOpen, reviewPill, reviewTurn, stuckItems, type ReviewActions,
 } from "@/features/board/lib/review";
 import { formatResetAt } from "@/features/board/lib/planUsage";
@@ -18,6 +18,10 @@ import { t as translate, useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { listDecisionChoices } from "@/features/review/lib/decisionChoices";
 import type { DecisionChoice, DecisionStanding } from "@/features/review/types/decisionChoice";
+import { FindingsSummary } from "@/features/review/components/FindingsSummary";
+import { FindingOriginLine } from "@/features/review/components/FindingOriginLine";
+import { readFindingOrigins, readFindingProgress, summarizeFindingProgress } from "@/features/review/lib/findingProgress";
+import type { FindingOrigin, FindingProgress, FindingProgressSummary } from "@/features/review/types/findingProgress";
 
 /**
  * What the PR review's panel DRAWS, from props alone: the review, who is working right now, who may
@@ -73,7 +77,9 @@ export function ReviewPanelView(props: ReviewPanelViewProps) {
   const pending = new Set(pendingQuestions(review.findings).map((f) => f.id));
   const keptStuck = new Set(review.findings.filter((f) => stuck.has(f.id) && f.humanDecision === "keep").map((f) => f.id));
   // What the review waits on people for (anybody's), and how much of it this person can decide.
-  const waitingOnPeople = review.findings.filter((f) => pending.has(f.id) || (stuck.has(f.id) && !keptStuck.has(f.id))).length;
+  const progressById = readFindingProgress(review);
+  const progressSummary = summarizeFindingProgress(review, progressById);
+  const waitingOnPeople = progressSummary.withHuman;
   const decisionsHere = actions.decide ? waitingOnPeople : 0;
   const [chosen, setTab] = React.useState<Tab | null>(initialTab ?? null);
   const tab: Tab = chosen ?? (decisionsHere > 0 ? "findings" : "agents");
@@ -120,7 +126,8 @@ export function ReviewPanelView(props: ReviewPanelViewProps) {
       {review.phase === "ready" ? <MergeGateBanner review={review} /> : null}
       <DecisionBanner
         review={review}
-        waiting={waitingOnPeople}
+        stuckWaiting={progressSummary.stuck}
+        questionsWaiting={progressSummary.questions}
         mine={decisionsHere > 0}
         reviewer={nameOf(review.reviewerUserId)}
         onGo={() => {
@@ -137,7 +144,9 @@ export function ReviewPanelView(props: ReviewPanelViewProps) {
         </TabButton>
         <TabButton active={tab === "findings"} onClick={() => setTab("findings")}>
           {t("review.tab.findings")}
-          <span className="rounded bg-muted px-1 text-[10px] tabular-nums text-muted-foreground">{review.findings.filter(findingIsOpen).length}</span>
+          <span title={t("review.tab.findings.count")} className="rounded bg-muted px-1 text-[10px] tabular-nums text-muted-foreground">
+            {review.findings.filter(findingIsOpen).length}
+          </span>
           {decisionsHere > 0 ? <span aria-label={t("review.tab.decisions", { n: decisionsHere })} className="h-1.5 w-1.5 rounded-full bg-sky-400" /> : null}
         </TabButton>
       </div>
@@ -148,6 +157,8 @@ export function ReviewPanelView(props: ReviewPanelViewProps) {
       <div role="tabpanel" hidden={tab !== "findings"} className={cn("min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden [overflow-wrap:anywhere]", tab !== "findings" && "hidden")}>
         <FindingsList
           review={review}
+          progressById={progressById}
+          progressSummary={progressSummary}
           busy={busy}
           decisionStandingOf={decisionStandingOf}
           canRequest={actions.request}
@@ -364,9 +375,11 @@ function emptyFindingsTextKey(review: Review): string {
 }
 
 function FindingsList({
-  review, busy, decisionStandingOf, canRequest, onDecide, onDecideSuggestions,
+  review, progressById, progressSummary, busy, decisionStandingOf, canRequest, onDecide, onDecideSuggestions,
 }: {
   review: Review;
+  progressById: Map<string, FindingProgress>;
+  progressSummary: FindingProgressSummary;
   busy: boolean;
   decisionStandingOf: (f: Finding) => DecisionStanding | null;
   canRequest: boolean;
@@ -397,6 +410,7 @@ function FindingsList({
   const pending = review.findings.filter(findingIsOpen);
   const resolved = review.findings.filter((f) => !findingIsOpen(f));
   const [showResolved, setShowResolved] = React.useState(false);
+  const originById = readFindingOrigins(review);
 
   if (review.findings.length === 0) {
     return (
@@ -410,7 +424,7 @@ function FindingsList({
   }
   return (
     <div className="space-y-4 py-1 pr-1">
-      <AutonomyLine review={review} />
+      <FindingsSummary summary={progressSummary} />
       {pending.length === 0 ? (
         <p className="py-4 text-center text-xs text-muted-foreground">{t("review.list.allResolved")}</p>
       ) : null}
@@ -468,6 +482,8 @@ function FindingsList({
                 <FindingCard
                   key={f.id}
                   finding={f}
+                  origin={originById.get(f.id)!}
+                  progress={progressById.get(f.id)!}
                   busy={busy}
                   standing={decisionStandingOf(f)}
                   onDecide={(decision, answer) => onDecide(f, decision, answer)}
@@ -492,30 +508,21 @@ function FindingsList({
           {showResolved ? (
             <ul data-testid="findings-resolved" className="space-y-1.5 opacity-80">
               {resolved.map((f) => (
-                <FindingCard key={f.id} finding={f} busy={busy} standing={decisionStandingOf(f)} onDecide={(decision, answer) => onDecide(f, decision, answer)} />
+                <FindingCard
+                  key={f.id}
+                  finding={f}
+                  origin={originById.get(f.id)!}
+                  progress={progressById.get(f.id)!}
+                  busy={busy}
+                  standing={decisionStandingOf(f)}
+                  onDecide={(decision, answer) => onDecide(f, decision, answer)}
+                />
               ))}
             </ul>
           ) : null}
         </section>
       ) : null}
     </div>
-  );
-}
-
-/**
- * At a glance, who settled what: the bugs and improvements the AIs handled on their own (folded into
- * "Resolvidos" below, where they would go unseen) and the doubts that wait on a person. Nothing to say, no line.
- */
-function AutonomyLine({ review }: { review: Review }) {
-  const t = useT();
-  const { fixed, improved, human } = autonomySummary(review.findings);
-  if (fixed + improved + human === 0) return null;
-  return (
-    <p data-testid="review-autonomy" className="flex flex-wrap gap-1.5">
-      {fixed > 0 ? <Badge tone="ok" className="px-1.5 text-[11px]">{t("review.autonomy.fixed", { n: fixed })}</Badge> : null}
-      {improved > 0 ? <Badge tone="ok" className="px-1.5 text-[11px]">{t("review.autonomy.improved", { n: improved })}</Badge> : null}
-      {human > 0 ? <Badge tone="info" className="px-1.5 text-[11px]">{t("review.autonomy.human", { n: human })}</Badge> : null}
-    </p>
   );
 }
 
@@ -542,9 +549,11 @@ const CHOICES: Record<FindingDecision, { title: string; desc: string }> = {
  * person shows its choices — pick one, then confirm.
  */
 function FindingCard({
-  finding: f, standing, busy, onDecide, suggestion,
+  finding: f, origin, progress, standing, busy, onDecide, suggestion,
 }: {
   finding: Finding;
+  origin: FindingOrigin;
+  progress: FindingProgress;
   standing: DecisionStanding | null;
   busy: boolean;
   onDecide: (decision: FindingDecision, answer?: string) => void;
@@ -610,6 +619,7 @@ function FindingCard({
       >
         {f.title}
       </p>
+      <FindingOriginLine origin={origin} progress={progress} />
       {f.file ? (
         <code className="block break-all font-mono text-[10px] text-muted-foreground">{f.line !== undefined ? `${f.file}:${f.line}` : f.file}</code>
       ) : null}
@@ -783,17 +793,20 @@ function FindingText({ label, children }: { label: string; children: string }) {
  * the AIs can settle a doubt too (the author resolves it, the reviewer checks).
  */
 function DecisionBanner({
-  review, waiting, mine, reviewer, onGo,
+  review, stuckWaiting, questionsWaiting, mine, reviewer, onGo,
 }: {
   review: Review;
-  waiting: number;
+  stuckWaiting: number;
+  questionsWaiting: number;
   mine: boolean;
   reviewer: string;
   onGo: () => void;
 }) {
   const t = useT();
-  if (waiting === 0) return null;
-  const impasse = review.phase === "impasse";
+  if (stuckWaiting + questionsWaiting === 0) return null;
+  const impasse = review.phase === "impasse" && stuckWaiting > 0;
+  const stuckText = t("review.decision.items.stuck", { n: stuckWaiting }) +
+    (questionsWaiting > 0 ? t("review.decision.items.questions", { n: questionsWaiting }) : "");
   return (
     <div
       data-testid="decision-banner"
@@ -802,9 +815,9 @@ function DecisionBanner({
       className={cn("flex shrink-0 items-center gap-2 rounded-md border border-sky-500/50 bg-sky-500/10 px-2.5 py-1 text-xs", ENTER)}
     >
       <p className="min-w-0 flex-1 font-semibold text-sky-200">
-        {mine
-          ? t(impasse ? "review.decision.stuck.mine" : "review.decision.mine", { n: waiting })
-          : t(impasse ? "review.decision.stuck.others" : "review.decision.others", { n: waiting, name: reviewer })}
+        {impasse
+          ? t(mine ? "review.decision.stuck.mine" : "review.decision.stuck.others", { items: stuckText, name: reviewer })
+          : t(mine ? "review.decision.mine" : "review.decision.others", { n: questionsWaiting, name: reviewer })}
       </p>
       {mine ? (
         <Button type="button" size="sm" className="h-6 shrink-0 bg-sky-600 px-2.5 text-xs text-white hover:bg-sky-500" onClick={onGo}>
