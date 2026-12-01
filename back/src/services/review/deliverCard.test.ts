@@ -261,7 +261,7 @@ describe("deliverCard — o vibehub_deliver com revisão de PR ativa", () => {
       expect(mergeReviewedPr).toHaveBeenCalledWith("rev-1", actor);
       expect(out).toMatchObject({ merged: true });
       // each role in a clean world (the afterEach deletes the last one)
-      await rm(dir, { recursive: true, force: true });
+      await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });
       dir = await mkdtemp(join(tmpdir(), "vibehub-deliver-card-"));
     }
   });
@@ -285,7 +285,7 @@ describe("deliverCard — o vibehub_deliver com revisão de PR ativa", () => {
       expect(out).toMatchObject({ merged: false, reason: "review_active" });
       expect(out.output).toMatch(words);
       expect(mergeReviewedPr).not.toHaveBeenCalled();
-      await rm(dir, { recursive: true, force: true });
+      await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });
       dir = await mkdtemp(join(tmpdir(), "vibehub-deliver-card-"));
     }
   });
@@ -601,7 +601,7 @@ describe("deliverCard — o card do REVISOR mandado mergear", () => {
       expect(deliver).not.toHaveBeenCalled();
       expect(mergeReviewedPr).toHaveBeenCalledWith("rev-1", actor);
       expect(out).toMatchObject({ merged: true, reason: "merged", prUrl: PR, branch: "dev", headBranch: "deleted" });
-      await rm(dir, { recursive: true, force: true });
+      await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });
       dir = await mkdtemp(join(tmpdir(), "vibehub-deliver-card-"));
     }
   });
