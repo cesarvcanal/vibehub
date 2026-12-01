@@ -256,23 +256,6 @@ export function findingCounts(findings: Finding[]): FindingCounts {
 }
 
 /**
- * What the AIs settled on their own and what waits on a person: bugs the author fixed (not the ones a
- * person turned into a block), improvements it applied, and doubts no one decided yet. PURE.
- */
-export interface AutonomySummary {
-  fixed: number;
-  improved: number;
-  human: number;
-}
-export function autonomySummary(findings: Finding[]): AutonomySummary {
-  return {
-    fixed: findings.filter((f) => f.severity === "blocking" && f.status === "fixed").length,
-    improved: findings.filter((f) => f.severity === "improvement" && f.status === "fixed").length,
-    human: pendingQuestions(findings).length,
-  };
-}
-
-/**
  * A finding still standing: open, or contested. Fixed, dropped, accepted risk and won't fix are closed,
  * and so is a refuted one whatever its status — the server saves it "open", and counting it read as a
  * pending item the person opened only to find knocked down. PURE.

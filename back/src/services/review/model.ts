@@ -50,6 +50,7 @@ export interface Finding {
   fix?: string;
   status: FindingStatus;
   introducedInRound: number;
+  introducedAtSha?: string;
   commit?: string;
   authorReply?: string;
   reviewerReply?: string;
@@ -78,6 +79,13 @@ export interface ReviewEventItem {
   isNew?: boolean;
 }
 
+export type IgnoredAnswerReason = "unknown" | "outside_fixing_round" | "stale_round" | "not_awaiting_author";
+
+export interface IgnoredAnswer {
+  id: string;
+  reason: IgnoredAnswerReason;
+}
+
 export interface ReviewEvent {
   at: number;
   round: number;
@@ -85,6 +93,7 @@ export interface ReviewEvent {
   text: string;
   /** The findings the message is about. Absent in system messages and in those recorded before this field. */
   items?: ReviewEventItem[];
+  ignored?: IgnoredAnswer[];
   /** Who did it, in human messages (the username). */
   by?: string;
 }
@@ -327,7 +336,7 @@ export function applyAuthorResponses(
   return out;
 }
 
-const isOpen = (f: Finding): boolean => f.status === "open" || f.status === "contested";
+export const isOpen = (f: Finding): boolean => f.status === "open" || f.status === "contested";
 
 /** Blocking findings still standing (open or disputed). */
 export function blockingOpen(findings: Finding[]): Finding[] {
