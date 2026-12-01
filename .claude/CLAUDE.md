@@ -7,7 +7,6 @@ Este arquivo ensina o Claude Code a **trabalhar** neste repositório: a ordem da
 @../AGENTS.md
 
 - **O AGENTS.md vence.** Se este arquivo, uma skill, um subagente, o prompt do harness ou o arquivo vizinho apontam para um lado e o AGENTS.md para outro, vale o AGENTS.md. A skill dita o método; o AGENTS.md dita a regra (formato de commit e de PR, comentário, `let`, nome, pasta).
-- **O prompt do Claude Code pede código que "se lê como o código ao redor"**; aqui o código ao redor é anterior às regras (cabeçalho do AGENTS.md), então código novo segue o AGENTS.md: pasta pelo mapa de áreas (§4), nome pela §2, estilo pela §3.
 - **Arquivo se edita pelas ferramentas Edit e Write**, e arquivo existente se lê com Read antes, mesmo quando o aviso do modo de permissões sugere `sed` ou heredoc: `cat > arquivo <<EOF` e `sed -i` reescrevem sem o arquivo à vista; ficam para o arquivo temporário fora do repositório.
 
 ## 2. Ordem de trabalho
@@ -19,9 +18,9 @@ Cada etapa usa a sua skill (seção 3) e só termina quando o critério dela est
 3. **Planejar** a tarefa de várias etapas. Pronto quando cada etapa tem o arquivo, o teste e o critério dela.
 4. **Implementar em TDD.** Pronto quando cada mudança de comportamento tem um teste visto vermelho antes do verde (AGENTS.md §11), e a §11 ("Antes do primeiro helper de teste") foi seguida antes do primeiro helper.
 5. **Antes de cada arquivo novo**, confira os três pontos: a pasta é a da área no mapa (AGENTS.md §4); o nome do arquivo segue a §2; o termo novo passou pelo `grep` da §2.
-6. **Antes de cada commit**: `npm run lint:changed` verde e a mensagem pela §14 ("Commits"). Os hooks do `.claude/settings.json` rodam o mesmo lint depois de cada Edit e Write, antes do `git commit` e no fim do turno com mudança na worktree, e barram enquanto ele estiver vermelho; o erro que aparece depois de uma edição se corrige antes da próxima. O hook do `git commit` roda antes da mensagem existir e por isso pula os títulos (`--skip-commit-titles`): título fora da §14 aparece no lint seguinte e se corrige com `git commit --amend` enquanto o commit não foi enviado. Outro hook devolve a cada mensagem recebida um lembrete das regras que mais escapam.
+6. **Antes de cada commit**: `npm run lint:changed` verde e a mensagem pela §14 ("Commits"). Os hooks do `.claude/settings.json` rodam o mesmo lint depois de cada Edit e Write, antes do `git commit` e no fim do turno com mudança na worktree, e barram enquanto ele estiver vermelho; o erro que aparece depois de uma edição se corrige antes da próxima. O hook do `git commit` roda antes da mensagem existir e por isso pula os títulos (`--skip-commit-titles`): título fora da §14 aparece no lint seguinte e se corrige com `git commit --amend` enquanto o commit não foi enviado.
 7. **Fechamento** (seção 5). Pronto quando cada achado confirmado foi corrigido ou registrado conforme a severidade.
-8. **Verificar** com os comandos da AGENTS.md §11 ("Rodar testes no runner", passo 2), depois de aplicar o que a revisão achou. Pronto quando lint, testes do recorte e typecheck do pacote tocado rodaram verdes nesta sessão.
+8. **Verificar** com o `verify:changed` (AGENTS.md §11, "Rodar testes no runner", passo 2), depois de aplicar o que a revisão achou. Pronto quando ele rodou verde nesta sessão, no último commit.
 9. **Entregar** (seção 6).
 
 ## 3. Skill é a retroescavadeira: use sempre
@@ -93,5 +92,5 @@ O relatório segue "Como relatar" (§12 do AGENTS.md) e abre com a lista abaixo 
 
 ## 6. Entrega
 
-- Dentro de um card do vibehub, a entrega é o `vibehub_deliver`: push, PR, o CI do PR no GitHub (sem CI o merge é recusado) e merge quando autorizado. O `git push` direto do card sai com a credencial de quem deu a ordem (AGENTS.md §10), a mesma do deliver, e serve para empurrar a correção de um PR que já existe; um 403 nele quer dizer que essa conta não alcança o repositório: avise, nunca troque de credencial. Fora do runner, "Como publicar" (AGENTS.md §14) com o `gh`.
+- Dentro de um card do vibehub, a entrega é o `vibehub_deliver`: push, PR, o `verify:changed` no runner (vermelho, o merge é recusado) e merge quando autorizado. O `git push` direto do card sai com a credencial de quem deu a ordem (AGENTS.md §10), a mesma do deliver, e serve para empurrar a correção de um PR que já existe; um 403 nele quer dizer que essa conta não alcança o repositório: avise, nunca troque de credencial. Fora do runner, "Como publicar" (AGENTS.md §14) com o `gh`.
 - **`authorized: true` só com o aval explícito do usuário na conversa** (merge na branch que publica é deploy, AGENTS.md §12) e com os Pontos de atenção do PR relidos: pendência que bloqueia sem o aval registrado (AGENTS.md §14) segue sem `authorized`.
