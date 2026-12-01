@@ -262,11 +262,11 @@ export async function settlePlatformFailureInvestigation(cardId: string, outcome
     const failure = findFailureInvestigatedBy(doc, cardId);
     if (!failure) return null;
     const report = failure.investigationReport;
-    const isSettledAsNotABug = !outcome.merged && report?.verdict === "not_a_bug" && report.pendingDecision === undefined;
+    const isNotABugWithoutPendingDecision = report?.verdict === "not_a_bug" && report.pendingDecision === undefined;
     if (outcome.merged) {
       failure.status = "resolved";
       failure.resolvedAt = now;
-    } else if (isSettledAsNotABug) {
+    } else if (isNotABugWithoutPendingDecision) {
       failure.status = "dismissed";
       failure.dismissedAt = now;
     } else {
