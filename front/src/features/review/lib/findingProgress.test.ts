@@ -119,6 +119,22 @@ describe("summarizeFindingProgress — os números do painel e o que cada um som
   });
 });
 
+describe("summarizeFindingProgress — conferência sem nada novo", () => {
+  it("o último envio do revisor sem achado novo zera os novos desta conferência, e o derrubado nunca conta", () => {
+    const withEmptyLastCheck = reviewOf([finding({ id: "f2" }), finding({ id: "f3" })], [
+      reviewerSaid(3, [{ id: "f2", status: "open", isNew: true }, { id: "f3", status: "open", isNew: true }]),
+      authorSaid(3, [{ id: "f2", status: "fixed" }]),
+      { at: 0, round: 3, who: "reviewer", text: "nada novo" },
+    ]);
+    const withRefuted = reviewOf([finding({ id: "f4" }), finding({ id: "f5", severity: "refuted" })], [
+      reviewerSaid(1, [{ id: "f4", status: "open", isNew: true }, { id: "f5", status: "open", isNew: true }]),
+    ]);
+
+    expect(summarizeFindingProgress(withEmptyLastCheck, readFindingProgress(withEmptyLastCheck)).newInLastCheck).toBe(0);
+    expect(summarizeFindingProgress(withRefuted, readFindingProgress(withRefuted)).newInLastCheck).toBe(1);
+  });
+});
+
 describe("readFindingOrigins — onde o achado nasceu", () => {
   it("caso real (PR #633): achado da quarta conferência da rodada 3 diz a conferência extra e o commit", () => {
     const sha = "7b0cb738b".padEnd(40, "0");

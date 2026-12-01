@@ -37,8 +37,9 @@ export function summarizeFindingProgress(review: Review, progressById: Map<strin
   const count = (state: FindingProgress) => states.filter((progress) => progress === state).length;
   const withHumanFindings = review.findings.filter((finding) => progressById.get(finding.id) === "with_human");
   const questions = withHumanFindings.filter((finding) => finding.severity === "question" && !finding.humanDecision).length;
-  const lastReviewerEvent = review.log.findLast((event) => event.who === "reviewer" && event.items !== undefined);
-  const newInLastCheck = (lastReviewerEvent?.items ?? []).filter((item) => item.isNew).length;
+  const lastReviewerEvent = review.log.findLast((event) => event.who === "reviewer");
+  const newInLastCheck = (lastReviewerEvent?.items ?? [])
+    .filter((item) => item.isNew && progressById.has(item.id) && progressById.get(item.id) !== "refuted").length;
   return {
     standing: review.findings.filter(findingIsOpen).length,
     withHuman: withHumanFindings.length,
