@@ -52,6 +52,7 @@ const actor = vi.fn(async (user: PublicUser | null, cardId: string): Promise<voi
   calls.push(`actor:${user?.id ?? "null"}:${cardId}`);
 });
 let reopen: ((cardId: string) => Promise<unknown>) | null = null;
+const loadedOrchestrator: { module: typeof import("./orchestrator.js") | null } = { module: null };
 const resume = vi.fn(async (cardId: string) => {
   calls.push(`resume:${cardId}`);
   return await reopen?.(cardId);
@@ -164,6 +165,7 @@ async function load() {
   const events = await import("../events/cardEvents.js");
   const store = await import("./store.js");
   const orch = await import("./orchestrator.js");
+  loadedOrchestrator.module = orch;
   const maestro = await import("../maestro/maestro.js");
   return { registry, events, store, orch, maestro };
 }
@@ -217,6 +219,8 @@ beforeEach(async () => {
   gateGate = null;
 });
 afterEach(async () => {
+  loadedOrchestrator.module?.cancelHumanDecisionsNotices();
+  loadedOrchestrator.module = null;
   for (const m of [
     "../maestro/maestro.js", "../board/actor.js", "../board/workspace.js", "../maestro/deliver.js",
     "../../auth/users.js", "../../auth/userGit.js", "./merge.js", "./store.js",
@@ -3950,6 +3954,18 @@ describe("decisões humanas no painel chegam ao autor numa mensagem só", () => 
 
     await vi.advanceTimersByTimeAsync(o.orch.HUMAN_DECISIONS_NOTICE_MS);
     expect(textsSentTo(author.id)).toHaveLength(1);
+  });
+
+  it("parar o orquestrador cancela o aviso agrupado que ainda não saiu", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => { vi.useRealTimers(); });
+    const o = await load();
+    const { author, review } = await impasseWithTwoBlockers(o);
+    const stop = o.orch.startReviewOrchestrator();
+    await o.orch.decideQuestion(review.id, "f1", "keep", "mussa");
+    stop();
+    await vi.advanceTimersByTimeAsync(o.orch.HUMAN_DECISIONS_NOTICE_MS);
+    expect(textsSentTo(author.id)).toEqual([]);
   });
 
   it("'não fazer' numa sugestão também chega ao autor, agrupado", async () => {

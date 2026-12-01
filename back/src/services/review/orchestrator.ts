@@ -267,6 +267,11 @@ function scheduleHumanDecisionsNotice(reviewId: string): void {
   humanDecisionsNotices.set(reviewId, timer);
 }
 
+export function cancelHumanDecisionsNotices(): void {
+  for (const timer of humanDecisionsNotices.values()) clearTimeout(timer);
+  humanDecisionsNotices.clear();
+}
+
 async function tellAuthorHumanDecisions(reviewId: string): Promise<void> {
   try {
     const review = await getReview(reviewId);
@@ -1854,6 +1859,7 @@ export function startReviewOrchestrator(
     for (const t of timers) clearTimeout(t);
     timers.clear();
     for (const reviewId of [...usageResume.timers.keys()]) cancelUsageResume(reviewId);
+    cancelHumanDecisionsNotices();
   };
 }
 
