@@ -19,7 +19,7 @@ import { cn } from "@/lib/utils";
 import { listDecisionChoices } from "@/features/review/lib/decisionChoices";
 import type { DecisionChoice, DecisionStanding } from "@/features/review/types/decisionChoice";
 import { FindingsSummary } from "@/features/review/components/FindingsSummary";
-import { readFindingOrigin, readFindingProgress } from "@/features/review/lib/findingProgress";
+import { readFindingOrigins, readFindingProgress } from "@/features/review/lib/findingProgress";
 import type { FindingOrigin, FindingProgress } from "@/features/review/types/findingProgress";
 
 /**
@@ -405,6 +405,7 @@ function FindingsList({
   const resolved = review.findings.filter((f) => !findingIsOpen(f));
   const [showResolved, setShowResolved] = React.useState(false);
   const progressById = readFindingProgress(review);
+  const originById = readFindingOrigins(review);
 
   if (review.findings.length === 0) {
     return (
@@ -476,7 +477,7 @@ function FindingsList({
                 <FindingCard
                   key={f.id}
                   finding={f}
-                  origin={readFindingOrigin(review, f)}
+                  origin={originById.get(f.id)!}
                   progress={progressById.get(f.id)!}
                   busy={busy}
                   standing={decisionStandingOf(f)}
@@ -505,7 +506,7 @@ function FindingsList({
                 <FindingCard
                   key={f.id}
                   finding={f}
-                  origin={readFindingOrigin(review, f)}
+                  origin={originById.get(f.id)!}
                   progress={progressById.get(f.id)!}
                   busy={busy}
                   standing={decisionStandingOf(f)}

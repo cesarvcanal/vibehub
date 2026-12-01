@@ -58,13 +58,19 @@ export function summarizeFindingProgress(review: Review): FindingProgressSummary
   };
 }
 
-export function readFindingOrigin(review: Review, finding: Finding): FindingOrigin {
-  const reviewerEvents = review.log.filter((event) => event.who === "reviewer");
-  const birth = reviewerEvents.findIndex((event) => event.items?.some((item) => item.id === finding.id && item.isNew));
-  const checksBefore = birth < 0 ? 0 : reviewerEvents.slice(0, birth).filter((event) => event.round === finding.introducedInRound).length;
-  return {
-    round: finding.introducedInRound,
-    ...(checksBefore > 0 ? { extraCheck: checksBefore } : {}),
-    ...(finding.introducedAtSha !== undefined ? { sha: finding.introducedAtSha } : {}),
-  };
+export function readFindingOrigins(review: Review): Map<string, FindingOrigin> {
+  const extraCheckById = new Map<string, number>();
+  const checksPerRound = new Map<number, number>();
+  for (const event of review.log.filter((logEvent) => logEvent.who === "reviewer")) {
+    const checksBefore = checksPerRound.get(event.round) ?? 0;
+    checksPerRound.set(event.round, checksBefore + 1);
+    for (const item of event.items ?? []) {
+      if (item.isNew && checksBefore > 0) extraCheckById.set(item.id, checksBefore);
+    }
+  }
+  return new Map(review.findings.map((f) => [f.id, {
+    round: f.introducedInRound,
+    ...(extraCheckById.has(f.id) ? { extraCheck: extraCheckById.get(f.id) } : {}),
+    ...(f.introducedAtSha !== undefined ? { sha: f.introducedAtSha } : {}),
+  }]));
 }

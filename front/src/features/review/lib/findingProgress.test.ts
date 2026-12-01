@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Finding, Review, ReviewEvent } from "@/api/types";
-import { readFindingOrigin, readFindingProgress, summarizeFindingProgress } from "@/features/review/lib/findingProgress";
+import { readFindingOrigins, readFindingProgress, summarizeFindingProgress } from "@/features/review/lib/findingProgress";
 
 function finding(over: Partial<Finding> & Pick<Finding, "id">): Finding {
   return { severity: "blocking", title: over.id, status: "open", introducedInRound: 1, ...over };
@@ -119,7 +119,7 @@ describe("summarizeFindingProgress — os números do painel e o que cada um som
   });
 });
 
-describe("readFindingOrigin — onde o achado nasceu", () => {
+describe("readFindingOrigins — onde o achado nasceu", () => {
   it("caso real (PR #633): achado da quarta conferência da rodada 3 diz a conferência extra e o commit", () => {
     const sha = "7b0cb738b".padEnd(40, "0");
     const review = reviewOf([finding({ id: "f64", introducedInRound: 3, introducedAtSha: sha })], [
@@ -129,18 +129,18 @@ describe("readFindingOrigin — onde o achado nasceu", () => {
       reviewerSaid(3, [{ id: "f64", status: "open", isNew: true }]),
     ]);
 
-    expect(readFindingOrigin(review, review.findings[0]!)).toEqual({ round: 3, extraCheck: 3, sha });
+    expect(readFindingOrigins(review).get(review.findings[0]!.id)).toEqual({ round: 3, extraCheck: 3, sha });
   });
 
   it("achado da primeira conferência da rodada não tem conferência extra", () => {
     const review = reviewOf([finding({ id: "f1" })], [reviewerSaid(1, [{ id: "f1", status: "open", isNew: true }])]);
 
-    expect(readFindingOrigin(review, review.findings[0]!)).toEqual({ round: 1 });
+    expect(readFindingOrigins(review).get(review.findings[0]!.id)).toEqual({ round: 1 });
   });
 
   it("achado antigo, sem commit gravado e sem a marca de nascimento no log, diz só a rodada", () => {
     const review = reviewOf([finding({ id: "f1", introducedInRound: 2 })], [{ at: 0, round: 2, who: "reviewer", text: "r2" }]);
 
-    expect(readFindingOrigin(review, review.findings[0]!)).toEqual({ round: 2 });
+    expect(readFindingOrigins(review).get(review.findings[0]!.id)).toEqual({ round: 2 });
   });
 });
