@@ -29,14 +29,14 @@ const readModel = (over: Partial<AnalysisReadModel> = {}): AnalysisReadModel => 
   }, verdict: "apt", uncheckedDimensions: [], canMerge: false, merging: false, timeline: [], ...over,
 });
 
-function renderRequest(read: AnalysisReadModel) {
+function renderRequest(read: AnalysisReadModel, cardWorking = false) {
   get.mockImplementation(async (url: string) => {
     if (url === "/auth/me") return { user: { id: "u1", username: "mussa", role: "member" } };
     if (url === "/setup/state") return setupState();
     if (url === "/cards/c1/analysis") return read;
     throw new Error(`unexpected ${url}`);
   });
-  return renderApp(<AnalysisRoundRequest cardId="c1" read={read} />);
+  return renderApp(<AnalysisRoundRequest cardId="c1" read={read} cardWorking={cardWorking} />);
 }
 
 beforeEach(() => {
@@ -70,18 +70,42 @@ describe("pedir a rodada nova da análise", () => {
     expect(post.mock.calls[0]![0]).toBe("/cards/c1/analysis/rounds");
   });
 
-  it("recusa do servidor aparece na tela", async () => {
-    post.mockRejectedValue(apiReject(409, "sem_commit_novo: o PR #312 não recebeu commit depois da rodada 1"));
+  it("recusa do servidor aparece na tela no idioma da pessoa, sem o código interno", async () => {
+    post.mockRejectedValue(apiReject(409, "sem_commit_novo: o PR não recebeu commit depois da rodada 1"));
     renderRequest(readModel());
     await userEvent.click(await screen.findByRole("button", { name: "Analisar o que mudou" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("o PR #312 não recebeu commit depois da rodada 1");
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("O PR não recebeu commits depois da última rodada.");
+    expect(alert).not.toHaveTextContent("sem_commit_novo");
+  });
+
+  it("erro sem código conhecido aparece com o texto do servidor", async () => {
+    post.mockRejectedValue(apiReject(502, "não deu para ler o estado do PR #312 no GitHub: tente de novo"));
+    renderRequest(readModel());
+    await userEvent.click(await screen.findByRole("button", { name: "Analisar o que mudou" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("não deu para ler o estado do PR #312 no GitHub");
+  });
+
+  const asked = (sinceSha?: string) => readModel({
+    canRequestRound: false, analysis: report({ nextRound: { round: 2, ...(sinceSha ? { sinceSha } : {}), requestedBy: "albert", at: 1 } }),
   });
 
   it("rodada pedida mostra o estado de espera no lugar do botão", async () => {
-    renderRequest(readModel({
-      canRequestRound: false, analysis: report({ nextRound: { round: 2, sinceSha: "d".repeat(40), requestedBy: "albert", at: 1 } }),
-    }));
+    renderRequest(asked("d".repeat(40)), true);
     expect(await screen.findByRole("status")).toHaveTextContent("Rodada 2 pedida: a frota vai ler só o que mudou no PR.");
-    expect(screen.queryByRole("button", { name: "Analisar o que mudou" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+  });
+
+  it("rodada pedida que vai ler o PR inteiro diz isso", async () => {
+    renderRequest(asked(), true);
+    expect(await screen.findByRole("status")).toHaveTextContent("Rodada 2 pedida: a frota vai ler o PR inteiro.");
+  });
+
+  it("rodada pedida com o card parado oferece entregar o pedido de novo", async () => {
+    post.mockResolvedValue({ round: 2, delivered: true });
+    renderRequest(asked("d".repeat(40)), false);
+    await userEvent.click(await screen.findByRole("button", { name: "Entregar o pedido de novo" }));
+    await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+    expect(post.mock.calls[0]![0]).toBe("/cards/c1/analysis/rounds");
   });
 });
