@@ -4,17 +4,22 @@ import { findUser, listUsers, type PublicUser } from "../../auth/users.js";
 import { recordCardActor } from "../board/actor.js";
 import { purgeCard } from "../board/purge.js";
 import {
-  assertBranchName, createAnalysisCard, getProject, listCards, listGithubConnections,
-  recordCardPr, sharesForTarget, updateCard, type Card, type GithubConnection, type Project,
+  assertBranchName, createAnalysisCard, getCard, getProject, listCards, listGithubConnections,
+  recordCardPr, sharesForTarget, updateCard, type Card, type CardPr, type GithubConnection, type Project,
 } from "../board/registry.js";
 import { recordMessage } from "../events/cardEvents.js";
 import { listOpenPulls, readPull, splitRepo, type OpenPull } from "../github/client.js";
 import { resolveIdentity } from "../github/identity.js";
 import type { MessageOrigin } from "../chat/provenance.js";
-import { sendToTerminal, SEND_READY_WAIT_MS } from "../maestro/maestro.js";
+import { readPrState } from "../maestro/deliver.js";
+import { isBusy, sendToTerminal, SEND_READY_WAIT_MS } from "../maestro/maestro.js";
 import { logger } from "../../utils/logger.js";
 import { getSettings, type Settings } from "../settings/settings.js";
-import { findActiveAnalysisCard } from "./analysisReport.js";
+import { reportRound, uncheckedDimensions, type AnalysisReport, type AnalysisRoundRequest } from "./analysisModel.js";
+import { findActiveAnalysisCard, inheritOpenFindings } from "./analysisReport.js";
+import {
+  clearAnalysisRoundRequest, getAnalysis, getAnalysisRoles, saveAnalysisRoles, saveAnalysisRoundRequest,
+} from "./analysisStore.js";
 import { plantPrAnalysisWorkflow } from "./analysisWorkflow.js";
 import { analysisPrompt } from "./prompts.js";
 import { activeReviewForPr } from "./store.js";
@@ -239,6 +244,9 @@ export async function startAnalysis(input: {
     try {
       // Recorded before answering: it is what makes the next click find this card instead of opening another.
       await recordCardPr(card.id, { number: pull.number, url: pull.url, base: pull.base, branch: pull.branch });
+      await saveAnalysisRoles({
+        cardId: card.id, reviewerUserId: reviewer.id, ...(coauthor ? { coauthorUserId: coauthor.id } : {}),
+      });
     } catch (err) {
       await purgeCard(card.id, by);
       throw err;
@@ -276,6 +284,10 @@ async function deliverAnalysisPrompt(card: Card, pull: OpenPull, reviewer: Publi
     cardId: card.id, prNumber: pull.number, prUrl: pull.url, branch: pull.branch, base: pull.base,
     ...(coauthorTrailer ? { coauthorTrailer } : {}),
   });
+  await typeIntoAnalysisCard(card, text, reviewer);
+}
+
+async function typeIntoAnalysisCard(card: Card, text: string, reviewer: PublicUser): Promise<void> {
   await sendToTerminal(card.id, text, {
     by: `analysis:${reviewer.username}`,
     origin: ANALYSIS_ORIGIN,
@@ -297,4 +309,109 @@ async function coauthorTrailerOf(userId: string): Promise<string> {
     throw new Error("coautor_sem_identidade: o coautor não tem nome e e-mail de git no vibehub; sem eles não há crédito no commit");
   }
   return `Co-authored-by: ${git.gitName} <${git.gitEmail}>`;
+}
+
+export const ANALYSIS_ROUND_REFUSALS = [
+  "nao_e_analise", "analise_concluida", "rodada_em_andamento", "revisao_ativa", "pr_nao_aberta", "sem_commit_novo",
+  "card_working", "sem_papeis", "pessoa_sem_acesso",
+] as const;
+export type AnalysisRoundRefusalCode = (typeof ANALYSIS_ROUND_REFUSALS)[number];
+
+export class AnalysisRoundRefusal extends Error {
+  constructor(readonly code: AnalysisRoundRefusalCode, detail: string, readonly status: 404 | 409 = 409) {
+    super(`${code}: ${detail}`);
+  }
+}
+
+interface AnalysisRoundAsked {
+  request: AnalysisRoundRequest;
+  prompt: string;
+  created: boolean;
+}
+
+async function requireRoundableAnalysisCard(cardId: string): Promise<{ card: Card; pr: CardPr }> {
+  const card = await getCard(cardId);
+  const pr = card?.pushBranch === undefined ? undefined : card.prs?.[0];
+  if (!card || !pr) throw new AnalysisRoundRefusal("nao_e_analise", "este card não é um card de análise de PR", 404);
+  if (card.column === "done") {
+    throw new AnalysisRoundRefusal("analise_concluida", "o card da análise já foi concluído: peça uma análise nova na lista de PRs do projeto");
+  }
+  return { card, pr };
+}
+
+function assertRoundCanStart(saved: AnalysisReport | undefined): asserts saved is AnalysisReport {
+  if (saved?.stage !== "done") {
+    throw new AnalysisRoundRefusal("rodada_em_andamento", "a rodada atual da análise ainda não terminou");
+  }
+}
+
+async function roundStartSha(card: Card, pr: CardPr, current: AnalysisReport): Promise<string> {
+  if (await activeReviewForPr(pr.url)) {
+    throw new AnalysisRoundRefusal("revisao_ativa", `o PR #${pr.number} está em revisão; a análise mexeria no que está sendo revisado`);
+  }
+  const github = await readPrState(card.id, pr.url);
+  if (!github) throw new Error(`não deu para ler o estado do PR #${pr.number} no GitHub: tente de novo`);
+  if (github.state !== "OPEN") throw new AnalysisRoundRefusal("pr_nao_aberta", `o PR #${pr.number} não está mais aberto`);
+  const startSha = current.deliveredSha ?? current.analysedSha;
+  if (github.headSha.toLowerCase() === startSha) {
+    throw new AnalysisRoundRefusal("sem_commit_novo", `o PR #${pr.number} não recebeu commit depois da rodada ${reportRound(current)}`);
+  }
+  return startSha;
+}
+
+async function roundPrompt(card: Card, pr: CardPr, current: AnalysisReport, request: AnalysisRoundRequest): Promise<string> {
+  const coauthorUserId = (await getAnalysisRoles(card.id))?.coauthorUserId;
+  const coauthorTrailer = coauthorUserId === undefined ? undefined : await coauthorTrailerOf(coauthorUserId);
+  return analysisPrompt({
+    cardId: card.id, prNumber: pr.number, prUrl: pr.url, branch: pr.branch, base: pr.base,
+    round: request.round, inherited: inheritOpenFindings(current),
+    ...(request.sinceSha ? { sinceSha: request.sinceSha } : {}),
+    ...(coauthorTrailer ? { coauthorTrailer } : {}),
+  });
+}
+
+export async function requestAnalysisRound(cardId: string, requestedBy: string): Promise<AnalysisRoundAsked> {
+  const { card, pr } = await requireRoundableAnalysisCard(cardId);
+  const current = await getAnalysis(cardId);
+  if (current?.nextRound) {
+    return { request: current.nextRound, prompt: await roundPrompt(card, pr, current, current.nextRound), created: false };
+  }
+  assertRoundCanStart(current);
+  const startSha = await roundStartSha(card, pr, current);
+  const readsWholePr = uncheckedDimensions(current).length > 0;
+  const { request, created } = await saveAnalysisRoundRequest(cardId, (saved) => {
+    assertRoundCanStart(saved);
+    return { round: reportRound(saved) + 1, ...(readsWholePr ? {} : { sinceSha: startSha }), requestedBy, at: Date.now() };
+  });
+  return { request, prompt: await roundPrompt(card, pr, current, request), created };
+}
+
+async function requireAnalysisReviewer(card: Card): Promise<PublicUser> {
+  const roles = await getAnalysisRoles(card.id);
+  if (!roles) {
+    throw new AnalysisRoundRefusal("sem_papeis", "esta análise foi aberta antes das rodadas: peça a rodada nova no chat do card");
+  }
+  const project = await getProject(card.projectId);
+  const stillWorks = project ? (await peopleOf(project)).some((person) => person.id === roles.reviewerUserId) : false;
+  const reviewer = stillWorks ? await findUser(roles.reviewerUserId) : undefined;
+  if (!reviewer) throw new AnalysisRoundRefusal("pessoa_sem_acesso", "o revisor desta análise não trabalha mais no projeto");
+  return reviewer;
+}
+
+export async function requestAnalysisRoundFromPanel(cardId: string, requestedBy: string): Promise<{ request: AnalysisRoundRequest; delivered: boolean }> {
+  const { card } = await requireRoundableAnalysisCard(cardId);
+  const reviewer = await requireAnalysisReviewer(card);
+  const pending = (await getAnalysis(cardId))?.nextRound;
+  if (isBusy(card)) {
+    if (pending) return { request: pending, delivered: false };
+    throw new AnalysisRoundRefusal("card_working", "o card da análise está no meio de um turno: peça a rodada quando ele terminar");
+  }
+  const asked = await requestAnalysisRound(cardId, requestedBy);
+  try {
+    await typeIntoAnalysisCard(card, asked.prompt, reviewer);
+  } catch (err) {
+    if (asked.created) await clearAnalysisRoundRequest(cardId, asked.request.round);
+    throw err;
+  }
+  return { request: asked.request, delivered: true };
 }
