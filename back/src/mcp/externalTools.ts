@@ -113,7 +113,8 @@ export function registerExternalTools(server: McpServer, user: PublicUser): void
     {
       description:
         "List the cards (terminals) you can reach. Each card is a real Claude Code terminal with its " +
-        "own session, worktree and branch. Returns id, title, project, column, situation " +
+        "own session, worktree and branch. Returns id, title, project, column, the base branch the card " +
+        "was cut from (where its PR goes), situation " +
         "(working/waiting/paused/done/no session), whether the session is live, what the card's agent " +
         "last reported about its work, and your `access` (work = you can send/open/move/deliver; " +
         "view = read only). situation 'waiting' means its last turn is over — read it. `project` " +
@@ -340,7 +341,7 @@ export function registerExternalTools(server: McpServer, user: PublicUser): void
         "the repo's verify:changed script on the commit that goes in and, when green, merge it with a merge commit. " +
         "Returns { prUrl, merged, reason } ('merged', 'gate' = verification red, 'no_verify_script' = the repo has no verify:changed " +
         "script in package.json, never merged, 'unauthorized' = PR " +
-        "prepared but not told to merge, 'locked' = merge belongs to the reviewer). Pass " +
+        "prepared but not told to merge, 'locked' = merge belongs to the reviewer, 'base_divergente' = see `confirmTarget`). Pass " +
         "`authorized:true` ONLY when the user explicitly named where to ship ('sobe pra dev'); a " +
         "merge is a deploy, never a default. A PR under review: the push always happens; the merge only " +
         "when you are the review's merger and it is ready ('review_active' otherwise, naming who merges; " +
@@ -352,7 +353,11 @@ export function registerExternalTools(server: McpServer, user: PublicUser): void
         "when the conclusion was not. " + PR_DOCS_RULE,
       inputSchema: {
         cardId: z.string().describe("id of the card to deliver (from vibehub_list_terminals)"),
-        branch: z.string().optional().describe("target branch. Absent = the project's base branch."),
+        branch: z.string().optional().describe("target branch. Absent = the branch the card was cut from (its `base`)."),
+        confirmTarget: z.boolean().optional().describe(
+          "true = the user explicitly confirmed `branch` although the card was cut from another base. Without it such a " +
+          "delivery stops with 'base_divergente': nothing pushed, and the output counts the commits and files the PR would carry.",
+        ),
         authorized: z.boolean().optional().describe("true = merge (deploy). Only when the user named the target."),
         concludeWhenMerged: z.boolean().optional().describe(
           "PR under review, with authorized: true = also conclude the card; recorded on the review, the card moves to done once it is merged.",
@@ -367,7 +372,8 @@ export function registerExternalTools(server: McpServer, user: PublicUser): void
         await recordCardActor(user, a.cardId);
         // The person IS the caller here (and was just made the card's actor): the order is theirs.
         return ok(await deliverCard(a.cardId, {
-          branch: a.branch, authorized: a.authorized === true, by: user.id, from: a.cardId, concludeWhenMerged: a.concludeWhenMerged, docs: prDocsOf(a),
+          branch: a.branch, confirmTarget: a.confirmTarget, authorized: a.authorized === true, by: user.id, from: a.cardId,
+          concludeWhenMerged: a.concludeWhenMerged, docs: prDocsOf(a),
         }));
       } catch (e) {
         return fail(e);

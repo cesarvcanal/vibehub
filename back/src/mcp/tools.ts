@@ -223,7 +223,8 @@ export function registerMaestroTools(server: McpServer, actor: string): void {
     {
       description:
         "List the terminals on the vibehub board. Each card is a real Claude Code terminal running " +
-        "in a container, with its own session and context. Returns id, title, project, board column, " +
+        "in a container, with its own session and context. Returns id, title, project, board column, the base " +
+        "branch the card was cut from (where its PR goes), " +
         "status (working/waiting), situation (working/waiting/paused/done/no session) and whether the " +
         "session is live. Use it to discover the terminals you can coordinate. `project` (id or part " +
         "of the name) filters — coordinating within the same project is the sane default.",
@@ -603,7 +604,11 @@ export function registerMaestroTools(server: McpServer, actor: string): void {
         PR_DOCS_RULE,
       inputSchema: {
         card: z.string().describe("id of the card to deliver (from vibehub_list_terminals)"),
-        branch: z.string().optional().describe("target branch for the PR / merge. Absent = the project's base branch."),
+        branch: z.string().optional().describe("target branch for the PR / merge. Absent = the branch the card was cut from (its `base`, listed by vibehub_list_terminals)."),
+        confirmTarget: z.boolean().optional().describe(
+          "true = the user explicitly confirmed `branch` although the card was cut from another base. Without it such a " +
+          "delivery stops with 'base_divergente': nothing pushed, and the output counts the commits and files the PR would carry.",
+        ),
         authorized: z.boolean().optional().describe("true = merge (deploy). Only when the user named the target. Never default true."),
         from: z.string().optional().describe(
           "YOUR OWN card id ($VIBEHUB_CARD_ID). A PR under review merges only when a card delivers ITSELF (from = card) by order of the review's merger.",
@@ -617,7 +622,8 @@ export function registerMaestroTools(server: McpServer, actor: string): void {
     async (a) => {
       try {
         return ok(await deliverCard(a.card, {
-          branch: a.branch, authorized: a.authorized === true, by: actor, from: a.from, concludeWhenMerged: a.concludeWhenMerged, docs: prDocsOf(a),
+          branch: a.branch, confirmTarget: a.confirmTarget, authorized: a.authorized === true, by: actor, from: a.from,
+          concludeWhenMerged: a.concludeWhenMerged, docs: prDocsOf(a),
         }));
       } catch (e) {
         return fail(e);
