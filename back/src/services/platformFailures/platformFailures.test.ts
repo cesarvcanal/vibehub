@@ -19,7 +19,7 @@ function backendReport(symptom: string, cardId?: string): PlatformFailureReport 
   return { source: "backend_error", component: "services/sdk/manager", symptom, evidence: `mensagem: ${symptom}`, ...(cardId ? { cardId } : {}) };
 }
 
-const INVESTIGATION_REPORT = { verdict: "not_a_bug" as const, conclusion: "c", howItHappened: "h", cause: "x", resolution: "r" };
+const INVESTIGATION_REPORT = { verdict: "inconclusive" as const, conclusion: "c", howItHappened: "h", cause: "x", resolution: "r" };
 
 async function startInvestigation(failures: Awaited<ReturnType<typeof fresh>>, investigationCardId: string): Promise<string> {
   const recorded = await failures.recordPlatformFailure(backendReport("driver gone"));
@@ -127,6 +127,27 @@ describe("registro de falhas da plataforma", () => {
     await failures.settlePlatformFailureInvestigation("fix-card", { merged: false });
     expect(await failures.getPlatformFailure(failureId))
       .toMatchObject({ status: "concluded_without_fix", investigationReport: { ...report, reportedAt: 5_000 } });
+  });
+
+  it("investigação que conclui 'não é bug' sem decisão pendente tira o aviso da lista e a mesma falha não volta", async () => {
+    const failures = await fresh();
+    const failureId = await startInvestigation(failures, "fix-card");
+    await failures.saveFailureInvestigationReport("fix-card", { ...INVESTIGATION_REPORT, verdict: "not_a_bug" }, 5_000);
+    expect(await failures.settlePlatformFailureInvestigation("fix-card", { merged: false }, 6_000))
+      .toMatchObject({ id: failureId, status: "dismissed", dismissedAt: 6_000, investigationReport: { verdict: "not_a_bug" } });
+    expect(await failures.listActivePlatformFailures()).toEqual([]);
+    expect(await failures.recordPlatformFailure(backendReport("driver gone"))).toBeNull();
+  });
+
+  it.each([
+    ["inconclusiva", INVESTIGATION_REPORT],
+    ["que achou bug do vibehub", { ...INVESTIGATION_REPORT, verdict: "vibehub_bug" as const }],
+  ])("investigação %s concluída sem merge continua na lista do dono", async (_case, report) => {
+    const failures = await fresh();
+    const failureId = await startInvestigation(failures, "fix-card");
+    await failures.saveFailureInvestigationReport("fix-card", report);
+    await failures.settlePlatformFailureInvestigation("fix-card", { merged: false });
+    expect((await failures.listActivePlatformFailures()).map((failure) => [failure.id, failure.status])).toEqual([[failureId, "concluded_without_fix"]]);
   });
 
   it("conclusão de investigação vinda de um card que não investiga falha nenhuma é recusada", async () => {

@@ -261,8 +261,17 @@ export async function settlePlatformFailureInvestigation(cardId: string, outcome
   const settledFailure = await store.mutate((doc) => {
     const failure = findFailureInvestigatedBy(doc, cardId);
     if (!failure) return null;
-    failure.status = outcome.merged ? "resolved" : "concluded_without_fix";
-    if (outcome.merged) failure.resolvedAt = now;
+    const report = failure.investigationReport;
+    const isSettledAsNotABug = !outcome.merged && report?.verdict === "not_a_bug" && report.pendingDecision === undefined;
+    if (outcome.merged) {
+      failure.status = "resolved";
+      failure.resolvedAt = now;
+    } else if (isSettledAsNotABug) {
+      failure.status = "dismissed";
+      failure.dismissedAt = now;
+    } else {
+      failure.status = "concluded_without_fix";
+    }
     return { ...failure };
   });
   if (settledFailure) announceFailureChange({ failure: settledFailure });
