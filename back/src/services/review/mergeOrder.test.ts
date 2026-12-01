@@ -3,6 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { DeliverOpts, DeliverResult } from "../maestro/deliver.js";
+import type { SendResult } from "../maestro/maestro.js";
 
 const PR = "https://github.com/acme/widgets/pull/7";
 const SHA = "c".repeat(40);
@@ -13,7 +14,8 @@ const deliver = vi.fn<(cardId: string, opts?: DeliverOpts) => Promise<DeliverRes
   if (answer instanceof Error) throw answer;
   return answer;
 });
-const sendToTerminal = vi.fn();
+const sendToTerminal = vi.fn<typeof import("../maestro/maestro.js").sendToTerminal>();
+const typedIntoCard = (cardId: string): SendResult => ({ sent: true, cardId, title: "Docs", project: "widgets", route: "sdk-driver" });
 
 const queued = (): DeliverResult => ({ prUrl: PR, merged: false, reason: "merge_queued", branch: "main", cardBranch: "card/x", queuedSha: SHA });
 const answer = (over: Partial<DeliverResult>): DeliverResult => ({ prUrl: PR, merged: false, reason: "gate", branch: "main", cardBranch: "card/x", ...over });
@@ -65,7 +67,7 @@ beforeEach(async () => {
   dir.path = await mkdtemp(join(tmpdir(), "vibehub-merge-order-"));
   deliver.mockClear();
   sendToTerminal.mockReset();
-  sendToTerminal.mockResolvedValue({});
+  sendToTerminal.mockImplementation(async (cardId) => typedIntoCard(cardId));
   deliverAnswers.length = 0;
 });
 afterEach(async () => {
@@ -113,7 +115,7 @@ describe("servidor cumpre a ordem de merge guardada", { timeout: 30_000 }, () =>
     ["PR andou", answer({ reason: "head_moved", output: "o PR está em eeeeeee" }), "voltou para você"],
     ["conflito", answer({ reason: "conflict", output: "o PR tem conflito com main" }), "conflito"],
     ["repo sem verify:changed", answer({ reason: "no_verify_script", output: "adicione o script verify:changed ao package.json" }), "adicione o script verify:changed"],
-  ])("%s: apaga a ordem e avisa no card com o motivo", async (_case, result, expectedText) => {
+  ])("%s: apaga a ordem, avisa no card com o motivo e acorda o agente dele com o mesmo aviso", async (_case, result, expectedText) => {
     const { mergeOrder, registry, events, card } = await cardWithOrder();
     deliverAnswers.push(result);
     await mergeOrder.runMergeOrders(ORDERED_AT + 60_000);
@@ -121,13 +123,7 @@ describe("servidor cumpre a ordem de merge guardada", { timeout: 30_000 }, () =>
     expect(await messagesOf(events, card.id)).toEqual([
       expect.objectContaining({ messageType: "error", severity: "warning", text: expect.stringContaining(expectedText) }),
     ]);
-  });
-
-  it("verificação vermelha: o aviso também chega ao agente do card, que acorda para corrigir", async () => {
-    const { mergeOrder, card } = await cardWithOrder();
-    deliverAnswers.push(answer({ reason: "gate", output: "FAIL back/x.test.ts" }));
-    await mergeOrder.runMergeOrders(ORDERED_AT + 60_000);
-    expect(sendToTerminal).toHaveBeenCalledWith(card.id, expect.stringContaining("FAIL back/x.test.ts"), expect.objectContaining({
+    expect(sendToTerminal).toHaveBeenCalledWith(card.id, expect.stringContaining(expectedText), expect.objectContaining({
       wake: true, requireAgent: true, viaNativeChat: true,
     }));
   });
@@ -140,24 +136,8 @@ describe("servidor cumpre a ordem de merge guardada", { timeout: 30_000 }, () =>
     expect(sendToTerminal).not.toHaveBeenCalled();
   });
 
-  it("card concluído à mão: a ordem cai sem acordar o card", async () => {
-    const { mergeOrder, registry, card } = await cardWithOrder();
-    await registry.updateCard(card.id, { column: "done" });
-    await mergeOrder.runMergeOrders(ORDERED_AT + 60_000);
-    expect(sendToTerminal).not.toHaveBeenCalled();
-  });
-
-  it("agente do card fora de alcance: o aviso é gravado no card antes de tentar digitar, e a ordem cai do mesmo jeito", async () => {
-    const { mergeOrder, registry, events, card } = await cardWithOrder();
-    deliverAnswers.push(answer({ reason: "gate", output: "FAIL back/x.test.ts" }));
-    sendToTerminal.mockRejectedValueOnce(new Error("paused: card pausado de propósito"));
-    await mergeOrder.runMergeOrders(ORDERED_AT + 60_000);
-    expect((await registry.getCard(card.id))?.mergeOrder).toBeUndefined();
-    expect(await messagesOf(events, card.id)).toEqual([expect.objectContaining({ text: expect.stringContaining("FAIL back/x.test.ts") })]);
-  });
-
-  it("agente do card fora de alcance: o log diz que o aviso não foi digitado, não que a ordem volta no próximo ciclo", async () => {
-    const { mergeOrder, logger } = await cardWithOrder();
+  it("agente do card fora de alcance: a ordem cai, o aviso fica no card e o log diz que ele não foi digitado, não que a ordem volta no próximo ciclo", async () => {
+    const { mergeOrder, registry, events, logger, card } = await cardWithOrder();
     deliverAnswers.push(answer({ reason: "gate", output: "FAIL back/x.test.ts" }));
     sendToTerminal.mockRejectedValueOnce(new Error("paused: card pausado de propósito"));
     const warn = vi.spyOn(logger, "warn");
@@ -165,6 +145,8 @@ describe("servidor cumpre a ordem de merge guardada", { timeout: 30_000 }, () =>
     const warnings = warn.mock.calls.map(([, message]) => message);
     warn.mockRestore();
     expect(warnings).toEqual([expect.stringContaining("not typed into the card")]);
+    expect((await registry.getCard(card.id))?.mergeOrder).toBeUndefined();
+    expect(await messagesOf(events, card.id)).toEqual([expect.objectContaining({ text: expect.stringContaining("FAIL back/x.test.ts") })]);
   });
 
   it("passou de 6 h: a ordem cai sem rodar nada e o card é avisado", async () => {
@@ -182,11 +164,12 @@ describe("servidor cumpre a ordem de merge guardada", { timeout: 30_000 }, () =>
     expect(notice?.text).toContain("leitura do PR");
   });
 
-  it("card concluído à mão: a ordem morre sem rodar e o card é avisado", async () => {
+  it("card concluído à mão: a ordem morre sem rodar, o card é avisado e não é acordado", async () => {
     const { mergeOrder, registry, events, card } = await cardWithOrder();
     await registry.updateCard(card.id, { column: "done" });
     await mergeOrder.runMergeOrders(ORDERED_AT + 60_000);
     expect(deliver).not.toHaveBeenCalled();
+    expect(sendToTerminal).not.toHaveBeenCalled();
     expect((await registry.getCard(card.id))?.mergeOrder).toBeUndefined();
     expect(await messagesOf(events, card.id)).toEqual([expect.objectContaining({ text: expect.stringContaining("concluído") })]);
   });
