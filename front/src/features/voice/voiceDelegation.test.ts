@@ -109,7 +109,7 @@ describe("a voz nunca manda a pessoa ao chat", () => {
     ["DELEGATION_UNDELIVERED", DELEGATION_UNDELIVERED],
     ["DELEGATION_STOPPED", DELEGATION_STOPPED],
   ])("%s não manda a pessoa conferir, ver ou digitar no chat", (_name, text) => {
-    expect(text).not.toMatch(/no chat/);
+    expect(text).not.toMatch(/\bchat\b/i);
   });
 });
 
