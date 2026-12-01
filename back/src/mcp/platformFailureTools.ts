@@ -58,7 +58,7 @@ export function registerPlatformFailureTools(server: McpServer): void {
     {
       description:
         "PLATFORM-FAILURE INVESTIGATION: record the conclusion of the failure THIS card investigates, which the owner " +
-        "reads in the \"Falhas do vibehub\" panel as an analysis. Only the investigation card may call it (`card` = YOUR " +
+        "reads in the \"Falhas do vibehub\" panel as an analysis while the failure stays listed. Only the investigation card may call it (`card` = YOUR " +
         "OWN $VIBEHUB_CARD_ID). Call it once you know the answer and BEFORE concluding the card, with or without a PR; " +
         "calling again replaces the previous conclusion. Write for the owner, who did not read the code, in the language " +
         "of the conversation: no file, function or stack trace, and nothing of the business of other projects. " +
@@ -66,7 +66,8 @@ export function registerPlatformFailureTools(server: McpServer): void {
       inputSchema: {
         card: z.string().describe("your own card id — the $VIBEHUB_CARD_ID of this terminal"),
         verdict: z.enum(INVESTIGATION_VERDICTS).describe(
-          "vibehub_bug = a defect of vibehub, reproduced | not_a_bug = expected behaviour, a project or provider problem | " +
+          "vibehub_bug = a defect of vibehub, reproduced | not_a_bug = expected behaviour, a project or provider problem; " +
+          "without pendingDecision, concluding the card takes the failure off the owner's list until it happens again after 7 days | " +
           "inconclusive = the evidence does not decide",
         ),
         conclusion: z.string().min(1).max(600).describe("one or two sentences: what the investigation found"),

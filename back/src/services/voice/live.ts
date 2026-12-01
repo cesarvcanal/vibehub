@@ -136,7 +136,12 @@ export async function cardCallInstructions(cardId: string, apiKey: string, signa
   const summary = await summarizeConversation({ cardId, events, apiKey, signal })
     .then((text): CallSummary => (text === null ? { state: "none" } : { state: "ready", text }))
     .catch((err: unknown): CallSummary => {
-      if (!signal?.aborted) logger.warn({ card: cardId, detail: (err as Error).message }, "voice: the conversation summary failed");
+      if (signal?.aborted) return { state: "failed" };
+      const timedOut = (err as Error).name === "TimeoutError";
+      // external: Node's fetch (undici) rejects a network failure with new TypeError("fetch failed", { cause }) (undici lib/web/fetch/index.js)
+      const isConnectionLost = err instanceof TypeError && err.message === "fetch failed";
+      if (timedOut || isConnectionLost) logger.warn({ card: cardId, timedOut }, "voice: the conversation summary did not reach OpenAI");
+      else logger.warn({ card: cardId, detail: (err as Error).message }, "voice: the conversation summary failed");
       return { state: "failed" };
     });
   return cardInstructions(formatVoiceContext(events), summary);

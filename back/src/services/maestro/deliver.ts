@@ -578,6 +578,15 @@ export function parsePrState(
   return { ok: false, stage: err?.[1] ?? "unknown", output };
 }
 
+// external: gh 2.100.0 prints a GitHub 5xx as "HTTP 502: …"/"HTTP 502 (…)" (pr create, pr merge) or "(HTTP 502)" (api), and GraphQL internal errors as "Something went wrong while executing your query" (seen in delivers, 2026-11-25; not in GitHub docs)
+const GITHUB_INTERNAL_ERROR = /GraphQL: Something went wrong while executing your query|\bHTTP 5\d\d\b/;
+// external: gh 2.100.0 prints a DNS failure as "error connecting to <host>" (cli/cli internal/ghcmd/cmd.go, printError)
+const GITHUB_DNS_FAILURE = /^error connecting to \S+$/m;
+
+function isGithubUnavailable(ghOutput: string): boolean {
+  return GITHUB_INTERNAL_ERROR.test(ghOutput) || GITHUB_DNS_FAILURE.test(ghOutput);
+}
+
 /**
  * A PR as GitHub has it now — state and head — read with the card's own connection (the actor's).
  * Null when the lookup failed (logged): the caller leaves things as they are.
@@ -587,7 +596,9 @@ export async function readPrState(cardId: string, prUrl: string): Promise<{ stat
   if (!out) return null;
   const found = parsePrState(out.stdout);
   if (found.ok) return { state: found.state, headSha: found.headSha, mergeable: found.mergeable };
-  logger.warn({ card: out.slug, stage: found.stage, detail: cleanOutput(found.output) }, "could not read the PR state");
+  const failure = { card: out.slug, stage: found.stage, detail: cleanOutput(found.output) };
+  if (isGithubUnavailable(found.output)) logger.info(failure, "could not read the PR state: GitHub unavailable");
+  else logger.warn(failure, "could not read the PR state");
   return null;
 }
 
@@ -1040,13 +1051,9 @@ export async function afterPrMerged(
 
 const FAILED_DELIVER_REASONS: readonly DeliverReason[] = ["push_failed", "pr_failed", "merge_failed"];
 
-// external: gh 2.100.0 prints a GitHub 5xx as "HTTP 502: …"/"HTTP 502 (…)" (pr create, pr merge) or "(HTTP 502)" (api), and GraphQL internal errors as "Something went wrong while executing your query" (seen in delivers, 2026-11-25; not in GitHub docs)
-const GITHUB_INTERNAL_ERROR_PATTERN = /GraphQL: Something went wrong while executing your query|\bHTTP 5\d\d\b/;
-
 function logDeliverFailure(cardId: string, reason: DeliverReason, output: string | undefined): void {
-  const isGithubInternalError = output !== undefined && GITHUB_INTERNAL_ERROR_PATTERN.test(output);
-  if (isGithubInternalError) {
-    logger.info({ card: cardId, reason, detail: `${reason}: ${output}` }, "deliver failed on a GitHub internal error");
+  if (output !== undefined && isGithubUnavailable(output)) {
+    logger.info({ card: cardId, reason, detail: `${reason}: ${output}` }, "deliver failed: GitHub unavailable");
     return;
   }
   logger.warn({ card: cardId, reason, detail: `${reason}: ${output ?? "no output"}` }, "deliver failed");

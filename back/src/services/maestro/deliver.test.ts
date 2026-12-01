@@ -2091,8 +2091,40 @@ describe("recusa do deliver vira aviso de erro no log, que o detector de falhas 
     wire({ merge: "HTTP 502: Bad Gateway (https://api.github.com/graphql)\n__VIBEHUB_DELIVER__ error merge\n" });
     await deliver.deliver(card.id, { branch: "dev", authorized: true, docs: DOCS });
     expect(loggedLines).toContainEqual(expect.objectContaining({
-      message: "deliver failed on a GitHub internal error",
+      message: "deliver failed: GitHub unavailable",
       fields: expect.objectContaining({ reason: "merge_failed", detail: expect.stringContaining("HTTP 502: Bad Gateway") }),
     }));
+  });
+});
+
+describe("leitura do estado do PR que falhou", () => {
+  async function readPrStateAndCaptureLogs(ghOutput: string) {
+    const { deliver, card } = await makeCard();
+    const { onLogLine } = await import("../../utils/logger.js");
+    const { isPlatformFailureLogLine } = await import("../platformFailures/backendError.js");
+    const loggedLines: import("../../utils/logger.js").LogLine[] = [];
+    onTestFinished(onLogLine("info", (line) => loggedLines.push(line)));
+    runScript.mockResolvedValueOnce({ stdout: `${ghOutput}\n__VIBEHUB_DELIVER__ error view\n`, stderr: "" });
+    const prState = await deliver.readPrState(card.id, PR);
+    const capturedFailures = loggedLines.filter((line) => isPlatformFailureLogLine(line, undefined, Date.now()));
+    return { prState, loggedLines, capturedFailures };
+  }
+
+  it.each([
+    ["sem conseguir resolver o api.github.com", "error connecting to api.github.com\ncheck your internet connection or https://githubstatus.com"],
+    ["com erro interno do GitHub", "HTTP 502: Bad Gateway (https://api.github.com/graphql)"],
+  ])("%s não vira falha da plataforma e fica no log de info com a saída", async (_case, ghOutput) => {
+    const { prState, loggedLines, capturedFailures } = await readPrStateAndCaptureLogs(ghOutput);
+    expect(prState).toBeNull();
+    expect(capturedFailures).toEqual([]);
+    expect(loggedLines).toContainEqual(expect.objectContaining({
+      message: "could not read the PR state: GitHub unavailable", fields: expect.objectContaining({ detail: expect.stringContaining(ghOutput.split("\n")[0]!) }),
+    }));
+  });
+
+  it("recusa do GitHub continua virando falha da plataforma", async () => {
+    const { prState, capturedFailures } = await readPrStateAndCaptureLogs("GraphQL: Could not resolve to a PullRequest with the number of 7. (repository.pullRequest)");
+    expect(prState).toBeNull();
+    expect(capturedFailures).toEqual([expect.objectContaining({ message: "could not read the PR state" })]);
   });
 });
