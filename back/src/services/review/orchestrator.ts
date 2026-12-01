@@ -281,11 +281,12 @@ async function tellAuthorHumanDecisions(reviewId: string): Promise<void> {
   }
 }
 
-async function readGithubReviewId(r: Review): Promise<number | undefined> {
+async function readGithubReviewId(r: Review, reviewedSha: string): Promise<number | undefined> {
   try {
-    const [reviews, login] = await Promise.all([readPrReviews(r.cardId, r.prUrl), githubLogin(r.reviewerUserId)]);
-    const latestOnReviewedCommit = reviews?.findLast((review) => review.commit === r.reviewedSha && (!login || review.author === login));
-    return latestOnReviewedCommit?.id;
+    const login = await githubLogin(r.reviewerUserId);
+    if (!login) return undefined;
+    const reviews = await readPrReviews(r.cardId, r.prUrl);
+    return reviews?.findLast((review) => review.commit === reviewedSha && review.author === login)?.id;
   } catch (err) {
     logger.warn({ review: r.id, detail: (err as Error).message }, "PR review could not read the reviewer's review on GitHub");
     return undefined;
@@ -895,7 +896,7 @@ export async function submitReviewerRound(
     );
   }
 
-  const fleetRuns = await readRoundFleet(review);
+  const [fleetRuns, githubReviewId] = await Promise.all([readRoundFleet(review), readGithubReviewId(review, headSha)]);
   let landed = false as boolean;
   const after = await mutateReview(review.id, (r) => {
     // Again, inside the queue: another submit of the same round may have landed between the read and here.
@@ -921,6 +922,8 @@ export async function submitReviewerRound(
     r.findings = [...judged, ...added];
     r.reviewedSha = headSha;
     r.prHeadSha = headSha;
+    if (githubReviewId !== undefined && githubReviewId > (r.githubReviewId ?? 0)) r.githubReviewId = githubReviewId;
+    else delete r.githubReviewId;
     r.lastSubmitRound = r.round;
     r.nudges = 0;
     delete r.usageLimitWait;
@@ -940,14 +943,8 @@ export async function submitReviewerRound(
   });
   if (!landed) return after;
   cancelUsageResume(after.id);
-  const githubReviewId = await readGithubReviewId(after);
-  const recorded = await mutateReview(after.id, (r) => {
-    if (r.reviewedSha !== after.reviewedSha) return;
-    if (githubReviewId === undefined) delete r.githubReviewId;
-    else r.githubReviewId = githubReviewId;
-  });
-  await announceQuestions(recorded);
-  return await dispatch(recorded);
+  await announceQuestions(after);
+  return await dispatch(after);
 }
 
 /* ------------------------------------------------------------------ autor */
