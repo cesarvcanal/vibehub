@@ -1303,16 +1303,30 @@ describe("reviews do PR: o Approve que o merge automático exige", () => {
   const OLD = "d".repeat(40);
   const enc = (v: unknown) => Buffer.from(JSON.stringify(v)).toString("base64");
 
-  it("lê as reviews com o commit de cada uma, com o token do stdin", async () => {
+  it("lê as reviews pela API REST, com o número e o commit de cada uma, com o token do stdin", async () => {
     const { deliver } = await load();
     const script = deliver.buildPrReviewsScript("vibehub-runner", TOKEN, PR);
-    expect(script).toContain(`gh pr view '${PR}' --json reviews`);
+    expect(script).toContain("gh api 'repos/acme/repo/pulls/7/reviews' --paginate");
     for (const line of script.split("\n").filter((l) => l.startsWith("docker exec"))) expect(line).not.toContain(TOKEN);
-    expect(deliver.parsePrReviews(`__VIBEHUB_DELIVER__ prreviews ${enc([{ a: "albert", s: "APPROVED", c: SHA.toUpperCase() }])}`))
-      .toEqual({ ok: true, reviews: [{ author: "albert", state: "APPROVED", commit: SHA }] });
+    const pages = [{ a: "albert", s: "CHANGES_REQUESTED", c: SHA.toUpperCase(), id: 6137233687 }, { a: "albert", s: "APPROVED", c: SHA, id: 6137299999 }]
+      .map((review) => JSON.stringify(review)).join("\n");
+    expect(deliver.parsePrReviews(`__VIBEHUB_DELIVER__ prreviews ${Buffer.from(pages).toString("base64")}`)).toEqual({
+      ok: true,
+      reviews: [
+        { id: 6137233687, author: "albert", state: "CHANGES_REQUESTED", commit: SHA },
+        { id: 6137299999, author: "albert", state: "APPROVED", commit: SHA },
+      ],
+    });
+    expect(deliver.parsePrReviews("__VIBEHUB_DELIVER__ prreviews ")).toEqual({ ok: true, reviews: [] });
     expect(deliver.parsePrReviews("denied\n__VIBEHUB_DELIVER__ error view")).toEqual({ ok: false, stage: "view" });
     expect(deliver.parsePrReviews(`__VIBEHUB_DELIVER__ prreviews ${Buffer.from("not json").toString("base64")}`)).toEqual({ ok: false, stage: "parse" });
+    expect(deliver.parsePrReviews(`__VIBEHUB_DELIVER__ prreviews ${enc({ a: "albert", s: "APPROVED", c: SHA })}`)).toEqual({ ok: false, stage: "parse" });
     expect(deliver.parsePrReviews("")).toEqual({ ok: false, stage: "unknown" });
+  });
+
+  it("URL que não é de PR do GitHub é recusada antes do shell", async () => {
+    const { deliver } = await load();
+    expect(() => deliver.buildPrReviewsScript("vibehub-runner", TOKEN, "https://example.com/x';rm -rf /")).toThrow(/PR/);
   });
 
   it("aprovado = APPROVED no commit revisado e nenhum changes requested de pé", async () => {
@@ -1512,7 +1526,7 @@ describe("leituras e marcações do PR pela URL num card que ainda não abriu (s
       "#!/bin/bash",
       'case "$*" in',
       `  "pr view ${PR} --json state,headRefOid,mergeable"*) echo "OPEN ${HEAD} MERGEABLE" ;;`,
-      `  "pr view ${PR} --json reviews"*) echo "[]" ;;`,
+      `  "api repos/acme/repo/pulls/7/reviews --paginate"*) ;;`,
       `  "pr edit ${PR} --add-assignee"*) ;;`,
       `  "repo view acme/repo"*) echo main ;;`,
       `  "pr list --repo acme/repo"*) echo 0 ;;`,
