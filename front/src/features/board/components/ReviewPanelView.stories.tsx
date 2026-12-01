@@ -443,6 +443,46 @@ export const Impasse: Story = {
   },
 };
 
+const LONG_IMPASSE_SHA = "7b0cb738b2f1c9e04a6d5f3e8b1c2a9d7e6f5a4b";
+const LONG_IMPASSE_FINDINGS: Finding[] = [
+  ...Array.from({ length: 6 }, (_, index): Finding => ({
+    id: `f${64 + index}`, severity: "blocking", status: "open", introducedInRound: 3, introducedAtSha: LONG_IMPASSE_SHA,
+    title: `O pedido reservado que falhou nunca expira e trava o botão Enviar (${index + 1})`,
+    file: "src/orders/reserve.ts", line: 120 + index, proof: { kind: "scenario", ref: "src/orders/reserve.ts:120" },
+  })),
+  ...Array.from({ length: 2 }, (_, index): Finding => ({
+    id: `f${74 + index}`, severity: "question", status: "open", introducedInRound: 3, introducedAtSha: LONG_IMPASSE_SHA,
+    title: "A migração também recusa o cadastro de um cliente inativo?",
+  })),
+  {
+    id: "f21", severity: "improvement", status: "open", introducedInRound: 1, authorReply: "lookup único", reviewerReply: "ainda são três",
+    title: "A fila de pedidos consulta as três tabelas uma a uma", file: "src/orders/queue.ts", line: 44,
+  },
+  { id: "f51", severity: "suggestion", status: "fixed", introducedInRound: 3, authorReply: "feito", title: "O registro da tentativa dentro do catch pode trocar o erro" },
+  { id: "f1", severity: "blocking", status: "fixed", introducedInRound: 1, title: "Cliente que já tem login fica pendente" },
+];
+
+export const ImpasseLongo: Story = {
+  name: "9b. Impasse longo: o resumo diz o que cada número conta",
+  args: {
+    initialTab: "findings",
+    review: review({
+      phase: "impasse", round: 3, lastSubmitRound: 3, impasseReason: "rodadas", findings: LONG_IMPASSE_FINDINGS,
+      log: [
+        { at: at(1), round: 1, who: "reviewer", text: "r1", items: [{ id: "f1", status: "open", isNew: true }, { id: "f21", status: "open", isNew: true }] },
+        { at: at(2), round: 1, who: "author", text: "a1", items: [{ id: "f1", status: "fixed" }, { id: "f21", status: "fixed" }] },
+        { at: at(3), round: 3, who: "reviewer", text: "r3", items: [{ id: "f1", status: "fixed" }, { id: "f21", status: "open" }, { id: "f51", status: "open", isNew: true }] },
+        { at: at(4), round: 3, who: "author", text: "a3", items: [{ id: "f51", status: "fixed" }] },
+        {
+          at: at(5), round: 3, who: "reviewer", text: "r3b",
+          items: LONG_IMPASSE_FINDINGS.filter((finding) => finding.introducedAtSha).map((finding) => ({ id: finding.id, status: finding.status, isNew: true })),
+        },
+      ],
+    }),
+    actions: { decide: true, retry: false, cancel: true, merge: false, request: true },
+  },
+};
+
 export const Mergeado: Story = {
   name: "10. Mergeado",
   args: {

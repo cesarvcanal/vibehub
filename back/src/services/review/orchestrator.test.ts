@@ -714,6 +714,18 @@ describe("rodada do revisor", () => {
     expect(after.log.some((e) => e.who === "reviewer" && e.text.includes("o token vaza no log"))).toBe(true);
   });
 
+  it("achado novo guarda o commit revisado em que nasceu; o que já existia mantém o seu", async () => {
+    const o = await load();
+    const { author, review } = await started(o);
+    await o.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [BLOCKER], headSha: SHA1, summary: "r1" });
+    await o.orch.submitAuthorResponse(author.id, { round: 1, items: [{ id: "f1", status: "fixed", commit: "c1", reply: "feito" }], headSha: SHA2 });
+    const after = await o.orch.submitReviewerRound(review.reviewerCardId, {
+      round: 2, findings: [{ ...BLOCKER, title: "a correção quebrou o login", introducedInRound: 2 }], headSha: SHA2, summary: "r2",
+    });
+
+    expect(after.findings.map((f) => [f.id, f.introducedAtSha])).toEqual([["f1", SHA1], ["f2", SHA2]]);
+  });
+
   it("submit repetido na mesma rodada não manda de novo", async () => {
     const o = await load();
     const { review } = await started(o);
@@ -3119,6 +3131,123 @@ describe("ferramentas MCP", () => {
     await o.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [BLOCKER], headSha: SHA1, summary: "r1" });
     await o.orch.submitAuthorResponse(author.id, { round: 1, items: [{ id: "f1", status: "fixed", commit: "c1", reply: "feito" }], headSha: SHA2 });
     expect(send.mock.calls.at(-1)![0]).toBe(review.reviewerCardId);
+  });
+
+  async function stuckOnRounds(o: Loaded) {
+    const { author, review } = await started(o);
+    await o.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [BLOCKER, SUGGESTION], headSha: SHA1, summary: "r1" });
+    await o.orch.submitAuthorResponse(author.id, { round: 1, items: [{ id: "f1", status: "contested", reply: "já redige" }], headSha: SHA2 });
+    await o.orch.submitReviewerRound(review.reviewerCardId, { round: 2, findings: [], verdicts: [{ id: "f1", status: "open" }], headSha: SHA2, summary: "r2" });
+    await o.orch.submitAuthorResponse(author.id, { round: 2, items: [{ id: "f1", status: "contested", reply: "cobre" }], headSha: SHA3 });
+    await o.orch.submitReviewerRound(review.reviewerCardId, { round: 3, findings: [], verdicts: [{ id: "f1", status: "open" }], headSha: SHA3, summary: "r3" });
+    expect((await o.store.getReview(review.id))?.phase).toBe("impasse");
+    return { author, review };
+  }
+
+  it("caso real (PR #633): no impasse, a resposta a bloqueante volta em ignored com o motivo, e o id gravado volta com o título", async () => {
+    const o = await load();
+    const { author, review } = await stuckOnRounds(o);
+    const call = await connect();
+
+    const answer = JSON.parse((await call("vibehub_review_respond", {
+      card: author.id, review: review.id, round: 3, headSha: SHA3,
+      items: [
+        { id: "f1", status: "fixed", commit: "c9", reply: "corrigido" },
+        { id: "f2", status: "fixed", commit: "c9", reply: "renomeado" },
+        { id: "f2", status: "fixed", commit: "c9", reply: "renomeado" },
+        { id: "f99", status: "fixed", commit: "c9", reply: "id deslocado" },
+      ],
+    })).text);
+
+    expect(answer.recorded).toEqual([{ id: "f2", title: "nome de variável confuso", status: "fixed" }]);
+    expect(answer.ignored).toEqual([
+      { id: "f1", title: "token vaza no log", reason: "outside_fixing_round" },
+      { id: "f99", reason: "unknown" },
+    ]);
+    expect(answer.unchanged).toEqual([]);
+  });
+
+  it("a mesma resposta de novo, fora da rodada, volta em unchanged: nem gravada, nem ignorada", async () => {
+    const o = await load();
+    const { author, review } = await stuckOnRounds(o);
+    const call = await connect();
+    const respond = async () => JSON.parse((await call("vibehub_review_respond", {
+      card: author.id, review: review.id, round: 3, headSha: SHA3, items: [{ id: "f2", status: "fixed", commit: "c9", reply: "renomeado" }],
+    })).text);
+
+    await respond();
+    const again = await respond();
+
+    expect(again).toMatchObject({ answered: 0, recorded: [], ignored: [], unchanged: ["f2"] });
+  });
+
+  it("vibehub_review_findings lista os achados em pé com id e título, e diz quais aceitam resposta agora", async () => {
+    const o = await load();
+    const { author, review } = await stuckOnRounds(o);
+    const call = await connect();
+
+    const listed = JSON.parse((await call("vibehub_review_findings", { card: author.id })).text);
+
+    expect(listed).toMatchObject({ review: review.id, phase: "impasse", round: 3, inFixingRound: false });
+    expect(listed.findings).toEqual([
+      expect.objectContaining({
+        id: "f1", severity: "blocking", status: "open", title: "token vaza no log", file: "src/auth.ts", line: 42,
+        introducedInRound: 1, introducedAtSha: SHA1, awaitingReviewer: false, acceptsAnswerNow: false,
+      }),
+      expect.objectContaining({ id: "f2", severity: "suggestion", title: "nome de variável confuso", awaitingReviewer: false, acceptsAnswerNow: true }),
+    ]);
+  });
+
+  it("caso real (f21 do PR #633): achado que o autor respondeu e o revisor reabriu não aguarda o revisor; o que o autor respondeu por último aguarda", async () => {
+    const o = await load();
+    const { author } = await stuckOnRounds(o);
+    await o.orch.submitAuthorResponse(author.id, {
+      round: 3, headSha: SHA3, items: [{ id: "f2", status: "contested", reply: "o nome segue o do contrato" }],
+    });
+    const call = await connect();
+
+    const listed = JSON.parse((await call("vibehub_review_findings", { card: author.id })).text);
+
+    expect(listed.findings.map((f: { id: string; awaitingReviewer: boolean }) => [f.id, f.awaitingReviewer])).toEqual([["f1", false], ["f2", true]]);
+  });
+
+  it("resposta com a rodada de um prompt antigo volta em ignored com stale_round, não como fora da rodada de correção", async () => {
+    const o = await load();
+    const { author, review } = await started(o);
+    await o.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [BLOCKER], headSha: SHA1, summary: "r1" });
+    await o.orch.submitAuthorResponse(author.id, { round: 1, items: [{ id: "f1", status: "fixed", commit: "c1", reply: "feito" }], headSha: SHA2 });
+    await o.orch.submitReviewerRound(review.reviewerCardId, { round: 2, findings: [], verdicts: [{ id: "f1", status: "open" }], headSha: SHA2, summary: "r2" });
+    const call = await connect();
+
+    const answer = JSON.parse((await call("vibehub_review_respond", {
+      card: author.id, review: review.id, round: 1, headSha: SHA3, items: [{ id: "f1", status: "fixed", commit: "c2", reply: "de novo" }],
+    })).text);
+
+    expect(answer.ignored).toEqual([{ id: "f1", title: "token vaza no log", reason: "stale_round" }]);
+  });
+
+  it("vibehub_review_findings deixa de fora o achado encerrado e o derrubado pelo revisor", async () => {
+    const o = await load();
+    const { author, review } = await started(o);
+    await o.orch.submitReviewerRound(review.reviewerCardId, {
+      round: 1, findings: [BLOCKER, SUGGESTION, { severity: "refuted", title: "falso alarme" }], headSha: SHA1, summary: "r1",
+    });
+    await o.orch.submitAuthorResponse(author.id, { round: 1, items: [{ id: "f1", status: "fixed", commit: "c1", reply: "feito" }], headSha: SHA2 });
+    const call = await connect();
+
+    const listed = JSON.parse((await call("vibehub_review_findings", { card: author.id, review: review.id })).text);
+
+    expect(listed.findings.map((f: { id: string }) => f.id)).toEqual(["f2"]);
+  });
+
+  it("vibehub_review_findings recusa outro card que não o do autor", async () => {
+    const o = await load();
+    const { review } = await started(o);
+    const call = await connect();
+
+    const refused = JSON.parse((await call("vibehub_review_findings", { card: review.reviewerCardId, review: review.id })).text);
+
+    expect(refused.error).toMatch(/não é deste card/);
   });
 
   it("vibehub_review_submit e vibehub_review_respond levam a rodada adiante e validam severidade, prova e status", async () => {

@@ -903,6 +903,7 @@ export interface Finding {
   fix?: string;
   status: FindingStatus;
   introducedInRound: number;
+  introducedAtSha?: string;
   commit?: string;
   authorReply?: string;
   reviewerReply?: string;
@@ -1058,6 +1059,13 @@ export interface ReviewEventItem {
   isNew?: boolean;
 }
 
+export type IgnoredAnswerReason = "unknown" | "outside_fixing_round" | "stale_round" | "not_awaiting_author";
+
+export interface IgnoredAnswer {
+  id: string;
+  reason: IgnoredAnswerReason;
+}
+
 export interface ReviewEvent {
   at: number;
   round: number;
@@ -1065,6 +1073,7 @@ export interface ReviewEvent {
   text: string;
   /** The findings this line is about. Absent on system lines and on lines written before the field. */
   items?: ReviewEventItem[];
+  ignored?: IgnoredAnswer[];
   /** Who did it, on a human line (the username). */
   by?: string;
 }

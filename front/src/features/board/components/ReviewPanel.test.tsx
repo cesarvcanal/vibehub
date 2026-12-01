@@ -495,34 +495,76 @@ describe("ReviewPanel — o que mostra", () => {
     expect(screen.queryByText(/ · /)).toBeNull();
   });
 
-  it("o resumo diz o que a IA corrigiu, o que melhorou sozinha e o que depende de uma pessoa; melhoria tem grupo próprio", async () => {
+  it("caso real (PR #633): o resumo diz que os 49 em pé são 37 com o revisor humano (32 travados e 5 dúvidas) e 12 sem resposta do autor", async () => {
+    const stuck = Array.from({ length: 32 }, (_, index) => finding({ id: `b${index}`, title: `Travado ${index}` }));
+    const questions = Array.from({ length: 5 }, (_, index) => finding({ id: `q${index}`, severity: "question", title: `Dúvida ${index}` }));
+    const withAuthor = Array.from({ length: 12 }, (_, index) => finding({ id: `i${index}`, severity: "improvement", title: `Melhoria ${index}` }));
+    const claimed = finding({ id: "c", status: "fixed", title: "Autor diz que corrigiu" });
+    const confirmed = finding({ id: "x", status: "fixed", title: "Conferido" });
     open("rev", review({
-      phase: "reviewing",
-      findings: [
-        finding({ id: "a", status: "fixed" }),
-        finding({ id: "b", severity: "improvement", status: "fixed" }),
-        finding({ id: "c", severity: "improvement", title: "Extrai o laço" }),
-        finding({ id: "d", severity: "question" }),
+      phase: "impasse", round: 3, impasseReason: "rodadas",
+      findings: [...stuck, ...questions, ...withAuthor, claimed, confirmed],
+      log: [
+        { at: 1, round: 3, who: "reviewer", text: "r3", items: [{ id: "x", status: "fixed" }, { id: "b0", status: "open", isNew: true }] },
+        { at: 2, round: 3, who: "author", text: "a3", items: [{ id: "c", status: "fixed" }] },
       ],
     }));
     await loaded();
     await userEvent.click(screen.getByRole("tab", { name: /Achados/ }));
-    const summary = screen.getByTestId("review-autonomy");
-    expect(summary).toHaveTextContent("1 corrigido pela IA");
-    expect(summary).toHaveTextContent("1 melhoria aplicada pela IA");
-    expect(summary).toHaveTextContent("1 depende de decisão humana");
+
+    const summary = screen.getByTestId("findings-summary");
+    expect(summary).toHaveTextContent("49 em pé");
+    expect(summary).toHaveTextContent("37 com o revisor humano");
+    expect(summary).toHaveTextContent("32 bloqueantes travados e 5 dúvidas");
+    expect(summary).toHaveTextContent("12 sem resposta do autor");
+    expect(summary).toHaveTextContent("1 novo nesta conferência");
+    expect(summary).toHaveTextContent("Fora da conta: 1 corrigido pelo autor, aguardando o revisor conferir; 1 corrigido e conferido");
+  });
+
+  it.each([
+    ["com bloqueante travado, as dúvidas aparecem à parte", [finding({ id: "b" }), finding({ id: "q", severity: "question" })], "O impasse precisa da sua decisão em 1 item travado e 1 dúvida"],
+    ["só com dúvida, o aviso fala de dúvida, não de item travado", [finding({ id: "q", severity: "question" })], "Precisa da sua decisão: 1 dúvida do revisor"],
+  ])("caso real (PR #633): no impasse, dúvida não é contada como item travado — %s", async (_case, findings, text) => {
+    open("rev", review({ phase: "impasse", round: 3, impasseReason: "rodadas", findings }));
+    await loaded();
+
+    expect(screen.getByTestId("decision-banner")).toHaveTextContent(text);
+  });
+
+  it("cada achado diz onde nasceu e de quem é a vez", async () => {
+    open("rev", review({
+      phase: "fixing", round: 3,
+      findings: [
+        finding({ id: "f64", title: "Pendente órfão", introducedInRound: 3, introducedAtSha: "7b0cb738b".padEnd(40, "0") }),
+        finding({ id: "f21", severity: "improvement", title: "Lookup por coleção", authorReply: "feito" }),
+      ],
+      log: [
+        { at: 1, round: 3, who: "reviewer", text: "r3", items: [{ id: "f21", status: "open", isNew: true }] },
+        { at: 2, round: 3, who: "author", text: "a3", items: [{ id: "f21", status: "fixed" }] },
+        { at: 3, round: 3, who: "reviewer", text: "r3b", items: [{ id: "f64", status: "open", isNew: true }] },
+      ],
+    }));
+    await loaded();
+    await userEvent.click(screen.getByRole("tab", { name: /Achados/ }));
+    const findingCard = (title: string) =>
+      screen.getAllByText(title).map((element) => element.closest("[data-testid=finding]")).find((card) => card !== null) as HTMLElement;
+
+    expect(within(findingCard("Pendente órfão")).getByTestId("finding-origin")).toHaveTextContent(
+      "Nasceu na rodada 3, conferência extra 1, no commit 7b0cb73. Sem resposta do autor.",
+    );
+    expect(within(findingCard("Lookup por coleção")).getByTestId("finding-origin")).toHaveTextContent(
+      "Nasceu na rodada 1. Respondido pelo autor, aguardando o revisor.",
+    );
+  });
+
+  it("melhoria tem grupo próprio, que a IA do autor aplica sozinha, sem escolha de ninguém", async () => {
+    open("rev", review({ phase: "reviewing", findings: [finding({ id: "c", severity: "improvement", title: "Extrai o laço" }), finding({ id: "d", severity: "question" })] }));
+    await loaded();
+    await userEvent.click(screen.getByRole("tab", { name: /Achados/ }));
     expect(screen.getAllByTestId("finding-group").map((g) => g.getAttribute("data-severity"))).toEqual(["question", "improvement"]);
     const improvement = screen.getAllByTestId("finding-group").find((g) => g.getAttribute("data-severity") === "improvement")!;
     expect(within(improvement).getByText(/A IA do autor aplica sozinha/)).toBeInTheDocument();
-    // an improvement is nobody's choice: no "Fazer" on it
     expect(within(improvement).queryByRole("radio")).toBeNull();
-  });
-
-  it("sem nada corrigido, melhorado ou esperando, o resumo não aparece", async () => {
-    open("rev", review({ phase: "reviewing", findings: [finding({ id: "a" })] }));
-    await loaded();
-    await userEvent.click(screen.getByRole("tab", { name: /Achados/ }));
-    expect(screen.queryByTestId("review-autonomy")).toBeNull();
   });
 
   it("achado derrubado não conta como pendente nem aparece 'aberto': vai para os resolvidos", async () => {
