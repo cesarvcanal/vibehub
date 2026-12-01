@@ -708,18 +708,18 @@ describe("painel da análise com rodadas", () => {
   });
 
   it("mostra a rodada atual no cabeçalho", async () => {
-    renderPanel({ ...readModel(round2, "not_apt"), previousRounds: [round1] });
+    renderPanel({ ...readModel(round2, "not_apt"), previousRounds: [{ ...round1, verdict: "not_apt" as const }] });
     expect(await screen.findByRole("heading", { name: "Análise do PR #312 · rodada 2" })).toBeInTheDocument();
   });
 
   it("achado herdado diz de qual rodada veio", async () => {
-    await renderReportTab({ ...readModel(round2, "not_apt"), previousRounds: [round1] });
+    await renderReportTab({ ...readModel(round2, "not_apt"), previousRounds: [{ ...round1, verdict: "not_apt" as const }] });
     const questions = await screen.findByRole("region", { name: "Dúvidas" });
     expect(within(questions).getByText("da rodada 1")).toBeInTheDocument();
   });
 
   it("a aba Relatório lista as rodadas anteriores", async () => {
-    await renderReportTab({ ...readModel(round2, "not_apt"), previousRounds: [round1] });
+    await renderReportTab({ ...readModel(round2, "not_apt"), previousRounds: [{ ...round1, verdict: "not_apt" as const }] });
     const previous = await screen.findByRole("region", { name: "Rodadas anteriores" });
     expect(within(previous).getByText("Rodada 1")).toBeInTheDocument();
   });
@@ -742,7 +742,7 @@ describe("painel da análise com rodadas", () => {
       step(round1.analysedSha, { kind: "fixing", findingId: "f1" }, 1),
       step(ROUND_2_SHA, { kind: "report", stage: "analysed", fixed: 0, decided: 0, open: 1 }, 2),
     ];
-    renderPanel({ ...readModel(round2, "not_apt"), previousRounds: [round1], timeline });
+    renderPanel({ ...readModel(round2, "not_apt"), previousRounds: [{ ...round1, verdict: "not_apt" as const }], timeline });
     await userEvent.click(await screen.findByRole("tab", { name: "Conversa" }));
     const steps = within(await screen.findByRole("list", { name: "Correção" })).getAllByRole("listitem");
     expect(steps.map((listed) => listed.textContent)).toEqual([expect.stringContaining("Relatório da frota gravado")]);

@@ -1553,7 +1553,7 @@ export const en: Record<string, string> = {
   "analysis.round.requested": "Round {n} requested: the fleet will read only what changed in the PR.",
   "analysis.round.previous": "Previous rounds",
   "analysis.round.label": "Round {n}",
-  "analysis.round.meta": "commit {sha} · {fixed} · {open}",
+  "analysis.round.meta": "commits {commits} · {fixed} · {open}",
   "analysis.round.open.one": "1 open",
   "analysis.round.open.other": "{n} open",
   "analysis.finding.fromRound": "from round {n}",

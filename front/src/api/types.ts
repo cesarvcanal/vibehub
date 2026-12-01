@@ -951,6 +951,8 @@ export interface AnalysisReport {
   nextRound?: AnalysisRoundRequest;
 }
 
+export type AnalysisPreviousRound = AnalysisReport & { verdict: AnalysisVerdict };
+
 export interface AnalysisRoundRequest {
   round: number;
   sinceSha?: string;
@@ -960,7 +962,7 @@ export interface AnalysisRoundRequest {
 
 export interface AnalysisReadModel {
   analysis: AnalysisReport;
-  previousRounds: AnalysisReport[];
+  previousRounds: AnalysisPreviousRound[];
   canRequestRound: boolean;
   health: Record<AnalysisDimension, DimensionHealth>;
   verdict: AnalysisVerdict;

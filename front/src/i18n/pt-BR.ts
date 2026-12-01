@@ -1565,7 +1565,7 @@ export const ptBR: Record<string, string> = {
   "analysis.round.requested": "Rodada {n} pedida: a frota vai ler só o que mudou no PR.",
   "analysis.round.previous": "Rodadas anteriores",
   "analysis.round.label": "Rodada {n}",
-  "analysis.round.meta": "commit {sha} · {fixed} · {open}",
+  "analysis.round.meta": "commits {commits} · {fixed} · {open}",
   "analysis.round.open.one": "1 em aberto",
   "analysis.round.open.other": "{n} em aberto",
   "analysis.finding.fromRound": "da rodada {n}",

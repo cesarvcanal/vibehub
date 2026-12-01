@@ -8,6 +8,7 @@ import {
 } from "@/api/types";
 import { AnalysisPreviousRounds } from "@/features/review/components/AnalysisPreviousRounds";
 import { AnalysisRoundRequest } from "@/features/review/components/AnalysisRoundRequest";
+import { reportRound } from "@/features/review/lib/analysisRounds";
 import * as React from "react";
 import { AnalysisConversation } from "@/features/board/components/AnalysisConversation";
 import { Markdown } from "@/features/board/components/ChatView";
@@ -32,7 +33,7 @@ const HEALTH_TONE: Record<DimensionHealth, BadgeTone> = {
   skipped: "muted",
 };
 
-const VERDICT_TONE: Record<AnalysisVerdict, BadgeTone> = { apt: "ok", not_apt: "critical", pending: "info" };
+export const VERDICT_TONE: Record<AnalysisVerdict, BadgeTone> = { apt: "ok", not_apt: "critical", pending: "info" };
 
 function mergeRefusalTitle(reason: string, t: Translate): string {
   if (reason === "gate") return t("analysis.merge.refused.gate");
@@ -42,9 +43,8 @@ function mergeRefusalTitle(reason: string, t: Translate): string {
 }
 
 function panelTitle(analysis: AnalysisReport, t: Translate): string {
-  return analysis.round === undefined || analysis.round === 1
-    ? t("analysis.panel.title", { n: analysis.prNumber })
-    : t("analysis.panel.titleRound", { n: analysis.prNumber, round: analysis.round });
+  const round = reportRound(analysis);
+  return round === 1 ? t("analysis.panel.title", { n: analysis.prNumber }) : t("analysis.panel.titleRound", { n: analysis.prNumber, round });
 }
 
 export function AnalysisPanel({ cardId, cardState, onClose }: { cardId: string; cardState?: CardState; onClose: () => void }) {
@@ -72,7 +72,7 @@ export function AnalysisPanel({ cardId, cardState, onClose }: { cardId: string; 
     <PanelFrame label={t("analysis.panel.label")} header={header}>
       {progress ? <FixProgress progress={progress} summary={cardState?.summary} /> : null}
       {read?.analysis ? <AnalysisMerge cardId={cardId} read={read} rereading={analysisQuery.isFetching} /> : null}
-      {read?.analysis ? <AnalysisRoundRequest cardId={cardId} read={read} /> : null}
+      {read?.analysis ? <AnalysisRoundRequest cardId={cardId} read={read} cardWorking={cardState?.kind === "working"} /> : null}
       <div role="tablist" aria-label={t("analysis.panel.label")} className="flex shrink-0 gap-1 rounded-md border border-border/60 bg-background/40 p-0.5">
         <TabButton active={tab === "conversation"} onClick={() => setTab("conversation")}>{t("analysis.tab.conversation")}</TabButton>
         <TabButton active={tab === "report"} onClick={() => setTab("report")}>{t("analysis.tab.report")}</TabButton>

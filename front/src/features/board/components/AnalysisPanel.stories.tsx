@@ -345,7 +345,7 @@ export const RodadaPedida: Story = {
 
 export const Rodada2ComHistorico: Story = {
   name: "Rodadas · rodada 2 com a anterior no histórico",
-  parameters: { analysis: { ...readModel(round2, "not_apt"), previousRounds: [round1] } },
+  parameters: { analysis: { ...readModel(round2, "not_apt"), previousRounds: [{ ...round1, verdict: "not_apt" as const }] } },
 };
 
 export const MuitasRodadas: Story = {
@@ -353,7 +353,7 @@ export const MuitasRodadas: Story = {
   parameters: {
     analysis: {
       ...readModel(report({ round: 4, analysedSha: "4".repeat(40), findings: [] }), "apt"),
-      previousRounds: [1, 2, 3].map((n) => report({ ...(n > 1 ? { round: n } : {}), analysedSha: `${n}`.repeat(40) })),
+      previousRounds: [1, 2, 3].map((n) => ({ ...report({ ...(n > 1 ? { round: n } : {}), analysedSha: `${n}`.repeat(40) }), verdict: "not_apt" as const })),
       canRequestRound: true,
     },
   },
