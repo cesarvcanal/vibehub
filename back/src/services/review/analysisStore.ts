@@ -1,9 +1,15 @@
 import { JsonStore } from "../../store/jsonStore.js";
 import { dataPath } from "../../config/env.js";
-import type { AnalysisMergeGate, AnalysisMergeRefusal, AnalysisReport, AnalysisTimelineEntry } from "./analysisModel.js";
+import {
+  reportTimelineEntry,
+  type AnalysisMergeGate, type AnalysisMergeRefusal, type AnalysisReport, type AnalysisRoles, type AnalysisRoundRequest,
+  type AnalysisTimelineEntry,
+} from "./analysisModel.js";
 
 interface AnalysesDoc {
   analyses: AnalysisReport[];
+  previousRounds: AnalysisReport[];
+  roles: AnalysisRoles[];
   mergeRefusals: AnalysisMergeRefusal[];
   mergeGates: AnalysisMergeGate[];
   timeline: AnalysisTimelineEntry[];
@@ -11,11 +17,13 @@ interface AnalysesDoc {
 
 const store = new JsonStore<AnalysesDoc>(
   dataPath("analyses.json"),
-  () => ({ analyses: [], mergeRefusals: [], mergeGates: [], timeline: [] }),
+  () => ({ analyses: [], previousRounds: [], roles: [], mergeRefusals: [], mergeGates: [], timeline: [] }),
   (raw) => {
     const doc = (raw ?? {}) as Partial<AnalysesDoc>;
     return {
       analyses: Array.isArray(doc.analyses) ? doc.analyses : [],
+      previousRounds: Array.isArray(doc.previousRounds) ? doc.previousRounds : [],
+      roles: Array.isArray(doc.roles) ? doc.roles : [],
       mergeRefusals: Array.isArray(doc.mergeRefusals) ? doc.mergeRefusals : [],
       mergeGates: Array.isArray(doc.mergeGates) ? doc.mergeGates : [],
       timeline: Array.isArray(doc.timeline) ? doc.timeline : [],
@@ -29,16 +37,60 @@ export async function getAnalysis(cardId: string): Promise<AnalysisReport | unde
 }
 
 export async function saveAnalysis(
-  report: AnalysisReport,
-  assertCanReplace: (saved: AnalysisReport | undefined) => void,
-  timelineEntry: AnalysisTimelineEntry,
-): Promise<void> {
-  await store.mutate((doc) => {
-    assertCanReplace(doc.analyses.find((analysis) => analysis.cardId === report.cardId));
-    const otherCardsAnalyses = doc.analyses.filter((analysis) => analysis.cardId !== report.cardId);
-    doc.analyses = [...otherCardsAnalyses, structuredClone(report)];
-    appendUnlessRepeated(doc, timelineEntry);
+  cardId: string,
+  prepare: (saved: AnalysisReport | undefined) => { report: AnalysisReport; archiveCurrent: boolean },
+): Promise<AnalysisReport> {
+  return await store.mutate((doc) => {
+    const saved = doc.analyses.find((analysis) => analysis.cardId === cardId);
+    const { report, archiveCurrent } = prepare(saved);
+    const otherCardsAnalyses = doc.analyses.filter((analysis) => analysis.cardId !== cardId);
+    const pendingRound = !archiveCurrent && saved?.nextRound ? { nextRound: saved.nextRound } : {};
+    const stored = { ...structuredClone(report), ...pendingRound };
+    doc.analyses = [...otherCardsAnalyses, stored];
+    if (archiveCurrent && saved) doc.previousRounds.push(withoutAskedRound(saved));
+    appendUnlessRepeated(doc, reportTimelineEntry(stored));
+    return structuredClone(stored);
   });
+}
+
+function withoutAskedRound({ nextRound: _asked, ...closedRound }: AnalysisReport): AnalysisReport {
+  return closedRound;
+}
+
+export async function listPreviousRounds(cardId: string): Promise<AnalysisReport[]> {
+  return structuredClone((await store.load()).previousRounds.filter((previous) => previous.cardId === cardId));
+}
+
+export async function saveAnalysisRoundRequest(
+  cardId: string,
+  buildRequest: (saved: AnalysisReport | undefined) => AnalysisRoundRequest,
+): Promise<{ request: AnalysisRoundRequest; created: boolean }> {
+  return await store.mutate((doc) => {
+    const saved = doc.analyses.find((analysis) => analysis.cardId === cardId);
+    if (saved?.nextRound) return { request: structuredClone(saved.nextRound), created: false };
+    const request = buildRequest(saved);
+    if (!saved) throw new Error(`análise não encontrada: ${cardId}`);
+    saved.nextRound = structuredClone(request);
+    return { request, created: true };
+  });
+}
+
+export async function clearAnalysisRoundRequest(cardId: string, round: number): Promise<void> {
+  await store.mutate((doc) => {
+    const saved = doc.analyses.find((analysis) => analysis.cardId === cardId);
+    if (saved?.nextRound?.round === round) delete saved.nextRound;
+  });
+}
+
+export async function saveAnalysisRoles(roles: AnalysisRoles): Promise<void> {
+  await store.mutate((doc) => {
+    doc.roles = [...doc.roles.filter((saved) => saved.cardId !== roles.cardId), structuredClone(roles)];
+  });
+}
+
+export async function getAnalysisRoles(cardId: string): Promise<AnalysisRoles | undefined> {
+  const found = (await store.load()).roles.find((roles) => roles.cardId === cardId);
+  return found && structuredClone(found);
 }
 
 function withoutInstant({ at: _at, ...event }: AnalysisTimelineEntry): string {

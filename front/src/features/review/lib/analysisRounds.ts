@@ -1,0 +1,36 @@
+import type { AnalysisReport, AnalysisTimelineEntry } from "@/api/types";
+import { apiErrorMessage } from "@/lib/apiError";
+
+const ROUND_REFUSAL_CODES = new Set([
+  "nao_e_analise", "analise_concluida", "rodada_em_andamento", "revisao_ativa", "pr_nao_aberta", "sem_commit_novo",
+  "card_working", "sem_papeis", "pessoa_sem_acesso",
+]);
+
+const SHORT_SHA_LENGTH = 7;
+
+export function reportRound(report: Pick<AnalysisReport, "round">): number {
+  return report.round ?? 1;
+}
+
+export function newestRoundFirst<Round extends Pick<AnalysisReport, "round">>(rounds: Round[]): Round[] {
+  return [...rounds].sort((left, right) => reportRound(right) - reportRound(left));
+}
+
+export function roundTally(report: Pick<AnalysisReport, "findings">): { fixed: number; open: number } {
+  const countWithStatus = (status: string) => report.findings.filter((finding) => finding.status === status).length;
+  return { fixed: countWithStatus("fixed"), open: countWithStatus("open") };
+}
+
+export function roundCommits(report: Pick<AnalysisReport, "analysedSha" | "sinceSha">): string {
+  const analysed = report.analysedSha.slice(0, SHORT_SHA_LENGTH);
+  return report.sinceSha ? `${report.sinceSha.slice(0, SHORT_SHA_LENGTH)}..${analysed}` : analysed;
+}
+
+export function currentRoundSteps(timeline: AnalysisTimelineEntry[], report: Pick<AnalysisReport, "analysedSha">): AnalysisTimelineEntry[] {
+  return timeline.filter((entry) => entry.analysedSha === report.analysedSha);
+}
+
+export function analysisRoundRefusalCode(err: unknown): string | null {
+  const code = /^([a-z_]+):/.exec(apiErrorMessage(err))?.[1];
+  return code && ROUND_REFUSAL_CODES.has(code) ? code : null;
+}

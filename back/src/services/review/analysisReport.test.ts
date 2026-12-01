@@ -34,9 +34,12 @@ async function load() {
   };
 }
 
+const DELIVERED_SHA = "d".repeat(40);
+
 const input = (over: Partial<AnalysisReportInput> = {}): AnalysisReportInput => ({
   headSha: SHA, stage: "analysed", summary: "2 achados", refutedCount: 3,
-  dimensions: [{ key: "correctness", status: "ran" }], findings: [], ...over,
+  dimensions: [{ key: "correctness", status: "ran" }], findings: [],
+  ...(over.stage === "done" ? { deliveredSha: DELIVERED_SHA } : {}), ...over,
 });
 
 const blockingFinding = {
@@ -244,5 +247,115 @@ describe("relatório da análise pela ferramenta do card", () => {
     await reportService.recordAnalysisReport(analysisCard.id, input({ stage: "fleet_unavailable", unavailableReason: "Workflow desligado" }));
     await expect(reportService.recordAnalysisReport(analysisCard.id, input({ stage: "analysed" }))).rejects.toThrow(/concluído/);
     expect((await store.getAnalysis(analysisCard.id))?.stage).toBe("fleet_unavailable");
+  });
+});
+
+describe("rodada nova da análise", () => {
+  const ROUND_2_SHA = "c".repeat(40);
+  const everyDimension = ANALYSIS_DIMENSIONS.map((key) => ({ key, status: "ran" as const }));
+  const openQuestion = { ...blockingFinding, id: "f2", severity: "question" as const };
+  const openImprovement = { ...blockingFinding, id: "f3", severity: "improvement" as const };
+
+  async function loadWithRound1Done(round1Findings: AnalysisReportInput["findings"]) {
+    const loaded = await load();
+    const { analysisCard, reportService, store } = loaded;
+    await reportService.recordAnalysisReport(analysisCard.id, input({ dimensions: everyDimension, findings: round1Findings }));
+    await reportService.recordAnalysisReport(analysisCard.id, input({ stage: "done", dimensions: everyDimension, findings: round1Findings }));
+    await store.saveAnalysisRoundRequest(analysisCard.id, () => ({ round: 2, sinceSha: DELIVERED_SHA, requestedBy: "ana", at: 1 }));
+    return loaded;
+  }
+
+  const round2 = (over: Partial<AnalysisReportInput> = {}) =>
+    input({ round: 2, sinceSha: DELIVERED_SHA, headSha: ROUND_2_SHA, dimensions: everyDimension, ...over });
+
+  it("analysed da rodada 2 arquiva a rodada 1 e herda o bloqueante e a pergunta abertos com a rodada de origem", async () => {
+    const { analysisCard, reportService, store } = await loadWithRound1Done([blockingFinding, openQuestion, openImprovement]);
+    const newFinding = { ...blockingFinding, id: "f1", title: "novo" };
+    await reportService.recordAnalysisReport(analysisCard.id, round2({ findings: [newFinding] }));
+    const saved = (await store.getAnalysis(analysisCard.id))!;
+    expect(saved).toMatchObject({ round: 2, sinceSha: DELIVERED_SHA, analysedSha: ROUND_2_SHA, stage: "analysed" });
+    expect(saved.nextRound).toBeUndefined();
+    expect(saved.findings.map((finding) => [finding.id, finding.fromRound])).toEqual([["f1", undefined], ["r1-f1", 1], ["r1-f2", 1]]);
+    expect((await store.listPreviousRounds(analysisCard.id)).map((previous) => previous.analysedSha)).toEqual([SHA]);
+  });
+
+  it("analysed com rodada diferente da pedida é recusado com o número esperado", async () => {
+    const { analysisCard, reportService, store } = await loadWithRound1Done([]);
+    await expect(reportService.recordAnalysisReport(analysisCard.id, round2({ round: 3 }))).rejects.toThrow(/rodada 2/);
+    expect((await store.getAnalysis(analysisCard.id))?.analysedSha).toBe(SHA);
+  });
+
+  it("analysed depois do done sem rodada pedida continua recusado", async () => {
+    const { analysisCard, reportService } = await load();
+    await reportService.recordAnalysisReport(analysisCard.id, input());
+    await reportService.recordAnalysisReport(analysisCard.id, input({ stage: "done" }));
+    await expect(reportService.recordAnalysisReport(analysisCard.id, round2())).rejects.toThrow(/concluída, pare/);
+  });
+
+  it("frota indisponível na rodada 2 sem o motivo é recusada à vista e a rodada pedida fica", async () => {
+    const { analysisCard, reportService, store } = await loadWithRound1Done([]);
+    await expect(reportService.recordAnalysisReport(analysisCard.id, round2({ stage: "fleet_unavailable" }))).rejects.toThrow(/unavailableReason/);
+    expect((await store.getAnalysis(analysisCard.id))?.nextRound?.round).toBe(2);
+  });
+
+  it("frota indisponível na rodada 2 não conclui o card e a rodada 1 continua valendo", async () => {
+    const { analysisCard, reportService, store, events } = await loadWithRound1Done([]);
+    await reportService.recordAnalysisReport(analysisCard.id, round2({ stage: "fleet_unavailable", unavailableReason: "Workflow desligado" }));
+    const registry = await import("../board/registry.js");
+    expect((await registry.getCard(analysisCard.id))?.column).toBe(analysisCard.column);
+    const saved = (await store.getAnalysis(analysisCard.id))!;
+    expect(saved).toMatchObject({ analysedSha: SHA, stage: "done" });
+    expect(saved.nextRound).toBeUndefined();
+    const warning = (await events.eventsAfter(0)).events.findLast((event) => event.cardId === analysisCard.id && event.kind === "message");
+    expect(warning).toMatchObject({ severity: "warning" });
+    expect(warning?.text).toContain("rodada 2");
+  });
+
+  it("done sem deliveredSha é recusado", async () => {
+    const { analysisCard, reportService, store } = await load();
+    await reportService.recordAnalysisReport(analysisCard.id, input());
+    const { deliveredSha: _delivered, ...doneWithoutDelivered } = input({ stage: "done" });
+    await expect(reportService.recordAnalysisReport(analysisCard.id, doneWithoutDelivered)).rejects.toThrow(/deliveredSha/);
+    expect((await store.getAnalysis(analysisCard.id))?.stage).toBe("analysed");
+  });
+
+  it("done grava o commit entregue", async () => {
+    const { analysisCard, reportService, store } = await load();
+    await reportService.recordAnalysisReport(analysisCard.id, input());
+    await reportService.recordAnalysisReport(analysisCard.id, input({ stage: "done" }));
+    expect((await store.getAnalysis(analysisCard.id))?.deliveredSha).toBe(DELIVERED_SHA);
+  });
+
+  it("pergunta herdada decidida no done da rodada 2 deixa a análise apta", async () => {
+    const { analysisCard, reportService, store } = await loadWithRound1Done([openQuestion]);
+    await reportService.recordAnalysisReport(analysisCard.id, round2());
+    const inherited = (await store.getAnalysis(analysisCard.id))!.findings;
+    const decided = inherited.map((finding) => ({ ...finding, status: "decided" as const, decision: "fica assim" }));
+    await reportService.recordAnalysisReport(analysisCard.id, round2({ stage: "done", findings: decided }));
+    expect(analysisVerdict((await store.getAnalysis(analysisCard.id))!)).toBe("apt");
+  });
+
+  it("done da rodada 2 que perde o achado herdado é recusado", async () => {
+    const { analysisCard, reportService } = await loadWithRound1Done([blockingFinding]);
+    await reportService.recordAnalysisReport(analysisCard.id, round2());
+    await expect(reportService.recordAnalysisReport(analysisCard.id, round2({ stage: "done", findings: [] }))).rejects.toThrow(/r1-f1/);
+  });
+
+  it("herdado na rodada 3 mantém o id e a rodada de origem da 1", async () => {
+    const { analysisCard, reportService, store } = await loadWithRound1Done([blockingFinding]);
+    await reportService.recordAnalysisReport(analysisCard.id, round2());
+    const inherited = (await store.getAnalysis(analysisCard.id))!.findings;
+    await reportService.recordAnalysisReport(analysisCard.id, round2({ stage: "done", findings: inherited }));
+    await store.saveAnalysisRoundRequest(analysisCard.id, () => ({ round: 3, requestedBy: "ana", at: 2 }));
+    await reportService.recordAnalysisReport(analysisCard.id, round2({ round: 3, headSha: "e".repeat(40) }));
+    expect((await store.getAnalysis(analysisCard.id))!.findings.map((finding) => [finding.id, finding.fromRound])).toEqual([["r1-f1", 1]]);
+  });
+
+  it("done que chega sem a rodada de origem do herdado guarda a origem que o servidor deu", async () => {
+    const { analysisCard, reportService, store } = await loadWithRound1Done([blockingFinding]);
+    await reportService.recordAnalysisReport(analysisCard.id, round2());
+    const withoutOrigin = (await store.getAnalysis(analysisCard.id))!.findings.map(({ fromRound: _origin, ...finding }) => finding);
+    await reportService.recordAnalysisReport(analysisCard.id, round2({ stage: "done", findings: withoutOrigin }));
+    expect((await store.getAnalysis(analysisCard.id))!.findings.map((finding) => [finding.id, finding.fromRound])).toEqual([["r1-f1", 1]]);
   });
 });

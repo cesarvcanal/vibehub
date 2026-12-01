@@ -516,3 +516,64 @@ describe("aviso ao autor: o painel publicou revisão nova", () => {
     expect(text).not.toContain("Decisões humanas");
   });
 });
+
+describe("prompt da rodada nova da análise de PR", () => {
+  const SINCE_SHA = "d".repeat(40);
+  const inheritedBlocking = {
+    id: "r1-f1", severity: "blocking" as const, title: "corrida no merge", problem: "p", fix: "x", dimension: "correctness" as const,
+    status: "open" as const, fromRound: 1, file: "back/src/a.ts", line: 12, proof: { kind: "scenario" as const, ref: "a.ts:12" },
+  };
+  const round2 = {
+    cardId: "card-9", prNumber: 636, prUrl: "https://github.com/acme/erp/pull/636", branch: "feat-x", base: "dev",
+    round: 2, sinceSha: SINCE_SHA, inherited: [inheritedBlocking],
+  };
+
+  it("rodada 2 manda o sinceSha à frota e confere merge da base antes", async () => {
+    const { analysisPrompt } = await import("./prompts.js");
+    const text = analysisPrompt(round2);
+    expect(text).toMatch(/^\[vibehub · análise de PR\] rodada 2 · PR #636/);
+    expect(text).toContain(`"sinceSha":"${SINCE_SHA}"`);
+    expect(text).toContain(`git rev-list --merges ${SINCE_SHA}..origin/feat-x`);
+    expect(text).toContain(`git merge-base --is-ancestor ${SINCE_SHA} origin/feat-x`);
+    expect(text).toContain("round: 2");
+  });
+
+  it("rodada sem ponto de partida lê o PR inteiro e não fala em sinceSha", async () => {
+    const { analysisPrompt } = await import("./prompts.js");
+    const { sinceSha: _since, ...wholePr } = round2;
+    const text = analysisPrompt(wholePr);
+    expect(text).toContain("rodada 2");
+    expect(text).not.toContain("sinceSha");
+    expect(text).not.toContain("rev-list --merges");
+  });
+
+  it("rodada 2 lista os achados herdados pelo id, com arquivo e linha", async () => {
+    const { analysisPrompt } = await import("./prompts.js");
+    expect(analysisPrompt(round2)).toMatch(/r1-f1 · blocking · corrida no merge · back\/src\/a\.ts:12/);
+  });
+
+  it("rodada 2 sem herdados não fala em achados herdados", async () => {
+    const { analysisPrompt } = await import("./prompts.js");
+    expect(analysisPrompt({ ...round2, inherited: [] })).not.toContain("herdad");
+  });
+
+  it("a revisão publicada da rodada 2 diz a rodada no resumo", async () => {
+    const { analysisPrompt } = await import("./prompts.js");
+    expect(analysisPrompt(round2)).toContain('"body": "Rodada 2: <resumo>"');
+  });
+
+  it.each([
+    ["rodada 1", {}],
+    ["rodada 2", { round: 2, sinceSha: SINCE_SHA }],
+  ])("o done da %s pede o deliveredSha", async (_case, over) => {
+    const { analysisPrompt } = await import("./prompts.js");
+    expect(analysisPrompt({ ...round2, round: undefined, sinceSha: undefined, inherited: undefined, ...over }))
+      .toMatch(/stage: "done"[^\n]*deliveredSha/);
+  });
+
+  it("rodada 1 continua sem a palavra rodada no cabeçalho", async () => {
+    const { analysisPrompt } = await import("./prompts.js");
+    expect(analysisPrompt({ ...round2, round: undefined, sinceSha: undefined, inherited: undefined }))
+      .toMatch(/^\[vibehub · análise de PR\] PR #636/);
+  });
+});

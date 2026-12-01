@@ -40,7 +40,7 @@ const blockingFinding = {
 };
 
 const analysedInput = (over: Partial<AnalysisReportInput> = {}): AnalysisReportInput => ({
-  headSha: SHA, stage: "analysed", summary: "1 achado", refutedCount: 0,
+  headSha: SHA, deliveredSha: FIX_SHA, stage: "analysed", summary: "1 achado", refutedCount: 0,
   dimensions: [{ key: "correctness", status: "ran" }], findings: [blockingFinding], ...over,
 });
 

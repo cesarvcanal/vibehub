@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { analysisVerdict, dimensionHealth, uncheckedDimensions, type AnalysisFinding, type AnalysisReport } from "./analysisModel.js";
+import { analysisVerdict, dimensionHealth, reportRound, uncheckedDimensions, type AnalysisFinding, type AnalysisReport } from "./analysisModel.js";
 
 type FindingOverrides = Partial<Pick<AnalysisFinding, "id" | "severity" | "dimension">> & ({ status?: "open" } | { status: "fixed"; commit: string });
 
@@ -49,6 +49,10 @@ describe("veredito da análise", () => {
   it("só no fim: antes do done o veredito está pendente", () => {
     expect(analysisVerdict(report({ stage: "analysed" }))).toBe("pending");
   });
+  it("rodada pedida deixa o veredito pendente mesmo com a anterior apta", () => {
+    const nextRound = { round: 2, sinceSha: "b".repeat(40), requestedBy: "ana", at: 1 };
+    expect(analysisVerdict(report({ dimensions: everyDimensionAccounted(), nextRound }))).toBe("pending");
+  });
   it("apto quando não sobra bloqueante aberto no done", () => {
     expect(analysisVerdict(report({ dimensions: everyDimensionAccounted(), findings: [finding({ status: "fixed", commit: "abc1234" })] }))).toBe("apt");
   });
@@ -77,6 +81,15 @@ describe("veredito da análise", () => {
     const read = report({ dimensions, findings: [finding({ dimension: "tests" })] });
     expect(dimensionHealth(read, "tests")).toBe("problem");
     expect(analysisVerdict(read)).toBe("not_apt");
+  });
+});
+
+describe("rodada da análise", () => {
+  it("relatório sem round é a rodada 1", () => {
+    expect(reportRound(report())).toBe(1);
+  });
+  it("relatório com round diz a própria rodada", () => {
+    expect(reportRound(report({ round: 3 }))).toBe(3);
   });
 });
 

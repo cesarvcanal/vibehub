@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { analysisReportInput } from "./tools.js";
 
 const SHA = "c".repeat(40);
-const base = { card: "card-1", headSha: SHA, stage: "analysed", summary: "ok", refutedCount: 0, dimensions: [], findings: [] };
+const base = { card: "card-1", headSha: SHA, deliveredSha: "d".repeat(40), stage: "analysed", summary: "ok", refutedCount: 0, dimensions: [], findings: [] };
 const blocking = {
   id: "f1", severity: "blocking", title: "t", problem: "p", fix: "x", dimension: "correctness", status: "open",
   proof: { kind: "scenario", ref: "a.ts:3" },
@@ -22,6 +22,28 @@ describe("entrada da vibehub_analysis_report", () => {
     ["ids de achado repetidos são recusados: o done casa cada achado pelo id", { ...base, findings: [blocking, { ...blocking, title: "outro" }] }],
   ])("%s", (_case, report) => {
     expect(analysisReportInput.safeParse(report).success).toBe(false);
+  });
+  it("done sem deliveredSha é recusado, com a mensagem que diz o que falta", () => {
+    const { deliveredSha: _delivered, ...baseWithoutDelivered } = base;
+    const withoutDelivered = analysisReportInput.safeParse({ ...baseWithoutDelivered, stage: "done" });
+    expect(withoutDelivered.success).toBe(false);
+    expect(withoutDelivered.error?.issues[0]?.message).toMatch(/deliveredSha/);
+    expect(analysisReportInput.safeParse({ ...base, stage: "done", deliveredSha: "d".repeat(40) }).success).toBe(true);
+  });
+  it.each([
+    ["deliveredSha que não é sha completo", { stage: "done", deliveredSha: "abc1234" }],
+    ["sinceSha que não é sha completo", { round: 2, sinceSha: "abc1234" }],
+    ["rodada zero", { round: 0 }],
+  ])("%s é recusado", (_case, over) => {
+    expect(analysisReportInput.safeParse({ ...base, ...over }).success).toBe(false);
+  });
+  it("achado herdado mantém a rodada de origem: a marca não some no done", () => {
+    const inherited = { ...blocking, id: "r1-f1", fromRound: 1 };
+    const parsed = analysisReportInput.parse({ ...base, stage: "done", findings: [inherited] });
+    expect(parsed.findings[0]).toMatchObject({ id: "r1-f1", fromRound: 1 });
+  });
+  it("rodada nova com o ponto de partida é aceita", () => {
+    expect(analysisReportInput.safeParse({ ...base, round: 2, sinceSha: "e".repeat(40) }).success).toBe(true);
   });
   it("frota indisponível exige o motivo", () => {
     expect(analysisReportInput.safeParse({ ...base, stage: "fleet_unavailable" }).success).toBe(false);

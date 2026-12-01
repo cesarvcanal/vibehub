@@ -7,7 +7,7 @@ import type { SendOpts, SendResult } from "../services/maestro/maestro.js";
 import type { DeliverOpts, DeliverResult } from "../services/maestro/deliver.js";
 import type { FleetConversation } from "../services/sdk/workflowProbe.js";
 import {
-  ANALYSIS_DIMENSIONS, reportTimelineEntry, type AnalysisFinding, type AnalysisReport, type AnalysisSeverity,
+  ANALYSIS_DIMENSIONS, type AnalysisFinding, type AnalysisReport, type AnalysisSeverity,
 } from "../services/review/analysisModel.js";
 
 /**
@@ -1406,7 +1406,7 @@ describe("relatório da análise pela rota", () => {
     dimensions: [{ key: "correctness" as const, status: "ran" as const }], findings: [], refutedCount: 2, updatedAt: 1,
   });
   const saveReport = async (cardId: string) =>
-    await (await import("../services/review/analysisStore.js")).saveAnalysis(savedReport(cardId), () => undefined, reportTimelineEntry(savedReport(cardId)));
+    await (await import("../services/review/analysisStore.js")).saveAnalysis(cardId, () => ({ report: savedReport(cardId), archiveCurrent: false }));
 
   it("quem só vê o card lê a análise, com o estado por dimensão e o veredito já calculados", async () => {
     const w = await world();
@@ -1463,7 +1463,7 @@ describe("merge da análise pela rota", () => {
     dimensions: RAN_EVERYWHERE, findings: [], refutedCount: 0, updatedAt: 1, ...over,
   });
   const saveReport = async (report: AnalysisReport) =>
-    await (await import("../services/review/analysisStore.js")).saveAnalysis(report, () => undefined, reportTimelineEntry(report));
+    await (await import("../services/review/analysisStore.js")).saveAnalysis(report.cardId, () => ({ report, archiveCurrent: false }));
   const saveAptWithGreenGate = async (report: AnalysisReport) => {
     await saveReport(report);
     const landed = await (await import("../services/review/analysisStore.js")).saveAnalysisMergeGate({
@@ -1983,5 +1983,153 @@ describe("conversa de uma rodada da frota do revisor pela rota", () => {
     const res = await read(people, people.leitor);
     expect(res.statusCode).toBe(502);
     expect(res.json()).toEqual({ error: "runner parado" });
+  });
+});
+
+describe("rodada nova da análise pela rota", () => {
+  const ANALYSED = "e".repeat(40);
+  const DELIVERED = "d".repeat(40);
+  const PR_HEAD_WITH_NEW_COMMIT = "f".repeat(40);
+  const ANALYSIS_PR = { ...PR, branch: "feat/x" };
+
+  async function analysisCardOf(w: World, over: Partial<AnalysisReport> = {}): Promise<string> {
+    const reg = await registry();
+    const card = await reg.createAnalysisCard({ projectId: w.projectId, accountSlug: undefined, prBranch: ANALYSIS_PR.branch, title: "Análise PR #7" });
+    await reg.recordCardPr(card.id, ANALYSIS_PR);
+    for (const [who, level] of [[w.autor, "work"], [w.leitor, "view"]] as const) {
+      const res = await app.inject({
+        method: "POST", url: `/api/cards/${card.id}/shares`, headers: { cookie: w.owner.cookie }, payload: { userId: who.id, level },
+      });
+      expect(res.statusCode).toBe(200);
+    }
+    const analysisStore = await import("../services/review/analysisStore.js");
+    const report: AnalysisReport = {
+      cardId: card.id, prUrl: ANALYSIS_PR.url, prNumber: 7, analysedSha: ANALYSED, deliveredSha: DELIVERED, stage: "done", summary: "s",
+      dimensions: ANALYSIS_DIMENSIONS.map((key) => ({ key, status: "ran" as const })),
+      findings: [{ id: "f1", severity: "blocking", dimension: "correctness", status: "open", title: "t", problem: "p", fix: "x" }],
+      refutedCount: 0, updatedAt: 1, ...over,
+    };
+    await analysisStore.saveAnalysis(card.id, () => ({ report, archiveCurrent: false }));
+    await analysisStore.saveAnalysisRoles({ cardId: card.id, reviewerUserId: w.revisor.id });
+    return card.id;
+  }
+  const askRound = async (cardId: string, as: Person) =>
+    await app.inject({ method: "POST", url: `/api/cards/${cardId}/analysis/rounds`, headers: { cookie: as.cookie } });
+  const readAnalysis = async (cardId: string, as: Person) =>
+    await app.inject({ method: "GET", url: `/api/cards/${cardId}/analysis`, headers: { cookie: as.cookie } });
+
+  beforeEach(() => {
+    prState = { state: "OPEN", headSha: PR_HEAD_WITH_NEW_COMMIT };
+    send.mockClear();
+    readPrState.mockClear();
+  });
+
+  it.each([
+    ["dono", "owner", 200],
+    ["quem trabalha no card", "autor", 200],
+    ["quem só vê o card", "leitor", 403],
+    ["quem não alcança o card", "outro", 404],
+  ] as const)("%s pede a rodada: %s", async (_case, who, status) => {
+    const w = await world();
+    const cardId = await analysisCardOf(w);
+    const res = await askRound(cardId, w[who]);
+    expect(res.statusCode).toBe(status);
+    if (status === 200) {
+      expect(res.json()).toEqual({ round: 2, delivered: true });
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(send.mock.calls[0]![1]).toContain("rodada 2");
+    } else {
+      expect(send).not.toHaveBeenCalled();
+    }
+  });
+
+  it("recusa vira 409 no formato de erro das rotas, com o código na frente da mensagem", async () => {
+    const w = await world();
+    const cardId = await analysisCardOf(w);
+    prState = { state: "OPEN", headSha: DELIVERED };
+    const res = await askRound(cardId, w.autor);
+    expect(res.statusCode).toBe(409);
+    expect(res.json()).toEqual({ error: expect.stringMatching(/^sem_commit_novo: /) });
+  });
+
+  it("card que não é de análise responde 404", async () => {
+    const w = await world();
+    const res = await askRound(w.cardId, w.autor);
+    expect(res.statusCode).toBe(404);
+    expect(res.json()).toEqual({ error: expect.stringMatching(/^nao_e_analise: /) });
+  });
+
+  it("painel lista as rodadas anteriores e libera o botão com commit novo", async () => {
+    const w = await world();
+    const cardId = await analysisCardOf(w);
+    await askRound(cardId, w.autor);
+    const analysisStore = await import("../services/review/analysisStore.js");
+    const round2: AnalysisReport = {
+      cardId, prUrl: ANALYSIS_PR.url, prNumber: 7, analysedSha: PR_HEAD_WITH_NEW_COMMIT, deliveredSha: PR_HEAD_WITH_NEW_COMMIT,
+      stage: "done", round: 2, summary: "s2", dimensions: ANALYSIS_DIMENSIONS.map((key) => ({ key, status: "ran" as const })),
+      findings: [], refutedCount: 0, updatedAt: 2,
+    };
+    await analysisStore.saveAnalysis(cardId, () => ({ report: round2, archiveCurrent: true }));
+    prState = { state: "OPEN", headSha: "c".repeat(40) };
+    const read = (await readAnalysis(cardId, w.autor)).json();
+    expect(read.analysis.round).toBe(2);
+    expect(read.previousRounds.map((previous: AnalysisReport) => previous.analysedSha)).toEqual([ANALYSED]);
+    expect(read.previousRounds[0]).toMatchObject({ verdict: "not_apt" });
+    expect(read.previousRounds[0].nextRound).toBeUndefined();
+    expect(read.canRequestRound).toBe(true);
+    expect((await readAnalysis(cardId, w.leitor)).json().canRequestRound).toBe(false);
+  });
+
+  it("sem commit novo, com rodada pedida ou com o card concluído o botão não aparece", async () => {
+    const w = await world();
+    prState = { state: "OPEN", headSha: DELIVERED };
+    const withoutNewCommit = await analysisCardOf(w);
+    expect((await readAnalysis(withoutNewCommit, w.autor)).json().canRequestRound).toBe(false);
+    prState = { state: "OPEN", headSha: PR_HEAD_WITH_NEW_COMMIT };
+    const asked = await analysisCardOf(w, { nextRound: { round: 2, sinceSha: DELIVERED, requestedBy: "autor", at: 1 } });
+    expect((await readAnalysis(asked, w.autor)).json().canRequestRound).toBe(false);
+    const concluded = await analysisCardOf(w);
+    await (await registry()).updateCard(concluded, { column: "done" });
+    expect((await readAnalysis(concluded, w.autor)).json().canRequestRound).toBe(false);
+  });
+
+  it("head do PR lido antes do relatório concluído não libera o botão: o card pode ter acabado de entregar", async () => {
+    const w = await world();
+    const cardId = await analysisCardOf(w, { stage: "analysed", deliveredSha: undefined });
+    await readAnalysis(cardId, w.autor);
+    const analysisStore = await import("../services/review/analysisStore.js");
+    const saved = (await analysisStore.getAnalysis(cardId))!;
+    const doneAfterTheRead = { ...saved, stage: "done" as const, deliveredSha: DELIVERED, updatedAt: Date.now() + 1_000 };
+    await analysisStore.saveAnalysis(cardId, () => ({ report: doneAfterTheRead, archiveCurrent: false }));
+    expect((await readAnalysis(cardId, w.autor)).json().canRequestRound).toBe(false);
+  });
+
+  it("PR fechado sem merge não libera o botão", async () => {
+    const w = await world();
+    prState = { state: "CLOSED", headSha: PR_HEAD_WITH_NEW_COMMIT };
+    const cardId = await analysisCardOf(w);
+    expect((await readAnalysis(cardId, w.autor)).json().canRequestRound).toBe(false);
+  });
+
+  it("análise aberta antes das rodadas (sem revisor guardado) não mostra o botão que recusaria", async () => {
+    const w = await world();
+    const cardId = await analysisCardOf(w);
+    const analysisStore = await import("../services/review/analysisStore.js");
+    const reg = await registry();
+    const legacy = await reg.createAnalysisCard({ projectId: w.projectId, accountSlug: undefined, prBranch: ANALYSIS_PR.branch, title: "Análise antiga" });
+    await reg.recordCardPr(legacy.id, ANALYSIS_PR);
+    const saved = (await analysisStore.getAnalysis(cardId))!;
+    await analysisStore.saveAnalysis(legacy.id, () => ({ report: { ...saved, cardId: legacy.id }, archiveCurrent: false }));
+    expect((await readAnalysis(legacy.id, w.owner)).json().canRequestRound).toBe(false);
+  });
+
+  it("vinte leituras seguidas do painel leem o GitHub uma vez", async () => {
+    const w = await world();
+    const cardId = await analysisCardOf(w);
+    await Array.from({ length: 20 }).reduce<Promise<unknown>>(async (previousRead) => {
+      await previousRead;
+      return await readAnalysis(cardId, w.autor);
+    }, Promise.resolve());
+    expect(readPrState).toHaveBeenCalledTimes(1);
   });
 });
