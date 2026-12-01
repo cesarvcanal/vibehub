@@ -60,6 +60,15 @@ export function reportRound(report: AnalysisReport): number {
   return report.round ?? 1;
 }
 
+export function nextRoundStartSha(report: AnalysisReport): string {
+  return report.deliveredSha ?? report.analysedSha;
+}
+
+export function canOpenNextRound(report: AnalysisReport, prHeadSha: string | undefined): boolean {
+  return report.stage === "done" && report.nextRound === undefined && prHeadSha !== undefined &&
+    prHeadSha.toLowerCase() !== nextRoundStartSha(report);
+}
+
 export interface AnalysisMergeRefusal {
   cardId: string;
   analysedSha: string;

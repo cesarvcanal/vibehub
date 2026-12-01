@@ -15,7 +15,9 @@ import { readPrState } from "../maestro/deliver.js";
 import { isBusy, sendToTerminal, SEND_READY_WAIT_MS } from "../maestro/maestro.js";
 import { logger } from "../../utils/logger.js";
 import { getSettings, type Settings } from "../settings/settings.js";
-import { reportRound, uncheckedDimensions, type AnalysisReport, type AnalysisRoundRequest } from "./analysisModel.js";
+import {
+  nextRoundStartSha, reportRound, uncheckedDimensions, type AnalysisReport, type AnalysisRoundRequest,
+} from "./analysisModel.js";
 import { findActiveAnalysisCard, inheritOpenFindings } from "./analysisReport.js";
 import {
   clearAnalysisRoundRequest, getAnalysis, getAnalysisRoles, saveAnalysisRoles, saveAnalysisRoundRequest,
@@ -352,7 +354,7 @@ async function roundStartSha(card: Card, pr: CardPr, current: AnalysisReport): P
   const github = await readPrState(card.id, pr.url);
   if (!github) throw new Error(`não deu para ler o estado do PR #${pr.number} no GitHub: tente de novo`);
   if (github.state !== "OPEN") throw new AnalysisRoundRefusal("pr_nao_aberta", `o PR #${pr.number} não está mais aberto`);
-  const startSha = current.deliveredSha ?? current.analysedSha;
+  const startSha = nextRoundStartSha(current);
   if (github.headSha.toLowerCase() === startSha) {
     throw new AnalysisRoundRefusal("sem_commit_novo", `o PR #${pr.number} não recebeu commit depois da rodada ${reportRound(current)}`);
   }

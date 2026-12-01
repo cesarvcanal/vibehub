@@ -40,6 +40,11 @@ const mergeGateRunStarts = new Map<string, number>();
 
 const GITHUB_SYNC_MS = 60_000;
 const lastGithubSync = new Map<string, number>();
+const prHeadSeen = new Map<string, string>();
+
+export function readPrHeadSeen(cardId: string): string | undefined {
+  return prHeadSeen.get(cardId);
+}
 
 export async function syncAnalysisWithGithub(cardId: string): Promise<void> {
   if (mergingCardIds.has(cardId)) return;
@@ -50,6 +55,7 @@ export async function syncAnalysisWithGithub(cardId: string): Promise<void> {
   if (now - (lastGithubSync.get(cardId) ?? 0) < GITHUB_SYNC_MS) return;
   lastGithubSync.set(cardId, now);
   const github = await readPrState(cardId, pr.url);
+  if (github) prHeadSeen.set(cardId, github.headSha.toLowerCase());
   if (github?.state !== "MERGED" || mergingCardIds.has(cardId)) return;
   await afterPrMerged(cardId, pr.url, pr.base, pr.branch);
   logger.info(
