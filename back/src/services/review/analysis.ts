@@ -313,11 +313,9 @@ async function coauthorTrailerOf(userId: string): Promise<string> {
   return `Co-authored-by: ${git.gitName} <${git.gitEmail}>`;
 }
 
-export const ANALYSIS_ROUND_REFUSALS = [
-  "nao_e_analise", "analise_concluida", "rodada_em_andamento", "revisao_ativa", "pr_nao_aberta", "sem_commit_novo",
-  "card_working", "sem_papeis", "pessoa_sem_acesso",
-] as const;
-export type AnalysisRoundRefusalCode = (typeof ANALYSIS_ROUND_REFUSALS)[number];
+type AnalysisRoundRefusalCode =
+  | "nao_e_analise" | "analise_concluida" | "rodada_em_andamento" | "revisao_ativa" | "pr_nao_aberta" | "sem_commit_novo"
+  | "card_working" | "sem_papeis" | "pessoa_sem_acesso";
 
 export class AnalysisRoundRefusal extends Error {
   constructor(readonly code: AnalysisRoundRefusalCode, detail: string, readonly status: 404 | 409 = 409) {
