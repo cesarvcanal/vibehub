@@ -79,6 +79,13 @@ export interface ReviewEventItem {
   isNew?: boolean;
 }
 
+export type IgnoredAnswerReason = "unknown" | "outside_fixing_round" | "not_awaiting_author";
+
+export interface IgnoredAnswer {
+  id: string;
+  reason: IgnoredAnswerReason;
+}
+
 export interface ReviewEvent {
   at: number;
   round: number;
@@ -86,6 +93,7 @@ export interface ReviewEvent {
   text: string;
   /** The findings the message is about. Absent in system messages and in those recorded before this field. */
   items?: ReviewEventItem[];
+  ignored?: IgnoredAnswer[];
   /** Who did it, in human messages (the username). */
   by?: string;
 }

@@ -3133,6 +3133,54 @@ describe("ferramentas MCP", () => {
     expect(send.mock.calls.at(-1)![0]).toBe(review.reviewerCardId);
   });
 
+  async function stuckOnRounds(o: Loaded) {
+    const { author, review } = await started(o);
+    await o.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [BLOCKER, SUGGESTION], headSha: SHA1, summary: "r1" });
+    await o.orch.submitAuthorResponse(author.id, { round: 1, items: [{ id: "f1", status: "contested", reply: "já redige" }], headSha: SHA2 });
+    await o.orch.submitReviewerRound(review.reviewerCardId, { round: 2, findings: [], verdicts: [{ id: "f1", status: "open" }], headSha: SHA2, summary: "r2" });
+    await o.orch.submitAuthorResponse(author.id, { round: 2, items: [{ id: "f1", status: "contested", reply: "cobre" }], headSha: SHA3 });
+    await o.orch.submitReviewerRound(review.reviewerCardId, { round: 3, findings: [], verdicts: [{ id: "f1", status: "open" }], headSha: SHA3, summary: "r3" });
+    expect((await o.store.getReview(review.id))?.phase).toBe("impasse");
+    return { author, review };
+  }
+
+  it("caso real (PR #633): no impasse, a resposta a bloqueante volta em ignored com o motivo, e o id gravado volta com o título", async () => {
+    const o = await load();
+    const { author, review } = await stuckOnRounds(o);
+    const call = await connect();
+
+    const answer = JSON.parse((await call("vibehub_review_respond", {
+      card: author.id, review: review.id, round: 3, headSha: SHA3,
+      items: [
+        { id: "f1", status: "fixed", commit: "c9", reply: "corrigido" },
+        { id: "f2", status: "fixed", commit: "c9", reply: "renomeado" },
+        { id: "f2", status: "fixed", commit: "c9", reply: "renomeado" },
+        { id: "f99", status: "fixed", commit: "c9", reply: "id deslocado" },
+      ],
+    })).text);
+
+    expect(answer.recorded).toEqual([{ id: "f2", title: "nome de variável confuso", status: "fixed" }]);
+    expect(answer.ignored).toEqual([
+      { id: "f1", title: "token vaza no log", reason: "outside_fixing_round" },
+      { id: "f99", reason: "unknown" },
+    ]);
+    expect(answer.unchanged).toEqual([]);
+  });
+
+  it("a mesma resposta de novo, fora da rodada, volta em unchanged: nem gravada, nem ignorada", async () => {
+    const o = await load();
+    const { author, review } = await stuckOnRounds(o);
+    const call = await connect();
+    const respond = async () => JSON.parse((await call("vibehub_review_respond", {
+      card: author.id, review: review.id, round: 3, headSha: SHA3, items: [{ id: "f2", status: "fixed", commit: "c9", reply: "renomeado" }],
+    })).text);
+
+    await respond();
+    const again = await respond();
+
+    expect(again).toMatchObject({ answered: 0, recorded: [], ignored: [], unchanged: ["f2"] });
+  });
+
   it("vibehub_review_submit e vibehub_review_respond levam a rodada adiante e validam severidade, prova e status", async () => {
     const o = await load();
     const { author, review } = await started(o);

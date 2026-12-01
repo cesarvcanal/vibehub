@@ -14,7 +14,9 @@ import { relayCardActor, actAsParticipant, senderCardUserId } from "../services/
 import { announcePreview } from "../services/preview/announce.js";
 import { recordLearning } from "../services/brain/learn.js";
 import { moveCards, AGENT_MOVABLE_COLUMNS, MOVE_BATCH_MAX } from "./cardMove.js";
-import { submitReviewerRound, submitAuthorResponse, reviewToolAnswer, HEAD_SHA_RE } from "../services/review/orchestrator.js";
+import {
+  submitReviewerRound, submitAuthorResponse, reviewToolAnswer, readAuthorAnswerOutcome, HEAD_SHA_RE,
+} from "../services/review/orchestrator.js";
 import { MAX_ROUNDS, cardsToConclude } from "../services/review/model.js";
 import { attachPrs } from "../services/review/attach.js";
 import { startReviewByAgent } from "../services/review/start.js";
@@ -757,8 +759,10 @@ export function registerMaestroTools(server: McpServer, actor: string): void {
         "wontfix is for suggestions and improvements only) — in the fixing round AND later, also after the review is ready " +
         "(e.g. you were asked to apply them): that closes them on the panel without opening a round. " +
         "Answers to closed items are ignored. Calling twice is harmless. This never merges; the merge is a human button " +
-        "(the merger's). Returns the review's phase, `next` and `answered` (how many items this call " +
-        "recorded; a repeated answer records nothing), or { error }.",
+        "(the merger's). Returns the review's phase, " +
+        "`next`, `answered` (how many items this call recorded), `recorded` (each id recorded, with its title: check it " +
+        "is the finding you meant), `ignored` (id and reason: unknown, outside_fixing_round, not_awaiting_author) and " +
+        "`unchanged` (a repeated answer records nothing), or { error }.",
       inputSchema: {
         card: z.string().describe("your own card id — the $VIBEHUB_CARD_ID of this (author) terminal"),
         review: z.string().optional().describe("the review id from the prompt"),
@@ -777,9 +781,7 @@ export function registerMaestroTools(server: McpServer, actor: string): void {
         const { card, review, ...payload } = a;
         const since = Date.now();
         const after = await submitAuthorResponse(card, { ...payload, reviewId: review });
-        // What THIS call recorded: the items of the author's message recorded now (a repeated one is not recorded).
-        const answered = after.log.filter((e) => e.who === "author" && e.at >= since).reduce((n, e) => n + (e.items?.length ?? 0), 0);
-        return ok({ ...reviewToolAnswer(after, "author", a.round), answered });
+        return ok({ ...reviewToolAnswer(after, "author", a.round), ...readAuthorAnswerOutcome(after, since, a.items.map((it) => it.id)) });
       } catch (e) {
         return fail(e);
       }
