@@ -8,7 +8,7 @@ export function FindingsSummary({ summary }: { summary: FindingProgressSummary }
     summary.stuck > 0 ? t("review.summary.stuck", { n: summary.stuck }) : null,
     summary.questions > 0 ? t("review.summary.questions", { n: summary.questions }) : null,
   ].filter((part) => part !== null);
-  const withHumanText = withHumanParts.length > 1
+  const withHumanText = withHumanParts.length > 0
     ? `${t("review.summary.withHuman", { n: summary.withHuman })} (${withHumanParts.join(t("review.summary.and"))})`
     : t("review.summary.withHuman", { n: summary.withHuman });
   const standingParts: { key: string; count: number; tone: BadgeTone; text: string }[] = [
