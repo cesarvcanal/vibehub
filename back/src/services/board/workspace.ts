@@ -686,12 +686,6 @@ interface ProvisionResult {
 }
 
 /**
- * The card can be DELETED while its open script runs (a clone takes minutes; the purge does not
- * wait for the provisioning lock). Its purge then killed and erased what existed at the time — and
- * the script went on to create the worktree and a tmux session with `claude` in it, for a card
- * nobody can see any more. So whoever provisioned it tears it
- * down, and THROWS "card not found" when it did. Still there = returns, nothing touched.
- *
  * A teardown that fails (typically the runner that just failed the script) is logged, not thrown:
  * the answer is still "this card is gone", and the files are what `sweepOrphanCardData` collects.
  */
@@ -1393,7 +1387,7 @@ export function buildKillSessionScript(containerName: string, sessions: string[]
  * script, which ends the card's sessions in its own exec right before erasing (see
  * {@link purgeCardWorkspace}). Every line is `|| true`-shaped. PURE.
  */
-export function killSessionLines(sessions: readonly string[]): string[] {
+function killSessionLines(sessions: readonly string[]): string[] {
   return [
     // Every pid whose ancestry reaches a pane pid, panes included. One ps snapshot per pane; awk
     // walks each pid up the ppid chain (pgrep is not guaranteed in the image). A pid whose chain
@@ -1451,9 +1445,6 @@ export interface KillSessionOpts {
  * Several cards go in one script on purpose: "restart everything" used to fire one `docker exec`
  * per card at the runner simultaneously — thirty of them for thirty cards, each with its own
  * one-second grace — which is the burst the purge's sequential loop exists to avoid.
- *
- * The card DELETE uses this one: a kill that did not happen there is a `claude` left running for a
- * card that no longer exists — so the purge must report it instead of claiming a clean deletion.
  */
 export async function killCardSessionOrThrow(
   cards: Card | readonly Card[],

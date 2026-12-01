@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { Readable } from "node:stream";
+import { createServer, type AddressInfo } from "node:net";
 import { pathWithFakeDocker } from "../../testkit/fakeDocker.js";
 
 /**
@@ -87,6 +88,26 @@ afterEach(async () => {
 
 const scripts = (): string[] => runScript.mock.calls.map((c) => String(c[0]));
 const allScripts = (): string => scripts().join("\n");
+
+const OWN_STATUS_URL = "http://vibehub:3010/api/runner/status";
+
+function spawnCardProcess(cardId: string, ownerStatusUrl: string): void {
+  const child = spawn("sleep", ["30"], {
+    env: { ...process.env, VIBEHUB_CARD_ID: cardId, VIBEHUB_STATUS_URL: ownerStatusUrl },
+    stdio: "ignore",
+  });
+  onTestFinished(() => {
+    child.kill("SIGKILL");
+  });
+}
+
+async function listRunnerOrphans(): Promise<import("./purge.js").OrphanEntry[]> {
+  const listing = execFileSync("bash", ["-c", purge.buildOrphanListScript(CONTAINER, OWN_STATUS_URL)], {
+    encoding: "utf8",
+    env: { ...process.env, PATH: await pathWithFakeDocker() },
+  });
+  return purge.parseOrphanListing(listing);
+}
 
 async function seed() {
   const project = await reg.createProject({
@@ -507,7 +528,10 @@ describe("planOrphanPurge (the whole safety of the sweep lives here)", () => {
     ...over,
   });
   const OLD = 0; // epoch: as old as it gets
-  const entry = (kind: import("./purge.js").OrphanKind, path: string, mtimeMs = OLD) => ({ kind, path, mtimeMs });
+  const entry = (kind: import("./purge.js").FileOrphanKind, path: string, mtimeMs = OLD) => ({ kind, path, mtimeMs });
+  const processEntry = (cardId: string, startedAtMs = OLD) => ({ kind: "process" as const, cardId, startedAtMs });
+  const purgedPaths = (plan: import("./purge.js").OrphanPlan): string[] =>
+    plan.purge.flatMap((orphan) => (orphan.kind === "process" ? [] : [orphan.path]));
   const NOW = 10 * 60 * 60_000;
 
   it("keeps what a LIVE card owns and takes only the rest", () => {
@@ -534,7 +558,7 @@ describe("planOrphanPurge (the whole safety of the sweep lives here)", () => {
       }),
       { now: NOW },
     );
-    expect(plan.purge.map((e) => e.path)).toEqual([
+    expect(purgedPaths(plan)).toEqual([
       `/work/.uploads/${gone}`,
       `/root/.vibehub/gh/${gone}.token`,
       "/work/.browser/card-bbbbbbbb",
@@ -556,8 +580,8 @@ describe("planOrphanPurge (the whole safety of the sweep lives here)", () => {
       live({ ids: new Set([mine]) }),
       { now: NOW },
     );
-    expect(plan.purge.map((e) => e.path)).toEqual([`/root/.vibehub/git/${gone}.gitconfig`]);
-    expect(purge.buildOrphanListScript("vibehub-runner")).toContain("/root/.vibehub/git");
+    expect(purgedPaths(plan)).toEqual([`/root/.vibehub/git/${gone}.gitconfig`]);
+    expect(purge.buildOrphanListScript("vibehub-runner", OWN_STATUS_URL)).toContain("/root/.vibehub/git");
   });
 
   it("o /tmp de um card que não existe mais e as saídas de tarefa de um card morto saem; os de card vivo e os de fora ficam", () => {
@@ -576,45 +600,25 @@ describe("planOrphanPurge (the whole safety of the sweep lives here)", () => {
       live({ ids: new Set([mine]), transcriptDirs: new Set(["-work-acme--erp-aux-worktrees-vivo"]) }),
       { now: NOW },
     );
-    expect(plan.purge.map((orphan) => orphan.path)).toEqual([
+    expect(purgedPaths(plan)).toEqual([
       `/tmp/vibehub/${gone}`,
       "/tmp/claude-0/-work-acme--erp-aux-worktrees-morto",
     ]);
-    const listing = purge.buildOrphanListScript("vibehub-runner");
+    const listing = purge.buildOrphanListScript("vibehub-runner", OWN_STATUS_URL);
     expect(listing).toContain("-printf 'tmp\\t%p\\t%T@\\n'");
     expect(listing).toContain("find /tmp/claude-[0-9]* -mindepth 1 -maxdepth 1 -type d -printf 'task-output");
     expect(purge.parseOrphanListing(`tmp\t/tmp/vibehub/${gone}\t1.5\ntask-output\t/tmp/claude-0/x\t2\n`).map((orphan) => orphan.kind)).toEqual(["tmp", "task-output"]);
-  });
-
-  it("os terminais de um card que não existe mais saem; os do card vivo e os de fora ficam", () => {
-    const mine = "aaaaaaaa-0000-0000-0000-000000000000";
-    const plan = purge.planOrphanPurge(
-      [
-        entry("session", "card-aaaaaaaa"),
-        entry("session", "card-aaaaaaaa-sh"),
-        entry("session", "preview-aaaaaaaa-5173"),
-        entry("session", "card-bbbbbbbb"),
-        entry("session", "card-bbbbbbbb-sh"),
-        entry("session", "preview-bbbbbbbb-5173"),
-        entry("session", "login"),
-        entry("session", "card-bbbbbbbb-outra"),
-        entry("session", "card-bb"),
-      ],
-      live({ ids: new Set([mine]) }),
-      { now: NOW },
-    );
-    expect(plan.purge.map((orphan) => orphan.path)).toEqual(["card-bbbbbbbb", "card-bbbbbbbb-sh", "preview-bbbbbbbb-5173"]);
   });
 
   it("os processos de um card que não existe mais saem; os do card vivo ficam", () => {
     const mine = "aaaaaaaa-0000-0000-0000-000000000000";
     const gone = "bbbbbbbb-0000-0000-0000-000000000000";
     const plan = purge.planOrphanPurge(
-      [entry("process", mine), entry("process", gone), entry("process", "nao e id")],
+      [processEntry(mine), processEntry(gone), processEntry("nao e id")],
       live({ ids: new Set([mine]) }),
       { now: NOW },
     );
-    expect(plan.purge.map((orphan) => orphan.path)).toEqual([gone]);
+    expect(plan.purge).toEqual([processEntry(gone)]);
   });
 
   it("a conversation started in a SUBDIRECTORY of a live card's worktree is the live card's too", () => {
@@ -627,7 +631,7 @@ describe("planOrphanPurge (the whole safety of the sweep lives here)", () => {
       live({ transcriptDirs: new Set(["-work-acme--erp-aux-worktrees-vivo"]) }),
       { now: NOW },
     );
-    expect(plan.purge.map((e) => e.path)).toEqual(["/root/.claude/projects/-work-acme--erp-aux-worktrees-morto-back"]);
+    expect(purgedPaths(plan)).toEqual(["/root/.claude/projects/-work-acme--erp-aux-worktrees-morto-back"]);
   });
 
   it("NEVER touches what is not recognisably a card artifact", () => {
@@ -650,11 +654,10 @@ describe("planOrphanPurge (the whole safety of the sweep lives here)", () => {
   });
 
   it.each([
-    ["upload", "/work/.uploads/bbbbbbbb-0000-0000-0000-000000000000"],
-    ["session", "card-bbbbbbbb"],
-    ["process", "bbbbbbbb-0000-0000-0000-000000000000"],
-  ] as const)("respects the GRACE window — a card being created right now cannot be swept (%s)", (kind, path) => {
-    const plan = purge.planOrphanPurge([entry(kind, path, NOW - 60_000)], live(), {
+    ["upload", entry("upload", "/work/.uploads/bbbbbbbb-0000-0000-0000-000000000000", NOW - 60_000)],
+    ["process", processEntry("bbbbbbbb-0000-0000-0000-000000000000", NOW - 60_000)],
+  ] as const)("respects the GRACE window — a card being created right now cannot be swept (%s)", (_kind, youngEntry) => {
+    const plan = purge.planOrphanPurge([youngEntry], live(), {
       now: NOW,
       graceMs: purge.SWEEP_GRACE_MS,
     });
@@ -715,8 +718,8 @@ describe("the sweep's scripts", () => {
     expect(s).toContain(`'["/work/acme--erp-aux-worktrees/vivo-1a2b"]'`);
   });
 
-  it("lists every candidate with its mtime and tolerates every missing root", () => {
-    const s = purge.buildOrphanListScript(CONTAINER);
+  it("lists every candidate and tolerates every missing root", () => {
+    const s = purge.buildOrphanListScript(CONTAINER, OWN_STATUS_URL);
     expect(s).toContain("/work/.uploads");
     expect(s).toContain("/work/.browser");
     expect(s).toContain("/root/.vibehub/gh");
@@ -735,47 +738,78 @@ describe("the sweep's scripts", () => {
         "upload\trelative/path\t1790000003", // not absolute
         "upload\t/work/.uploads/bbb\tnot-a-number",
         "garbage",
-        "session\tcard-bbbbbbbb\t1790000004",
         "process\tbbbbbbbb-0000-0000-0000-000000000000\t1790000005",
       ].join("\n"),
     );
     expect(parsed).toEqual([
       { kind: "upload", path: "/work/.uploads/aaa", mtimeMs: 1790000000500 },
       { kind: "browser", path: "/work/.browser/card-aa", mtimeMs: 1790000001000 },
-      { kind: "session", path: "card-bbbbbbbb", mtimeMs: 1790000004000 },
-      { kind: "process", path: "bbbbbbbb-0000-0000-0000-000000000000", mtimeMs: 1790000005000 },
+      { kind: "process", cardId: "bbbbbbbb-0000-0000-0000-000000000000", startedAtMs: 1790000005000 },
     ]);
   });
 
-  it("a listagem acha o processo de um card pelo VIBEHUB_CARD_ID e diz quando ele nasceu", async () => {
+  it("a listagem acha o processo de um card deste vibehub pelo VIBEHUB_CARD_ID e diz quando o mais antigo nasceu", async () => {
+    const cardId = randomUUID();
+    spawnCardProcess(cardId, OWN_STATUS_URL);
+    await new Promise((resolve) => setTimeout(resolve, 3_000));
+    const youngerSpawnedAt = Date.now();
+    spawnCardProcess(cardId, OWN_STATUS_URL);
+
+    const found = (await listRunnerOrphans()).flatMap((orphan) =>
+      orphan.kind === "process" && orphan.cardId === cardId ? [orphan] : [],
+    );
+
+    expect(found).toHaveLength(1);
+    expect(found[0]?.startedAtMs).toBeLessThan(youngerSpawnedAt - 1_500);
+  });
+
+  it("a listagem deixa de fora o processo de card sem o endereço do vibehub que o abriu", async () => {
     const cardId = randomUUID();
     const child = spawn("sleep", ["30"], { env: { ...process.env, VIBEHUB_CARD_ID: cardId }, stdio: "ignore" });
     onTestFinished(() => {
       child.kill("SIGKILL");
     });
-    const startedAt = Date.now();
-    const listing = execFileSync("bash", ["-c", purge.buildOrphanListScript(CONTAINER)], {
-      encoding: "utf8",
-      env: { ...process.env, PATH: await pathWithFakeDocker() },
-    });
 
-    const found = purge.parseOrphanListing(listing).filter((orphan) => orphan.path === cardId);
+    const listedCards = (await listRunnerOrphans()).flatMap((orphan) => (orphan.kind === "process" ? [orphan.cardId] : []));
 
-    expect(found).toHaveLength(1);
-    expect(found[0]?.kind).toBe("process");
-    expect(Math.abs((found[0]?.mtimeMs ?? 0) - startedAt)).toBeLessThan(5_000);
+    expect(listedCards).not.toContain(cardId);
   });
 
-  it("mata os terminais e os processos do card morto antes de apagar os arquivos dele", () => {
+  it("a listagem só traz processo de card deste vibehub ou de um vibehub de teste que já morreu", async () => {
+    const liveTestBack = createServer();
+    await new Promise<void>((resolve) => liveTestBack.listen(0, "127.0.0.1", resolve));
+    onTestFinished(() => {
+      liveTestBack.close();
+    });
+    const liveTestBackPort = (liveTestBack.address() as AddressInfo).port;
+    const deadTestBack = createServer();
+    await new Promise<void>((resolve) => deadTestBack.listen(0, "127.0.0.1", resolve));
+    const deadTestBackPort = (deadTestBack.address() as AddressInfo).port;
+    await new Promise<void>((resolve) => deadTestBack.close(() => resolve()));
+    const ownCard = randomUUID();
+    const deadTestCard = randomUUID();
+    const liveTestCard = randomUUID();
+    const otherInstallationCard = randomUUID();
+    spawnCardProcess(ownCard, OWN_STATUS_URL);
+    spawnCardProcess(deadTestCard, `http://127.0.0.1:${deadTestBackPort}/api/runner/status`);
+    spawnCardProcess(liveTestCard, `http://127.0.0.1:${liveTestBackPort}/api/runner/status`);
+    spawnCardProcess(otherInstallationCard, "http://outro.vibehub/api/runner/status");
+
+    const listedCards = (await listRunnerOrphans()).flatMap((orphan) => (orphan.kind === "process" ? [orphan.cardId] : []));
+
+    expect(listedCards).toContain(ownCard);
+    expect(listedCards).toContain(deadTestCard);
+    expect(listedCards).not.toContain(liveTestCard);
+    expect(listedCards).not.toContain(otherInstallationCard);
+  });
+
+  it("mata os processos do card morto antes de apagar os arquivos dele", () => {
     const gone = "bbbbbbbb-0000-0000-0000-000000000000";
     const sweepScript = purge.buildOrphanPurgeScript(CONTAINER, [
       { kind: "upload", path: `/work/.uploads/${gone}`, mtimeMs: 0 },
-      { kind: "session", path: "card-bbbbbbbb", mtimeMs: 0 },
-      { kind: "process", path: gone, mtimeMs: 0 },
+      { kind: "process", cardId: gone, startedAtMs: 0 },
     ]);
-    expect(sweepScript).toContain("tmux kill-session -t 'card-bbbbbbbb'");
     expect(sweepScript).toContain(`'VIBEHUB_CARD_ID=${gone}'`);
-    expect(sweepScript.indexOf("tmux kill-session")).toBeLessThan(sweepScript.indexOf("rm -rf"));
     expect(sweepScript.indexOf("VIBEHUB_CARD_ID=")).toBeLessThan(sweepScript.indexOf("rm -rf"));
   });
 
@@ -790,7 +824,7 @@ describe("the sweep's scripts", () => {
     });
     const orphanExit = new Promise<NodeJS.Signals | null>((resolve) => orphan.once("exit", (_code, signal) => resolve(signal)));
 
-    execFileSync("bash", ["-c", purge.buildOrphanPurgeScript(CONTAINER, [{ kind: "process", path: gone, mtimeMs: 0 }])], {
+    execFileSync("bash", ["-c", purge.buildOrphanPurgeScript(CONTAINER, [{ kind: "process", cardId: gone, startedAtMs: 0 }])], {
       env: { ...process.env, PATH: await pathWithFakeDocker() },
     });
 
@@ -799,12 +833,10 @@ describe("the sweep's scripts", () => {
     expect(alive.signalCode).toBeNull();
   });
 
-  it.each([
-    ["session", "login"],
-    ["session", "card-bbbbbbbb; reboot"],
-    ["process", "bbbbbbbb'; reboot; '"],
-  ] as const)("recusa um %s que não tem a forma de um card (%s)", (kind, path) => {
-    expect(() => purge.buildOrphanPurgeScript(CONTAINER, [{ kind, path, mtimeMs: 0 }])).toThrow(/invalid/);
+  it("recusa um processo cujo id não tem a forma de um id de card", () => {
+    expect(() =>
+      purge.buildOrphanPurgeScript(CONTAINER, [{ kind: "process", cardId: "bbbbbbbb'; reboot; '", startedAtMs: 0 }]),
+    ).toThrow(/invalid/);
   });
 
   it("deletes a transcript with its todos, and a worktree with its registration and branch", () => {
