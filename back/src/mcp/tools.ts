@@ -19,6 +19,7 @@ import { MAX_ROUNDS, cardsToConclude } from "../services/review/model.js";
 import { attachPrs } from "../services/review/attach.js";
 import { startReviewByAgent } from "../services/review/start.js";
 import { recordAnalysisReport } from "../services/review/analysisReport.js";
+import { requestAnalysisRound } from "../services/review/analysis.js";
 import {
   ANALYSIS_DIMENSIONS, ANALYSIS_SEVERITIES, ANALYSIS_STAGES, ANALYSIS_STEP_KINDS, DIMENSION_RUN_STATUSES, RECHECK_OUTCOMES,
   type AnalysisStepInput,
@@ -803,8 +804,9 @@ export function registerMaestroTools(server: McpServer, actor: string): void {
         "only when the Workflow could not run and nothing was recorded yet; `analysed` ONCE, right after the fleet's " +
         "judgment; `done` at the end with the SAME headSha, dimensions and findings as `analysed` (same severity and " +
         "dimension), changing only each finding's status (fixed + commit, decided + decision (a question the person " +
-        "answered without asking for a change), or open); after the person answers, or after any fix delivered later, " +
-        "`done` is sent again. Out of " +
+        "answered without asking for a change), or open), plus `deliveredSha` (git rev-parse HEAD after your last " +
+        "vibehub_deliver); after the person answers, or after any fix delivered later, `done` is sent again. In a new " +
+        "round (vibehub_analysis_round), `analysed` carries `round` and the `sinceSha` the fleet used. Out of " +
         "order or a rewritten fleet " +
         "result is refused. Returns the stored report, or { error } saying what to fix.",
       inputSchema: analysisReportFields.shape,
@@ -813,6 +815,29 @@ export function registerMaestroTools(server: McpServer, actor: string): void {
       try {
         const { card, ...report } = analysisReportInput.parse(a);
         return ok(await recordAnalysisReport(card, report));
+      } catch (e) {
+        return fail(e);
+      }
+    },
+  );
+
+  server.registerTool(
+    "vibehub_analysis_round",
+    {
+      description:
+        "PR ANALYSIS, a NEW ROUND on the same card: call it when the person asks, in the chat of a PR analysis card " +
+        "whose analysis is concluded, to analyse again what changed in the PR (\"analisa de novo\", \"o que mudou\", " +
+        "\"nova rodada\"). Only the analysis card calls it (`card` = YOUR OWN $VIBEHUB_CARD_ID). The server checks that " +
+        "the round can start (concluded, PR still open, new commits since the last round, no PR review running) and " +
+        "returns { round, sinceSha?, prompt }: follow `prompt` in this same turn, step by step, as a fresh analysis — " +
+        "the fleet reads only what changed since `sinceSha` (the whole PR when it is absent). Asking again while the " +
+        "round has not started returns the same prompt. Returns { error } with the reason when the round cannot start.",
+      inputSchema: { card: z.string().describe("your own card id — the $VIBEHUB_CARD_ID of this analysis terminal") },
+    },
+    async (a) => {
+      try {
+        const asked = await requestAnalysisRound(a.card, `card:${a.card}`);
+        return ok({ round: asked.request.round, ...(asked.request.sinceSha ? { sinceSha: asked.request.sinceSha } : {}), prompt: asked.prompt });
       } catch (e) {
         return fail(e);
       }
