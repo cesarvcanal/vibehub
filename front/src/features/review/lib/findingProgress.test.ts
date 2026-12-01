@@ -101,7 +101,7 @@ describe("summarizeFindingProgress — os números do painel e o que cada um som
     const refuted = finding({ id: "z", severity: "refuted" });
     const review = reviewOf([...stuck, ...questions, ...withAuthor, ...confirmed, refuted], [], { phase: "impasse", round: 3 });
 
-    expect(summarizeFindingProgress(review)).toEqual({
+    expect(summarizeFindingProgress(review, readFindingProgress(review))).toEqual({
       standing: 49, withHuman: 37, stuck: 32, questions: 5, unanswered: 12, contested: 0, answered: 0,
       claimedFixed: 0, fixed: 4, closed: 0, refuted: 1, newInLastCheck: 0,
     });
@@ -115,7 +115,7 @@ describe("summarizeFindingProgress — os números do painel e o que cada um som
       { at: 0, round: 2, who: "system", text: "fixing" },
     ]);
 
-    expect(summarizeFindingProgress(review).newInLastCheck).toBe(2);
+    expect(summarizeFindingProgress(review, readFindingProgress(review)).newInLastCheck).toBe(2);
   });
 });
 

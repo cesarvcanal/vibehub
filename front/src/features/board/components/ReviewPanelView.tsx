@@ -19,8 +19,9 @@ import { cn } from "@/lib/utils";
 import { listDecisionChoices } from "@/features/review/lib/decisionChoices";
 import type { DecisionChoice, DecisionStanding } from "@/features/review/types/decisionChoice";
 import { FindingsSummary } from "@/features/review/components/FindingsSummary";
-import { readFindingOrigins, readFindingProgress } from "@/features/review/lib/findingProgress";
-import type { FindingOrigin, FindingProgress } from "@/features/review/types/findingProgress";
+import { FindingOriginLine } from "@/features/review/components/FindingOriginLine";
+import { readFindingOrigins, readFindingProgress, summarizeFindingProgress } from "@/features/review/lib/findingProgress";
+import type { FindingOrigin, FindingProgress, FindingProgressSummary } from "@/features/review/types/findingProgress";
 
 /**
  * What the PR review's panel DRAWS, from props alone: the review, who is working right now, who may
@@ -76,8 +77,9 @@ export function ReviewPanelView(props: ReviewPanelViewProps) {
   const pending = new Set(pendingQuestions(review.findings).map((f) => f.id));
   const keptStuck = new Set(review.findings.filter((f) => stuck.has(f.id) && f.humanDecision === "keep").map((f) => f.id));
   // What the review waits on people for (anybody's), and how much of it this person can decide.
-  const stuckWaiting = review.findings.filter((f) => stuck.has(f.id) && !keptStuck.has(f.id)).length;
-  const waitingOnPeople = pending.size + stuckWaiting;
+  const progressById = readFindingProgress(review);
+  const progressSummary = summarizeFindingProgress(review, progressById);
+  const waitingOnPeople = progressSummary.withHuman;
   const decisionsHere = actions.decide ? waitingOnPeople : 0;
   const [chosen, setTab] = React.useState<Tab | null>(initialTab ?? null);
   const tab: Tab = chosen ?? (decisionsHere > 0 ? "findings" : "agents");
@@ -124,8 +126,8 @@ export function ReviewPanelView(props: ReviewPanelViewProps) {
       {review.phase === "ready" ? <MergeGateBanner review={review} /> : null}
       <DecisionBanner
         review={review}
-        stuckWaiting={stuckWaiting}
-        questionsWaiting={pending.size}
+        stuckWaiting={progressSummary.stuck}
+        questionsWaiting={progressSummary.questions}
         mine={decisionsHere > 0}
         reviewer={nameOf(review.reviewerUserId)}
         onGo={() => {
@@ -155,6 +157,8 @@ export function ReviewPanelView(props: ReviewPanelViewProps) {
       <div role="tabpanel" hidden={tab !== "findings"} className={cn("min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden [overflow-wrap:anywhere]", tab !== "findings" && "hidden")}>
         <FindingsList
           review={review}
+          progressById={progressById}
+          progressSummary={progressSummary}
           busy={busy}
           decisionStandingOf={decisionStandingOf}
           canRequest={actions.request}
@@ -371,9 +375,11 @@ function emptyFindingsTextKey(review: Review): string {
 }
 
 function FindingsList({
-  review, busy, decisionStandingOf, canRequest, onDecide, onDecideSuggestions,
+  review, progressById, progressSummary, busy, decisionStandingOf, canRequest, onDecide, onDecideSuggestions,
 }: {
   review: Review;
+  progressById: Map<string, FindingProgress>;
+  progressSummary: FindingProgressSummary;
   busy: boolean;
   decisionStandingOf: (f: Finding) => DecisionStanding | null;
   canRequest: boolean;
@@ -404,7 +410,6 @@ function FindingsList({
   const pending = review.findings.filter(findingIsOpen);
   const resolved = review.findings.filter((f) => !findingIsOpen(f));
   const [showResolved, setShowResolved] = React.useState(false);
-  const progressById = readFindingProgress(review);
   const originById = readFindingOrigins(review);
 
   if (review.findings.length === 0) {
@@ -419,7 +424,7 @@ function FindingsList({
   }
   return (
     <div className="space-y-4 py-1 pr-1">
-      <FindingsSummary review={review} />
+      <FindingsSummary summary={progressSummary} />
       {pending.length === 0 ? (
         <p className="py-4 text-center text-xs text-muted-foreground">{t("review.list.allResolved")}</p>
       ) : null}
@@ -681,32 +686,6 @@ function FindingCard({
 
       {deciding ? <DecisionBox findingId={f.id} choices={choices} busy={busy} onDecide={onDecide} /> : null}
     </li>
-  );
-}
-
-const PROGRESS_TEXT: Record<FindingProgress, string | null> = {
-  with_human: "review.progress.with_human",
-  unanswered: "review.progress.unanswered",
-  answered: "review.progress.answered",
-  contested: "review.progress.contested",
-  claimed_fixed: "review.progress.claimed_fixed",
-  fixed: "review.progress.fixed",
-  closed: null,
-  refuted: null,
-};
-
-function FindingOriginLine({ origin, progress }: { origin: FindingOrigin; progress: FindingProgress }) {
-  const t = useT();
-  const born = t("review.origin.born", {
-    round: origin.round,
-    extraCheck: origin.extraCheck !== undefined ? t("review.origin.extraCheck", { n: origin.extraCheck }) : "",
-    commit: origin.sha !== undefined ? t("review.origin.commit", { sha: origin.sha.slice(0, 7) }) : "",
-  });
-  const progressKey = PROGRESS_TEXT[progress];
-  return (
-    <p data-testid="finding-origin" className="text-[11px] text-muted-foreground">
-      {progressKey ? `${born} ${t(progressKey)}` : born}
-    </p>
   );
 }
 

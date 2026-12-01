@@ -1,11 +1,9 @@
 import { Badge, type BadgeTone } from "@/components/ui/badge";
-import type { Review } from "@/api/types";
 import { useT } from "@/i18n";
-import { summarizeFindingProgress } from "@/features/review/lib/findingProgress";
+import type { FindingProgressSummary } from "@/features/review/types/findingProgress";
 
-export function FindingsSummary({ review }: { review: Review }) {
+export function FindingsSummary({ summary }: { summary: FindingProgressSummary }) {
   const t = useT();
-  const summary = summarizeFindingProgress(review);
   const withHumanParts = [
     summary.stuck > 0 ? t("review.summary.stuck", { n: summary.stuck }) : null,
     summary.questions > 0 ? t("review.summary.questions", { n: summary.questions }) : null,

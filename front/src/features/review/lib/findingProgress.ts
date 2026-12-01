@@ -8,45 +8,42 @@ function readLastMentionBy(log: ReviewEvent[], who: ReviewEvent["who"]): Map<str
   );
 }
 
-function readWaitingOnHuman(review: Review): { stuck: Finding[]; questions: Finding[] } {
-  const stuck = review.phase === "impasse" ? stuckItems(review.findings).filter((f) => f.humanDecision !== "keep") : [];
-  return { stuck, questions: pendingQuestions(review.findings) };
+function readWaitingOnHumanIds(review: Review): Set<string> {
+  const stuck = review.phase === "impasse" ? stuckItems(review.findings).filter((finding) => finding.humanDecision !== "keep") : [];
+  return new Set([...stuck, ...pendingQuestions(review.findings)].map((finding) => finding.id));
 }
 
 export function readFindingProgress(review: Review): Map<string, FindingProgress> {
   const lastAuthorMention = readLastMentionBy(review.log, "author");
   const lastReviewerMention = readLastMentionBy(review.log, "reviewer");
-  const { stuck, questions } = readWaitingOnHuman(review);
-  const withHuman = new Set([...stuck, ...questions].map((f) => f.id));
-  const authorSpokeLast = (f: Finding) => (lastAuthorMention.get(f.id) ?? -1) > (lastReviewerMention.get(f.id) ?? -1);
+  const withHuman = readWaitingOnHumanIds(review);
+  const authorSpokeLast = (finding: Finding) => (lastAuthorMention.get(finding.id) ?? -1) > (lastReviewerMention.get(finding.id) ?? -1);
 
-  const progressOf = (f: Finding): FindingProgress => {
-    if (f.severity === "refuted") return "refuted";
-    if (withHuman.has(f.id)) return "with_human";
-    if (findingIsOpen(f)) {
-      if (f.status === "contested") return "contested";
-      return authorSpokeLast(f) ? "answered" : "unanswered";
+  const progressOf = (finding: Finding): FindingProgress => {
+    if (finding.severity === "refuted") return "refuted";
+    if (withHuman.has(finding.id)) return "with_human";
+    if (findingIsOpen(finding)) {
+      if (finding.status === "contested") return "contested";
+      return authorSpokeLast(finding) ? "answered" : "unanswered";
     }
-    if (f.status === "fixed") return authorSpokeLast(f) ? "claimed_fixed" : "fixed";
+    if (finding.status === "fixed") return authorSpokeLast(finding) ? "claimed_fixed" : "fixed";
     return "closed";
   };
-  return new Map(review.findings.map((f) => [f.id, progressOf(f)]));
+  return new Map(review.findings.map((finding) => [finding.id, progressOf(finding)]));
 }
 
-function readLastReviewerItems(log: ReviewEvent[]): NonNullable<ReviewEvent["items"]> {
-  const lastReviewerEvent = log.findLast((event) => event.who === "reviewer" && event.items !== undefined);
-  return lastReviewerEvent?.items ?? [];
-}
-
-export function summarizeFindingProgress(review: Review): FindingProgressSummary {
-  const progress = [...readFindingProgress(review).values()];
-  const count = (state: FindingProgress) => progress.filter((p) => p === state).length;
-  const { stuck, questions } = readWaitingOnHuman(review);
+export function summarizeFindingProgress(review: Review, progressById: Map<string, FindingProgress>): FindingProgressSummary {
+  const states = [...progressById.values()];
+  const count = (state: FindingProgress) => states.filter((progress) => progress === state).length;
+  const withHumanFindings = review.findings.filter((finding) => progressById.get(finding.id) === "with_human");
+  const questions = withHumanFindings.filter((finding) => finding.severity === "question" && !finding.humanDecision).length;
+  const lastReviewerEvent = review.log.findLast((event) => event.who === "reviewer" && event.items !== undefined);
+  const newInLastCheck = (lastReviewerEvent?.items ?? []).filter((item) => item.isNew).length;
   return {
     standing: review.findings.filter(findingIsOpen).length,
-    withHuman: count("with_human"),
-    stuck: stuck.length,
-    questions: questions.length,
+    withHuman: withHumanFindings.length,
+    stuck: withHumanFindings.length - questions,
+    questions,
     unanswered: count("unanswered"),
     contested: count("contested"),
     answered: count("answered"),
@@ -54,7 +51,7 @@ export function summarizeFindingProgress(review: Review): FindingProgressSummary
     fixed: count("fixed"),
     closed: count("closed"),
     refuted: count("refuted"),
-    newInLastCheck: readLastReviewerItems(review.log).filter((item) => item.isNew).length,
+    newInLastCheck,
   };
 }
 
@@ -68,9 +65,9 @@ export function readFindingOrigins(review: Review): Map<string, FindingOrigin> {
       if (item.isNew && checksBefore > 0) extraCheckById.set(item.id, checksBefore);
     }
   }
-  return new Map(review.findings.map((f) => [f.id, {
-    round: f.introducedInRound,
-    ...(extraCheckById.has(f.id) ? { extraCheck: extraCheckById.get(f.id) } : {}),
-    ...(f.introducedAtSha !== undefined ? { sha: f.introducedAtSha } : {}),
+  return new Map(review.findings.map((finding) => [finding.id, {
+    round: finding.introducedInRound,
+    ...(extraCheckById.has(finding.id) ? { extraCheck: extraCheckById.get(finding.id) } : {}),
+    ...(finding.introducedAtSha !== undefined ? { sha: finding.introducedAtSha } : {}),
   }]));
 }
