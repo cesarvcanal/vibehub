@@ -172,7 +172,8 @@ export async function recordAnalysisReport(cardId: string, input: AnalysisReport
   const analysedPr = await requireOpenAnalysisCardPr(cardId);
   const current = await getAnalysis(cardId);
   if (input.stage === "fleet_unavailable" && current?.nextRound) {
-    return await dropUnstartedRound({ ...current, nextRound: current.nextRound }, input.unavailableReason ?? input.summary);
+    if (!input.unavailableReason) throw new Error("fleet_unavailable leva unavailableReason: o motivo de a frota não ter rodado");
+    return await dropUnstartedRound({ ...current, nextRound: current.nextRound }, input.unavailableReason);
   }
   const report: AnalysisReport = {
     cardId,

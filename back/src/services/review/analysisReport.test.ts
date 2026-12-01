@@ -292,6 +292,12 @@ describe("rodada nova da análise", () => {
     await expect(reportService.recordAnalysisReport(analysisCard.id, round2())).rejects.toThrow(/concluída, pare/);
   });
 
+  it("frota indisponível na rodada 2 sem o motivo é recusada à vista e a rodada pedida fica", async () => {
+    const { analysisCard, reportService, store } = await loadWithRound1Done([]);
+    await expect(reportService.recordAnalysisReport(analysisCard.id, round2({ stage: "fleet_unavailable" }))).rejects.toThrow(/unavailableReason/);
+    expect((await store.getAnalysis(analysisCard.id))?.nextRound?.round).toBe(2);
+  });
+
   it("frota indisponível na rodada 2 não conclui o card e a rodada 1 continua valendo", async () => {
     const { analysisCard, reportService, store, events } = await loadWithRound1Done([]);
     await reportService.recordAnalysisReport(analysisCard.id, round2({ stage: "fleet_unavailable", unavailableReason: "Workflow desligado" }));
