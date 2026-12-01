@@ -379,6 +379,19 @@ describe("readReviewNewsSince: o que o autor ainda não viu da revisão", () => 
     expect(readReviewNewsSince(impasseAfterExtraCheck(), 2_500)).toMatchObject({ newFindingIds: [], humanDecisions: [{ id: "f4" }] });
   });
 
+  it("fala de pessoa que não decide achado ('Tentar de novo') e pedido ao autor de aplicar sugestão não são novidade", () => {
+    const r = impasseAfterExtraCheck();
+    const after = {
+      ...r,
+      log: [
+        ...r.log,
+        { at: 4_000, round: 3, who: "human" as const, text: "Tentar de novo: os testes do merge rodam de novo.", by: "albert" },
+        { at: 4_001, round: 3, who: "human" as const, text: "Pediu ao autor aplicar a sugestão f6.", by: "albert", items: [{ id: "f6", status: "open" as const }] },
+      ],
+    };
+    expect(readReviewNewsSince(after, 3_000)).toBeUndefined();
+  });
+
   it("nada do revisor nem de pessoa depois do instante: nada a contar", () => {
     expect(readReviewNewsSince(impasseAfterExtraCheck(), 3_000)).toBeUndefined();
   });

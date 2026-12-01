@@ -378,12 +378,17 @@ export interface ReviewNews {
 }
 
 export function readReviewNewsSince(r: Review, since: number): ReviewNews | undefined {
-  const newer = r.log.filter((event) => event.at > since && (event.who === "reviewer" || event.who === "human"));
-  if (newer.length === 0) return undefined;
-  const reviewerItems = newer.filter((event) => event.who === "reviewer").flatMap((event) => event.items ?? []);
+  const newer = r.log.filter((event) => event.at > since);
+  const reviewerEvents = newer.filter((event) => event.who === "reviewer");
+  const severityOf = new Map(r.findings.map((finding) => [finding.id, finding.severity]));
+  const isRequestToApply = (item: ReviewEventItem) => severityOf.get(item.id) === "suggestion" && item.status === "open";
   const humanDecisions = newer
     .filter((event) => event.who === "human")
-    .flatMap((event) => (event.items ?? []).map((item) => ({ id: item.id, status: item.status, ...(event.by ? { by: event.by } : {}) })));
+    .flatMap((event) => (event.items ?? [])
+      .filter((item) => !isRequestToApply(item))
+      .map((item) => ({ id: item.id, status: item.status, ...(event.by ? { by: event.by } : {}) })));
+  if (reviewerEvents.length === 0 && humanDecisions.length === 0) return undefined;
+  const reviewerItems = reviewerEvents.flatMap((event) => event.items ?? []);
   const actionable = r.findings.filter(actionableForAuthor);
   const questions = pendingQuestions(r.findings);
   const humanHeld = r.phase === "impasse" ? [...actionable, ...questions] : questions;

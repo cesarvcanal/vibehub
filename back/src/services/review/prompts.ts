@@ -485,10 +485,6 @@ export function authorQuestionNoticeText(r: Review, decider: string): string {
   return `PR #${r.prNumber}: ${n} ${n === 1 ? "dúvida" : "dúvidas"} esperando a decisão de ${decider} no painel da revisão`;
 }
 
-const FINDING_STATUS_WORDS: Record<FindingStatus, string> = {
-  open: "segue aberto", fixed: "corrigido", contested: "contestado", accepted_risk: "risco aceito", dropped: "retirado", wontfix: "não vai aplicar",
-};
-
 function reviewNewsLines(r: Review, news: ReviewNews, situation: string): string[] {
   const idList = (ids: string[]) => (ids.length ? ids.join(", ") : "nenhum");
   const commit = news.reviewedSha ? `commit ${news.reviewedSha.slice(0, 7)}` : "commit revisado não registrado";
@@ -496,9 +492,9 @@ function reviewNewsLines(r: Review, news: ReviewNews, situation: string): string
     ? `revisão ${news.githubReviewId} no GitHub (${r.prUrl}#pullrequestreview-${news.githubReviewId})`
     : "número da revisão no GitHub não lido";
   const decisions = news.humanDecisions.map((decision) =>
-    `${decision.id}: ${FINDING_STATUS_WORDS[decision.status]}${decision.by ? ` (${decision.by})` : ""}`);
+    `${decision.id}: ${STATUS_PT[decision.status]}${decision.by ? ` (${decision.by})` : ""}`);
   return [
-    `A revisão deste PR mudou depois da sua última resposta. Última rodada do revisor: ${githubReview}, ${commit}.`,
+    `A revisão deste PR tem novidade que você ainda não respondeu. Última rodada do revisor: ${githubReview}, ${commit}.`,
     `Em aberto agora: ${news.open.blocking} bloqueia, ${news.open.question} decisão, ${news.open.improvement} melhoria, ` +
       `${news.open.suggestion} sugestão.`,
     `Achados novos: ${idList(news.newFindingIds)}.`,

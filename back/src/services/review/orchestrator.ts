@@ -27,7 +27,7 @@ import { plantPrAnalysisWorkflow } from "./analysisWorkflow.js";
 import { readCardFleet } from "../sdk/manager.js";
 import { stopInFlight } from "../sdk/workflowProbe.js";
 import {
-  activeReviewForPr, getReview, insertReview, listReviewsForCards, listReviewsWaitingUsageLimit, mutateReview, reviewByReviewerCard,
+  activeReviewForPr, getReview, insertReview, listOpenReviews, listReviewsForCards, listReviewsWaitingUsageLimit, mutateReview, reviewByReviewerCard,
 } from "./store.js";
 import {
   approvePendingText, autoMergeFailedText, authorFixPrompt, authorReviewNewsText, authorMergeConflictPrompt, authorMergeGatePrompt, mergeConflictOutput, mergeGateFailedText, mergeGateNotRunText, authorQuestionNoticeText, authorSuggestionsPrompt, headMovedPrefix,
@@ -147,12 +147,8 @@ async function coauthorTrailer(r: Review): Promise<string | undefined> {
  * The text this side's turn asks for: the whole round 1, the delta from round 2 on, or the author's
  * list (with the co-author's credit line, when there is one).
  */
-async function promptFor(r: Review, side: Side): Promise<string> {
-  if (side === "author") {
-    const summary = readUnseenByAuthor(r);
-    const news = summary ? { summary, situation: nextStepFor(r, "author") } : undefined;
-    return authorFixPrompt(r, { coauthorTrailer: await coauthorTrailer(r), news });
-  }
+async function promptFor(r: Review, side: Side, news?: { summary: ReviewNews; situation: string }): Promise<string> {
+  if (side === "author") return authorFixPrompt(r, { coauthorTrailer: await coauthorTrailer(r), news });
   return r.round <= 1 ? reviewerRoundPrompt(r) : reviewerDeltaPrompt(r);
 }
 
@@ -241,16 +237,16 @@ async function announceQuestions(r: Review): Promise<void> {
   }
 }
 
-const lastAuthorAnswerAt = (r: Review): number => r.log.reduce((at, event) => (event.who === "author" ? Math.max(at, event.at) : at), 0);
+const readLastAuthorAnswerAt = (r: Review): number => r.log.reduce((at, event) => (event.who === "author" ? Math.max(at, event.at) : at), 0);
 
 function readUnseenByAuthor(r: Review): ReviewNews | undefined {
-  return readReviewNewsSince(r, Math.max(r.authorNotifiedAt ?? 0, lastAuthorAnswerAt(r)));
+  return readReviewNewsSince(r, Math.max(r.authorNotifiedAt ?? 0, readLastAuthorAnswerAt(r)));
 }
 
 async function tellAuthorReviewNews(r: Review): Promise<void> {
   const summary = readUnseenByAuthor(r);
   if (!summary) return;
-  await relayReview(r, "author", authorReviewNewsText(r, summary, nextStepFor(r, "author")), { notice: true });
+  await relayReview(r, "author", authorReviewNewsText(r, summary, describeNextStep(r, "author")), { notice: true, carriesNews: true });
 }
 
 export const HUMAN_DECISIONS_NOTICE_MS = 60_000;
@@ -270,6 +266,11 @@ function scheduleHumanDecisionsNotice(reviewId: string): void {
 export function cancelHumanDecisionsNotices(): void {
   for (const timer of humanDecisionsNotices.values()) clearTimeout(timer);
   humanDecisionsNotices.clear();
+}
+
+async function scheduleUnsentHumanDecisions(): Promise<void> {
+  const awaitingNotice = (await listOpenReviews()).filter((review) => (readUnseenByAuthor(review)?.humanDecisions.length ?? 0) > 0);
+  for (const review of awaitingNotice) scheduleHumanDecisionsNotice(review.id);
 }
 
 async function tellAuthorHumanDecisions(reviewId: string): Promise<void> {
@@ -330,12 +331,17 @@ async function unpauseAuthor(r: Review): Promise<void> {
  * round the text went out for (an answer that landed in between wins). Never throws. Returns whether it delivered.
  */
 async function relayReview(
-  r: Review, side: Side, text: string, opts: { unpause?: boolean; approve?: boolean; optional?: boolean; notice?: boolean } = {},
+  r: Review, side: Side, text: string,
+  opts: { unpause?: boolean; approve?: boolean; optional?: boolean; notice?: boolean; carriesNews?: boolean } = {},
 ): Promise<boolean> {
   const cardId = side === "author" ? r.cardId : r.reviewerCardId;
   const userId = side === "author" ? r.authorUserId : r.reviewerUserId;
   const samePlace = (x: Review) => x.phase === r.phase && x.round === r.round;
   const sentAt = Date.now();
+  if (opts.carriesNews) {
+    clearTimeout(humanDecisionsNotices.get(r.id));
+    humanDecisionsNotices.delete(r.id);
+  }
   try {
     if (side === "author" && opts.unpause) await unpauseAuthor(r);
     if (side === "reviewer" && r.phase === "reviewing") await plantPrAnalysisWorkflow();
@@ -355,7 +361,7 @@ async function relayReview(
       viaNativeChat: true,
       beforeDeliver: async () => recordCardActor(await findUser(userId), cardId),
     });
-    if (side === "author") {
+    if (opts.carriesNews) {
       await mutateReview(r.id, (x) => {
         x.authorNotifiedAt = Math.max(x.authorNotifiedAt ?? 0, sentAt);
       }).catch((e: unknown) => logger.warn({ review: r.id, detail: (e as Error).message }, "could not record that the author was told"));
@@ -411,7 +417,9 @@ async function relayReview(
 async function dispatch(r: Review): Promise<Review> {
   if (r.phase === "fixing") {
     // The round's first relay: the only one that takes the author's card out of Paused.
-    await relayReview(r, "author", await promptFor(r, "author"), { unpause: true });
+    const summary = readUnseenByAuthor(r);
+    const news = summary ? { summary, situation: describeNextStep(r, "author") } : undefined;
+    await relayReview(r, "author", await promptFor(r, "author", news), { unpause: true, carriesNews: news !== undefined });
   } else if (r.phase === "ready") {
     await announcePhase(r);
     await tellAuthorReviewNews(r);
@@ -1835,6 +1843,9 @@ export function startReviewOrchestrator(
     });
   };
   rescheduleUsageWaits(USAGE_WAITS_READ_ATTEMPTS);
+  void scheduleUnsentHumanDecisions().catch((err: unknown) => {
+    logger.warn({ detail: (err as Error).message }, "PR review could not schedule the human decisions the authors were not told");
+  });
   const off = onCardEvent((event: CardEvent) => {
     if (stopped || event.kind !== "turn_finished") return;
     const timer = setTimeout(() => {
@@ -1883,8 +1894,8 @@ export function readAuthorAnswerOutcome(review: Review, since: number, answeredI
  */
 export function reviewToolAnswer(r: Review, side: Side, askedRound: number): Record<string, unknown> {
   const registered = side === "reviewer" ? r.lastSubmitRound === askedRound : r.lastRespondRound === askedRound;
-  const next = nextStepFor(r, side);
-  const sinceAnswer = side === "author" ? readReviewNewsSince(r, lastAuthorAnswerAt(r)) : undefined;
+  const next = describeNextStep(r, side);
+  const sinceAnswer = side === "author" ? readReviewNewsSince(r, readLastAuthorAnswerAt(r)) : undefined;
   return {
     review: r.id, registered, phase: r.phase, round: r.round,
     findings: r.findings.length, blocking: blockingOpen(r.findings).length, next,
@@ -1892,7 +1903,7 @@ export function reviewToolAnswer(r: Review, side: Side, askedRound: number): Rec
   };
 }
 
-function nextStepFor(r: Review, side: Side): string {
+function describeNextStep(r: Review, side: Side): string {
   const tool = side === "reviewer" ? TOOL_SUBMIT : TOOL_RESPOND;
   if (awaitingTool(r, side)) return `a vez é sua: rodada ${r.round}; chame ${tool} com round: ${r.round}`;
   if (r.phase === "reviewing") {
@@ -1916,7 +1927,7 @@ function nextStepFor(r: Review, side: Side): string {
 export async function readReviewsSinceAuthorAnswer(cardId: string): Promise<({ review: string; pr: number } & ReviewNews)[]> {
   const authored = (await listReviewsForCards([cardId])).filter((r) => r.cardId === cardId && !isReviewClosed(r.phase));
   return authored.flatMap((r) => {
-    const sinceAnswer = readReviewNewsSince(r, lastAuthorAnswerAt(r));
+    const sinceAnswer = readReviewNewsSince(r, readLastAuthorAnswerAt(r));
     return sinceAnswer ? [{ review: r.id, pr: r.prNumber, ...sinceAnswer }] : [];
   });
 }

@@ -258,9 +258,9 @@ async function started(o: Loaded) {
 
 const lastText = (): string => String(send.mock.calls.at(-1)?.[1] ?? "");
 const isReviewNewsAlone = (text: string): boolean =>
-  text.includes("A revisão deste PR mudou depois da sua última resposta") && !text.includes("Lista fechada");
-const textsSentTo = (cardId: string): string[] => send.mock.calls.filter(([target]) => target === cardId).map(([, text]) => String(text));
-const ordersTo = (cardId: string): string[] =>
+  text.includes("A revisão deste PR tem novidade que você ainda não respondeu") && !text.includes("Lista fechada");
+const readTextsSentTo = (cardId: string): string[] => send.mock.calls.filter(([target]) => target === cardId).map(([, text]) => String(text));
+const readOrdersSentTo = (cardId: string): string[] =>
   send.mock.calls.filter(([target, text]) => target === cardId && !isReviewNewsAlone(String(text))).map(([, text]) => String(text));
 const lastOpts = (): SendOpts => (send.mock.calls.at(-1)?.[2] ?? {}) as SendOpts;
 
@@ -657,19 +657,18 @@ describe("PR anexado: a correção roda no card da branch do PR, ou num card de 
   });
 });
 
-describe("os papéis no GitHub e o crédito do co-autor", () => {
-  /** A person's own GitHub connection and git identity (what vibehub keeps about them). */
-  async function identity(o: Loaded, userId: string, login: string, git?: { gitName: string; gitEmail: string }) {
-    const conn = await o.registry.addGithubConnection({ label: login, login });
-    const { setUserGit } = await import("../../auth/userGit.js");
-    await setUserGit(userId, { githubConnectionId: conn.id, ...(git ?? {}) });
-  }
+async function saveGithubIdentity(o: Loaded, userId: string, login: string, git?: { gitName: string; gitEmail: string }) {
+  const conn = await o.registry.addGithubConnection({ label: login, login });
+  const { setUserGit } = await import("../../auth/userGit.js");
+  await setUserGit(userId, { githubConnectionId: conn.id, ...(git ?? {}) });
+}
 
+describe("os papéis no GitHub e o crédito do co-autor", () => {
   it("ao iniciar, o PR ganha o responsável como assignee e o revisor como reviewer pedido, e a conversa conta", async () => {
     const o = await load();
     const { author } = await seed(o);
-    await identity(o, "u-autor", "autor-gh");
-    await identity(o, "u-revisor", "revisor-gh");
+    await saveGithubIdentity(o, "u-autor", "autor-gh");
+    await saveGithubIdentity(o, "u-revisor", "revisor-gh");
     const review = await o.orch.startReview({
       cardId: author.id, prNumber: 7, reviewerUserId: "u-revisor", authorUserId: "u-autor", mergerUserId: "u-merger", by: "u-autor",
     });
@@ -680,7 +679,7 @@ describe("os papéis no GitHub e o crédito do co-autor", () => {
   it("responsável sem conexão GitHub própria: só o reviewer é pedido, e a conversa diz por quê", async () => {
     const o = await load();
     const { author } = await seed(o);
-    await identity(o, "u-revisor", "revisor-gh");
+    await saveGithubIdentity(o, "u-revisor", "revisor-gh");
     const review = await o.orch.startReview({
       cardId: author.id, prNumber: 7, reviewerUserId: "u-revisor", authorUserId: "u-autor", mergerUserId: "u-merger", by: "u-autor",
     });
@@ -691,7 +690,7 @@ describe("os papéis no GitHub e o crédito do co-autor", () => {
   it("com co-autor, os commits da correção levam Co-authored-by com o nome e o e-mail git dele", async () => {
     const o = await load();
     const { author } = await seed(o);
-    await identity(o, "u-merger", "merger-gh", { gitName: "Bia Souza", gitEmail: "bia@acme.dev" });
+    await saveGithubIdentity(o, "u-merger", "merger-gh", { gitName: "Bia Souza", gitEmail: "bia@acme.dev" });
     const review = await o.orch.startReview({
       cardId: author.id, prNumber: 7, reviewerUserId: "u-revisor", authorUserId: "u-autor", coauthorUserId: "u-merger",
       mergerUserId: "u-merger", by: "u-autor",
@@ -820,7 +819,7 @@ describe("rodada do revisor", () => {
       round: 3, findings: [], verdicts: [{ id: "f1", status: "open", reviewerReply: "o teste não exercita o campo" }], headSha: SHA3, summary: "r3",
     });
     expect(after).toMatchObject({ phase: "impasse", impasseReason: "rodadas", round: 3, reviewedSha: SHA3 });
-    const [news, ...more] = textsSentTo(author.id);
+    const [news, ...more] = readTextsSentTo(author.id);
     expect(more).toEqual([]);
     expect(send).toHaveBeenCalledTimes(1);
     expect(news).toContain("Situação: impasse");
@@ -838,7 +837,7 @@ describe("rodada do revisor", () => {
     });
     expect(after.phase).toBe("ready");
     expect(send).toHaveBeenCalledTimes(2);
-    expect(ordersTo(author.id)).toEqual([]);
+    expect(readOrdersSentTo(author.id)).toEqual([]);
     expect(calls).toEqual([
       `actor:u-autor:${author.id}`, `send:${author.id}`, `actor:u-revisor:${review.reviewerCardId}`, `send:${review.reviewerCardId}`,
     ]);
@@ -1364,9 +1363,9 @@ describe("decisão humana", () => {
     const { author, review } = await started(o);
     const waiting = await o.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [QUESTION], headSha: SHA1, summary: "uma dúvida" });
     expect(waiting.phase).toBe("reviewing");
-    expect(textsSentTo(author.id)).toHaveLength(1);
-    expect(ordersTo(author.id)).toEqual([]);
-    expect(textsSentTo(review.reviewerCardId)).toEqual([]);
+    expect(readTextsSentTo(author.id)).toHaveLength(1);
+    expect(readOrdersSentTo(author.id)).toEqual([]);
+    expect(readTextsSentTo(review.reviewerCardId)).toEqual([]);
     send.mockClear();
     calls.length = 0;
 
@@ -1447,8 +1446,8 @@ describe("decisão humana", () => {
     expect(send).not.toHaveBeenCalled();
     const done = await o.orch.decideQuestion(review.id, "f1", "accept_risk", "u-revisor");
     expect(done.phase).toBe("ready");
-    expect(textsSentTo(review.reviewerCardId)).toEqual([expect.stringContaining("--approve")]);
-    expect(ordersTo(author.id)).toEqual([]);
+    expect(readTextsSentTo(review.reviewerCardId)).toEqual([expect.stringContaining("--approve")]);
+    expect(readOrdersSentTo(author.id)).toEqual([]);
   });
 
   it("impasse por rodadas: o comentário de quem decide dá um turno ao autor, e o revisor confere na mesma última rodada", async () => {
@@ -1493,8 +1492,8 @@ describe("decisão humana", () => {
     const after = await o.orch.decideQuestion(review.id, "f1", "accept_risk", "u-revisor");
     expect(after.phase).toBe("ready");
     expect(after.impasseReason).toBeUndefined();
-    expect(textsSentTo(review.reviewerCardId)).toEqual([expect.stringContaining("--approve")]);
-    expect(textsSentTo(review.cardId)).toEqual([expect.stringContaining("f1: risco aceito (u-revisor)")]);
+    expect(readTextsSentTo(review.reviewerCardId)).toEqual([expect.stringContaining("--approve")]);
+    expect(readTextsSentTo(review.cardId)).toEqual([expect.stringContaining("f1: risco aceito (u-revisor)")]);
   });
 
   it("decidir em impasse sem a conferência da rodada não vai pra ready", async () => {
@@ -3139,6 +3138,7 @@ describe("ferramentas MCP", () => {
 
   async function reviewedAfterAuthorAnswer(o: Loaded) {
     const { author, review } = await started(o);
+    await saveGithubIdentity(o, "u-revisor", "revisor-gh");
     await o.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [BLOCKER], headSha: SHA1, summary: "r1" });
     await o.orch.submitAuthorResponse(author.id, { round: 1, items: [{ id: "f1", status: "fixed", commit: "c1", reply: "feito" }], headSha: SHA2 });
     githubReviews.now = [{ id: 6137233687, author: "revisor-gh", state: "CHANGES_REQUESTED", commit: SHA2 }];
@@ -3410,7 +3410,7 @@ describe("gate do merge rodado quando a revisão fica pronta", () => {
     expect(after.phase).toBe("ready");
     expect(after.mergeGate).toMatchObject({ sha: SHA1, state: "failed", output: RED.output });
     await vi.waitFor(() => expect(send.mock.calls.some(([card, text]) => card === author.id && String(text).includes("FAIL front/src/a.test.ts"))).toBe(true));
-    const toAuthor = String(ordersTo(author.id)[0]);
+    const toAuthor = String(readOrdersSentTo(author.id)[0]);
     expect(toAuthor).toContain("falhou no commit aprovado (aaaaaaa)");
     expect(toAuthor).toContain("npm run verify:changed -- origin/dev");
     expect(after.log.at(-1)?.text).toMatch(/Testes do merge vermelhos/);
@@ -3426,7 +3426,7 @@ describe("gate do merge rodado quando a revisão fica pronta", () => {
     const after = (await o.store.getReview(review.id))!;
     expect(after.mergeGate).toMatchObject({ sha: SHA1, state: "failed", exhausted: true, noVerifyScript: true });
     expect(after.log.at(-1)?.text).toMatch(/não tem o script verify:changed/);
-    expect(ordersTo(author.id)).toEqual([]);
+    expect(readOrdersSentTo(author.id)).toEqual([]);
     await vi.waitFor(async () => expect((await messagesOn(o, author.id)).some((notice) => /verify:changed/.test(notice.text))).toBe(true));
     const notice = (await messagesOn(o, author.id)).find((message) => /verify:changed/.test(message.text));
     expect(notice?.text).toMatch(/adicione o script verify:changed ao package.json/);
@@ -3443,7 +3443,7 @@ describe("gate do merge rodado quando a revisão fica pronta", () => {
     const after = (await o.store.getReview(review.id))!;
     expect(after.mergeGate).toBeUndefined();
     expect(after.log.at(-1)?.text).toContain("HEAD em bbbbbbb");
-    expect(ordersTo(author.id)).toEqual([]);
+    expect(readOrdersSentTo(author.id)).toEqual([]);
     await vi.waitFor(async () => expect((await messagesOn(o, author.id)).some((notice) => /não chegou a rodar/.test(notice.text))).toBe(true));
     expect((await messagesOn(o, author.id)).some((notice) => /falharam/.test(notice.text))).toBe(false);
   });
@@ -3486,14 +3486,14 @@ describe("gate do merge rodado quando a revisão fica pronta", () => {
     await o.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [], headSha: SHA1, summary: "limpo" });
     await vi.waitFor(async () => expect((await o.store.getReview(review.id))?.mergeGate?.state).toBe("failed"));
     await vi.waitFor(() => expect(o.orch.mergeGateRunning(review.id)).toBe(false));
-    await vi.waitFor(() => expect(ordersTo(author.id).length).toBeGreaterThan(0));
+    await vi.waitFor(() => expect(readOrdersSentTo(author.id).length).toBeGreaterThan(0));
     send.mockClear();
     mergeGateVerdict.answer = { passed: false, output: NOT_RUN.output, notRun: true };
     await o.orch.retryReview(review.id, "u-merger");
     await vi.waitFor(async () => expect((await o.store.getReview(review.id))?.log.at(-1)?.text).toMatch(/não chegou a rodar/));
     await vi.waitFor(() => expect(o.orch.mergeGateRunning(review.id)).toBe(false));
     expect((await o.store.getReview(review.id))?.mergeGate).toBeUndefined();
-    expect(ordersTo(author.id)).toEqual([]);
+    expect(readOrdersSentTo(author.id)).toEqual([]);
   });
 
   it("verificação que o runner não conseguiu rodar (prazo estourado) não vira teste vermelho, nem ordem ao autor", async () => {
@@ -3507,7 +3507,7 @@ describe("gate do merge rodado quando a revisão fica pronta", () => {
     expect(after.mergeGate).toBeUndefined();
     expect(after.log.at(-1)?.text).toContain("host command timed out");
     expect(after.log.at(-1)?.text).not.toMatch(/vermelho no commit/);
-    expect(ordersTo(author.id)).toEqual([]);
+    expect(readOrdersSentTo(author.id)).toEqual([]);
   });
 
   it("pronta com o PR em conflito com a base: não dá o merge como livre, não roda o gate e o autor recebe a ordem de trazer a base", async () => {
@@ -3521,8 +3521,8 @@ describe("gate do merge rodado quando a revisão fica pronta", () => {
     expect(after.phase).toBe("ready");
     expect(after.mergeGate).toMatchObject({ sha: SHA1, state: "failed", conflict: true });
     expect(gateSpy).not.toHaveBeenCalled();
-    await vi.waitFor(() => expect(ordersTo(author.id).length).toBeGreaterThan(0));
-    const toAuthor = String(ordersTo(author.id)[0]);
+    await vi.waitFor(() => expect(readOrdersSentTo(author.id).length).toBeGreaterThan(0));
+    const toAuthor = String(readOrdersSentTo(author.id)[0]);
     expect(toAuthor).toContain("conflito com dev");
     expect(toAuthor).toContain("git merge origin/dev");
     expect(toAuthor).toContain(`git push origin HEAD:${PR.branch}`);
@@ -3624,7 +3624,7 @@ describe("gate do merge rodado quando a revisão fica pronta", () => {
     const { author, review } = await started(o);
     await o.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [SUGGESTION], headSha: SHA1, summary: "s" });
     await vi.waitFor(async () => expect((await o.store.getReview(review.id))?.mergeGate?.state).toBe("passed"));
-    expect(ordersTo(author.id)).toEqual([]);
+    expect(readOrdersSentTo(author.id)).toEqual([]);
   });
 
   it("gate ainda rodando: o merge automático espera; ao ficar verde ele sai sozinho", async () => {
@@ -3801,10 +3801,10 @@ describe("gate do merge rodado quando a revisão fica pronta", () => {
 
 describe("o autor fica sabendo da revisão nova que o painel publicou", () => {
   const GITHUB_REVIEW = 6137233687;
-  const authorSends = (authorCardId: string) => send.mock.calls.filter(([cardId]) => cardId === authorCardId).map(([, text]) => String(text));
 
   async function impasseOfTheLastRound(o: Loaded) {
     const { author, review } = await started(o);
+    await saveGithubIdentity(o, "u-revisor", "revisor-gh");
     await o.store.mutateReview(review.id, (r) => {
       r.round = 3;
     });
@@ -3834,7 +3834,7 @@ describe("o autor fica sabendo da revisão nova que o painel publicou", () => {
 
     expect(after).toMatchObject({ phase: "impasse", githubReviewId: GITHUB_REVIEW });
     expect(prReviews).toHaveBeenCalledWith(author.id, PR.url);
-    const [text, ...more] = authorSends(author.id);
+    const [text, ...more] = readTextsSentTo(author.id);
     expect(more).toEqual([]);
     for (const piece of [
       `${PR.url}#pullrequestreview-${GITHUB_REVIEW}`, "commit bbbbbbb", "2 bloqueia", "1 decisão", "0 melhoria", "0 sugestão",
@@ -3851,18 +3851,61 @@ describe("o autor fica sabendo da revisão nova que o painel publicou", () => {
     const { author, review } = await started(o);
     const after = await o.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [...findings], headSha: SHA1, summary: "r1" });
     expect(after.phase).toBe(phase);
-    const texts = authorSends(author.id);
+    const texts = readTextsSentTo(author.id);
     expect(texts).toHaveLength(1);
     expect(texts[0]).toContain(situation);
     expect(texts[0]).toContain("Achados novos: f1");
+    expect(texts[0]).toContain("A revisão deste PR tem novidade que você ainda não respondeu");
+    expect(texts[0]).not.toContain("depois da sua última resposta");
+  });
+
+  it("a revisão do GitHub da rodada anterior no mesmo commit não vale como a desta rodada", async () => {
+    const o = await load();
+    const { author, review } = await started(o);
+    await saveGithubIdentity(o, "u-revisor", "revisor-gh");
+    githubReviews.now = [{ id: 6137000001, author: "revisor-gh", state: "CHANGES_REQUESTED", commit: SHA1 }];
+    const first = await o.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [BLOCKER], headSha: SHA1, summary: "r1" });
+    expect(first.githubReviewId).toBe(6137000001);
+    await o.orch.submitAuthorResponse(author.id, { round: 1, items: [{ id: "f1", status: "contested", reply: "src/log.ts:5 já redige" }], headSha: SHA1 });
+    send.mockClear();
+    const second = await o.orch.submitReviewerRound(review.reviewerCardId, {
+      round: 2, findings: [], verdicts: [{ id: "f1", status: "open", reviewerReply: "não redige" }], headSha: SHA1, summary: "r2",
+    });
+    expect(second.githubReviewId).toBeUndefined();
+    expect(readTextsSentTo(author.id)[0]).toContain("número da revisão no GitHub não lido");
+  });
+
+  it("revisor sem login do GitHub: a revisão de outra pessoa no commit não vira a dele", async () => {
+    const o = await load();
+    const { review } = await started(o);
+    githubReviews.now = [{ id: 6137000002, author: "outra-pessoa", state: "COMMENTED", commit: SHA1 }];
+    const after = await o.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [SUGGESTION], headSha: SHA1, summary: "r1" });
+    expect(after.githubReviewId).toBeUndefined();
+  });
+
+  it("a revisão do GitHub é lida antes de gravar a rodada: a rodada grava o reviews.json uma vez só", async () => {
+    const o = await load();
+    const { review } = await started(o);
+    await saveGithubIdentity(o, "u-revisor", "revisor-gh");
+    githubReviews.now = [{ id: GITHUB_REVIEW, author: "revisor-gh", state: "CHANGES_REQUESTED", commit: SHA1 }];
+    const before = (await o.store.getReview(review.id))!.updatedAt;
+    const writes: number[] = [];
+    prReviews.mockImplementationOnce(async () => {
+      writes.push((await o.store.getReview(review.id))!.updatedAt);
+      return githubReviews.now;
+    });
+    const after = await o.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [BLOCKER], headSha: SHA1, summary: "r1" });
+    expect(writes).toEqual([before]);
+    expect(after.githubReviewId).toBe(GITHUB_REVIEW);
   });
 
   it("rodada que devolve a correção ao autor leva o resumo no próprio texto da correção, numa mensagem só", async () => {
     const o = await load();
     const { author, review } = await started(o);
+    await saveGithubIdentity(o, "u-revisor", "revisor-gh");
     githubReviews.now = [{ id: GITHUB_REVIEW, author: "revisor-gh", state: "CHANGES_REQUESTED", commit: SHA1 }];
     await o.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [BLOCKER], headSha: SHA1, summary: "r1" });
-    const texts = authorSends(author.id);
+    const texts = readTextsSentTo(author.id);
     expect(texts).toHaveLength(1);
     expect(texts[0]).toContain(`#pullrequestreview-${GITHUB_REVIEW}`);
     expect(texts[0]).toContain("Lista fechada (responda cada um)");
@@ -3879,7 +3922,7 @@ describe("o autor fica sabendo da revisão nova que o painel publicou", () => {
       round: 3, findings: [], verdicts: [{ id: "f1", status: "open", reviewerReply: "segue" }], headSha: SHA2, summary: "segue travado",
     });
     expect(after.githubReviewId).toBeUndefined();
-    expect(authorSends(author.id)[0]).toContain("número da revisão no GitHub não lido");
+    expect(readTextsSentTo(author.id)[0]).toContain("número da revisão no GitHub não lido");
   });
 
   it("revisão do GitHub de outro commit não vale como a desta rodada", async () => {
@@ -3943,12 +3986,12 @@ describe("decisões humanas no painel chegam ao autor numa mensagem só", () => 
     await vi.advanceTimersByTimeAsync(o.orch.HUMAN_DECISIONS_NOTICE_MS - 1_000);
     await o.orch.decideQuestion(review.id, "f2", "accept_risk", "mussa");
     await vi.advanceTimersByTimeAsync(o.orch.HUMAN_DECISIONS_NOTICE_MS - 1_000);
-    expect(textsSentTo(author.id)).toEqual([]);
+    expect(readTextsSentTo(author.id)).toEqual([]);
 
     await vi.advanceTimersByTimeAsync(1_000);
-    await vi.waitFor(() => expect(textsSentTo(author.id)).toHaveLength(1));
-    const [news] = textsSentTo(author.id);
-    expect(news).toContain("Decisões humanas no painel: f1: segue aberto (mussa); f2: risco aceito (mussa)");
+    await vi.waitFor(() => expect(readTextsSentTo(author.id)).toHaveLength(1));
+    const [news] = readTextsSentTo(author.id);
+    expect(news).toContain("Decisões humanas no painel: f1: aberto (mussa); f2: risco aceito (mussa)");
     expect(news).toContain("Situação: impasse");
     expect(news).toContain("Achados novos: nenhum");
   });
@@ -3964,11 +4007,11 @@ describe("decisões humanas no painel chegam ao autor numa mensagem só", () => 
     await o.orch.decideQuestion(review.id, "f1", "drop", "mussa");
     const fixing = await o.orch.decideQuestion(review.id, "f2", "block", "mussa");
     expect(fixing.phase).toBe("fixing");
-    expect(textsSentTo(author.id)).toEqual([expect.stringContaining("Lista fechada (responda cada um)")]);
-    expect(textsSentTo(author.id)[0]).toContain("f1: retirado (mussa)");
+    expect(readTextsSentTo(author.id)).toEqual([expect.stringContaining("Lista fechada (responda cada um)")]);
+    expect(readTextsSentTo(author.id)[0]).toContain("f1: retirado (mussa)");
 
     await vi.advanceTimersByTimeAsync(o.orch.HUMAN_DECISIONS_NOTICE_MS);
-    expect(textsSentTo(author.id)).toHaveLength(1);
+    expect(readTextsSentTo(author.id)).toHaveLength(1);
   });
 
   it("parar o orquestrador cancela o aviso agrupado que ainda não saiu", async () => {
@@ -3980,7 +4023,7 @@ describe("decisões humanas no painel chegam ao autor numa mensagem só", () => 
     await o.orch.decideQuestion(review.id, "f1", "keep", "mussa");
     stop();
     await vi.advanceTimersByTimeAsync(o.orch.HUMAN_DECISIONS_NOTICE_MS);
-    expect(textsSentTo(author.id)).toEqual([]);
+    expect(readTextsSentTo(author.id)).toEqual([]);
   });
 
   it("'não fazer' numa sugestão também chega ao autor, agrupado", async () => {
@@ -3992,8 +4035,77 @@ describe("decisões humanas no painel chegam ao autor numa mensagem só", () => 
     send.mockClear();
 
     await o.orch.decideSuggestions(review.id, { skip: ["f2"] }, "mussa");
-    expect(textsSentTo(author.id)).toEqual([]);
+    expect(readTextsSentTo(author.id)).toEqual([]);
     await vi.advanceTimersByTimeAsync(o.orch.HUMAN_DECISIONS_NOTICE_MS);
-    await vi.waitFor(() => expect(textsSentTo(author.id)).toEqual([expect.stringContaining("f2: retirado (mussa)")]));
+    await vi.waitFor(() => expect(readTextsSentTo(author.id)).toEqual([expect.stringContaining("f2: retirado (mussa)")]));
+  });
+
+  it("o aviso agrupado que vence enquanto outra mensagem da revisão ainda está sendo entregue não sai de novo", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => { vi.useRealTimers(); });
+    const o = await load();
+    const { author, review } = await started(o);
+    await o.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [QUESTION, { ...QUESTION, title: "e o reembolso?" }], headSha: SHA1, summary: "duas dúvidas" });
+    send.mockClear();
+
+    await o.orch.decideQuestion(review.id, "f1", "drop", "mussa");
+    await vi.advanceTimersByTimeAsync(o.orch.HUMAN_DECISIONS_NOTICE_MS - 10_000);
+    sendHook = async () => {
+      await vi.advanceTimersByTimeAsync(20_000);
+    };
+    const fixing = await o.orch.decideQuestion(review.id, "f2", "block", "mussa");
+    expect(fixing.phase).toBe("fixing");
+    await vi.advanceTimersByTimeAsync(o.orch.HUMAN_DECISIONS_NOTICE_MS);
+    expect(readTextsSentTo(author.id)).toEqual([expect.stringContaining("f1: retirado (mussa)")]);
+  });
+
+  it("pedir ao autor aplicar uma sugestão não é decisão: o aviso agrupado traz só o 'não fazer' da outra", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => { vi.useRealTimers(); });
+    const o = await load();
+    const { author, review } = await started(o);
+    await o.orch.submitReviewerRound(review.reviewerCardId, {
+      round: 1, findings: [BLOCKER, SUGGESTION, { ...SUGGESTION, title: "log sem contexto" }], headSha: SHA1, summary: "r1",
+    });
+    send.mockClear();
+
+    await o.orch.decideSuggestions(review.id, { skip: ["f2"] }, "mussa");
+    await vi.advanceTimersByTimeAsync(10_000);
+    await o.orch.decideSuggestions(review.id, { apply: ["f3"] }, "mussa");
+    await vi.advanceTimersByTimeAsync(o.orch.HUMAN_DECISIONS_NOTICE_MS);
+    const [applyRequest, ...notices] = readTextsSentTo(author.id);
+    expect(applyRequest).toContain("log sem contexto");
+    expect(notices).toEqual([expect.stringContaining("f2: retirado (mussa)")]);
+    expect(notices[0]).not.toContain("f3:");
+  });
+
+  it("'Tentar de novo' no painel não é revisão nova para o autor", async () => {
+    const o = await load();
+    const { author, review } = await started(o);
+    await o.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [BLOCKER], headSha: SHA1, summary: "r1" });
+    failingSend.cardId = review.reviewerCardId;
+    failingSend.error = new Error("no agent running");
+    const stuck = await o.orch.submitAuthorResponse(author.id, { round: 1, items: [{ id: "f1", status: "fixed", commit: "c1", reply: "feito" }], headSha: SHA2 });
+    expect(stuck.phase).toBe("impasse");
+    failingSend.cardId = null;
+    await o.orch.retryReview(review.id, "u-merger");
+    expect((await o.store.getReview(review.id))?.log.some((event) => event.who === "human")).toBe(true);
+    expect(await o.orch.readReviewsSinceAuthorAnswer(author.id)).toEqual([]);
+  });
+
+  it("um deploy no meio do minuto não perde o aviso: o orquestrador que sobe manda as decisões que o autor não recebeu", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => { vi.useRealTimers(); });
+    const o = await load();
+    const { author, review } = await started(o);
+    await o.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [BLOCKER, SUGGESTION], headSha: SHA1, summary: "r1" });
+    await o.orch.decideSuggestions(review.id, { skip: ["f2"] }, "mussa");
+    o.orch.cancelHumanDecisionsNotices();
+    send.mockClear();
+
+    const stop = o.orch.startReviewOrchestrator();
+    onTestFinished(stop);
+    await vi.advanceTimersByTimeAsync(o.orch.HUMAN_DECISIONS_NOTICE_MS);
+    await vi.waitFor(() => expect(readTextsSentTo(author.id)).toEqual([expect.stringContaining("f2: retirado (mussa)")]));
   });
 });
