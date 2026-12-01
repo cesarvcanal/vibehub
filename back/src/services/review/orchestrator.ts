@@ -17,7 +17,7 @@ import { eventsAfter, onCardEvent, recordMessage, type CardEvent, type Severity 
 import { logger } from "../../utils/logger.js";
 import { clipLine } from "../../utils/clipLine.js";
 import {
-  MAX_ROUNDS, MERGE_GATE_AUTO_RETRIES, mergeGateSelfHealing, applyAuthorResponses, applyReviewerVerdicts, autoMergeEligible, cardsToConclude, waivedText, type ReviewOrders, blockingOpen, normalizeSubmittedFindings, pendingImprovements, pendingQuestions,
+  actionableForAuthor, MAX_ROUNDS, MERGE_GATE_AUTO_RETRIES, mergeGateSelfHealing, applyAuthorResponses, applyReviewerVerdicts, autoMergeEligible, cardsToConclude, waivedText, type ReviewOrders, blockingOpen, normalizeSubmittedFindings, pendingImprovements, pendingQuestions,
   isOpen, isReviewClosed, phaseAfterReviewerRound, reopensOnNewHead, IMPASSE_ROUNDS, type HeadMovedCause, type HeadMovedFrom,
   type AuthorAnswerStatus, type Finding, type FindingStatus, type IgnoredAnswer, type IgnoredAnswerReason, type Review, type ReviewEvent, type ReviewEventItem,
   fleetRunForReaders, type ReviewFleetRun, type SubmittedFinding, readDistinctHubCardId,
@@ -30,7 +30,7 @@ import {
   activeReviewForPr, getReview, insertReview, listReviewsForCards, listReviewsWaitingUsageLimit, mutateReview, reviewByReviewerCard,
 } from "./store.js";
 import {
-  actionableForAuthor, approvePendingText, autoMergeFailedText, authorFixPrompt, authorMergeConflictPrompt, authorMergeGatePrompt, mergeConflictOutput, mergeGateFailedText, mergeGateNotRunText, authorQuestionNoticeText, authorSuggestionsPrompt, headMovedPrefix,
+  approvePendingText, autoMergeFailedText, authorFixPrompt, authorMergeConflictPrompt, authorMergeGatePrompt, mergeConflictOutput, mergeGateFailedText, mergeGateNotRunText, authorQuestionNoticeText, authorSuggestionsPrompt, headMovedPrefix,
   impasseText, nudgePrefix, phaseNoticeText, questionNoticeText, reviewerApprovePrompt, reviewerDeltaPrompt,
   reviewerRoundPrompt, TOOL_RESPOND, TOOL_SUBMIT,
 } from "./prompts.js";

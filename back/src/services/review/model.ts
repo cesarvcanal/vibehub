@@ -343,6 +343,11 @@ export function blockingOpen(findings: Finding[]): Finding[] {
   return findings.filter((f) => f.severity === "blocking" && isOpen(f));
 }
 
+export function actionableForAuthor(f: Finding): boolean {
+  const blocks = f.severity === "blocking" || (f.severity === "question" && f.humanDecision === "block");
+  return blocks && isOpen(f);
+}
+
 /**
  * Questions waiting for a decision: no human decided them and they are still standing. A question the
  * author resolved and the reviewer checked (`fixed`), or that the reviewer withdrew (`dropped`), waits for nobody.

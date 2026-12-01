@@ -3,7 +3,7 @@ import { clipLine } from "../../utils/clipLine.js";
 import { defuseUltraWords } from "../../utils/ultraWords.js";
 import { PR_ANALYSIS_WORKFLOW_PATH } from "./analysisWorkflow.js";
 import {
-  autoMergeEligible, waivedText, IMPASSE_ROUNDS, MAX_ROUNDS, MERGE_GATE_AUTO_RETRIES, pendingImprovements, pendingQuestions, type Finding,
+  actionableForAuthor, autoMergeEligible, waivedText, IMPASSE_ROUNDS, MAX_ROUNDS, MERGE_GATE_AUTO_RETRIES, pendingImprovements, pendingQuestions, type Finding,
   type FindingStatus, type HeadMovedCause, type HeadMovedFrom, type Review,
 } from "./model.js";
 
@@ -110,15 +110,6 @@ function findingLine(f: Finding): string {
 }
 
 const lines = (list: Finding[], empty: string): string => (list.length ? list.map(findingLine).join("\n") : `  (${empty})`);
-
-/**
- * What the author needs to resolve (and the reviewer to judge): blocking, or a question the human decided
- * to block on, still standing. Suggestions and closed items (fixed, withdrawn, accepted risk) stay out.
- */
-export function actionableForAuthor(f: Finding): boolean {
-  const blocks = f.severity === "blocking" || (f.severity === "question" && f.humanDecision === "block");
-  return blocks && (f.status === "open" || f.status === "contested");
-}
 
 /**
  * What the reviewer judges in a delta round: what blocks and was not withdrawn or accepted as a risk
