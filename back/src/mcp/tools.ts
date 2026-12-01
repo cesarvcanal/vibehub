@@ -504,8 +504,8 @@ export function registerMaestroTools(server: McpServer, actor: string): void {
     },
     async (a) => {
       try {
-        const reported = await reportState(a.card, a.state, a.summary, actor);
         const reviewsSinceYourLastAnswer = await readReviewsSinceAuthorAnswer(a.card);
+        const reported = await reportState(a.card, a.state, a.summary, actor);
         return ok(reviewsSinceYourLastAnswer.length ? { ...reported, reviewsSinceYourLastAnswer } : reported);
       } catch (e) {
         return fail(e);

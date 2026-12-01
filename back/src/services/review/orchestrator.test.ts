@@ -29,7 +29,7 @@ const plant = vi.fn(async () => {
 const fleetRead = vi.fn<(cardId: string) => Promise<unknown[]>>(async () => []);
 let sendFailure: Error | null = null;
 const failingSend: { cardId: string | null; error: Error } = { cardId: null, error: new Error("paused") };
-const injected = { usageWaitsReadFailures: 0, userGitFailure: null as Error | null };
+const injected = { usageWaitsReadFailures: 0, userGitFailure: null as Error | null, reviewsReadFailure: null as Error | null };
 /** Runs once before the next send (the race "the review moved while the text was going out"). */
 let sendHook: (() => Promise<void>) | null = null;
 /** The real board, so the mock refuses a paused card like the real `sendToTerminal` (`wake` does not unpause). */
@@ -149,6 +149,10 @@ async function load() {
     const actual = await vi.importActual<typeof import("./store.js")>("./store.js");
     return {
       ...actual,
+      listReviewsForCards: async (cardIds: string[]) => {
+        if (injected.reviewsReadFailure) throw injected.reviewsReadFailure;
+        return await actual.listReviewsForCards(cardIds);
+      },
       listReviewsWaitingUsageLimit: async () => {
         if (injected.usageWaitsReadFailures > 0) {
           injected.usageWaitsReadFailures -= 1;
@@ -196,6 +200,7 @@ beforeEach(async () => {
   prReviews.mockClear();
   githubReviews.now = [];
   injected.usageWaitsReadFailures = 0;
+  injected.reviewsReadFailure = null;
   injected.userGitFailure = null;
   accountOf = { "u-revisor": "mussa" };
   send.mockClear();
@@ -3155,6 +3160,16 @@ describe("ferramentas MCP", () => {
         open: { blocking: 1, question: 0, improvement: 0, suggestion: 0 }, newFindingIds: ["f2"],
       }),
     ]);
+  });
+
+  it("vibehub_report que não consegue ler as revisões falha antes de gravar o estado do card", async () => {
+    const o = await load();
+    const { author } = await started(o);
+    const call = await connect();
+    injected.reviewsReadFailure = new Error("reviews.json ilegível");
+    const reported = await call("vibehub_report", { card: author.id, state: "ready", summary: "pronto pro merge" });
+    expect(JSON.parse(reported.text).error).toMatch(/reviews\.json ilegível/);
+    expect((await o.registry.getCard(author.id))?.declaredState).toBeUndefined();
   });
 
   it("vibehub_report de um card sem revisão nova não traz o campo", async () => {
