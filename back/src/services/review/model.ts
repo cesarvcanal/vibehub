@@ -229,6 +229,8 @@ export interface Review {
   fleet?: { round: number; runs: ReviewFleetRun[] }[];
   lastSubmitRound?: number;
   lastRespondRound?: number;
+  githubReviewId?: number;
+  authorNotifiedAt?: number;
   nudges: number;
   createdAt: number;
   updatedAt: number;
@@ -362,6 +364,42 @@ export function pendingQuestions(findings: Finding[]): Finding[] {
  */
 export function pendingImprovements(findings: Finding[]): Finding[] {
   return findings.filter((f) => f.severity === "improvement" && f.status === "open" && f.authorReply === undefined);
+}
+
+export interface ReviewNews {
+  phase: ReviewPhase;
+  round: number;
+  reviewedSha?: string;
+  githubReviewId?: number;
+  open: { blocking: number; question: number; improvement: number; suggestion: number };
+  newFindingIds: string[];
+  withHuman: string[];
+  humanDecisions: { id: string; status: FindingStatus; by?: string }[];
+}
+
+export function readReviewNewsSince(r: Review, since: number): ReviewNews | undefined {
+  const newer = r.log.filter((event) => event.at > since && (event.who === "reviewer" || event.who === "human"));
+  if (newer.length === 0) return undefined;
+  const itemsOf = (who: ReviewEvent["who"]) => newer.filter((event) => event.who === who).flatMap((event) => (event.items ?? []).map((item) => ({ item, by: event.by })));
+  const actionable = r.findings.filter(actionableForAuthor);
+  const questions = pendingQuestions(r.findings);
+  const humanHeld = r.phase === "impasse" ? [...actionable, ...questions] : questions;
+  const news: ReviewNews = {
+    phase: r.phase,
+    round: r.round,
+    open: {
+      blocking: actionable.length,
+      question: questions.length,
+      improvement: r.findings.filter((f) => f.severity === "improvement" && f.status === "open").length,
+      suggestion: r.findings.filter((f) => f.severity === "suggestion" && f.status === "open").length,
+    },
+    newFindingIds: [...new Set(itemsOf("reviewer").filter(({ item }) => item.isNew).map(({ item }) => item.id))],
+    withHuman: [...new Set(humanHeld.map((f) => f.id))],
+    humanDecisions: itemsOf("human").map(({ item, by }) => ({ id: item.id, status: item.status, ...(by ? { by } : {}) })),
+  };
+  if (r.reviewedSha) news.reviewedSha = r.reviewedSha;
+  if (r.githubReviewId !== undefined) news.githubReviewId = r.githubReviewId;
+  return news;
 }
 
 /**
