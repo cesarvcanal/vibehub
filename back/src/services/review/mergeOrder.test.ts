@@ -39,6 +39,7 @@ async function load() {
     events: await import("../events/cardEvents.js"),
     reviews: await import("./store.js"),
     mergeOrder: await import("./mergeOrder.js"),
+    logger: (await import("../../utils/logger.js")).logger,
   };
 }
 
@@ -153,6 +154,17 @@ describe("servidor cumpre a ordem de merge guardada", { timeout: 30_000 }, () =>
     await mergeOrder.runMergeOrders(ORDERED_AT + 60_000);
     expect((await registry.getCard(card.id))?.mergeOrder).toBeUndefined();
     expect(await messagesOf(events, card.id)).toEqual([expect.objectContaining({ text: expect.stringContaining("FAIL back/x.test.ts") })]);
+  });
+
+  it("agente do card fora de alcance: o log diz que o aviso não foi digitado, não que a ordem volta no próximo ciclo", async () => {
+    const { mergeOrder, logger } = await cardWithOrder();
+    deliverAnswers.push(answer({ reason: "gate", output: "FAIL back/x.test.ts" }));
+    sendToTerminal.mockRejectedValueOnce(new Error("paused: card pausado de propósito"));
+    const warn = vi.spyOn(logger, "warn");
+    await mergeOrder.runMergeOrders(ORDERED_AT + 60_000);
+    const warnings = warn.mock.calls.map(([, message]) => message);
+    warn.mockRestore();
+    expect(warnings).toEqual([expect.stringContaining("not typed into the card")]);
   });
 
   it("passou de 6 h: a ordem cai sem rodar nada e o card é avisado", async () => {
