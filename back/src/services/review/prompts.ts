@@ -6,6 +6,7 @@ import {
   autoMergeEligible, waivedText, IMPASSE_ROUNDS, MAX_ROUNDS, MERGE_GATE_AUTO_RETRIES, pendingImprovements, pendingQuestions, type Finding,
   type FindingStatus, type HeadMovedCause, type HeadMovedFrom, type Review,
 } from "./model.js";
+import type { AnalysisFinding } from "./analysisModel.js";
 
 /**
  * PR REVIEW TEXTS — what the orchestrator types into the reviewer's card and into the author's.
@@ -652,6 +653,36 @@ export interface AnalysisInput {
   base: string;
   /** `Co-authored-by: Nome <email>` of the co-author chosen for the analysis, when there is one. */
   coauthorTrailer?: string;
+  round?: number;
+  sinceSha?: string;
+  inherited?: AnalysisFinding[];
+}
+
+function inheritedFindingLine(finding: AnalysisFinding): string {
+  const where = finding.file ? ` · ${finding.file}${finding.line ? `:${finding.line}` : ""}` : "";
+  return `   - ${finding.id} · ${finding.severity} · ${finding.title}${where}`;
+}
+
+function roundOpeningLines(a: AnalysisInput & { round: number }): string[] {
+  const scope = a.sinceSha
+    ? `A frota lê só o que mudou desde ${a.sinceSha}, o commit que a rodada anterior entregou.`
+    : "A frota lê o PR inteiro desta vez.";
+  return [`Esta é a rodada ${a.round}: a rodada anterior deste card já foi concluída e o PR recebeu commits depois dela. ${scope}`];
+}
+
+function sinceShaCheckLine(a: AnalysisInput & { sinceSha: string }): string {
+  return `   Confira se o ponto de partida ainda vale: git rev-list --merges ${a.sinceSha}..origin/${a.branch} e ` +
+    `git merge-base --is-ancestor ${a.sinceSha} origin/${a.branch}. Se o primeiro listar algum commit (merge da base) ou o ` +
+    "segundo falhar (histórico reescrito), tire o sinceSha do args e do relatório: a frota lê o PR inteiro.";
+}
+
+function inheritedLines(inherited: AnalysisFinding[]): string[] {
+  if (inherited.length === 0) return [];
+  return [
+    "   A rodada anterior deixou estes achados abertos; o servidor os junta ao relatório com os mesmos ids. Trate-os como os " +
+      "da frota (blocking: corrija; question: pergunte no passo 10), sempre pelo id:",
+    ...inherited.map(inheritedFindingLine),
+  ];
 }
 
 /**
@@ -666,15 +697,23 @@ export interface AnalysisInput {
  * It merges only when the person tells it to, and it never rewrites the PR's title or body — they are the author's. PURE.
  */
 export function analysisPrompt(a: AnalysisInput): string {
-  const workflowArgs = JSON.stringify({ prNumber: a.prNumber, branch: a.branch, base: a.base, headSha: "<sha do passo 1>" });
+  const workflowArgs = JSON.stringify({
+    prNumber: a.prNumber, branch: a.branch, base: a.base, headSha: "<sha do passo 1>", ...(a.sinceSha ? { sinceSha: a.sinceSha } : {}),
+  });
   const reportTarget = `card: "${a.cardId}"`;
+  const laterRound = a.round !== undefined && a.round > 1 ? { ...a, round: a.round } : undefined;
+  const roundTag = laterRound ? `rodada ${laterRound.round} · ` : "";
+  const roundReportFields = laterRound ? `round: ${laterRound.round}, ${a.sinceSha ? "sinceSha (o que a frota usou), " : ""}` : "";
+  const reviewBody = laterRound ? `Rodada ${laterRound.round}: <resumo>` : "<resumo>";
   return [
-    `[vibehub · análise de PR] PR #${a.prNumber} (${a.prUrl}) · branch ${a.branch} -> ${a.base}.`,
+    `[vibehub · análise de PR] ${roundTag}PR #${a.prNumber} (${a.prUrl}) · branch ${a.branch} -> ${a.base}.`,
     "Você analisa este PR sem o contexto de quem o escreveu: só o código, o diff e as regras do repositório. O objetivo " +
       "é revisar de verdade (bug, incoerência, colisão com o que já existe, testes, qualidade), não reescrever o PR.",
+    ...(laterRound ? roundOpeningLines(laterRound) : []),
     "",
     "1. Ponha o worktree no código atual da PR, guarde o sha analisado e leia as regras:",
     `   git fetch origin && git reset --hard origin/${a.branch} && git rev-parse HEAD`,
+    ...(a.sinceSha ? [sinceShaCheckLine({ ...a, sinceSha: a.sinceSha })] : []),
     "   Leia o AGENTS.md (e o CLAUDE.md, se houver) da raiz: é contra eles que o código é julgado e corrigido.",
     "2. Rode a frota de agentes da análise com a ferramenta Workflow (este pedido é explícito: rode o workflow):",
     `   Workflow({ scriptPath: "${PR_ANALYSIS_WORKFLOW_PATH}", args: ${workflowArgs} })`,
@@ -686,9 +725,10 @@ export function analysisPrompt(a: AnalysisInput): string {
     "   Se a ferramenta Workflow não existir, for recusada ou a frota falhar com erro: chame vibehub_analysis_report com " +
       `${reportTarget}, headSha, stage: "fleet_unavailable", summary e unavailableReason com o erro, diga o motivo no chat ` +
       "e pare. Não rode a análise sozinho no lugar da frota.",
-    `3. Chame vibehub_analysis_report com ${reportTarget}, headSha (passo 1), stage: "analysed", summary, dimensions, ` +
+    `3. Chame vibehub_analysis_report com ${reportTarget}, headSha (passo 1), stage: "analysed", ${roundReportFields}summary, dimensions, ` +
       "refutedCount e os findings do juiz, cada um com status: \"open\", uma vez só (o servidor recusa um segundo analysed). " +
       "O painel do vibehub mostra a partir daí.",
+    ...inheritedLines(a.inherited ?? []),
     "4. O juiz já classificou; quem age em cada achado é você, por este critério:",
     "   blocking só com prova: o teste que falha, a regra escrita do repo (arquivo e trecho) ou o cenário concreto " +
       "(arquivo:linha e o caso que dá errado).",
@@ -718,12 +758,13 @@ export function analysisPrompt(a: AnalysisInput): string {
       `branch = "${a.base}" e authorized: true: o merge sai com o gate verde, em merge commit preso ao commit conferido, e a ` +
       "resposta diz o motivo quando recusa (PR em revisão, gate vermelho, PR que andou). Nunca mergeie pelo gh nem pela API.",
     `8. Chame vibehub_analysis_report de novo, com stage: "done": o mesmo headSha do passo 1 (não o das correções), ` +
+      "deliveredSha (git rev-parse HEAD depois do último vibehub_deliver; o sha do passo 1 se nada foi corrigido), " +
       "as mesmas dimensions do passo 3, inclusive o unverifiedCount, e os mesmos findings, cada um com status " +
       "\"fixed\" e o commit, \"decided\" com a decision (question que a pessoa já respondeu sem pedir mudança) ou " +
       "\"open\" (question ainda sem resposta, suggestion e o que não corrigiu, com o motivo no summary). O selo do painel " +
       "sai do último done: toda correção entregue depois do done (verificação vermelha, reconferência) grava o done de novo, com os status novos.",
     "9. Publique tudo numa única revisão COMMENT da PR, na sua conta: grave fora do repositório um review.json com " +
-      '{ "commit_id": "<o head entregue>", "event": "COMMENT", "body": "<resumo>", "comments": [{ "path", "line", ' +
+      `{ "commit_id": "<o head entregue>", "event": "COMMENT", "body": "${reviewBody}", "comments": [{ "path", "line", ` +
       '"side": "RIGHT", "body" }] } e rode ' +
       `gh api repos/{owner}/{repo}/pulls/${a.prNumber}/reviews --method POST --input review.json. Um comentário por ` +
       "achado com linha no diff (o problema, a prova e o commit que corrigiu); o achado sem linha vai no resumo, que diz " +
