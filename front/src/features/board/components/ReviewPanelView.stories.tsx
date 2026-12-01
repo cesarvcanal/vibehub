@@ -447,23 +447,23 @@ const LONG_IMPASSE_SHA = "7b0cb738b2f1c9e04a6d5f3e8b1c2a9d7e6f5a4b";
 const LONG_IMPASSE_FINDINGS: Finding[] = [
   ...Array.from({ length: 6 }, (_, index): Finding => ({
     id: `f${64 + index}`, severity: "blocking", status: "open", introducedInRound: 3, introducedAtSha: LONG_IMPASSE_SHA,
-    title: `Cobrança manual: um PENDENTE órfão nunca expira e trava o botão Cobrar (${index + 1})`,
-    file: "server/services/cobranca.js", line: 120 + index, proof: { kind: "scenario", ref: "server/services/cobranca.js:120" },
+    title: `O pedido reservado que falhou nunca expira e trava o botão Enviar (${index + 1})`,
+    file: "src/orders/reserve.ts", line: 120 + index, proof: { kind: "scenario", ref: "src/orders/reserve.ts:120" },
   })),
   ...Array.from({ length: 2 }, (_, index): Finding => ({
     id: `f${74 + index}`, severity: "question", status: "open", introducedInRound: 3, introducedAtSha: LONG_IMPASSE_SHA,
-    title: "A recusa de CPF da migração vale também para colaborador inativo?",
+    title: "A migração também recusa o cadastro de um cliente inativo?",
   })),
   {
     id: "f21", severity: "improvement", status: "open", introducedInRound: 1, authorReply: "lookup único", reviewerReply: "ainda são três",
-    title: "A fila de processos faz um $lookup em cada uma das três coleções", file: "server/services/fila.js", line: 44,
+    title: "A fila de pedidos consulta as três tabelas uma a uma", file: "src/orders/queue.ts", line: 44,
   },
-  { id: "f51", severity: "suggestion", status: "fixed", introducedInRound: 3, authorReply: "feito", title: "registrarTentativa dentro do catch pode trocar o erro" },
-  { id: "f1", severity: "blocking", status: "fixed", introducedInRound: 1, title: "Usuário cujo colaborador já tem login fica pendente" },
+  { id: "f51", severity: "suggestion", status: "fixed", introducedInRound: 3, authorReply: "feito", title: "O registro da tentativa dentro do catch pode trocar o erro" },
+  { id: "f1", severity: "blocking", status: "fixed", introducedInRound: 1, title: "Cliente que já tem login fica pendente" },
 ];
 
 export const ImpasseLongo: Story = {
-  name: "9b. Impasse longo: o resumo diz o que cada número conta (PR #633)",
+  name: "9b. Impasse longo: o resumo diz o que cada número conta",
   args: {
     initialTab: "findings",
     review: review({
@@ -475,7 +475,7 @@ export const ImpasseLongo: Story = {
         { at: at(4), round: 3, who: "author", text: "a3", items: [{ id: "f51", status: "fixed" }] },
         {
           at: at(5), round: 3, who: "reviewer", text: "r3b",
-          items: LONG_IMPASSE_FINDINGS.filter((x) => x.introducedAtSha).map((x) => ({ id: x.id, status: x.status, isNew: true })),
+          items: LONG_IMPASSE_FINDINGS.filter((finding) => finding.introducedAtSha).map((finding) => ({ id: finding.id, status: finding.status, isNew: true })),
         },
       ],
     }),
