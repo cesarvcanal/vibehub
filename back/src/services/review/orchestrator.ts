@@ -1903,8 +1903,18 @@ function nextStepFor(r: Review, side: Side): string {
 export function reviewToolAnswer(r: Review, side: Side, askedRound: number): Record<string, unknown> {
   const registered = side === "reviewer" ? r.lastSubmitRound === askedRound : r.lastRespondRound === askedRound;
   const next = nextStepFor(r, side);
+  const sinceAnswer = side === "author" ? readReviewNewsSince(r, lastAuthorAnswerAt(r)) : undefined;
   return {
     review: r.id, registered, phase: r.phase, round: r.round,
     findings: r.findings.length, blocking: blockingOpen(r.findings).length, next,
+    ...(sinceAnswer ? { reviewSinceYourLastAnswer: sinceAnswer } : {}),
   };
+}
+
+export async function readReviewsSinceAuthorAnswer(cardId: string): Promise<({ review: string; pr: number } & ReviewNews)[]> {
+  const authored = (await listReviewsForCards([cardId])).filter((r) => r.cardId === cardId && !isReviewClosed(r.phase));
+  return authored.flatMap((r) => {
+    const sinceAnswer = readReviewNewsSince(r, lastAuthorAnswerAt(r));
+    return sinceAnswer ? [{ review: r.id, pr: r.prNumber, ...sinceAnswer }] : [];
+  });
 }

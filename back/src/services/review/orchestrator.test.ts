@@ -3128,6 +3128,50 @@ describe("ferramentas MCP", () => {
     };
   }
 
+  async function reviewedAfterAuthorAnswer(o: Loaded) {
+    const { author, review } = await started(o);
+    await o.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [BLOCKER], headSha: SHA1, summary: "r1" });
+    await o.orch.submitAuthorResponse(author.id, { round: 1, items: [{ id: "f1", status: "fixed", commit: "c1", reply: "feito" }], headSha: SHA2 });
+    githubReviews.now = [{ id: 6137233687, author: "revisor-gh", state: "CHANGES_REQUESTED", commit: SHA2 }];
+    await o.orch.submitReviewerRound(review.reviewerCardId, {
+      round: 2, findings: [{ ...BLOCKER, title: "a correção quebrou o login", introducedInRound: 2 }],
+      verdicts: [{ id: "f1", status: "fixed" }], headSha: SHA2, summary: "r2",
+    });
+    return { author, review };
+  }
+
+  it("vibehub_report do card do autor mostra a revisão mais nova que a última resposta dele", async () => {
+    const o = await load();
+    const { author, review } = await reviewedAfterAuthorAnswer(o);
+    const call = await connect();
+    const reported = JSON.parse((await call("vibehub_report", { card: author.id, state: "ready", summary: "pronto pro merge" })).text);
+    expect(reported.reviewsSinceYourLastAnswer).toEqual([
+      expect.objectContaining({
+        review: review.id, pr: 7, phase: "fixing", round: 2, reviewedSha: SHA2, githubReviewId: 6137233687,
+        open: { blocking: 1, question: 0, improvement: 0, suggestion: 0 }, newFindingIds: ["f2"],
+      }),
+    ]);
+  });
+
+  it("vibehub_report de um card sem revisão nova não traz o campo", async () => {
+    const o = await load();
+    const { author } = await started(o);
+    const call = await connect();
+    const reported = JSON.parse((await call("vibehub_report", { card: author.id, state: "working" })).text);
+    expect(reported).not.toHaveProperty("reviewsSinceYourLastAnswer");
+  });
+
+  it("vibehub_review_respond que não grava nada mostra a revisão que o autor ainda não respondeu", async () => {
+    const o = await load();
+    const { author, review } = await reviewedAfterAuthorAnswer(o);
+    const call = await connect();
+    const answer = JSON.parse((await call("vibehub_review_respond", {
+      card: author.id, review: review.id, round: 1, headSha: SHA2, items: [{ id: "f1", status: "fixed", commit: "c1", reply: "feito" }],
+    })).text);
+    expect(answer.answered).toBe(0);
+    expect(answer.reviewSinceYourLastAnswer).toMatchObject({ round: 2, githubReviewId: 6137233687, newFindingIds: ["f2"] });
+  });
+
   it("vibehub_send_to_terminal recusa o card de um revisor e vibehub_list_terminals não o lista; o orquestrador segue entregando", async () => {
     const o = await load();
     const { author, review } = await started(o);
