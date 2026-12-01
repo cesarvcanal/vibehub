@@ -18,7 +18,7 @@ import { getSettings, type Settings } from "../settings/settings.js";
 import {
   nextRoundStartSha, reportRound, uncheckedDimensions, type AnalysisReport, type AnalysisRoundRequest,
 } from "./analysisModel.js";
-import { findActiveAnalysisCard, inheritOpenFindings } from "./analysisReport.js";
+import { analysisCardPr, findActiveAnalysisCard, inheritOpenFindings } from "./analysisReport.js";
 import {
   clearAnalysisRoundRequest, getAnalysis, getAnalysisRoles, saveAnalysisRoles, saveAnalysisRoundRequest,
 } from "./analysisStore.js";
@@ -331,7 +331,7 @@ interface AnalysisRoundAsked {
 
 async function requireRoundableAnalysisCard(cardId: string): Promise<{ card: Card; pr: CardPr }> {
   const card = await getCard(cardId);
-  const pr = card?.pushBranch === undefined ? undefined : card.prs?.[0];
+  const pr = card && analysisCardPr(card);
   if (!card || !pr) throw new AnalysisRoundRefusal("nao_e_analise", "este card não é um card de análise de PR", 404);
   if (card.column === "done") {
     throw new AnalysisRoundRefusal("analise_concluida", "o card da análise já foi concluído: peça uma análise nova na lista de PRs do projeto");
@@ -345,23 +345,32 @@ function assertRoundCanStart(saved: AnalysisReport | undefined): asserts saved i
   }
 }
 
-async function roundStartSha(card: Card, pr: CardPr, current: AnalysisReport): Promise<string> {
+async function readOpenPrHead(card: Card, pr: CardPr): Promise<string> {
   if (await activeReviewForPr(pr.url)) {
     throw new AnalysisRoundRefusal("revisao_ativa", `o PR #${pr.number} está em revisão; a análise mexeria no que está sendo revisado`);
   }
   const github = await readPrState(card.id, pr.url);
   if (!github) throw new Error(`não deu para ler o estado do PR #${pr.number} no GitHub: tente de novo`);
   if (github.state !== "OPEN") throw new AnalysisRoundRefusal("pr_nao_aberta", `o PR #${pr.number} não está mais aberto`);
-  const startSha = nextRoundStartSha(current);
-  if (github.headSha.toLowerCase() === startSha) {
-    throw new AnalysisRoundRefusal("sem_commit_novo", `o PR #${pr.number} não recebeu commit depois da rodada ${reportRound(current)}`);
-  }
-  return startSha;
+  return github.headSha.toLowerCase();
 }
 
-async function roundPrompt(card: Card, pr: CardPr, current: AnalysisReport, request: AnalysisRoundRequest): Promise<string> {
-  const coauthorUserId = (await getAnalysisRoles(card.id))?.coauthorUserId;
-  const coauthorTrailer = coauthorUserId === undefined ? undefined : await coauthorTrailerOf(coauthorUserId);
+function buildRoundRequest(saved: AnalysisReport | undefined, prHeadSha: string, requestedBy: string): AnalysisRoundRequest {
+  assertRoundCanStart(saved);
+  const startSha = nextRoundStartSha(saved);
+  if (prHeadSha === startSha) {
+    throw new AnalysisRoundRefusal("sem_commit_novo", `o PR não recebeu commit depois da rodada ${reportRound(saved)}`);
+  }
+  const readsWholePr = uncheckedDimensions(saved).length > 0;
+  return { round: reportRound(saved) + 1, ...(readsWholePr ? {} : { sinceSha: startSha }), requestedBy, at: Date.now() };
+}
+
+async function analysisCoauthorTrailer(cardId: string): Promise<string | undefined> {
+  const coauthorUserId = (await getAnalysisRoles(cardId))?.coauthorUserId;
+  return coauthorUserId === undefined ? undefined : await coauthorTrailerOf(coauthorUserId);
+}
+
+function roundPrompt(card: Card, pr: CardPr, current: AnalysisReport, request: AnalysisRoundRequest, coauthorTrailer: string | undefined): string {
   return analysisPrompt({
     cardId: card.id, prNumber: pr.number, prUrl: pr.url, branch: pr.branch, base: pr.base,
     round: request.round, inherited: inheritOpenFindings(current),
@@ -372,18 +381,15 @@ async function roundPrompt(card: Card, pr: CardPr, current: AnalysisReport, requ
 
 export async function requestAnalysisRound(cardId: string, requestedBy: string): Promise<AnalysisRoundAsked> {
   const { card, pr } = await requireRoundableAnalysisCard(cardId);
+  const coauthorTrailer = await analysisCoauthorTrailer(cardId);
   const current = await getAnalysis(cardId);
   if (current?.nextRound) {
-    return { request: current.nextRound, prompt: await roundPrompt(card, pr, current, current.nextRound), created: false };
+    return { request: current.nextRound, prompt: roundPrompt(card, pr, current, current.nextRound, coauthorTrailer), created: false };
   }
   assertRoundCanStart(current);
-  const startSha = await roundStartSha(card, pr, current);
-  const readsWholePr = uncheckedDimensions(current).length > 0;
-  const { request, created } = await saveAnalysisRoundRequest(cardId, (saved) => {
-    assertRoundCanStart(saved);
-    return { round: reportRound(saved) + 1, ...(readsWholePr ? {} : { sinceSha: startSha }), requestedBy, at: Date.now() };
-  });
-  return { request, prompt: await roundPrompt(card, pr, current, request), created };
+  const prHeadSha = await readOpenPrHead(card, pr);
+  const { request, created } = await saveAnalysisRoundRequest(cardId, (saved) => buildRoundRequest(saved, prHeadSha, requestedBy));
+  return { request, prompt: roundPrompt(card, pr, current, request, coauthorTrailer), created };
 }
 
 async function requireAnalysisReviewer(card: Card): Promise<PublicUser> {

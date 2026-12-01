@@ -590,6 +590,16 @@ describe("rodada nova da análise", () => {
     expect((await analysis.requestAnalysisRound(card.id, "mussa")).created).toBe(true);
   });
 
+  it("coautor que perdeu a identidade git: a rodada é recusada antes de gravar o pedido", async () => {
+    const { analysis, card, store, userGit, users } = await loadWithRound1Done({ withCoauthor: true });
+    const cesar = (await users.listUsers()).find((user) => user.username === "cesar")!;
+    await userGit.setUserGit(cesar.id, { gitEmail: null });
+    await expect(analysis.requestAnalysisRoundFromPanel(card.id, "albert")).rejects.toThrow(/coautor_sem_identidade/);
+    await expect(analysis.requestAnalysisRound(card.id, "mussa")).rejects.toThrow(/coautor_sem_identidade/);
+    expect((await store.getAnalysis(card.id))?.nextRound).toBeUndefined();
+    expect(sendToTerminal).not.toHaveBeenCalled();
+  });
+
   it("entrega que falha apaga o pedido novo e devolve o erro", async () => {
     const { analysis, card, store } = await loadWithRound1Done();
     sendToTerminal.mockRejectedValueOnce(new Error("no agent running"));

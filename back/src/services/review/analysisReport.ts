@@ -1,4 +1,4 @@
-import { getCard, openAnalysisCards, updateCard, type Card } from "../board/registry.js";
+import { getCard, openAnalysisCards, updateCard, type Card, type CardPr } from "../board/registry.js";
 import { recordMessage } from "../events/cardEvents.js";
 import {
   ANALYSIS_DIMENSIONS, reportRound, type AnalysisFinding, type AnalysisReport, type AnalysisRoundRequest, type AnalysisStage,
@@ -104,10 +104,14 @@ export async function findActiveAnalysisCard(cards: Card[], prUrl: string): Prom
   return undefined;
 }
 
-export async function requireOpenAnalysisCardPr(cardId: string): Promise<NonNullable<Card["prs"]>[number]> {
+export function analysisCardPr(card: Card): CardPr | undefined {
+  return card.pushBranch === undefined ? undefined : card.prs?.[0];
+}
+
+export async function requireOpenAnalysisCardPr(cardId: string): Promise<CardPr> {
   const card = await getCard(cardId);
   if (!card) throw new Error(`card não encontrado: ${cardId}`);
-  const analysedPr = card.pushBranch === undefined ? undefined : card.prs?.[0];
+  const analysedPr = analysisCardPr(card);
   if (!analysedPr) throw new Error("este card não é um card de análise: passe em `card` o $VIBEHUB_CARD_ID do card que analisa a PR");
   if (card.column === "done") throw new Error("este card de análise já foi concluído: pare; um novo pedido da PR abre outro card");
   return analysedPr;
