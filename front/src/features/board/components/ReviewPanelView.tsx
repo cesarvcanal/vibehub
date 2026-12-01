@@ -10,7 +10,7 @@ import { ENTER, ReviewConversation } from "@/features/board/components/ReviewCon
 import { FOLDED_TEXT_MIN_CHARS, FoldedTextToggle } from "@/components/FoldedTextToggle";
 import { cardHref } from "@/features/board/lib/board";
 import {
-  FINDING_SEVERITY_TONE, FINDING_STATUS_TONE, IMPASSE_ROUNDS, REVIEW_MAX_ROUNDS, autonomySummary, awaitingDecision, findingIsOpen,
+  FINDING_SEVERITY_TONE, FINDING_STATUS_TONE, IMPASSE_ROUNDS, REVIEW_MAX_ROUNDS, awaitingDecision, findingIsOpen,
   MERGE_GATE_AUTO_RETRIES, mergeGateOf, mergeGateStatus, pendingQuestions, requestedAtText, reviewIsOpen, reviewPill, reviewTurn, stuckItems, type ReviewActions,
 } from "@/features/board/lib/review";
 import { formatResetAt } from "@/features/board/lib/planUsage";
@@ -18,6 +18,9 @@ import { t as translate, useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { listDecisionChoices } from "@/features/review/lib/decisionChoices";
 import type { DecisionChoice, DecisionStanding } from "@/features/review/types/decisionChoice";
+import { FindingsSummary } from "@/features/review/components/FindingsSummary";
+import { readFindingOrigin, readFindingProgress } from "@/features/review/lib/findingProgress";
+import type { FindingOrigin, FindingProgress } from "@/features/review/types/findingProgress";
 
 /**
  * What the PR review's panel DRAWS, from props alone: the review, who is working right now, who may
@@ -137,7 +140,9 @@ export function ReviewPanelView(props: ReviewPanelViewProps) {
         </TabButton>
         <TabButton active={tab === "findings"} onClick={() => setTab("findings")}>
           {t("review.tab.findings")}
-          <span className="rounded bg-muted px-1 text-[10px] tabular-nums text-muted-foreground">{review.findings.filter(findingIsOpen).length}</span>
+          <span title={t("review.tab.findings.count")} className="rounded bg-muted px-1 text-[10px] tabular-nums text-muted-foreground">
+            {review.findings.filter(findingIsOpen).length}
+          </span>
           {decisionsHere > 0 ? <span aria-label={t("review.tab.decisions", { n: decisionsHere })} className="h-1.5 w-1.5 rounded-full bg-sky-400" /> : null}
         </TabButton>
       </div>
@@ -397,6 +402,7 @@ function FindingsList({
   const pending = review.findings.filter(findingIsOpen);
   const resolved = review.findings.filter((f) => !findingIsOpen(f));
   const [showResolved, setShowResolved] = React.useState(false);
+  const progressById = readFindingProgress(review);
 
   if (review.findings.length === 0) {
     return (
@@ -410,7 +416,7 @@ function FindingsList({
   }
   return (
     <div className="space-y-4 py-1 pr-1">
-      <AutonomyLine review={review} />
+      <FindingsSummary review={review} />
       {pending.length === 0 ? (
         <p className="py-4 text-center text-xs text-muted-foreground">{t("review.list.allResolved")}</p>
       ) : null}
@@ -468,6 +474,8 @@ function FindingsList({
                 <FindingCard
                   key={f.id}
                   finding={f}
+                  origin={readFindingOrigin(review, f)}
+                  progress={progressById.get(f.id)!}
                   busy={busy}
                   standing={decisionStandingOf(f)}
                   onDecide={(decision, answer) => onDecide(f, decision, answer)}
@@ -492,30 +500,21 @@ function FindingsList({
           {showResolved ? (
             <ul data-testid="findings-resolved" className="space-y-1.5 opacity-80">
               {resolved.map((f) => (
-                <FindingCard key={f.id} finding={f} busy={busy} standing={decisionStandingOf(f)} onDecide={(decision, answer) => onDecide(f, decision, answer)} />
+                <FindingCard
+                  key={f.id}
+                  finding={f}
+                  origin={readFindingOrigin(review, f)}
+                  progress={progressById.get(f.id)!}
+                  busy={busy}
+                  standing={decisionStandingOf(f)}
+                  onDecide={(decision, answer) => onDecide(f, decision, answer)}
+                />
               ))}
             </ul>
           ) : null}
         </section>
       ) : null}
     </div>
-  );
-}
-
-/**
- * At a glance, who settled what: the bugs and improvements the AIs handled on their own (folded into
- * "Resolvidos" below, where they would go unseen) and the doubts that wait on a person. Nothing to say, no line.
- */
-function AutonomyLine({ review }: { review: Review }) {
-  const t = useT();
-  const { fixed, improved, human } = autonomySummary(review.findings);
-  if (fixed + improved + human === 0) return null;
-  return (
-    <p data-testid="review-autonomy" className="flex flex-wrap gap-1.5">
-      {fixed > 0 ? <Badge tone="ok" className="px-1.5 text-[11px]">{t("review.autonomy.fixed", { n: fixed })}</Badge> : null}
-      {improved > 0 ? <Badge tone="ok" className="px-1.5 text-[11px]">{t("review.autonomy.improved", { n: improved })}</Badge> : null}
-      {human > 0 ? <Badge tone="info" className="px-1.5 text-[11px]">{t("review.autonomy.human", { n: human })}</Badge> : null}
-    </p>
   );
 }
 
@@ -542,9 +541,11 @@ const CHOICES: Record<FindingDecision, { title: string; desc: string }> = {
  * person shows its choices — pick one, then confirm.
  */
 function FindingCard({
-  finding: f, standing, busy, onDecide, suggestion,
+  finding: f, origin, progress, standing, busy, onDecide, suggestion,
 }: {
   finding: Finding;
+  origin: FindingOrigin;
+  progress: FindingProgress;
   standing: DecisionStanding | null;
   busy: boolean;
   onDecide: (decision: FindingDecision, answer?: string) => void;
@@ -610,6 +611,7 @@ function FindingCard({
       >
         {f.title}
       </p>
+      <FindingOriginLine origin={origin} progress={progress} />
       {f.file ? (
         <code className="block break-all font-mono text-[10px] text-muted-foreground">{f.line !== undefined ? `${f.file}:${f.line}` : f.file}</code>
       ) : null}
@@ -676,6 +678,32 @@ function FindingCard({
 
       {deciding ? <DecisionBox findingId={f.id} choices={choices} busy={busy} onDecide={onDecide} /> : null}
     </li>
+  );
+}
+
+const PROGRESS_TEXT: Record<FindingProgress, string | null> = {
+  with_human: "review.progress.with_human",
+  unanswered: "review.progress.unanswered",
+  answered: "review.progress.answered",
+  contested: "review.progress.contested",
+  claimed_fixed: "review.progress.claimed_fixed",
+  fixed: "review.progress.fixed",
+  closed: null,
+  refuted: null,
+};
+
+function FindingOriginLine({ origin, progress }: { origin: FindingOrigin; progress: FindingProgress }) {
+  const t = useT();
+  const born = t("review.origin.born", {
+    round: origin.round,
+    extraCheck: origin.extraCheck !== undefined ? t("review.origin.extraCheck", { n: origin.extraCheck }) : "",
+    commit: origin.sha !== undefined ? t("review.origin.commit", { sha: origin.sha.slice(0, 7) }) : "",
+  });
+  const progressKey = PROGRESS_TEXT[progress];
+  return (
+    <p data-testid="finding-origin" className="text-[11px] text-muted-foreground">
+      {progressKey ? `${born} ${t(progressKey)}` : born}
+    </p>
   );
 }
 
