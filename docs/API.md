@@ -449,6 +449,7 @@ those files is the full contract. "Own card" = the caller passes its `$VIBEHUB_C
 | `vibehub_attach_prs` | own card — attaches open PRs of the project to the card for review → `{ attached, refused, next }` |
 | `vibehub_review_submit` | reviewer card only — hands back a review round (findings or verdicts) |
 | `vibehub_review_respond` | author card only — answers the reviewer's findings after fixing → `{ answered, recorded, ignored, unchanged, … }` (each recorded id with its title; each ignored id with the reason) |
+| `vibehub_review_findings` | author card only — lists the findings still standing (id, title, where each was born, whether an answer counts now) |
 | `vibehub_analysis_report` | analysis card only — records the analysis report (`fleet_unavailable`, `analysed`, `done`) |
 | `vibehub_analysis_step` | analysis card only — records a fixing step for the panel's timeline (`fixing`, `fixed` with the commit, `recheck`) |
 | **Attachments** | |

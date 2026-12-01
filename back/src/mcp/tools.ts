@@ -15,7 +15,7 @@ import { announcePreview } from "../services/preview/announce.js";
 import { recordLearning } from "../services/brain/learn.js";
 import { moveCards, AGENT_MOVABLE_COLUMNS, MOVE_BATCH_MAX } from "./cardMove.js";
 import {
-  submitReviewerRound, submitAuthorResponse, reviewToolAnswer, readAuthorAnswerOutcome, HEAD_SHA_RE,
+  submitReviewerRound, submitAuthorResponse, reviewToolAnswer, readAuthorAnswerOutcome, listStandingFindingsForAuthor, HEAD_SHA_RE,
 } from "../services/review/orchestrator.js";
 import { MAX_ROUNDS, cardsToConclude } from "../services/review/model.js";
 import { attachPrs } from "../services/review/attach.js";
@@ -759,7 +759,7 @@ export function registerMaestroTools(server: McpServer, actor: string): void {
         "wontfix is for suggestions and improvements only) — in the fixing round AND later, also after the review is ready " +
         "(e.g. you were asked to apply them): that closes them on the panel without opening a round. " +
         "Answers to closed items are ignored. Calling twice is harmless. This never merges; the merge is a human button " +
-        "(the merger's). Returns the review's phase, " +
+        "(the merger's). Not sure of an id? List them first with vibehub_review_findings. Returns the review's phase, " +
         "`next`, `answered` (how many items this call recorded), `recorded` (each id recorded, with its title: check it " +
         "is the finding you meant), `ignored` (id and reason: unknown, outside_fixing_round, not_awaiting_author) and " +
         "`unchanged` (a repeated answer records nothing), or { error }.",
@@ -782,6 +782,29 @@ export function registerMaestroTools(server: McpServer, actor: string): void {
         const since = Date.now();
         const after = await submitAuthorResponse(card, { ...payload, reviewId: review });
         return ok({ ...reviewToolAnswer(after, "author", a.round), ...readAuthorAnswerOutcome(after, since, a.items.map((it) => it.id)) });
+      } catch (e) {
+        return fail(e);
+      }
+    },
+  );
+
+  server.registerTool(
+    "vibehub_review_findings",
+    {
+      description:
+        "PR REVIEW, author side: list the review's findings still standing (open or contested) with id, title, severity, " +
+        "file:line, the round and commit each was born in, whether you already replied and whether an answer counts now " +
+        "(`acceptsAnswerNow`; outside the fixing round only suggestions, improvements and undecided questions do). Call it " +
+        "before vibehub_review_respond to answer the right ids. Only the author card of that review may call it (`card` = " +
+        "YOUR OWN $VIBEHUB_CARD_ID). Read-only. Returns { review, phase, round, inFixingRound, findings } or { error }.",
+      inputSchema: {
+        card: z.string().describe("your own card id — the $VIBEHUB_CARD_ID of this (author) terminal"),
+        review: z.string().optional().describe("the review id from the prompt"),
+      },
+    },
+    async (a) => {
+      try {
+        return ok(await listStandingFindingsForAuthor(a.card, a.review));
       } catch (e) {
         return fail(e);
       }

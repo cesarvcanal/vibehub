@@ -3181,6 +3181,47 @@ describe("ferramentas MCP", () => {
     expect(again).toMatchObject({ answered: 0, recorded: [], ignored: [], unchanged: ["f2"] });
   });
 
+  it("vibehub_review_findings lista os achados em pé com id e título, e diz quais aceitam resposta agora", async () => {
+    const o = await load();
+    const { author, review } = await stuckOnRounds(o);
+    const call = await connect();
+
+    const listed = JSON.parse((await call("vibehub_review_findings", { card: author.id })).text);
+
+    expect(listed).toMatchObject({ review: review.id, phase: "impasse", round: 3, inFixingRound: false });
+    expect(listed.findings).toEqual([
+      expect.objectContaining({
+        id: "f1", severity: "blocking", status: "open", title: "token vaza no log", file: "src/auth.ts", line: 42,
+        introducedInRound: 1, introducedAtSha: SHA1, authorReplied: true, acceptsAnswerNow: false,
+      }),
+      expect.objectContaining({ id: "f2", severity: "suggestion", title: "nome de variável confuso", authorReplied: false, acceptsAnswerNow: true }),
+    ]);
+  });
+
+  it("vibehub_review_findings deixa de fora o achado encerrado e o derrubado pelo revisor", async () => {
+    const o = await load();
+    const { author, review } = await started(o);
+    await o.orch.submitReviewerRound(review.reviewerCardId, {
+      round: 1, findings: [BLOCKER, SUGGESTION, { severity: "refuted", title: "falso alarme" }], headSha: SHA1, summary: "r1",
+    });
+    await o.orch.submitAuthorResponse(author.id, { round: 1, items: [{ id: "f1", status: "fixed", commit: "c1", reply: "feito" }], headSha: SHA2 });
+    const call = await connect();
+
+    const listed = JSON.parse((await call("vibehub_review_findings", { card: author.id, review: review.id })).text);
+
+    expect(listed.findings.map((f: { id: string }) => f.id)).toEqual(["f2"]);
+  });
+
+  it("vibehub_review_findings recusa outro card que não o do autor", async () => {
+    const o = await load();
+    const { review } = await started(o);
+    const call = await connect();
+
+    const refused = JSON.parse((await call("vibehub_review_findings", { card: review.reviewerCardId, review: review.id })).text);
+
+    expect(refused.error).toMatch(/não é deste card/);
+  });
+
   it("vibehub_review_submit e vibehub_review_respond levam a rodada adiante e validam severidade, prova e status", async () => {
     const o = await load();
     const { author, review } = await started(o);

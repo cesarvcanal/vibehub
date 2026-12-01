@@ -912,6 +912,24 @@ function readIgnoredReason(f: Finding | undefined, inFixingRound: boolean): Igno
 
 const isInFixingRound = (r: Review): boolean => r.phase === "fixing" && r.lastRespondRound !== r.round;
 
+export async function listStandingFindingsForAuthor(authorCardId: string, reviewId?: string) {
+  const review = await authorReview(authorCardId, reviewId);
+  const inFixingRound = isInFixingRound(review);
+  const standing = review.findings.filter((f) => f.severity !== "refuted" && (f.status === "open" || f.status === "contested"));
+  return {
+    review: review.id, phase: review.phase, round: review.round, inFixingRound,
+    findings: standing.map((f) => ({
+      id: f.id, severity: f.severity, status: f.status, title: f.title,
+      ...(f.file !== undefined ? { file: f.file } : {}),
+      ...(f.line !== undefined ? { line: f.line } : {}),
+      introducedInRound: f.introducedInRound,
+      ...(f.introducedAtSha !== undefined ? { introducedAtSha: f.introducedAtSha } : {}),
+      authorReplied: f.authorReply !== undefined,
+      acceptsAnswerNow: acceptsAuthorAnswer(f, inFixingRound),
+    })),
+  };
+}
+
 /** "2 corrigido(s), 1 contestado(s), 1 não vai(ão) aplicar" — only what happened. */
 function answerCounts(items: AuthorAnswer[]): string {
   const n = (status: AuthorAnswerStatus) => items.filter((it) => it.status === status).length;
