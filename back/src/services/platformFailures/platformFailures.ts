@@ -14,7 +14,7 @@ export const ACTIVE_SCREEN_ERRORS_CAP = 20;
 const AFFECTED_CARDS_CAP = 20;
 const RESOLVED_FAILURE_RETENTION_MS = 30 * 24 * 60 * 60_000;
 export const RESOLVED_GRACE_MS = 60 * 60_000;
-export const TURN_DISMISSAL_MS = 7 * 24 * 60 * 60_000;
+export const TEMPORARY_DISMISSAL_MS = 7 * 24 * 60 * 60_000;
 
 const ACTIVE_STATUSES: readonly PlatformFailureStatus[] = ["open", "investigating", "concluded_without_fix"];
 const TURN_SOURCES: readonly PlatformFailureSource[] = ["slow_turn", "stalled_turn"];
@@ -78,8 +78,10 @@ export async function recordPlatformFailure(report: PlatformFailureReport, now: 
   const outcome = await store.mutate((doc) => {
     doc.failures = doc.failures.filter((failure) => !(failure.status === "resolved" && now - failure.lastSeenAt > RESOLVED_FAILURE_RETENTION_MS));
     const sameSignatureFailure = doc.failures.find((failure) => failure.signature === signature && failure.status !== "resolved");
-    const isDismissalExpired = sameSignatureFailure?.status === "dismissed" && TURN_SOURCES.includes(sameSignatureFailure.source)
-      && now - (sameSignatureFailure.dismissedAt ?? 0) > TURN_DISMISSAL_MS;
+    const isDismissalTemporary = sameSignatureFailure !== undefined
+      && (TURN_SOURCES.includes(sameSignatureFailure.source) || sameSignatureFailure.dismissedBy === "investigation");
+    const isDismissalExpired = sameSignatureFailure?.status === "dismissed" && isDismissalTemporary
+      && now - (sameSignatureFailure.dismissedAt ?? 0) > TEMPORARY_DISMISSAL_MS;
     if (isDismissalExpired) doc.failures = doc.failures.filter((failure) => failure !== sameSignatureFailure);
     const knownFailure = isDismissalExpired ? undefined : sameSignatureFailure;
     if (knownFailure?.status === "dismissed") return { failure: null, capReached: false, isNewForCard: false, isCreated: false };
@@ -177,6 +179,7 @@ export async function dismissPlatformFailure(id: string, now: number = Date.now(
     }
     failure.status = "dismissed";
     failure.dismissedAt = now;
+    failure.dismissedBy = "owner";
     return { ...failure };
   });
   announceFailureChange({ failure: dismissedFailure });
@@ -269,6 +272,7 @@ export async function settlePlatformFailureInvestigation(cardId: string, outcome
     } else if (isNotABugWithoutPendingDecision) {
       failure.status = "dismissed";
       failure.dismissedAt = now;
+      failure.dismissedBy = "investigation";
     } else {
       failure.status = "concluded_without_fix";
     }

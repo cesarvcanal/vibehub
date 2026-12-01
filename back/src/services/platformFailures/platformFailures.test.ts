@@ -86,12 +86,12 @@ describe("registro de falhas da plataforma", () => {
     const failures = await fresh();
     const recorded = await failures.recordPlatformFailure(slowTurn, 1_000);
     await failures.dismissPlatformFailure(recorded!.id, 2_000);
-    expect(await failures.recordPlatformFailure(slowTurn, 2_000 + failures.TURN_DISMISSAL_MS)).toBeNull();
-    const back = await failures.recordPlatformFailure({ ...slowTurn, evidence: "episódio novo", cardId: "card-9" }, 2_001 + failures.TURN_DISMISSAL_MS);
-    expect(back).toMatchObject({ status: "open", occurrences: 1, evidence: "episódio novo", affectedCardIds: ["card-9"], firstSeenAt: 2_001 + failures.TURN_DISMISSAL_MS });
+    expect(await failures.recordPlatformFailure(slowTurn, 2_000 + failures.TEMPORARY_DISMISSAL_MS)).toBeNull();
+    const back = await failures.recordPlatformFailure({ ...slowTurn, evidence: "episódio novo", cardId: "card-9" }, 2_001 + failures.TEMPORARY_DISMISSAL_MS);
+    expect(back).toMatchObject({ status: "open", occurrences: 1, evidence: "episódio novo", affectedCardIds: ["card-9"], firstSeenAt: 2_001 + failures.TEMPORARY_DISMISSAL_MS });
     expect(back!.id).not.toBe(recorded!.id);
     expect((await failures.listActivePlatformFailures()).map((failure) => failure.id)).toEqual([back!.id]);
-    const repeated = await failures.recordPlatformFailure(slowTurn, 3_000 + failures.TURN_DISMISSAL_MS);
+    const repeated = await failures.recordPlatformFailure(slowTurn, 3_000 + failures.TEMPORARY_DISMISSAL_MS);
     expect(repeated).toMatchObject({ id: back!.id, occurrences: 2 });
     await expect(failures.getPlatformFailure(recorded!.id)).rejects.toBeInstanceOf(failures.PlatformFailureNotFoundError);
   });
@@ -100,7 +100,7 @@ describe("registro de falhas da plataforma", () => {
     const failures = await fresh();
     const recorded = await failures.recordPlatformFailure(backendReport("expected thing"), 1_000);
     await failures.dismissPlatformFailure(recorded!.id, 2_000);
-    expect(await failures.recordPlatformFailure(backendReport("expected thing"), 3_000 + failures.TURN_DISMISSAL_MS)).toBeNull();
+    expect(await failures.recordPlatformFailure(backendReport("expected thing"), 3_000 + failures.TEMPORARY_DISMISSAL_MS)).toBeNull();
   });
 
   it("investigação concluída sem merge volta para decisão do dono", async () => {
@@ -129,14 +129,26 @@ describe("registro de falhas da plataforma", () => {
       .toMatchObject({ status: "concluded_without_fix", investigationReport: { ...report, reportedAt: 5_000 } });
   });
 
-  it("investigação que conclui 'não é bug' sem decisão pendente tira o aviso da lista e a mesma falha não volta", async () => {
+  it("investigação que conclui 'não é bug' sem decisão pendente tira o aviso da lista, que só volta se a falha se repetir depois de 7 dias", async () => {
     const failures = await fresh();
     const failureId = await startInvestigation(failures, "fix-card");
     await failures.saveFailureInvestigationReport("fix-card", { ...INVESTIGATION_REPORT, verdict: "not_a_bug" }, 5_000);
     expect(await failures.settlePlatformFailureInvestigation("fix-card", { merged: false }, 6_000))
-      .toMatchObject({ id: failureId, status: "dismissed", dismissedAt: 6_000, investigationReport: { verdict: "not_a_bug" } });
+      .toMatchObject({ id: failureId, status: "dismissed", dismissedAt: 6_000, dismissedBy: "investigation", investigationReport: { verdict: "not_a_bug" } });
     expect(await failures.listActivePlatformFailures()).toEqual([]);
-    expect(await failures.recordPlatformFailure(backendReport("driver gone"))).toBeNull();
+    expect(await failures.recordPlatformFailure(backendReport("driver gone"), 6_000 + failures.TEMPORARY_DISMISSAL_MS)).toBeNull();
+    const back = await failures.recordPlatformFailure(backendReport("driver gone"), 6_001 + failures.TEMPORARY_DISMISSAL_MS);
+    expect(back).toMatchObject({ status: "open", occurrences: 1 });
+    expect(back!.id).not.toBe(failureId);
+  });
+
+  it("'não é bug' do dono continua valendo depois dos 7 dias mesmo com investigação anterior que concluiu 'não é bug'", async () => {
+    const failures = await fresh();
+    const failureId = await startInvestigation(failures, "fix-card");
+    await failures.saveFailureInvestigationReport("fix-card", { ...INVESTIGATION_REPORT, verdict: "not_a_bug", pendingDecision: "Silenciar este erro?" });
+    await failures.settlePlatformFailureInvestigation("fix-card", { merged: false });
+    expect(await failures.dismissPlatformFailure(failureId, 2_000)).toMatchObject({ status: "dismissed", dismissedBy: "owner" });
+    expect(await failures.recordPlatformFailure(backendReport("driver gone"), 3_000 + failures.TEMPORARY_DISMISSAL_MS)).toBeNull();
   });
 
   it.each([
