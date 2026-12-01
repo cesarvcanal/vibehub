@@ -3192,10 +3192,38 @@ describe("ferramentas MCP", () => {
     expect(listed.findings).toEqual([
       expect.objectContaining({
         id: "f1", severity: "blocking", status: "open", title: "token vaza no log", file: "src/auth.ts", line: 42,
-        introducedInRound: 1, introducedAtSha: SHA1, authorReplied: true, acceptsAnswerNow: false,
+        introducedInRound: 1, introducedAtSha: SHA1, awaitingReviewer: false, acceptsAnswerNow: false,
       }),
-      expect.objectContaining({ id: "f2", severity: "suggestion", title: "nome de variável confuso", authorReplied: false, acceptsAnswerNow: true }),
+      expect.objectContaining({ id: "f2", severity: "suggestion", title: "nome de variável confuso", awaitingReviewer: false, acceptsAnswerNow: true }),
     ]);
+  });
+
+  it("caso real (f21 do PR #633): achado que o autor respondeu e o revisor reabriu não aguarda o revisor; o que o autor respondeu por último aguarda", async () => {
+    const o = await load();
+    const { author } = await stuckOnRounds(o);
+    await o.orch.submitAuthorResponse(author.id, {
+      round: 3, headSha: SHA3, items: [{ id: "f2", status: "contested", reply: "o nome segue o do contrato" }],
+    });
+    const call = await connect();
+
+    const listed = JSON.parse((await call("vibehub_review_findings", { card: author.id })).text);
+
+    expect(listed.findings.map((f: { id: string; awaitingReviewer: boolean }) => [f.id, f.awaitingReviewer])).toEqual([["f1", false], ["f2", true]]);
+  });
+
+  it("resposta com a rodada de um prompt antigo volta em ignored com stale_round, não como fora da rodada de correção", async () => {
+    const o = await load();
+    const { author, review } = await started(o);
+    await o.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [BLOCKER], headSha: SHA1, summary: "r1" });
+    await o.orch.submitAuthorResponse(author.id, { round: 1, items: [{ id: "f1", status: "fixed", commit: "c1", reply: "feito" }], headSha: SHA2 });
+    await o.orch.submitReviewerRound(review.reviewerCardId, { round: 2, findings: [], verdicts: [{ id: "f1", status: "open" }], headSha: SHA2, summary: "r2" });
+    const call = await connect();
+
+    const answer = JSON.parse((await call("vibehub_review_respond", {
+      card: author.id, review: review.id, round: 1, headSha: SHA3, items: [{ id: "f1", status: "fixed", commit: "c2", reply: "de novo" }],
+    })).text);
+
+    expect(answer.ignored).toEqual([{ id: "f1", title: "token vaza no log", reason: "stale_round" }]);
   });
 
   it("vibehub_review_findings deixa de fora o achado encerrado e o derrubado pelo revisor", async () => {

@@ -761,7 +761,8 @@ export function registerMaestroTools(server: McpServer, actor: string): void {
         "Answers to closed items are ignored. Calling twice is harmless. This never merges; the merge is a human button " +
         "(the merger's). Not sure of an id? List them first with vibehub_review_findings. Returns the review's phase, " +
         "`next`, `answered` (how many items this call recorded), `recorded` (each id recorded, with its title: check it " +
-        "is the finding you meant), `ignored` (id and reason: unknown, outside_fixing_round, not_awaiting_author) and " +
+        "is the finding you meant), `ignored` (id and reason: unknown, outside_fixing_round, stale_round = the `round` you " +
+        "sent is not the current one, not_awaiting_author) and " +
         "`unchanged` (a repeated answer records nothing), or { error }.",
       inputSchema: {
         card: z.string().describe("your own card id — the $VIBEHUB_CARD_ID of this (author) terminal"),
@@ -793,7 +794,8 @@ export function registerMaestroTools(server: McpServer, actor: string): void {
     {
       description:
         "PR REVIEW, author side: list the review's findings still standing (open or contested) with id, title, severity, " +
-        "file:line, the round and commit each was born in, whether you already replied and whether an answer counts now " +
+        "file:line, the round and commit each was born in, whether it waits for the reviewer (`awaitingReviewer`: you answered " +
+        "after the reviewer's last word) and whether an answer counts now " +
         "(`acceptsAnswerNow`; outside the fixing round only suggestions, improvements and undecided questions do). Call it " +
         "before vibehub_review_respond to answer the right ids. Only the author card of that review may call it (`card` = " +
         "YOUR OWN $VIBEHUB_CARD_ID). Read-only. Returns { review, phase, round, inFixingRound, findings } or { error }.",
@@ -802,9 +804,9 @@ export function registerMaestroTools(server: McpServer, actor: string): void {
         review: z.string().optional().describe("the review id from the prompt"),
       },
     },
-    async (a) => {
+    async (args) => {
       try {
-        return ok(await listStandingFindingsForAuthor(a.card, a.review));
+        return ok(await listStandingFindingsForAuthor(args.card, args.review));
       } catch (e) {
         return fail(e);
       }
