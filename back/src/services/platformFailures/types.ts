@@ -1,5 +1,6 @@
 export type PlatformFailureSource = "backend_error" | "slow_turn" | "stalled_turn" | "agent_report" | "screen_error";
 export type PlatformFailureStatus = "open" | "investigating" | "resolved" | "concluded_without_fix" | "dismissed";
+export type PlatformFailureDismisser = "owner" | "investigation";
 
 export const FAILURE_TRIGGERS = ["system", "person", "unknown"] as const;
 export type FailureTrigger = (typeof FAILURE_TRIGGERS)[number];
@@ -63,6 +64,7 @@ export interface PlatformFailure {
   resolvedAt?: number;
   recoveredAt?: number;
   dismissedAt?: number;
+  dismissedBy?: PlatformFailureDismisser;
   narrative?: FailureNarrative;
   narrativeUnavailable?: FailureNarrativeUnavailableReason;
   investigationReport?: FailureInvestigationReport;
