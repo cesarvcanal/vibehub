@@ -4,12 +4,15 @@ import {
 } from "../board/registry.js";
 import { cardConnectionId, deliver, type DeliverOpts, type DeliverResult } from "../maestro/deliver.js";
 import { recordMessage } from "../events/cardEvents.js";
+import { SEND_READY_WAIT_MS, sendToTerminal } from "../maestro/maestro.js";
+import type { MessageOrigin } from "../chat/provenance.js";
 import { logger } from "../../utils/logger.js";
 import { deliverOwnAnalysis } from "./analysisMerge.js";
 import { activeReviewFor } from "./store.js";
 
 export const MERGE_ORDER_TTL_MS = 6 * 60 * 60_000;
 const MERGE_ORDER_TICK_MS = 60_000;
+const MERGE_ORDER_ORIGIN: MessageOrigin = { kind: "system", name: "ordem de merge" };
 
 export function startMergeOrders(): void {
   const timer = setInterval(() => {
@@ -97,6 +100,19 @@ function deliverMergeOrder(card: Card, order: MergeOrder): Promise<DeliverResult
 async function dropMergeOrder(card: Card, order: MergeOrder, outcome: string, text: string): Promise<void> {
   await deleteMergeOrderAt(card.id, order.sha);
   await notifyMergeOrder(card, order, outcome, "error", text);
+  if (card.column !== "done") await sendDroppedOrderToAgent(card, order, text);
+}
+
+async function sendDroppedOrderToAgent(card: Card, order: MergeOrder, text: string): Promise<void> {
+  await sendToTerminal(card.id, text, {
+    by: `merge-order:${order.orderedBy}`,
+    origin: MERGE_ORDER_ORIGIN,
+    wake: true,
+    requireAgent: true,
+    guardInteractiveMenu: true,
+    readyWaitMs: SEND_READY_WAIT_MS,
+    viaNativeChat: true,
+  });
 }
 
 async function notifyMergeOrder(card: Card, order: MergeOrder, outcome: string, type: "done" | "error", text: string): Promise<void> {
