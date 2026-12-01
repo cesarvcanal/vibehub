@@ -4,7 +4,7 @@ import { defuseUltraWords } from "../../utils/ultraWords.js";
 import { PR_ANALYSIS_WORKFLOW_PATH } from "./analysisWorkflow.js";
 import {
   actionableForAuthor, autoMergeEligible, waivedText, IMPASSE_ROUNDS, MAX_ROUNDS, MERGE_GATE_AUTO_RETRIES, pendingImprovements, pendingQuestions, type Finding,
-  type FindingStatus, type HeadMovedCause, type HeadMovedFrom, type Review,
+  type FindingStatus, type HeadMovedCause, type HeadMovedFrom, type Review, type ReviewNews,
 } from "./model.js";
 
 /**
@@ -480,6 +480,32 @@ export function authorSuggestionsPrompt(r: Review, list: Finding[], opts: { by: 
 export function authorQuestionNoticeText(r: Review, decider: string): string {
   const n = pendingQuestions(r.findings).length;
   return `PR #${r.prNumber}: ${n} ${n === 1 ? "dúvida" : "dúvidas"} esperando a decisão de ${decider} no painel da revisão`;
+}
+
+const FINDING_STATUS_WORDS: Record<FindingStatus, string> = {
+  open: "segue aberto", fixed: "corrigido", contested: "contestado", accepted_risk: "risco aceito", dropped: "retirado", wontfix: "não vai aplicar",
+};
+
+export function authorReviewNewsText(r: Review, news: ReviewNews, situation: string): string {
+  const idList = (ids: string[]) => (ids.length ? ids.join(", ") : "nenhum");
+  const commit = news.reviewedSha ? `commit ${news.reviewedSha.slice(0, 7)}` : "commit revisado não registrado";
+  const githubReview = news.githubReviewId !== undefined
+    ? `revisão ${news.githubReviewId} no GitHub (${r.prUrl}#pullrequestreview-${news.githubReviewId})`
+    : "número da revisão no GitHub não lido";
+  const decisions = news.humanDecisions.map((decision) =>
+    `${decision.id}: ${FINDING_STATUS_WORDS[decision.status]}${decision.by ? ` (${decision.by})` : ""}`);
+  return [
+    header(r),
+    `A revisão deste PR mudou depois da sua última resposta. Última rodada do revisor: ${githubReview}, ${commit}.`,
+    `Em aberto agora: ${news.open.blocking} bloqueia, ${news.open.question} decisão, ${news.open.improvement} melhoria, ` +
+      `${news.open.suggestion} sugestão.`,
+    `Achados novos: ${idList(news.newFindingIds)}.`,
+    `Seguem com o humano (decide no painel): ${idList(news.withHuman)}.`,
+    ...(decisions.length ? [`Decisões humanas no painel: ${decisions.join("; ")}.`] : []),
+    `Situação: ${situation}.`,
+    "Não trate o PR como pronto para o merge enquanto houver bloqueante em aberto. Leia os achados na revisão do GitHub " +
+      "ou no painel antes de seguir, e avise quem pediu o trabalho do que mudou.",
+  ].join("\n");
 }
 
 /** Ready: the reviewer approves on GitHub. Approving is not merging. */

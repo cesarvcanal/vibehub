@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import type { Finding, Review } from "./model.js";
+import type { Finding, Review, ReviewNews } from "./model.js";
 import {
-  authorFixPrompt, authorMergeGatePrompt, authorSuggestionsPrompt, phaseNoticeText, reviewerApprovePrompt, reviewerDeltaPrompt, reviewerRoundPrompt,
+  authorFixPrompt, authorMergeGatePrompt, authorReviewNewsText, authorSuggestionsPrompt, phaseNoticeText, reviewerApprovePrompt, reviewerDeltaPrompt, reviewerRoundPrompt,
 } from "./prompts.js";
 
 function review(findings: Finding[] = []): Review {
@@ -482,5 +482,37 @@ describe("prompt da análise de PR", () => {
     expect(deliverStep).toContain("git fetch origin && git rebase origin/feat-x");
     expect(deliverStep).not.toMatch(/reset|passo 1/);
     expect(analysisPrompt(input).match(/reset --hard/g)).toHaveLength(1);
+  });
+});
+
+describe("aviso ao autor: o painel publicou revisão nova", () => {
+  const SHA = "a9c036101272917766c5ef3d9bc4193df3883d4c";
+  const news: ReviewNews = {
+    phase: "impasse", round: 3, reviewedSha: SHA, githubReviewId: 6137233687,
+    open: { blocking: 12, question: 2, improvement: 2, suggestion: 1 },
+    newFindingIds: ["f139", "f140"], withHuman: ["f124", "f139", "f140"],
+    humanDecisions: [{ id: "f124", status: "accepted_risk", by: "albert" }],
+  };
+  const pr = { ...review(), prNumber: 633, prUrl: "https://github.com/multiversoatacado/erp-aux/pull/633", round: 3, phase: "impasse" as const };
+
+  it("diz o número da revisão no GitHub, o commit, a contagem por severidade, os achados novos, os que seguem com o humano e a situação", () => {
+    const text = authorReviewNewsText(pr, news, "impasse: o revisor humano decide cada item travado");
+    for (const piece of [
+      "[vibehub · revisão de PR]", "PR #633", "rodada 3 de 3",
+      "https://github.com/multiversoatacado/erp-aux/pull/633#pullrequestreview-6137233687", "commit a9c0361",
+      "12 bloqueia", "2 decisão", "2 melhoria", "1 sugestão",
+      "Achados novos: f139, f140", "Seguem com o humano (decide no painel): f124, f139, f140",
+      "f124: risco aceito (albert)", "Situação: impasse: o revisor humano decide cada item travado",
+    ]) expect(text).toContain(piece);
+    expect(text).toMatch(/não trate o PR como pronto para o merge/i);
+    expect(text).toMatch(/avise quem/i);
+  });
+
+  it("sem número lido no GitHub diz isso, e sem novidade numa parte diz 'nenhum'", () => {
+    const text = authorReviewNewsText(pr, { ...news, githubReviewId: undefined, newFindingIds: [], withHuman: [], humanDecisions: [] }, "a vez é do autor");
+    expect(text).toContain("número da revisão no GitHub não lido");
+    expect(text).toContain("Achados novos: nenhum");
+    expect(text).toContain("Seguem com o humano (decide no painel): nenhum");
+    expect(text).not.toContain("Decisões humanas");
   });
 });
