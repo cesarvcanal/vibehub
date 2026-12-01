@@ -10,27 +10,27 @@ import { findUser } from "../../auth/users.js";
 import { cardLevel } from "../../auth/access.js";
 import { cardAccountSlug, getUserGit, linkedAccountSlug } from "../../auth/userGit.js";
 import { sendToTerminal, SEND_READY_WAIT_MS } from "../maestro/maestro.js";
-import { afterPrMerged, gateAtCommit, readPrApproval, readPrDiffUnchanged, readPrState, setPrPeople } from "../maestro/deliver.js";
+import { afterPrMerged, gateAtCommit, readPrApproval, readPrDiffUnchanged, readPrReviews, readPrState, setPrPeople } from "../maestro/deliver.js";
 import type { GateResult } from "../maestro/verify.js";
 import type { MessageOrigin } from "../chat/provenance.js";
 import { eventsAfter, onCardEvent, recordMessage, type CardEvent, type Severity } from "../events/cardEvents.js";
 import { logger } from "../../utils/logger.js";
 import { clipLine } from "../../utils/clipLine.js";
 import {
-  MAX_ROUNDS, MERGE_GATE_AUTO_RETRIES, mergeGateSelfHealing, applyAuthorResponses, applyReviewerVerdicts, autoMergeEligible, cardsToConclude, waivedText, type ReviewOrders, blockingOpen, normalizeSubmittedFindings, pendingImprovements, pendingQuestions,
+  actionableForAuthor, MAX_ROUNDS, MERGE_GATE_AUTO_RETRIES, mergeGateSelfHealing, applyAuthorResponses, applyReviewerVerdicts, autoMergeEligible, cardsToConclude, waivedText, type ReviewOrders, blockingOpen, normalizeSubmittedFindings, pendingImprovements, pendingQuestions,
   isOpen, isReviewClosed, phaseAfterReviewerRound, reopensOnNewHead, IMPASSE_ROUNDS, type HeadMovedCause, type HeadMovedFrom,
   type AuthorAnswerStatus, type Finding, type FindingStatus, type IgnoredAnswer, type IgnoredAnswerReason, type Review, type ReviewEvent, type ReviewEventItem,
-  fleetRunForReaders, type ReviewFleetRun, type SubmittedFinding, readDistinctHubCardId,
+  fleetRunForReaders, type ReviewFleetRun, type SubmittedFinding, readDistinctHubCardId, readReviewNewsSince, type ReviewNews,
 } from "./model.js";
 import { findActiveAnalysisCard } from "./analysisReport.js";
 import { plantPrAnalysisWorkflow } from "./analysisWorkflow.js";
 import { readCardFleet } from "../sdk/manager.js";
 import { stopInFlight } from "../sdk/workflowProbe.js";
 import {
-  activeReviewForPr, getReview, insertReview, listReviewsForCards, listReviewsWaitingUsageLimit, mutateReview, reviewByReviewerCard,
+  activeReviewForPr, getReview, insertReview, listOpenReviews, listReviewsForCards, listReviewsWaitingUsageLimit, mutateReview, reviewByReviewerCard,
 } from "./store.js";
 import {
-  actionableForAuthor, approvePendingText, autoMergeFailedText, authorFixPrompt, authorMergeConflictPrompt, authorMergeGatePrompt, mergeConflictOutput, mergeGateFailedText, mergeGateNotRunText, authorQuestionNoticeText, authorSuggestionsPrompt, headMovedPrefix,
+  approvePendingText, autoMergeFailedText, authorFixPrompt, authorReviewNewsText, authorMergeConflictPrompt, authorMergeGatePrompt, mergeConflictOutput, mergeGateFailedText, mergeGateNotRunText, authorQuestionNoticeText, authorSuggestionsPrompt, headMovedPrefix,
   impasseText, nudgePrefix, phaseNoticeText, questionNoticeText, reviewerApprovePrompt, reviewerDeltaPrompt,
   reviewerRoundPrompt, TOOL_RESPOND, TOOL_SUBMIT,
 } from "./prompts.js";
@@ -147,8 +147,8 @@ async function coauthorTrailer(r: Review): Promise<string | undefined> {
  * The text this side's turn asks for: the whole round 1, the delta from round 2 on, or the author's
  * list (with the co-author's credit line, when there is one).
  */
-async function promptFor(r: Review, side: Side): Promise<string> {
-  if (side === "author") return authorFixPrompt(r, { coauthorTrailer: await coauthorTrailer(r) });
+async function promptFor(r: Review, side: Side, news?: { summary: ReviewNews; situation: string }): Promise<string> {
+  if (side === "author") return authorFixPrompt(r, { coauthorTrailer: await coauthorTrailer(r), news });
   return r.round <= 1 ? reviewerRoundPrompt(r) : reviewerDeltaPrompt(r);
 }
 
@@ -237,6 +237,63 @@ async function announceQuestions(r: Review): Promise<void> {
   }
 }
 
+const readLastAuthorAnswerAt = (r: Review): number => r.log.reduce((at, event) => (event.who === "author" ? Math.max(at, event.at) : at), 0);
+
+function readUnseenByAuthor(r: Review): ReviewNews | undefined {
+  return readReviewNewsSince(r, Math.max(r.authorNotifiedAt ?? 0, readLastAuthorAnswerAt(r)));
+}
+
+async function tellAuthorReviewNews(r: Review): Promise<void> {
+  const summary = readUnseenByAuthor(r);
+  if (!summary) return;
+  await relayReview(r, "author", authorReviewNewsText(r, summary, describeNextStep(r, "author")), { notice: true, carriesNews: true });
+}
+
+export const HUMAN_DECISIONS_NOTICE_MS = 60_000;
+
+const humanDecisionsNotices = new Map<string, ReturnType<typeof setTimeout>>();
+
+function scheduleHumanDecisionsNotice(reviewId: string): void {
+  clearTimeout(humanDecisionsNotices.get(reviewId));
+  const timer = setTimeout(() => {
+    humanDecisionsNotices.delete(reviewId);
+    void tellAuthorHumanDecisions(reviewId);
+  }, HUMAN_DECISIONS_NOTICE_MS);
+  timer.unref?.();
+  humanDecisionsNotices.set(reviewId, timer);
+}
+
+export function cancelHumanDecisionsNotices(): void {
+  for (const timer of humanDecisionsNotices.values()) clearTimeout(timer);
+  humanDecisionsNotices.clear();
+}
+
+async function scheduleUnsentHumanDecisions(): Promise<void> {
+  const awaitingNotice = (await listOpenReviews()).filter((review) => (readUnseenByAuthor(review)?.humanDecisions.length ?? 0) > 0);
+  for (const review of awaitingNotice) scheduleHumanDecisionsNotice(review.id);
+}
+
+async function tellAuthorHumanDecisions(reviewId: string): Promise<void> {
+  try {
+    const review = await getReview(reviewId);
+    if (review && !isReviewClosed(review.phase)) await tellAuthorReviewNews(review);
+  } catch (err) {
+    logger.warn({ review: reviewId, detail: (err as Error).message }, "PR review could not tell the author about the human decisions");
+  }
+}
+
+async function readGithubReviewId(r: Review, reviewedSha: string): Promise<number | undefined> {
+  try {
+    const login = await githubLogin(r.reviewerUserId);
+    if (!login) return undefined;
+    const reviews = await readPrReviews(r.cardId, r.prUrl);
+    return reviews?.findLast((review) => review.commit === reviewedSha && review.author === login)?.id;
+  } catch (err) {
+    logger.warn({ review: r.id, detail: (err as Error).message }, "PR review could not read the reviewer's review on GitHub");
+    return undefined;
+  }
+}
+
 /* ------------------------------------------------------------------ relays */
 
 /**
@@ -274,11 +331,17 @@ async function unpauseAuthor(r: Review): Promise<void> {
  * round the text went out for (an answer that landed in between wins). Never throws. Returns whether it delivered.
  */
 async function relayReview(
-  r: Review, side: Side, text: string, opts: { unpause?: boolean; approve?: boolean; optional?: boolean } = {},
+  r: Review, side: Side, text: string,
+  opts: { unpause?: boolean; approve?: boolean; optional?: boolean; notice?: boolean; carriesNews?: boolean } = {},
 ): Promise<boolean> {
   const cardId = side === "author" ? r.cardId : r.reviewerCardId;
   const userId = side === "author" ? r.authorUserId : r.reviewerUserId;
   const samePlace = (x: Review) => x.phase === r.phase && x.round === r.round;
+  const sentAt = Date.now();
+  if (opts.carriesNews) {
+    clearTimeout(humanDecisionsNotices.get(r.id));
+    humanDecisionsNotices.delete(r.id);
+  }
   try {
     if (side === "author" && opts.unpause) await unpauseAuthor(r);
     if (side === "reviewer" && r.phase === "reviewing") await plantPrAnalysisWorkflow();
@@ -298,6 +361,11 @@ async function relayReview(
       viaNativeChat: true,
       beforeDeliver: async () => recordCardActor(await findUser(userId), cardId),
     });
+    if (opts.carriesNews) {
+      await mutateReview(r.id, (x) => {
+        x.authorNotifiedAt = Math.max(x.authorNotifiedAt ?? 0, sentAt);
+      }).catch((e: unknown) => logger.warn({ review: r.id, detail: (e as Error).message }, "could not record that the author was told"));
+    }
     if (opts.approve && r.approvePending) {
       await mutateReview(r.id, (x) => {
         if (x.phase === "ready") x.approvePending = undefined;
@@ -310,6 +378,13 @@ async function relayReview(
     if (opts.optional) throw new Error(`envio_falhou: não consegui entregar ao card do ${side === "author" ? "autor" : "revisor"} (${reason})`);
     const who = side === "author" ? "autor" : "revisor";
     try {
+      if (opts.notice) {
+        await mutateReview(r.id, (x) => {
+          note(x, "system", `Aviso ao ${who} não entregue (${reason}); ficou na bandeja do card.`);
+        });
+        await recordMessage({ cardId, type: "info", severity: "warning", text, idempotencyKey: `review:${r.id}:author_news:${sentAt}` });
+        return false;
+      }
       if (opts.approve) {
         const after = await mutateReview(r.id, (x) => {
           if (x.phase !== "ready") return;
@@ -342,9 +417,12 @@ async function relayReview(
 async function dispatch(r: Review): Promise<Review> {
   if (r.phase === "fixing") {
     // The round's first relay: the only one that takes the author's card out of Paused.
-    await relayReview(r, "author", await promptFor(r, "author"), { unpause: true });
+    const summary = readUnseenByAuthor(r);
+    const news = summary ? { summary, situation: describeNextStep(r, "author") } : undefined;
+    await relayReview(r, "author", await promptFor(r, "author", news), { unpause: true, carriesNews: news !== undefined });
   } else if (r.phase === "ready") {
     await announcePhase(r);
+    await tellAuthorReviewNews(r);
     // The automatic merge does NOT go out from here: this is the reviewer's submit path (their tool would
     // be stuck until CI finished) and the Approve has not even been published. It goes out from the end of
     // the reviewer's turn that reports `ready` (onTurnFinished), with the Approve already on GitHub.
@@ -352,6 +430,9 @@ async function dispatch(r: Review): Promise<Review> {
     void checkMergeGate(r.id);
   } else if (r.phase === "impasse") {
     await announcePhase(r);
+    await tellAuthorReviewNews(r);
+  } else if (r.phase === "reviewing") {
+    await tellAuthorReviewNews(r);
   }
   return (await getReview(r.id)) ?? r;
 }
@@ -823,7 +904,7 @@ export async function submitReviewerRound(
     );
   }
 
-  const fleetRuns = await readRoundFleet(review);
+  const [fleetRuns, githubReviewId] = await Promise.all([readRoundFleet(review), readGithubReviewId(review, headSha)]);
   let landed = false as boolean;
   const after = await mutateReview(review.id, (r) => {
     // Again, inside the queue: another submit of the same round may have landed between the read and here.
@@ -849,6 +930,8 @@ export async function submitReviewerRound(
     r.findings = [...judged, ...added];
     r.reviewedSha = headSha;
     r.prHeadSha = headSha;
+    if (githubReviewId !== undefined && githubReviewId > (r.githubReviewId ?? 0)) r.githubReviewId = githubReviewId;
+    else delete r.githubReviewId;
     r.lastSubmitRound = r.round;
     r.nudges = 0;
     delete r.usageLimitWait;
@@ -1123,6 +1206,7 @@ export async function decideSuggestions(
   if (skip.length && apply.length === 0 && autoMergeEligible(after) && (await reviewerApproved(after))) {
     void autoMerge(after);
   }
+  if (skip.length) scheduleHumanDecisionsNotice(reviewId);
   return after;
 }
 
@@ -1201,7 +1285,9 @@ export async function decideQuestion(
     recompute = true;
   });
   logger.info({ audit: true, action: "review.decide", review: reviewId, finding: findingId, decision, by }, "PR review decision recorded");
-  return recompute ? await dispatch(after) : after;
+  if (recompute) return await dispatch(after);
+  scheduleHumanDecisionsNotice(reviewId);
+  return after;
 }
 
 /**
@@ -1757,6 +1843,9 @@ export function startReviewOrchestrator(
     });
   };
   rescheduleUsageWaits(USAGE_WAITS_READ_ATTEMPTS);
+  void scheduleUnsentHumanDecisions().catch((err: unknown) => {
+    logger.warn({ detail: (err as Error).message }, "PR review could not schedule the human decisions the authors were not told");
+  });
   const off = onCardEvent((event: CardEvent) => {
     if (stopped || event.kind !== "turn_finished") return;
     const timer = setTimeout(() => {
@@ -1778,6 +1867,7 @@ export function startReviewOrchestrator(
     for (const t of timers) clearTimeout(t);
     timers.clear();
     for (const reviewId of [...usageResume.timers.keys()]) cancelUsageResume(reviewId);
+    cancelHumanDecisionsNotices();
   };
 }
 
@@ -1804,26 +1894,40 @@ export function readAuthorAnswerOutcome(review: Review, since: number, answeredI
  */
 export function reviewToolAnswer(r: Review, side: Side, askedRound: number): Record<string, unknown> {
   const registered = side === "reviewer" ? r.lastSubmitRound === askedRound : r.lastRespondRound === askedRound;
-  const tool = side === "reviewer" ? TOOL_SUBMIT : TOOL_RESPOND;
-  let next: string;
-  if (awaitingTool(r, side)) next = `a vez é sua: rodada ${r.round}; chame ${tool} com round: ${r.round}`;
-  else if (r.phase === "reviewing") {
-    next = r.lastSubmitRound === r.round ? "esperando o revisor humano decidir as dúvidas" : "a vez é do revisor";
-  } else if (r.phase === "fixing") next = "a vez é do autor";
-  else if (r.phase === "ready") {
-    // The real reason the merge does not go out on its own: the AI passes this on to the person.
-    if (r.approvePending) next = "pronto, mas o Approve do revisor não chegou ao GitHub: o merge espera o 'tentar de novo' do painel";
-    else if (r.autoMergeFailedRound === r.round) next = "pronto; o merge automático falhou nesta rodada: fica para o merge humano, pelo botão do responsável";
-    else if (autoMergeEligible(r)) {
-      const waived = waivedText(r);
-      next = `pronto${waived ? ` (${waived})` : " e sem nada em pé"}: o painel mergeia sozinho; nenhuma IA mergeia daqui`;
-    } else if (r.mergeAuthorized) next = "pronto para o merge humano (sugestão pedida ao autor ainda em pé); ninguém mergeia daqui";
-    else next = "pronto para o merge humano (há sugestão em aberto); ninguém mergeia daqui";
-  }
-  else if (r.phase === "impasse") next = `impasse: ${impasseText(r.impasseReason)}`;
-  else next = `revisão encerrada (${r.phase})`;
+  const next = describeNextStep(r, side);
+  const sinceAnswer = side === "author" ? readReviewNewsSince(r, readLastAuthorAnswerAt(r)) : undefined;
   return {
     review: r.id, registered, phase: r.phase, round: r.round,
     findings: r.findings.length, blocking: blockingOpen(r.findings).length, next,
+    ...(sinceAnswer ? { reviewSinceYourLastAnswer: sinceAnswer } : {}),
   };
+}
+
+function describeNextStep(r: Review, side: Side): string {
+  const tool = side === "reviewer" ? TOOL_SUBMIT : TOOL_RESPOND;
+  if (awaitingTool(r, side)) return `a vez é sua: rodada ${r.round}; chame ${tool} com round: ${r.round}`;
+  if (r.phase === "reviewing") {
+    return r.lastSubmitRound === r.round ? "esperando o revisor humano decidir as dúvidas" : "a vez é do revisor";
+  }
+  if (r.phase === "fixing") return "a vez é do autor";
+  if (r.phase === "ready") {
+    if (r.approvePending) return "pronto, mas o Approve do revisor não chegou ao GitHub: o merge espera o 'tentar de novo' do painel";
+    if (r.autoMergeFailedRound === r.round) return "pronto; o merge automático falhou nesta rodada: fica para o merge humano, pelo botão do responsável";
+    if (autoMergeEligible(r)) {
+      const waived = waivedText(r);
+      return `pronto${waived ? ` (${waived})` : " e sem nada em pé"}: o painel mergeia sozinho; nenhuma IA mergeia daqui`;
+    }
+    if (r.mergeAuthorized) return "pronto para o merge humano (sugestão pedida ao autor ainda em pé); ninguém mergeia daqui";
+    return "pronto para o merge humano (há sugestão em aberto); ninguém mergeia daqui";
+  }
+  if (r.phase === "impasse") return `impasse: ${impasseText(r.impasseReason)}`;
+  return `revisão encerrada (${r.phase})`;
+}
+
+export async function readReviewsSinceAuthorAnswer(cardId: string): Promise<({ review: string; pr: number } & ReviewNews)[]> {
+  const authored = (await listReviewsForCards([cardId])).filter((r) => r.cardId === cardId && !isReviewClosed(r.phase));
+  return authored.flatMap((r) => {
+    const sinceAnswer = readReviewNewsSince(r, readLastAuthorAnswerAt(r));
+    return sinceAnswer ? [{ review: r.id, pr: r.prNumber, ...sinceAnswer }] : [];
+  });
 }

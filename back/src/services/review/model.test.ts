@@ -6,6 +6,7 @@ import {
   fleetRunForReaders,
   readDistinctHubCardId,
   readReviewSide,
+  readReviewNewsSince,
   waivedSuggestions,
   blockingOpen,
   normalizeSubmittedFindings,
@@ -328,5 +329,70 @@ describe("readReviewSide: o papel de um card na revisão de um PR anexado", () =
     [{ cardId: "own" }, "own", undefined],
   ])("%o visto do card %s → %s", (review, cardId, expected) => {
     expect(readReviewSide(review, cardId)).toBe(expected);
+  });
+});
+
+describe("readReviewNewsSince: o que o autor ainda não viu da revisão", () => {
+  const AT_ANSWER = 1_000;
+  function impasseAfterExtraCheck(): Review {
+    const r = review([
+      finding({ id: "f1", status: "fixed" }),
+      finding({ id: "f2", status: "contested", introducedInRound: 3 }),
+      finding({ id: "f3", severity: "question", introducedInRound: 3 }),
+      finding({ id: "f4", severity: "question", humanDecision: "block", introducedInRound: 3 }),
+      finding({ id: "f5", severity: "improvement", introducedInRound: 3 }),
+      finding({ id: "f6", severity: "suggestion", introducedInRound: 3 }),
+      finding({ id: "f7", severity: "suggestion", status: "dropped", introducedInRound: 3 }),
+    ], 3);
+    return {
+      ...r,
+      phase: "impasse",
+      reviewedSha: "a9c036101272917766c5ef3d9bc4193df3883d4c",
+      githubReviewId: 6137233687,
+      log: [
+        { at: AT_ANSWER, round: 3, who: "author", text: "respondi" },
+        { at: 2_000, round: 3, who: "reviewer", text: "r3", items: [{ id: "f1", status: "fixed" }, { id: "f2", status: "open", isNew: true }, { id: "f3", status: "open", isNew: true }] },
+        { at: 2_001, round: 3, who: "system", text: "Impasse" },
+        { at: 3_000, round: 3, who: "human", text: "decidiu", by: "albert", items: [{ id: "f4", status: "open" }] },
+      ],
+    };
+  }
+
+  it("rodada do juiz depois da resposta do autor: contagem por severidade, achados novos e os que seguem com o humano", () => {
+    expect(readReviewNewsSince(impasseAfterExtraCheck(), AT_ANSWER)).toEqual({
+      phase: "impasse",
+      round: 3,
+      reviewedSha: "a9c036101272917766c5ef3d9bc4193df3883d4c",
+      githubReviewId: 6137233687,
+      open: { blocking: 2, question: 1, improvement: 1, suggestion: 1 },
+      newFindingIds: ["f2", "f3"],
+      withHuman: ["f2", "f4", "f3"],
+      humanDecisions: [{ id: "f4", status: "open", by: "albert" }],
+    });
+  });
+
+  it("fora do impasse só as dúvidas sem decisão seguem com o humano", () => {
+    expect(readReviewNewsSince({ ...impasseAfterExtraCheck(), phase: "fixing" }, AT_ANSWER)?.withHuman).toEqual(["f3"]);
+  });
+
+  it("só a decisão humana depois do instante: sem achado novo, com a decisão", () => {
+    expect(readReviewNewsSince(impasseAfterExtraCheck(), 2_500)).toMatchObject({ newFindingIds: [], humanDecisions: [{ id: "f4" }] });
+  });
+
+  it("fala de pessoa que não decide achado ('Tentar de novo') e pedido ao autor de aplicar sugestão não são novidade", () => {
+    const r = impasseAfterExtraCheck();
+    const after = {
+      ...r,
+      log: [
+        ...r.log,
+        { at: 4_000, round: 3, who: "human" as const, text: "Tentar de novo: os testes do merge rodam de novo.", by: "albert" },
+        { at: 4_001, round: 3, who: "human" as const, text: "Pediu ao autor aplicar a sugestão f6.", by: "albert", items: [{ id: "f6", status: "open" as const }] },
+      ],
+    };
+    expect(readReviewNewsSince(after, 3_000)).toBeUndefined();
+  });
+
+  it("nada do revisor nem de pessoa depois do instante: nada a contar", () => {
+    expect(readReviewNewsSince(impasseAfterExtraCheck(), 3_000)).toBeUndefined();
   });
 });

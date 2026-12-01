@@ -79,6 +79,10 @@ export async function listReviewsForCards(cardIds: string[]): Promise<Review[]> 
   return (await store.load()).reviews.filter((r) => wanted.has(r.cardId)).map(copy);
 }
 
+export async function listOpenReviews(): Promise<Review[]> {
+  return (await store.load()).reviews.filter((r) => !isReviewClosed(r.phase)).map(copy);
+}
+
 export async function listReviewsWaitingUsageLimit(): Promise<Review[]> {
   return (await store.load()).reviews.filter((r) => r.usageLimitWait && !isReviewClosed(r.phase)).map(copy);
 }

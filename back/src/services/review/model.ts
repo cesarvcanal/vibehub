@@ -229,6 +229,8 @@ export interface Review {
   fleet?: { round: number; runs: ReviewFleetRun[] }[];
   lastSubmitRound?: number;
   lastRespondRound?: number;
+  githubReviewId?: number;
+  authorNotifiedAt?: number;
   nudges: number;
   createdAt: number;
   updatedAt: number;
@@ -343,6 +345,11 @@ export function blockingOpen(findings: Finding[]): Finding[] {
   return findings.filter((f) => f.severity === "blocking" && isOpen(f));
 }
 
+export function actionableForAuthor(f: Finding): boolean {
+  const blocks = f.severity === "blocking" || (f.severity === "question" && f.humanDecision === "block");
+  return blocks && isOpen(f);
+}
+
 /**
  * Questions waiting for a decision: no human decided them and they are still standing. A question the
  * author resolved and the reviewer checked (`fixed`), or that the reviewer withdrew (`dropped`), waits for nobody.
@@ -357,6 +364,50 @@ export function pendingQuestions(findings: Finding[]): Finding[] {
  */
 export function pendingImprovements(findings: Finding[]): Finding[] {
   return findings.filter((f) => f.severity === "improvement" && f.status === "open" && f.authorReply === undefined);
+}
+
+export interface ReviewNews {
+  phase: ReviewPhase;
+  round: number;
+  reviewedSha?: string;
+  githubReviewId?: number;
+  open: { blocking: number; question: number; improvement: number; suggestion: number };
+  newFindingIds: string[];
+  withHuman: string[];
+  humanDecisions: { id: string; status: FindingStatus; by?: string }[];
+}
+
+export function readReviewNewsSince(r: Review, since: number): ReviewNews | undefined {
+  const newer = r.log.filter((event) => event.at > since);
+  const reviewerEvents = newer.filter((event) => event.who === "reviewer");
+  const severityOf = new Map(r.findings.map((finding) => [finding.id, finding.severity]));
+  const isRequestToApply = (item: ReviewEventItem) => severityOf.get(item.id) === "suggestion" && item.status === "open";
+  const humanDecisions = newer
+    .filter((event) => event.who === "human")
+    .flatMap((event) => (event.items ?? [])
+      .filter((item) => !isRequestToApply(item))
+      .map((item) => ({ id: item.id, status: item.status, ...(event.by ? { by: event.by } : {}) })));
+  if (reviewerEvents.length === 0 && humanDecisions.length === 0) return undefined;
+  const reviewerItems = reviewerEvents.flatMap((event) => event.items ?? []);
+  const actionable = r.findings.filter(actionableForAuthor);
+  const questions = pendingQuestions(r.findings);
+  const humanHeld = r.phase === "impasse" ? [...actionable, ...questions] : questions;
+  const news: ReviewNews = {
+    phase: r.phase,
+    round: r.round,
+    open: {
+      blocking: actionable.length,
+      question: questions.length,
+      improvement: r.findings.filter((f) => f.severity === "improvement" && f.status === "open").length,
+      suggestion: r.findings.filter((f) => f.severity === "suggestion" && f.status === "open").length,
+    },
+    newFindingIds: [...new Set(reviewerItems.filter((item) => item.isNew).map((item) => item.id))],
+    withHuman: [...new Set(humanHeld.map((f) => f.id))],
+    humanDecisions,
+  };
+  if (r.reviewedSha) news.reviewedSha = r.reviewedSha;
+  if (r.githubReviewId !== undefined) news.githubReviewId = r.githubReviewId;
+  return news;
 }
 
 /**

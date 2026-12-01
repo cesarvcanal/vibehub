@@ -15,7 +15,7 @@ import { announcePreview } from "../services/preview/announce.js";
 import { recordLearning } from "../services/brain/learn.js";
 import { moveCards, AGENT_MOVABLE_COLUMNS, MOVE_BATCH_MAX } from "./cardMove.js";
 import {
-  submitReviewerRound, submitAuthorResponse, reviewToolAnswer, readAuthorAnswerOutcome, listStandingFindingsForAuthor, HEAD_SHA_RE,
+  submitReviewerRound, submitAuthorResponse, reviewToolAnswer, readAuthorAnswerOutcome, listStandingFindingsForAuthor, readReviewsSinceAuthorAnswer, HEAD_SHA_RE,
 } from "../services/review/orchestrator.js";
 import { MAX_ROUNDS, cardsToConclude } from "../services/review/model.js";
 import { attachPrs } from "../services/review/attach.js";
@@ -503,7 +503,10 @@ export function registerMaestroTools(server: McpServer, actor: string): void {
         "(still on it), 'ready' (done, ready to deliver/review), 'needs_me' (stuck on a decision only " +
         "the user can make) or 'blocked' (cannot proceed). `summary` is one short line. This is " +
         "ORTHOGONAL to the board's activity dot — it never moves your card between columns. `card` is " +
-        "YOUR OWN card id: the value of the $VIBEHUB_CARD_ID environment variable in this terminal.",
+        "YOUR OWN card id: the value of the $VIBEHUB_CARD_ID environment variable in this terminal. When this card " +
+        "is the author of a PR review the panel reviewed again after your last vibehub_review_respond, the answer " +
+        "carries `reviewsSinceYourLastAnswer` (GitHub review number, commit, open counts, new finding ids, items " +
+        "with the human): read it before telling anyone the PR is ready.",
       inputSchema: {
         card: z.string().describe("your own card id — the $VIBEHUB_CARD_ID of this terminal"),
         state: z.enum(DECLARED_STATES as unknown as [string, ...string[]]).describe("working | ready | needs_me | blocked"),
@@ -512,7 +515,9 @@ export function registerMaestroTools(server: McpServer, actor: string): void {
     },
     async (a) => {
       try {
-        return ok(await reportState(a.card, a.state, a.summary, actor));
+        const reviewsSinceYourLastAnswer = await readReviewsSinceAuthorAnswer(a.card);
+        const reported = await reportState(a.card, a.state, a.summary, actor);
+        return ok(reviewsSinceYourLastAnswer.length ? { ...reported, reviewsSinceYourLastAnswer } : reported);
       } catch (e) {
         return fail(e);
       }
@@ -773,8 +778,9 @@ export function registerMaestroTools(server: McpServer, actor: string): void {
         "(the merger's). Not sure of an id? List them first with vibehub_review_findings. Returns the review's phase, " +
         "`next`, `answered` (how many items this call recorded), `recorded` (each id recorded, with its title: check it " +
         "is the finding you meant), `ignored` (id and reason: unknown, outside_fixing_round, stale_round = the `round` you " +
-        "sent is not the current one, not_awaiting_author) and " +
-        "`unchanged` (a repeated answer records nothing), or { error }.",
+        "sent is not the current one, not_awaiting_author), " +
+        "`unchanged` (a repeated answer records nothing) and, when the reviewer or a person on the panel acted after your " +
+        "last recorded answer, `reviewSinceYourLastAnswer` (GitHub review number, commit, open counts, new ids), or { error }.",
       inputSchema: {
         card: z.string().describe("your own card id — the $VIBEHUB_CARD_ID of this (author) terminal"),
         review: z.string().optional().describe("the review id from the prompt"),

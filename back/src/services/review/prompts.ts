@@ -3,8 +3,8 @@ import { clipLine } from "../../utils/clipLine.js";
 import { defuseUltraWords } from "../../utils/ultraWords.js";
 import { PR_ANALYSIS_WORKFLOW_PATH } from "./analysisWorkflow.js";
 import {
-  autoMergeEligible, waivedText, IMPASSE_ROUNDS, MAX_ROUNDS, MERGE_GATE_AUTO_RETRIES, pendingImprovements, pendingQuestions, type Finding,
-  type FindingStatus, type HeadMovedCause, type HeadMovedFrom, type Review,
+  actionableForAuthor, autoMergeEligible, waivedText, IMPASSE_ROUNDS, MAX_ROUNDS, MERGE_GATE_AUTO_RETRIES, pendingImprovements, pendingQuestions, type Finding,
+  type FindingStatus, type HeadMovedCause, type HeadMovedFrom, type Review, type ReviewNews,
 } from "./model.js";
 import type { AnalysisFinding } from "./analysisModel.js";
 
@@ -111,15 +111,6 @@ function findingLine(f: Finding): string {
 }
 
 const lines = (list: Finding[], empty: string): string => (list.length ? list.map(findingLine).join("\n") : `  (${empty})`);
-
-/**
- * What the author needs to resolve (and the reviewer to judge): blocking, or a question the human decided
- * to block on, still standing. Suggestions and closed items (fixed, withdrawn, accepted risk) stay out.
- */
-export function actionableForAuthor(f: Finding): boolean {
-  const blocks = f.severity === "blocking" || (f.severity === "question" && f.humanDecision === "block");
-  return blocks && (f.status === "open" || f.status === "contested");
-}
 
 /**
  * What the reviewer judges in a delta round: what blocks and was not withdrawn or accepted as a risk
@@ -384,13 +375,16 @@ const CORRECTIVE_AUTONOMY = [
  * The closed list for the author: fix what is a bug within the scope, dispute only with proof. With a
  * co-author on the review, `coauthorTrailer` is the `Co-authored-by: Nome <email>` line that gives them the credit in Git.
  */
-export function authorFixPrompt(r: Review, opts: { coauthorTrailer?: string } = {}): string {
+export function authorFixPrompt(
+  r: Review, opts: { coauthorTrailer?: string; news?: { summary: ReviewNews; situation: string } } = {},
+): string {
   const todo = r.findings.filter(actionableForAuthor);
   const waiting = pendingQuestions(r.findings);
   const suggestions = r.findings.filter((f) => f.severity === "suggestion" && f.status === "open");
   const improvements = pendingImprovements(r.findings);
   return [
     header(r),
+    ...(opts.news ? [...reviewNewsLines(r, opts.news.summary, opts.news.situation), ""] : []),
     "O revisor encontrou problemas no seu PR. Siga a skill superpowers:receiving-code-review: confira cada item com rigor " +
       "técnico antes de agir, sem concordar por educação.",
     rules(),
@@ -490,6 +484,31 @@ export function authorSuggestionsPrompt(r: Review, list: Finding[], opts: { by: 
 export function authorQuestionNoticeText(r: Review, decider: string): string {
   const n = pendingQuestions(r.findings).length;
   return `PR #${r.prNumber}: ${n} ${n === 1 ? "dúvida" : "dúvidas"} esperando a decisão de ${decider} no painel da revisão`;
+}
+
+function reviewNewsLines(r: Review, news: ReviewNews, situation: string): string[] {
+  const idList = (ids: string[]) => (ids.length ? ids.join(", ") : "nenhum");
+  const commit = news.reviewedSha ? `commit ${news.reviewedSha.slice(0, 7)}` : "commit revisado não registrado";
+  const githubReview = news.githubReviewId !== undefined
+    ? `revisão ${news.githubReviewId} no GitHub (${r.prUrl}#pullrequestreview-${news.githubReviewId})`
+    : "número da revisão no GitHub não lido";
+  const decisions = news.humanDecisions.map((decision) =>
+    `${decision.id}: ${STATUS_PT[decision.status]}${decision.by ? ` (${decision.by})` : ""}`);
+  return [
+    `A revisão deste PR tem novidade que você ainda não respondeu. Última rodada do revisor: ${githubReview}, ${commit}.`,
+    `Em aberto agora: ${news.open.blocking} bloqueia, ${news.open.question} decisão, ${news.open.improvement} melhoria, ` +
+      `${news.open.suggestion} sugestão.`,
+    `Achados novos: ${idList(news.newFindingIds)}.`,
+    `Seguem com o humano (decide no painel): ${idList(news.withHuman)}.`,
+    ...(decisions.length ? [`Decisões humanas no painel: ${decisions.join("; ")}.`] : []),
+    `Situação: ${situation}.`,
+    "Não trate o PR como pronto para o merge enquanto houver bloqueante em aberto. Leia os achados na revisão do GitHub " +
+      "ou no painel antes de seguir, e avise quem pediu o trabalho do que mudou.",
+  ];
+}
+
+export function authorReviewNewsText(r: Review, news: ReviewNews, situation: string): string {
+  return [header(r), ...reviewNewsLines(r, news, situation)].join("\n");
 }
 
 /** Ready: the reviewer approves on GitHub. Approving is not merging. */

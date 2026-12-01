@@ -684,20 +684,24 @@ export async function readPrDiffUnchanged(cardId: string, prUrl: string, base: s
 
 /** One review on a PR, as the auto-merge needs it: who, what verdict, on which commit. */
 export interface PrReview {
+  id: number;
   author: string;
   state: string;
   commit: string;
 }
 
 /**
- * Reads a PR's reviews, oldest first: `__VIBEHUB_DELIVER__ prreviews <base64 of [{a,s,c}]>`, or
- * `__VIBEHUB_DELIVER__ error view`. `reviews` (not `latestReviews`) because only it carries the commit
- * each verdict was given on. PURE.
+ * Reads a PR's reviews, oldest first: `__VIBEHUB_DELIVER__ prreviews <base64 of one {a,s,c,id} per line>`, or
+ * `__VIBEHUB_DELIVER__ error view`. The REST list, because only it carries the review's number (`gh pr view`
+ * gives the GraphQL node id) besides the commit each verdict was given on. PURE.
  */
 export function buildPrReviewsScript(containerName: string, token: string, prUrl: string): string {
+  const pr = parsePrUrl(prUrl);
+  if (!pr) throw new Error(`not a GitHub PR URL: ${prUrl}`);
   const body = [
     ...ghTokenPreamble(token),
-    `if ! J=$(gh pr view ${shQuote(prUrl)} --json reviews --jq '[.reviews[] | {a: .author.login, s: .state, c: .commit.oid}]' 2>&1); then`,
+    `if ! J=$(gh api ${shQuote(`repos/${pr.repo}/pulls/${pr.number}/reviews`)} --paginate ` +
+      `--jq '.[] | {a: (.user.login // ""), s: .state, c: .commit_id, id: .id}' 2>&1); then`,
     `  printf '%s\\n' "$J"; echo "${MARKER} error view"; exit 0;`,
     `fi`,
     `echo "${MARKER} prreviews $(printf '%s' "$J" | base64 -w0)"`,
@@ -710,10 +714,11 @@ export function parsePrReviews(stdout: string): { ok: true; reviews: PrReview[] 
   const m = new RegExp(`${MARKER} prreviews ([A-Za-z0-9+/=]*)`).exec(stdout);
   if (m) {
     try {
-      const raw: unknown = JSON.parse(Buffer.from(m[1]!, "base64").toString("utf8"));
-      if (Array.isArray(raw)) {
-        const reviews = raw.map((r: { a?: unknown; s?: unknown; c?: unknown }) => ({
-          author: String(r?.a ?? ""), state: String(r?.s ?? ""), commit: String(r?.c ?? "").toLowerCase(),
+      const lines = Buffer.from(m[1]!, "base64").toString("utf8").split("\n").filter((line) => line.trim() !== "");
+      const raw: { a?: unknown; s?: unknown; c?: unknown; id?: unknown }[] = lines.map((line) => JSON.parse(line));
+      if (raw.every((review) => typeof review?.id === "number")) {
+        const reviews = raw.map((review) => ({
+          id: review.id as number, author: String(review.a ?? ""), state: String(review.s ?? ""), commit: String(review.c ?? "").toLowerCase(),
         }));
         return { ok: true, reviews };
       }
@@ -748,10 +753,15 @@ export function prApprovedAt(reviews: PrReview[], sha: string): boolean {
  * connection. Null when the lookup failed (logged): the auto-merge treats that as "no".
  */
 export async function readPrApproval(cardId: string, prUrl: string, sha: string): Promise<boolean | null> {
+  const reviews = await readPrReviews(cardId, prUrl);
+  return reviews ? prApprovedAt(reviews, sha) : null;
+}
+
+export async function readPrReviews(cardId: string, prUrl: string): Promise<PrReview[] | null> {
   const out = await runCardGhScript(cardId, "read the PR reviews", (c) => buildPrReviewsScript(c.container, c.token, prUrl));
   if (!out) return null;
   const found = parsePrReviews(out.stdout);
-  if (found.ok) return prApprovedAt(found.reviews, sha);
+  if (found.ok) return found.reviews;
   logger.warn({ card: out.slug, stage: found.stage }, "could not read the PR reviews");
   return null;
 }

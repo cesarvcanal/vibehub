@@ -435,7 +435,7 @@ those files is the full contract. "Own card" = the caller passes its `$VIBEHUB_C
 | `vibehub_cancel_wait` | own card — drops that wait |
 | `vibehub_move_cards` | moves one or more cards to `done` or `backlog`; each card succeeds or fails on its own line |
 | **Own state** | |
-| `vibehub_report` | own card — declares `working` / `ready` / `needs_me` / `blocked` with a one-line `summary`; never moves the card |
+| `vibehub_report` | own card — declares `working` / `ready` / `needs_me` / `blocked` with a one-line `summary`; never moves the card. On the author card of a PR review the panel reviewed again after the author's last answer, also returns `reviewsSinceYourLastAnswer` (GitHub review number, reviewed commit, open counts by severity, new finding ids, items with the human) |
 | `vibehub_notify` | own card — a message to whoever follows the board (MCP push `card.event` and the inbox): `info`, `error`, `done`, or `question` / `approval`, which ask for an answer; `idempotencyKey` announces a retry once |
 | `vibehub_brain_learn` | own card — appends a dated learning under `## Aprendizados` of the project's brain; append-only, deduplicated |
 | `vibehub_preview` | own card — registers a server listening in the runner as a preview chip and returns its `/preview/<port>/` path; refuses a port not listening or a page that cannot be opened |
@@ -448,7 +448,7 @@ those files is the full contract. "Own card" = the caller passes its `$VIBEHUB_C
 | `vibehub_review_start` | own card — starts a review of the card's PR, as the "Pedir revisão" button does |
 | `vibehub_attach_prs` | own card — attaches open PRs of the project to the card for review → `{ attached, refused, next }` |
 | `vibehub_review_submit` | reviewer card only — hands back a review round (findings or verdicts) |
-| `vibehub_review_respond` | author card only — answers the reviewer's findings after fixing → `{ answered, recorded, ignored, unchanged, … }` (each recorded id with its title; each ignored id with the reason) |
+| `vibehub_review_respond` | author card only — answers the reviewer's findings after fixing → `{ answered, recorded, ignored, unchanged, … }` (each recorded id with its title; each ignored id with the reason; `reviewSinceYourLastAnswer` when the reviewer or a person on the panel acted after the author's last recorded answer) |
 | `vibehub_review_findings` | author card only — lists the findings still standing (id, title, where each was born, whether an answer counts now) |
 | `vibehub_analysis_report` | analysis card only — records the analysis report (`fleet_unavailable`, `analysed`, `done`) |
 | `vibehub_analysis_step` | analysis card only — records a fixing step for the panel's timeline (`fixing`, `fixed` with the commit, `recheck`) |
