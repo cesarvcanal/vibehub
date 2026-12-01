@@ -923,6 +923,7 @@ export type AnalysisVerdict = "apt" | "not_apt" | "pending";
 export type AnalysisFinding = Pick<Finding, "id" | "title" | "problem" | "file" | "line" | "proof" | "fix"> & {
   severity: AnalysisSeverity;
   dimension: AnalysisDimension;
+  fromRound?: number;
 } & ({ status: "open" } | { status: "fixed"; commit: string } | { status: "decided"; decision: string });
 
 export interface DimensionRun {
@@ -944,10 +945,23 @@ export interface AnalysisReport {
   refutedCount: number;
   unavailableReason?: string;
   updatedAt: number;
+  round?: number;
+  sinceSha?: string;
+  deliveredSha?: string;
+  nextRound?: AnalysisRoundRequest;
+}
+
+export interface AnalysisRoundRequest {
+  round: number;
+  sinceSha?: string;
+  requestedBy: string;
+  at: number;
 }
 
 export interface AnalysisReadModel {
   analysis: AnalysisReport;
+  previousRounds: AnalysisReport[];
+  canRequestRound: boolean;
   health: Record<AnalysisDimension, DimensionHealth>;
   verdict: AnalysisVerdict;
   uncheckedDimensions: AnalysisDimension[];
@@ -994,6 +1008,11 @@ export interface AnalysisMergeRefusal {
 }
 
 export type CardAnalysisResponse = AnalysisReadModel | { analysis: null };
+
+export interface AnalysisRoundAsked {
+  round: number;
+  delivered: boolean;
+}
 
 export interface AnalysisConversationAgent {
   id: string;

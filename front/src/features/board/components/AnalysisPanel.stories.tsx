@@ -50,7 +50,7 @@ const report = (over: Partial<AnalysisReport> = {}): AnalysisReport => ({
 const readModel = (
   analysis: AnalysisReport, verdict: AnalysisReadModel["verdict"], health: Partial<AnalysisReadModel["health"]> = {},
   uncheckedDimensions: AnalysisReadModel["uncheckedDimensions"] = [],
-): AnalysisReadModel => ({ analysis, verdict, health: { ...ALL_OK, repoRules: "skipped", ...health }, uncheckedDimensions, canMerge: false, merging: false, timeline: [] });
+): AnalysisReadModel => ({ analysis, verdict, health: { ...ALL_OK, repoRules: "skipped", ...health }, uncheckedDimensions, previousRounds: [], canRequestRound: false, canMerge: false, merging: false, timeline: [] });
 
 function SeededAnalysis({ answer, conversation, children }: {
   answer: CardAnalysisResponse; conversation: AnalysisConversation | null; children: React.ReactNode;
@@ -324,5 +324,37 @@ export const ConversaCorrigindo: Story = {
   parameters: {
     analysis: { ...readModel(report({ findings: [fixedBlocking, openBlocking, openQuestion] }), "not_apt"), timeline: fixingTimeline },
     conversation: finishedFleet,
+  },
+};
+
+const round1 = report({ findings: [fixedBlocking, openQuestion] });
+const round2 = report({
+  round: 2, analysedSha: "b2c3d4e".padEnd(40, "0"), summary: "- convite por e-mail para quem ainda não tem conta\n- link do convite expira em 48 h",
+  findings: [{ ...openQuestion, id: "r1-f3", fromRound: 1 }, { ...openBlocking, id: "f1", title: "Link do convite não expira depois de usado" }],
+});
+
+export const CommitsNovosDepoisDaAnalise: Story = {
+  name: "Rodadas · PR recebeu commits depois da análise",
+  parameters: { analysis: { ...readModel(round1, "not_apt"), canRequestRound: true } },
+};
+
+export const RodadaPedida: Story = {
+  name: "Rodadas · rodada 2 pedida",
+  parameters: { analysis: readModel(report({ nextRound: { round: 2, sinceSha: "d".repeat(40), requestedBy: "albert", at: 1 } }), "pending") },
+};
+
+export const Rodada2ComHistorico: Story = {
+  name: "Rodadas · rodada 2 com a anterior no histórico",
+  parameters: { analysis: { ...readModel(round2, "not_apt"), previousRounds: [round1] } },
+};
+
+export const MuitasRodadas: Story = {
+  name: "Rodadas · quarta rodada, três anteriores",
+  parameters: {
+    analysis: {
+      ...readModel(report({ round: 4, analysedSha: "4".repeat(40), findings: [] }), "apt"),
+      previousRounds: [1, 2, 3].map((n) => report({ ...(n > 1 ? { round: n } : {}), analysedSha: `${n}`.repeat(40) })),
+      canRequestRound: true,
+    },
   },
 };

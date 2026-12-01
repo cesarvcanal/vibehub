@@ -36,14 +36,15 @@ export function AnalysisTimeline({ timeline, analysis, cardState }: {
   cardState: CardStateKind | undefined;
 }) {
   const t = useT();
-  const rows = analysisTimelineRows(timeline, analysis.findings, { cardWorking: cardState === "working" });
+  const currentRoundSteps = timeline.filter((entry) => entry.analysedSha === analysis.analysedSha);
+  const rows = analysisTimelineRows(currentRoundSteps, analysis.findings, { cardWorking: cardState === "working" });
   const waitingQuestions = questionsWaitingForPerson(analysis, cardState);
   return (
     <section aria-labelledby="analysis-timeline-title" className="flex min-w-0 flex-col gap-2 border-t border-border/60 pt-3">
       <h3 id="analysis-timeline-title" className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
         {t("analysis.timeline.title")}
       </h3>
-      {fixingNotStartedYet(timeline, analysis.stage) ? <p className="text-xs text-muted-foreground">{t("analysis.timeline.empty")}</p> : null}
+      {fixingNotStartedYet(currentRoundSteps, analysis.stage) ? <p className="text-xs text-muted-foreground">{t("analysis.timeline.empty")}</p> : null}
       <ol aria-labelledby="analysis-timeline-title" className="flex flex-col gap-1.5">
         {rows.map((row) => (
           <li

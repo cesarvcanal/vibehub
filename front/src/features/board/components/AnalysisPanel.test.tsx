@@ -52,6 +52,8 @@ const readModel = (
   health: { correctness: "ok", security: "attention", performance: "ok", contracts: "ok", tests: "ok", repoRules: "skipped", ...health },
   verdict,
   uncheckedDimensions,
+  previousRounds: [],
+  canRequestRound: false,
   canMerge: false,
   merging: false,
   timeline: [],
@@ -691,5 +693,58 @@ describe("aba Conversa: a frota conversando como um chat em grupo", () => {
     expect(await screen.findByText("Fleet finished · 2 of 2 agents answered")).toBeInTheDocument();
     expect(screen.getAllByTestId("fleet-chat-message")).toHaveLength(2);
     expect(screen.queryByTestId("fleet-chat-typing")).toBeNull();
+  });
+});
+
+describe("painel da análise com rodadas", () => {
+  const ROUND_2_SHA = "b2c3d4e".padEnd(40, "0");
+  const round1 = doneReport();
+  const round2 = doneReport({
+    round: 2, analysedSha: ROUND_2_SHA, summary: "Rodada 2: o fluxo novo de convite.",
+    findings: [{
+      id: "r1-f3", fromRound: 1, severity: "question", dimension: "security", status: "open",
+      title: "Conta local continua aceitando senha?", problem: "Pode ser a intenção ou uma brecha.",
+    }],
+  });
+
+  it("mostra a rodada atual no cabeçalho", async () => {
+    renderPanel({ ...readModel(round2, "not_apt"), previousRounds: [round1] });
+    expect(await screen.findByRole("heading", { name: "Análise do PR #312 · rodada 2" })).toBeInTheDocument();
+  });
+
+  it("achado herdado diz de qual rodada veio", async () => {
+    await renderReportTab({ ...readModel(round2, "not_apt"), previousRounds: [round1] });
+    const questions = await screen.findByRole("region", { name: "Dúvidas" });
+    expect(within(questions).getByText("da rodada 1")).toBeInTheDocument();
+  });
+
+  it("a aba Relatório lista as rodadas anteriores", async () => {
+    await renderReportTab({ ...readModel(round2, "not_apt"), previousRounds: [round1] });
+    const previous = await screen.findByRole("region", { name: "Rodadas anteriores" });
+    expect(within(previous).getByText("Rodada 1")).toBeInTheDocument();
+  });
+
+  it("o botão Analisar o que mudou aparece no painel quando o servidor libera", async () => {
+    renderPanel({ ...readModel(round1, "apt"), canRequestRound: true });
+    expect(await screen.findByRole("button", { name: "Analisar o que mudou" })).toBeInTheDocument();
+  });
+
+  it("clicar em Analisar o que mudou relê a análise", async () => {
+    post.mockResolvedValue({ round: 2, delivered: true });
+    renderPanel({ ...readModel(round1, "apt"), canRequestRound: true });
+    await userEvent.click(await screen.findByRole("button", { name: "Analisar o que mudou" }));
+    await vi.waitFor(() => expect(get.mock.calls.filter(([url]) => url === "/cards/c1/analysis").length).toBeGreaterThan(1));
+  });
+
+  it("a linha do tempo mostra só os passos da rodada atual", async () => {
+    const step = (analysedSha: string, event: AnalysisTimelineEvent, at: number): AnalysisTimelineEntry => ({ ...event, cardId: "c1", analysedSha, at });
+    const timeline = [
+      step(round1.analysedSha, { kind: "fixing", findingId: "f1" }, 1),
+      step(ROUND_2_SHA, { kind: "report", stage: "analysed", fixed: 0, decided: 0, open: 1 }, 2),
+    ];
+    renderPanel({ ...readModel(round2, "not_apt"), previousRounds: [round1], timeline });
+    await userEvent.click(await screen.findByRole("tab", { name: "Conversa" }));
+    const steps = within(await screen.findByRole("list", { name: "Correção" })).getAllByRole("listitem");
+    expect(steps.map((listed) => listed.textContent)).toEqual([expect.stringContaining("Relatório da frota gravado")]);
   });
 });
