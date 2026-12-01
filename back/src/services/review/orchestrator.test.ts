@@ -3854,3 +3854,71 @@ describe("o autor fica sabendo da revisão nova que o painel publicou", () => {
     expect(resume).not.toHaveBeenCalled();
   });
 });
+
+describe("decisões humanas no painel chegam ao autor numa mensagem só", () => {
+  async function impasseWithTwoBlockers(o: Loaded) {
+    const { author, review } = await started(o);
+    await o.store.mutateReview(review.id, (r) => {
+      r.round = 3;
+    });
+    const stuck = await o.orch.submitReviewerRound(review.reviewerCardId, {
+      round: 3, findings: [{ ...BLOCKER, introducedInRound: 3 }, { ...BLOCKER, title: "sql sem bind", line: 80, introducedInRound: 3 }],
+      headSha: SHA1, summary: "dois bloqueantes",
+    });
+    expect(stuck).toMatchObject({ phase: "impasse", impasseReason: "rodadas" });
+    send.mockClear();
+    return { author, review: stuck };
+  }
+
+  it("várias decisões seguidas que não mudam a vez viram uma mensagem ao autor, um minuto depois da última", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => { vi.useRealTimers(); });
+    const o = await load();
+    const { author, review } = await impasseWithTwoBlockers(o);
+
+    await o.orch.decideQuestion(review.id, "f1", "keep", "mussa");
+    await vi.advanceTimersByTimeAsync(o.orch.HUMAN_DECISIONS_NOTICE_MS - 1_000);
+    await o.orch.decideQuestion(review.id, "f2", "accept_risk", "mussa");
+    await vi.advanceTimersByTimeAsync(o.orch.HUMAN_DECISIONS_NOTICE_MS - 1_000);
+    expect(textsSentTo(author.id)).toEqual([]);
+
+    await vi.advanceTimersByTimeAsync(1_000);
+    await vi.waitFor(() => expect(textsSentTo(author.id)).toHaveLength(1));
+    const [news] = textsSentTo(author.id);
+    expect(news).toContain("Decisões humanas no painel: f1: segue aberto (mussa); f2: risco aceito (mussa)");
+    expect(news).toContain("Situação: impasse");
+    expect(news).toContain("Achados novos: nenhum");
+  });
+
+  it("decisão que já devolveu a correção ao autor não gera a mensagem agrupada depois", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => { vi.useRealTimers(); });
+    const o = await load();
+    const { author, review } = await started(o);
+    await o.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [QUESTION, { ...QUESTION, title: "e o reembolso?" }], headSha: SHA1, summary: "duas dúvidas" });
+    send.mockClear();
+
+    await o.orch.decideQuestion(review.id, "f1", "drop", "mussa");
+    const fixing = await o.orch.decideQuestion(review.id, "f2", "block", "mussa");
+    expect(fixing.phase).toBe("fixing");
+    expect(textsSentTo(author.id)).toEqual([expect.stringContaining("Lista fechada (responda cada um)")]);
+    expect(textsSentTo(author.id)[0]).toContain("f1: retirado (mussa)");
+
+    await vi.advanceTimersByTimeAsync(o.orch.HUMAN_DECISIONS_NOTICE_MS);
+    expect(textsSentTo(author.id)).toHaveLength(1);
+  });
+
+  it("'não fazer' numa sugestão também chega ao autor, agrupado", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => { vi.useRealTimers(); });
+    const o = await load();
+    const { author, review } = await started(o);
+    await o.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [BLOCKER, SUGGESTION], headSha: SHA1, summary: "r1" });
+    send.mockClear();
+
+    await o.orch.decideSuggestions(review.id, { skip: ["f2"] }, "mussa");
+    expect(textsSentTo(author.id)).toEqual([]);
+    await vi.advanceTimersByTimeAsync(o.orch.HUMAN_DECISIONS_NOTICE_MS);
+    await vi.waitFor(() => expect(textsSentTo(author.id)).toEqual([expect.stringContaining("f2: retirado (mussa)")]));
+  });
+});

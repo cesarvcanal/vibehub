@@ -253,6 +253,29 @@ async function tellAuthorReviewNews(r: Review): Promise<void> {
   await relayReview(r, "author", authorReviewNewsText(r, summary, nextStepFor(r, "author")), { notice: true });
 }
 
+export const HUMAN_DECISIONS_NOTICE_MS = 60_000;
+
+const humanDecisionsNotices = new Map<string, ReturnType<typeof setTimeout>>();
+
+function scheduleHumanDecisionsNotice(reviewId: string): void {
+  clearTimeout(humanDecisionsNotices.get(reviewId));
+  const timer = setTimeout(() => {
+    humanDecisionsNotices.delete(reviewId);
+    void tellAuthorHumanDecisions(reviewId);
+  }, HUMAN_DECISIONS_NOTICE_MS);
+  timer.unref?.();
+  humanDecisionsNotices.set(reviewId, timer);
+}
+
+async function tellAuthorHumanDecisions(reviewId: string): Promise<void> {
+  try {
+    const review = await getReview(reviewId);
+    if (review && !isReviewClosed(review.phase)) await tellAuthorReviewNews(review);
+  } catch (err) {
+    logger.warn({ review: reviewId, detail: (err as Error).message }, "PR review could not tell the author about the human decisions");
+  }
+}
+
 async function readGithubReviewId(r: Review): Promise<number | undefined> {
   try {
     const [reviews, login] = await Promise.all([readPrReviews(r.cardId, r.prUrl), githubLogin(r.reviewerUserId)]);
@@ -1173,6 +1196,7 @@ export async function decideSuggestions(
   if (skip.length && apply.length === 0 && autoMergeEligible(after) && (await reviewerApproved(after))) {
     void autoMerge(after);
   }
+  if (skip.length) scheduleHumanDecisionsNotice(reviewId);
   return after;
 }
 
@@ -1251,7 +1275,9 @@ export async function decideQuestion(
     recompute = true;
   });
   logger.info({ audit: true, action: "review.decide", review: reviewId, finding: findingId, decision, by }, "PR review decision recorded");
-  return recompute ? await dispatch(after) : after;
+  if (recompute) return await dispatch(after);
+  scheduleHumanDecisionsNotice(reviewId);
+  return after;
 }
 
 /**
