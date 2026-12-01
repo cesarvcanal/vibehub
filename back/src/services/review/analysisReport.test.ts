@@ -344,4 +344,12 @@ describe("rodada nova da análise", () => {
     await reportService.recordAnalysisReport(analysisCard.id, round2({ round: 3, headSha: "e".repeat(40) }));
     expect((await store.getAnalysis(analysisCard.id))!.findings.map((finding) => [finding.id, finding.fromRound])).toEqual([["r1-f1", 1]]);
   });
+
+  it("done que chega sem a rodada de origem do herdado guarda a origem que o servidor deu", async () => {
+    const { analysisCard, reportService, store } = await loadWithRound1Done([blockingFinding]);
+    await reportService.recordAnalysisReport(analysisCard.id, round2());
+    const withoutOrigin = (await store.getAnalysis(analysisCard.id))!.findings.map(({ fromRound: _origin, ...finding }) => finding);
+    await reportService.recordAnalysisReport(analysisCard.id, round2({ stage: "done", findings: withoutOrigin }));
+    expect((await store.getAnalysis(analysisCard.id))!.findings.map((finding) => [finding.id, finding.fromRound])).toEqual([["r1-f1", 1]]);
+  });
 });

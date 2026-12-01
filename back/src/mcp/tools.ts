@@ -113,6 +113,8 @@ export const analysisFindingFields = z.object({
   dimension: analysisDimension,
   ...findingFields,
   proof: findingProof.optional().describe("required for blocking"),
+  fromRound: z.number().int().min(1).optional()
+    .describe("an inherited finding's round of origin: send it back exactly as the stored report has it"),
 });
 
 const FIXED_WITHOUT_COMMIT = "a fixed finding needs the sha of the commit that fixes it";

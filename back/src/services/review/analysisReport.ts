@@ -131,7 +131,14 @@ function placeInRound(saved: AnalysisReport | undefined, report: AnalysisReport)
   const { round: _sentRound, sinceSha: _sentSinceSha, ...doneReport } = report;
   const savedRound = saved.round === undefined ? {} : { round: saved.round };
   const savedSinceSha = saved.sinceSha === undefined ? {} : { sinceSha: saved.sinceSha };
-  return { report: { ...doneReport, ...savedRound, ...savedSinceSha }, archiveCurrent: false };
+  const findings = report.findings.map((finding) => withSavedOrigin(finding, saved));
+  return { report: { ...doneReport, findings, ...savedRound, ...savedSinceSha }, archiveCurrent: false };
+}
+
+function withSavedOrigin(finding: AnalysisFinding, saved: AnalysisReport): AnalysisFinding {
+  const { fromRound: _sentOrigin, ...sent } = finding;
+  const savedOrigin = saved.findings.find((savedFinding) => savedFinding.id === finding.id)?.fromRound;
+  return savedOrigin === undefined ? sent : { ...sent, fromRound: savedOrigin };
 }
 
 async function dropUnstartedRound(current: AnalysisWithAskedRound, reason: string): Promise<AnalysisReport> {

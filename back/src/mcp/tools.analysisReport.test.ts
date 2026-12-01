@@ -37,6 +37,11 @@ describe("entrada da vibehub_analysis_report", () => {
   ])("%s é recusado", (_case, over) => {
     expect(analysisReportInput.safeParse({ ...base, ...over }).success).toBe(false);
   });
+  it("achado herdado mantém a rodada de origem: a marca não some no done", () => {
+    const inherited = { ...blocking, id: "r1-f1", fromRound: 1 };
+    const parsed = analysisReportInput.parse({ ...base, stage: "done", findings: [inherited] });
+    expect(parsed.findings[0]).toMatchObject({ id: "r1-f1", fromRound: 1 });
+  });
   it("rodada nova com o ponto de partida é aceita", () => {
     expect(analysisReportInput.safeParse({ ...base, round: 2, sinceSha: "e".repeat(40) }).success).toBe(true);
   });
