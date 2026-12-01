@@ -7,7 +7,7 @@ import type { SendOpts, SendResult } from "../services/maestro/maestro.js";
 import type { DeliverOpts, DeliverResult } from "../services/maestro/deliver.js";
 import type { FleetConversation } from "../services/sdk/workflowProbe.js";
 import {
-  ANALYSIS_DIMENSIONS, reportTimelineEntry, type AnalysisFinding, type AnalysisReport, type AnalysisSeverity,
+  ANALYSIS_DIMENSIONS, type AnalysisFinding, type AnalysisReport, type AnalysisSeverity,
 } from "../services/review/analysisModel.js";
 
 /**
@@ -1406,7 +1406,7 @@ describe("relatório da análise pela rota", () => {
     dimensions: [{ key: "correctness" as const, status: "ran" as const }], findings: [], refutedCount: 2, updatedAt: 1,
   });
   const saveReport = async (cardId: string) =>
-    await (await import("../services/review/analysisStore.js")).saveAnalysis(savedReport(cardId), () => undefined, reportTimelineEntry(savedReport(cardId)));
+    await (await import("../services/review/analysisStore.js")).saveAnalysis(cardId, () => ({ report: savedReport(cardId), archiveCurrent: false }));
 
   it("quem só vê o card lê a análise, com o estado por dimensão e o veredito já calculados", async () => {
     const w = await world();
@@ -1463,7 +1463,7 @@ describe("merge da análise pela rota", () => {
     dimensions: RAN_EVERYWHERE, findings: [], refutedCount: 0, updatedAt: 1, ...over,
   });
   const saveReport = async (report: AnalysisReport) =>
-    await (await import("../services/review/analysisStore.js")).saveAnalysis(report, () => undefined, reportTimelineEntry(report));
+    await (await import("../services/review/analysisStore.js")).saveAnalysis(report.cardId, () => ({ report, archiveCurrent: false }));
   const saveAptWithGreenGate = async (report: AnalysisReport) => {
     await saveReport(report);
     const landed = await (await import("../services/review/analysisStore.js")).saveAnalysisMergeGate({

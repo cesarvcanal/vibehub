@@ -157,11 +157,19 @@ const analysisReportFields = z.object({
   findings: z.array(analysisFinding).max(100),
   refutedCount: z.number().int().min(0),
   unavailableReason: z.string().max(1000).optional(),
+  round: z.number().int().min(1).optional().describe("the round the server asked for (round 2+); round 1 omits it"),
+  sinceSha: z.string().regex(HEAD_SHA_RE, "the full sha the fleet started from").optional()
+    .describe("round 2+: the sinceSha the fleet actually used; omit when it read the whole PR"),
+  deliveredSha: z.string().regex(HEAD_SHA_RE, "the full sha of the head you delivered").optional()
+    .describe("required on `done`: git rev-parse HEAD after your last vibehub_deliver (the analysed sha when nothing was fixed)"),
 });
 
 export const analysisReportInput = analysisReportFields.superRefine((report, ctx) => {
   if (report.stage === "fleet_unavailable" && !report.unavailableReason?.trim()) {
     ctx.addIssue({ code: "custom", path: ["unavailableReason"], message: "fleet_unavailable needs the reason" });
+  }
+  if (report.stage === "done" && !report.deliveredSha) {
+    ctx.addIssue({ code: "custom", path: ["deliveredSha"], message: "done needs deliveredSha: git rev-parse HEAD after your last vibehub_deliver" });
   }
   const findingIds = report.findings.map((finding) => finding.id);
   const repeatedIds = findingIds.filter((id, index) => findingIds.indexOf(id) !== index);

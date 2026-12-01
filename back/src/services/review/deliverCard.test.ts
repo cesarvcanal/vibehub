@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { DeliverOpts, DeliverResult } from "../maestro/deliver.js";
-import { reportTimelineEntry, type AnalysisReport } from "./analysisModel.js";
+import type { AnalysisReport } from "./analysisModel.js";
 import type { ReviewMergeOutcome } from "./merge.js";
 import type { ReviewPhase } from "./model.js";
 
@@ -45,7 +45,7 @@ async function saveDoneReport(cardId: string, analysedSha: string): Promise<void
   const report: AnalysisReport = {
     cardId, prUrl: PR, prNumber: 7, analysedSha, stage: "done", summary: "s", dimensions: [], findings: [], refutedCount: 0, updatedAt: 1,
   };
-  await (await import("./analysisStore.js")).saveAnalysis(report, () => undefined, reportTimelineEntry(report));
+  await (await import("./analysisStore.js")).saveAnalysis(report.cardId, () => ({ report, archiveCurrent: false }));
 }
 
 beforeEach(async () => {

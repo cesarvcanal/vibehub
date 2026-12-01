@@ -2,7 +2,7 @@ import { describe, it, expect, onTestFinished, vi } from "vitest";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { reportTimelineEntry, type AnalysisReport } from "./analysisModel.js";
+import type { AnalysisReport } from "./analysisModel.js";
 
 async function load(seed?: unknown) {
   vi.resetModules();
@@ -14,15 +14,13 @@ async function load(seed?: unknown) {
   return await import("./analysisStore.js");
 }
 
-const acceptAnySaved = () => undefined;
-
 const report = (over: Partial<AnalysisReport> = {}): AnalysisReport => ({
   cardId: "c1", prUrl: "https://github.com/acme/w/pull/7", prNumber: 7, analysedSha: "a".repeat(40), stage: "analysed",
   summary: "s", dimensions: [], findings: [], refutedCount: 0, updatedAt: 1, ...over,
 });
 
-const saveReport = async (store: Awaited<ReturnType<typeof load>>, saved: AnalysisReport) =>
-  await store.saveAnalysis(saved, acceptAnySaved, reportTimelineEntry(saved));
+const saveReport = async (store: Awaited<ReturnType<typeof load>>, saved: AnalysisReport, archiveCurrent = false) =>
+  await store.saveAnalysis(saved.cardId, () => ({ report: saved, archiveCurrent }));
 
 describe("store das análises", () => {
   it("guarda um relatório por card e o seguinte substitui o anterior", async () => {
@@ -68,7 +66,7 @@ describe("store das análises", () => {
     const store = await load();
     await saveReport(store, report({ stage: "done" }));
     const second = report({ round: 2, analysedSha: "b".repeat(40) });
-    await store.saveAnalysis(second, acceptAnySaved, reportTimelineEntry(second), { archiveCurrent: true });
+    await saveReport(store, second, true);
     expect((await store.getAnalysis("c1"))?.round).toBe(2);
     expect((await store.listPreviousRounds("c1")).map((previous) => previous.stage)).toEqual(["done"]);
   });

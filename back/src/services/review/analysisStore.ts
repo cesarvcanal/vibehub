@@ -1,7 +1,9 @@
 import { JsonStore } from "../../store/jsonStore.js";
 import { dataPath } from "../../config/env.js";
-import type {
-  AnalysisMergeGate, AnalysisMergeRefusal, AnalysisReport, AnalysisRoles, AnalysisRoundRequest, AnalysisTimelineEntry,
+import {
+  reportTimelineEntry,
+  type AnalysisMergeGate, type AnalysisMergeRefusal, type AnalysisReport, type AnalysisRoles, type AnalysisRoundRequest,
+  type AnalysisTimelineEntry,
 } from "./analysisModel.js";
 
 interface AnalysesDoc {
@@ -35,19 +37,19 @@ export async function getAnalysis(cardId: string): Promise<AnalysisReport | unde
 }
 
 export async function saveAnalysis(
-  report: AnalysisReport,
-  assertCanReplace: (saved: AnalysisReport | undefined) => void,
-  timelineEntry: AnalysisTimelineEntry,
-  opts: { archiveCurrent?: boolean } = {},
-): Promise<void> {
-  await store.mutate((doc) => {
-    const saved = doc.analyses.find((analysis) => analysis.cardId === report.cardId);
-    assertCanReplace(saved);
-    const otherCardsAnalyses = doc.analyses.filter((analysis) => analysis.cardId !== report.cardId);
-    const pendingRound = !opts.archiveCurrent && saved?.nextRound ? { nextRound: saved.nextRound } : {};
-    doc.analyses = [...otherCardsAnalyses, { ...structuredClone(report), ...pendingRound }];
-    if (opts.archiveCurrent && saved) doc.previousRounds.push(saved);
-    appendUnlessRepeated(doc, timelineEntry);
+  cardId: string,
+  prepare: (saved: AnalysisReport | undefined) => { report: AnalysisReport; archiveCurrent: boolean },
+): Promise<AnalysisReport> {
+  return await store.mutate((doc) => {
+    const saved = doc.analyses.find((analysis) => analysis.cardId === cardId);
+    const { report, archiveCurrent } = prepare(saved);
+    const otherCardsAnalyses = doc.analyses.filter((analysis) => analysis.cardId !== cardId);
+    const pendingRound = !archiveCurrent && saved?.nextRound ? { nextRound: saved.nextRound } : {};
+    const stored = { ...structuredClone(report), ...pendingRound };
+    doc.analyses = [...otherCardsAnalyses, stored];
+    if (archiveCurrent && saved) doc.previousRounds.push(saved);
+    appendUnlessRepeated(doc, reportTimelineEntry(stored));
+    return structuredClone(stored);
   });
 }
 
