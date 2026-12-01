@@ -76,7 +76,8 @@ export function ReviewPanelView(props: ReviewPanelViewProps) {
   const pending = new Set(pendingQuestions(review.findings).map((f) => f.id));
   const keptStuck = new Set(review.findings.filter((f) => stuck.has(f.id) && f.humanDecision === "keep").map((f) => f.id));
   // What the review waits on people for (anybody's), and how much of it this person can decide.
-  const waitingOnPeople = review.findings.filter((f) => pending.has(f.id) || (stuck.has(f.id) && !keptStuck.has(f.id))).length;
+  const stuckWaiting = review.findings.filter((f) => stuck.has(f.id) && !keptStuck.has(f.id)).length;
+  const waitingOnPeople = pending.size + stuckWaiting;
   const decisionsHere = actions.decide ? waitingOnPeople : 0;
   const [chosen, setTab] = React.useState<Tab | null>(initialTab ?? null);
   const tab: Tab = chosen ?? (decisionsHere > 0 ? "findings" : "agents");
@@ -123,7 +124,8 @@ export function ReviewPanelView(props: ReviewPanelViewProps) {
       {review.phase === "ready" ? <MergeGateBanner review={review} /> : null}
       <DecisionBanner
         review={review}
-        waiting={waitingOnPeople}
+        stuckWaiting={stuckWaiting}
+        questionsWaiting={pending.size}
         mine={decisionsHere > 0}
         reviewer={nameOf(review.reviewerUserId)}
         onGo={() => {
@@ -811,17 +813,20 @@ function FindingText({ label, children }: { label: string; children: string }) {
  * the AIs can settle a doubt too (the author resolves it, the reviewer checks).
  */
 function DecisionBanner({
-  review, waiting, mine, reviewer, onGo,
+  review, stuckWaiting, questionsWaiting, mine, reviewer, onGo,
 }: {
   review: Review;
-  waiting: number;
+  stuckWaiting: number;
+  questionsWaiting: number;
   mine: boolean;
   reviewer: string;
   onGo: () => void;
 }) {
   const t = useT();
-  if (waiting === 0) return null;
-  const impasse = review.phase === "impasse";
+  if (stuckWaiting + questionsWaiting === 0) return null;
+  const impasse = review.phase === "impasse" && stuckWaiting > 0;
+  const stuckText = t("review.decision.items.stuck", { n: stuckWaiting }) +
+    (questionsWaiting > 0 ? t("review.decision.items.questions", { n: questionsWaiting }) : "");
   return (
     <div
       data-testid="decision-banner"
@@ -830,9 +835,9 @@ function DecisionBanner({
       className={cn("flex shrink-0 items-center gap-2 rounded-md border border-sky-500/50 bg-sky-500/10 px-2.5 py-1 text-xs", ENTER)}
     >
       <p className="min-w-0 flex-1 font-semibold text-sky-200">
-        {mine
-          ? t(impasse ? "review.decision.stuck.mine" : "review.decision.mine", { n: waiting })
-          : t(impasse ? "review.decision.stuck.others" : "review.decision.others", { n: waiting, name: reviewer })}
+        {impasse
+          ? t(mine ? "review.decision.stuck.mine" : "review.decision.stuck.others", { items: stuckText, name: reviewer })
+          : t(mine ? "review.decision.mine" : "review.decision.others", { n: questionsWaiting, name: reviewer })}
       </p>
       {mine ? (
         <Button type="button" size="sm" className="h-6 shrink-0 bg-sky-600 px-2.5 text-xs text-white hover:bg-sky-500" onClick={onGo}>

@@ -521,6 +521,16 @@ describe("ReviewPanel — o que mostra", () => {
     expect(summary).toHaveTextContent("Fora da conta: 1 corrigido pelo autor, aguardando o revisor conferir; 1 corrigido e conferido");
   });
 
+  it.each([
+    ["com bloqueante travado, as dúvidas aparecem à parte", [finding({ id: "b" }), finding({ id: "q", severity: "question" })], "O impasse precisa da sua decisão em 1 item travado e 1 dúvida"],
+    ["só com dúvida, o aviso fala de dúvida, não de item travado", [finding({ id: "q", severity: "question" })], "Precisa da sua decisão: 1 dúvida do revisor"],
+  ])("caso real (PR #633): no impasse, dúvida não é contada como item travado — %s", async (_case, findings, text) => {
+    open("rev", review({ phase: "impasse", round: 3, impasseReason: "rodadas", findings }));
+    await loaded();
+
+    expect(screen.getByTestId("decision-banner")).toHaveTextContent(text);
+  });
+
   it("cada achado diz onde nasceu e de quem é a vez", async () => {
     open("rev", review({
       phase: "fixing", round: 3,
