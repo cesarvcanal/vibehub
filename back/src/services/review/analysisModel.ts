@@ -15,7 +15,21 @@ export const DIMENSION_RUN_STATUSES = ["ran", "skipped", "not_run"] as const;
 export type AnalysisFinding = Pick<Finding, "id" | "title" | "problem" | "file" | "line" | "proof" | "fix"> & {
   severity: AnalysisSeverity;
   dimension: AnalysisDimension;
+  fromRound?: number;
 } & ({ status: "open" } | { status: "fixed"; commit: string } | { status: "decided"; decision: string });
+
+export interface AnalysisRoundRequest {
+  round: number;
+  sinceSha?: string;
+  requestedBy: string;
+  at: number;
+}
+
+export interface AnalysisRoles {
+  cardId: string;
+  reviewerUserId: string;
+  coauthorUserId?: string;
+}
 
 export interface DimensionRun {
   key: AnalysisDimension;
@@ -36,6 +50,14 @@ export interface AnalysisReport {
   refutedCount: number;
   unavailableReason?: string;
   updatedAt: number;
+  round?: number;
+  sinceSha?: string;
+  deliveredSha?: string;
+  nextRound?: AnalysisRoundRequest;
+}
+
+export function reportRound(report: AnalysisReport): number {
+  return report.round ?? 1;
 }
 
 export interface AnalysisMergeRefusal {
@@ -112,7 +134,7 @@ export type AnalysisVerdict = "apt" | "not_apt" | "pending";
 
 export function analysisVerdict(report: AnalysisReport): AnalysisVerdict {
   if (report.stage === "fleet_unavailable") return "not_apt";
-  if (report.stage !== "done") return "pending";
+  if (report.stage !== "done" || report.nextRound) return "pending";
   const openFindings = report.findings.filter((finding) => finding.status === "open");
   const hasOpenBlocking = openFindings.some((finding) => finding.severity === "blocking");
   const hasOpenQuestion = openFindings.some((finding) => finding.severity === "question");
