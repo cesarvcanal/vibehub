@@ -13,7 +13,7 @@ const deliver = vi.fn<(cardId: string, opts?: DeliverOpts) => Promise<DeliverRes
   if (answer instanceof Error) throw answer;
   return answer;
 });
-const sendToTerminal = vi.fn(async () => ({}));
+const sendToTerminal = vi.fn();
 
 const queued = (): DeliverResult => ({ prUrl: PR, merged: false, reason: "merge_queued", branch: "main", cardBranch: "card/x", queuedSha: SHA });
 const answer = (over: Partial<DeliverResult>): DeliverResult => ({ prUrl: PR, merged: false, reason: "gate", branch: "main", cardBranch: "card/x", ...over });

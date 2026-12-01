@@ -100,7 +100,13 @@ function deliverMergeOrder(card: Card, order: MergeOrder): Promise<DeliverResult
 async function dropMergeOrder(card: Card, order: MergeOrder, outcome: string, text: string): Promise<void> {
   await deleteMergeOrderAt(card.id, order.sha);
   await notifyMergeOrder(card, order, outcome, "error", text);
-  if (card.column !== "done") await sendDroppedOrderToAgent(card, order, text);
+  if (card.column === "done") return;
+  await sendDroppedOrderToAgent(card, order, text).catch((err: unknown) => {
+    logger.warn(
+      { card: card.worktreeSlug, sha: order.sha, detail: (err as Error).message },
+      "dropped merge order not typed into the card — the notice stays on the card",
+    );
+  });
 }
 
 async function sendDroppedOrderToAgent(card: Card, order: MergeOrder, text: string): Promise<void> {
