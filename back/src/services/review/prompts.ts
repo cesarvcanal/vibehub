@@ -374,13 +374,16 @@ const CORRECTIVE_AUTONOMY = [
  * The closed list for the author: fix what is a bug within the scope, dispute only with proof. With a
  * co-author on the review, `coauthorTrailer` is the `Co-authored-by: Nome <email>` line that gives them the credit in Git.
  */
-export function authorFixPrompt(r: Review, opts: { coauthorTrailer?: string } = {}): string {
+export function authorFixPrompt(
+  r: Review, opts: { coauthorTrailer?: string; news?: { summary: ReviewNews; situation: string } } = {},
+): string {
   const todo = r.findings.filter(actionableForAuthor);
   const waiting = pendingQuestions(r.findings);
   const suggestions = r.findings.filter((f) => f.severity === "suggestion" && f.status === "open");
   const improvements = pendingImprovements(r.findings);
   return [
     header(r),
+    ...(opts.news ? [...reviewNewsLines(r, opts.news.summary, opts.news.situation), ""] : []),
     "O revisor encontrou problemas no seu PR. Siga a skill superpowers:receiving-code-review: confira cada item com rigor " +
       "técnico antes de agir, sem concordar por educação.",
     rules(),
@@ -486,7 +489,7 @@ const FINDING_STATUS_WORDS: Record<FindingStatus, string> = {
   open: "segue aberto", fixed: "corrigido", contested: "contestado", accepted_risk: "risco aceito", dropped: "retirado", wontfix: "não vai aplicar",
 };
 
-export function authorReviewNewsText(r: Review, news: ReviewNews, situation: string): string {
+function reviewNewsLines(r: Review, news: ReviewNews, situation: string): string[] {
   const idList = (ids: string[]) => (ids.length ? ids.join(", ") : "nenhum");
   const commit = news.reviewedSha ? `commit ${news.reviewedSha.slice(0, 7)}` : "commit revisado não registrado";
   const githubReview = news.githubReviewId !== undefined
@@ -495,7 +498,6 @@ export function authorReviewNewsText(r: Review, news: ReviewNews, situation: str
   const decisions = news.humanDecisions.map((decision) =>
     `${decision.id}: ${FINDING_STATUS_WORDS[decision.status]}${decision.by ? ` (${decision.by})` : ""}`);
   return [
-    header(r),
     `A revisão deste PR mudou depois da sua última resposta. Última rodada do revisor: ${githubReview}, ${commit}.`,
     `Em aberto agora: ${news.open.blocking} bloqueia, ${news.open.question} decisão, ${news.open.improvement} melhoria, ` +
       `${news.open.suggestion} sugestão.`,
@@ -505,7 +507,11 @@ export function authorReviewNewsText(r: Review, news: ReviewNews, situation: str
     `Situação: ${situation}.`,
     "Não trate o PR como pronto para o merge enquanto houver bloqueante em aberto. Leia os achados na revisão do GitHub " +
       "ou no painel antes de seguir, e avise quem pediu o trabalho do que mudou.",
-  ].join("\n");
+  ];
+}
+
+export function authorReviewNewsText(r: Review, news: ReviewNews, situation: string): string {
+  return [header(r), ...reviewNewsLines(r, news, situation)].join("\n");
 }
 
 /** Ready: the reviewer approves on GitHub. Approving is not merging. */

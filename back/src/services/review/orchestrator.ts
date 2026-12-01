@@ -10,7 +10,7 @@ import { findUser } from "../../auth/users.js";
 import { cardLevel } from "../../auth/access.js";
 import { cardAccountSlug, getUserGit, linkedAccountSlug } from "../../auth/userGit.js";
 import { sendToTerminal, SEND_READY_WAIT_MS } from "../maestro/maestro.js";
-import { afterPrMerged, gateAtCommit, readPrApproval, readPrDiffUnchanged, readPrState, setPrPeople } from "../maestro/deliver.js";
+import { afterPrMerged, gateAtCommit, readPrApproval, readPrDiffUnchanged, readPrReviews, readPrState, setPrPeople } from "../maestro/deliver.js";
 import type { GateResult } from "../maestro/verify.js";
 import type { MessageOrigin } from "../chat/provenance.js";
 import { eventsAfter, onCardEvent, recordMessage, type CardEvent, type Severity } from "../events/cardEvents.js";
@@ -20,7 +20,7 @@ import {
   actionableForAuthor, MAX_ROUNDS, MERGE_GATE_AUTO_RETRIES, mergeGateSelfHealing, applyAuthorResponses, applyReviewerVerdicts, autoMergeEligible, cardsToConclude, waivedText, type ReviewOrders, blockingOpen, normalizeSubmittedFindings, pendingImprovements, pendingQuestions,
   isOpen, isReviewClosed, phaseAfterReviewerRound, reopensOnNewHead, IMPASSE_ROUNDS, type HeadMovedCause, type HeadMovedFrom,
   type AuthorAnswerStatus, type Finding, type FindingStatus, type IgnoredAnswer, type IgnoredAnswerReason, type Review, type ReviewEvent, type ReviewEventItem,
-  fleetRunForReaders, type ReviewFleetRun, type SubmittedFinding, readDistinctHubCardId,
+  fleetRunForReaders, type ReviewFleetRun, type SubmittedFinding, readDistinctHubCardId, readReviewNewsSince, type ReviewNews,
 } from "./model.js";
 import { findActiveAnalysisCard } from "./analysisReport.js";
 import { plantPrAnalysisWorkflow } from "./analysisWorkflow.js";
@@ -30,7 +30,7 @@ import {
   activeReviewForPr, getReview, insertReview, listReviewsForCards, listReviewsWaitingUsageLimit, mutateReview, reviewByReviewerCard,
 } from "./store.js";
 import {
-  approvePendingText, autoMergeFailedText, authorFixPrompt, authorMergeConflictPrompt, authorMergeGatePrompt, mergeConflictOutput, mergeGateFailedText, mergeGateNotRunText, authorQuestionNoticeText, authorSuggestionsPrompt, headMovedPrefix,
+  approvePendingText, autoMergeFailedText, authorFixPrompt, authorReviewNewsText, authorMergeConflictPrompt, authorMergeGatePrompt, mergeConflictOutput, mergeGateFailedText, mergeGateNotRunText, authorQuestionNoticeText, authorSuggestionsPrompt, headMovedPrefix,
   impasseText, nudgePrefix, phaseNoticeText, questionNoticeText, reviewerApprovePrompt, reviewerDeltaPrompt,
   reviewerRoundPrompt, TOOL_RESPOND, TOOL_SUBMIT,
 } from "./prompts.js";
@@ -148,7 +148,11 @@ async function coauthorTrailer(r: Review): Promise<string | undefined> {
  * list (with the co-author's credit line, when there is one).
  */
 async function promptFor(r: Review, side: Side): Promise<string> {
-  if (side === "author") return authorFixPrompt(r, { coauthorTrailer: await coauthorTrailer(r) });
+  if (side === "author") {
+    const summary = readUnseenByAuthor(r);
+    const news = summary ? { summary, situation: nextStepFor(r, "author") } : undefined;
+    return authorFixPrompt(r, { coauthorTrailer: await coauthorTrailer(r), news });
+  }
   return r.round <= 1 ? reviewerRoundPrompt(r) : reviewerDeltaPrompt(r);
 }
 
@@ -237,6 +241,29 @@ async function announceQuestions(r: Review): Promise<void> {
   }
 }
 
+const lastAuthorAnswerAt = (r: Review): number => r.log.reduce((at, event) => (event.who === "author" ? Math.max(at, event.at) : at), 0);
+
+function readUnseenByAuthor(r: Review): ReviewNews | undefined {
+  return readReviewNewsSince(r, Math.max(r.authorNotifiedAt ?? 0, lastAuthorAnswerAt(r)));
+}
+
+async function tellAuthorReviewNews(r: Review): Promise<void> {
+  const summary = readUnseenByAuthor(r);
+  if (!summary) return;
+  await relayReview(r, "author", authorReviewNewsText(r, summary, nextStepFor(r, "author")), { notice: true });
+}
+
+async function readGithubReviewId(r: Review): Promise<number | undefined> {
+  try {
+    const [reviews, login] = await Promise.all([readPrReviews(r.cardId, r.prUrl), githubLogin(r.reviewerUserId)]);
+    const onReviewedCommit = (reviews ?? []).filter((review) => review.commit === r.reviewedSha && (!login || review.author === login));
+    return onReviewedCommit.at(-1)?.id;
+  } catch (err) {
+    logger.warn({ review: r.id, detail: (err as Error).message }, "PR review could not read the reviewer's review on GitHub");
+    return undefined;
+  }
+}
+
 /* ------------------------------------------------------------------ relays */
 
 /**
@@ -274,11 +301,12 @@ async function unpauseAuthor(r: Review): Promise<void> {
  * round the text went out for (an answer that landed in between wins). Never throws. Returns whether it delivered.
  */
 async function relayReview(
-  r: Review, side: Side, text: string, opts: { unpause?: boolean; approve?: boolean; optional?: boolean } = {},
+  r: Review, side: Side, text: string, opts: { unpause?: boolean; approve?: boolean; optional?: boolean; notice?: boolean } = {},
 ): Promise<boolean> {
   const cardId = side === "author" ? r.cardId : r.reviewerCardId;
   const userId = side === "author" ? r.authorUserId : r.reviewerUserId;
   const samePlace = (x: Review) => x.phase === r.phase && x.round === r.round;
+  const sentAt = Date.now();
   try {
     if (side === "author" && opts.unpause) await unpauseAuthor(r);
     if (side === "reviewer" && r.phase === "reviewing") await plantPrAnalysisWorkflow();
@@ -298,6 +326,11 @@ async function relayReview(
       viaNativeChat: true,
       beforeDeliver: async () => recordCardActor(await findUser(userId), cardId),
     });
+    if (side === "author") {
+      await mutateReview(r.id, (x) => {
+        x.authorNotifiedAt = Math.max(x.authorNotifiedAt ?? 0, sentAt);
+      }).catch((e: unknown) => logger.warn({ review: r.id, detail: (e as Error).message }, "could not record that the author was told"));
+    }
     if (opts.approve && r.approvePending) {
       await mutateReview(r.id, (x) => {
         if (x.phase === "ready") x.approvePending = undefined;
@@ -310,6 +343,13 @@ async function relayReview(
     if (opts.optional) throw new Error(`envio_falhou: não consegui entregar ao card do ${side === "author" ? "autor" : "revisor"} (${reason})`);
     const who = side === "author" ? "autor" : "revisor";
     try {
+      if (opts.notice) {
+        await mutateReview(r.id, (x) => {
+          note(x, "system", `Aviso ao ${who} não entregue (${reason}); ficou na bandeja do card.`);
+        });
+        await recordMessage({ cardId, type: "info", severity: "warning", text, idempotencyKey: `review:${r.id}:author_news:${sentAt}` });
+        return false;
+      }
       if (opts.approve) {
         const after = await mutateReview(r.id, (x) => {
           if (x.phase !== "ready") return;
@@ -345,6 +385,7 @@ async function dispatch(r: Review): Promise<Review> {
     await relayReview(r, "author", await promptFor(r, "author"), { unpause: true });
   } else if (r.phase === "ready") {
     await announcePhase(r);
+    await tellAuthorReviewNews(r);
     // The automatic merge does NOT go out from here: this is the reviewer's submit path (their tool would
     // be stuck until CI finished) and the Approve has not even been published. It goes out from the end of
     // the reviewer's turn that reports `ready` (onTurnFinished), with the Approve already on GitHub.
@@ -352,6 +393,9 @@ async function dispatch(r: Review): Promise<Review> {
     void checkMergeGate(r.id);
   } else if (r.phase === "impasse") {
     await announcePhase(r);
+    await tellAuthorReviewNews(r);
+  } else if (r.phase === "reviewing") {
+    await tellAuthorReviewNews(r);
   }
   return (await getReview(r.id)) ?? r;
 }
@@ -868,8 +912,14 @@ export async function submitReviewerRound(
   });
   if (!landed) return after;
   cancelUsageResume(after.id);
-  await announceQuestions(after);
-  return await dispatch(after);
+  const githubReviewId = await readGithubReviewId(after);
+  const recorded = await mutateReview(after.id, (r) => {
+    if (r.reviewedSha !== after.reviewedSha) return;
+    if (githubReviewId === undefined) delete r.githubReviewId;
+    else r.githubReviewId = githubReviewId;
+  });
+  await announceQuestions(recorded);
+  return await dispatch(recorded);
 }
 
 /* ------------------------------------------------------------------ autor */
@@ -1802,26 +1852,31 @@ export function readAuthorAnswerOutcome(review: Review, since: number, answeredI
  * AI does now. A round that did not take (wrong, review in another phase) says whose turn it really is,
  * instead of an "ok" that would make the AI think it delivered.
  */
+function nextStepFor(r: Review, side: Side): string {
+  const tool = side === "reviewer" ? TOOL_SUBMIT : TOOL_RESPOND;
+  if (awaitingTool(r, side)) return `a vez é sua: rodada ${r.round}; chame ${tool} com round: ${r.round}`;
+  if (r.phase === "reviewing") {
+    return r.lastSubmitRound === r.round ? "esperando o revisor humano decidir as dúvidas" : "a vez é do revisor";
+  }
+  if (r.phase === "fixing") return "a vez é do autor";
+  if (r.phase === "ready") {
+    // The real reason the merge does not go out on its own: the AI passes this on to the person.
+    if (r.approvePending) return "pronto, mas o Approve do revisor não chegou ao GitHub: o merge espera o 'tentar de novo' do painel";
+    if (r.autoMergeFailedRound === r.round) return "pronto; o merge automático falhou nesta rodada: fica para o merge humano, pelo botão do responsável";
+    if (autoMergeEligible(r)) {
+      const waived = waivedText(r);
+      return `pronto${waived ? ` (${waived})` : " e sem nada em pé"}: o painel mergeia sozinho; nenhuma IA mergeia daqui`;
+    }
+    if (r.mergeAuthorized) return "pronto para o merge humano (sugestão pedida ao autor ainda em pé); ninguém mergeia daqui";
+    return "pronto para o merge humano (há sugestão em aberto); ninguém mergeia daqui";
+  }
+  if (r.phase === "impasse") return `impasse: ${impasseText(r.impasseReason)}`;
+  return `revisão encerrada (${r.phase})`;
+}
+
 export function reviewToolAnswer(r: Review, side: Side, askedRound: number): Record<string, unknown> {
   const registered = side === "reviewer" ? r.lastSubmitRound === askedRound : r.lastRespondRound === askedRound;
-  const tool = side === "reviewer" ? TOOL_SUBMIT : TOOL_RESPOND;
-  let next: string;
-  if (awaitingTool(r, side)) next = `a vez é sua: rodada ${r.round}; chame ${tool} com round: ${r.round}`;
-  else if (r.phase === "reviewing") {
-    next = r.lastSubmitRound === r.round ? "esperando o revisor humano decidir as dúvidas" : "a vez é do revisor";
-  } else if (r.phase === "fixing") next = "a vez é do autor";
-  else if (r.phase === "ready") {
-    // The real reason the merge does not go out on its own: the AI passes this on to the person.
-    if (r.approvePending) next = "pronto, mas o Approve do revisor não chegou ao GitHub: o merge espera o 'tentar de novo' do painel";
-    else if (r.autoMergeFailedRound === r.round) next = "pronto; o merge automático falhou nesta rodada: fica para o merge humano, pelo botão do responsável";
-    else if (autoMergeEligible(r)) {
-      const waived = waivedText(r);
-      next = `pronto${waived ? ` (${waived})` : " e sem nada em pé"}: o painel mergeia sozinho; nenhuma IA mergeia daqui`;
-    } else if (r.mergeAuthorized) next = "pronto para o merge humano (sugestão pedida ao autor ainda em pé); ninguém mergeia daqui";
-    else next = "pronto para o merge humano (há sugestão em aberto); ninguém mergeia daqui";
-  }
-  else if (r.phase === "impasse") next = `impasse: ${impasseText(r.impasseReason)}`;
-  else next = `revisão encerrada (${r.phase})`;
+  const next = nextStepFor(r, side);
   return {
     review: r.id, registered, phase: r.phase, round: r.round,
     findings: r.findings.length, blocking: blockingOpen(r.findings).length, next,
