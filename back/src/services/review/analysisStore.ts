@@ -47,10 +47,14 @@ export async function saveAnalysis(
     const pendingRound = !archiveCurrent && saved?.nextRound ? { nextRound: saved.nextRound } : {};
     const stored = { ...structuredClone(report), ...pendingRound };
     doc.analyses = [...otherCardsAnalyses, stored];
-    if (archiveCurrent && saved) doc.previousRounds.push(saved);
+    if (archiveCurrent && saved) doc.previousRounds.push(withoutAskedRound(saved));
     appendUnlessRepeated(doc, reportTimelineEntry(stored));
     return structuredClone(stored);
   });
+}
+
+function withoutAskedRound({ nextRound: _asked, ...closedRound }: AnalysisReport): AnalysisReport {
+  return closedRound;
 }
 
 export async function listPreviousRounds(cardId: string): Promise<AnalysisReport[]> {

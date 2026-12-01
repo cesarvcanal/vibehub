@@ -64,9 +64,21 @@ export function nextRoundStartSha(report: AnalysisReport): string {
   return report.deliveredSha ?? report.analysedSha;
 }
 
-export function canOpenNextRound(report: AnalysisReport, prHeadSha: string | undefined): boolean {
-  return report.stage === "done" && report.nextRound === undefined && prHeadSha !== undefined &&
-    prHeadSha.toLowerCase() !== nextRoundStartSha(report);
+export interface PrSeen {
+  headSha: string;
+  state: "OPEN" | "MERGED" | "CLOSED";
+  at: number;
+}
+
+export function canOpenNextRound(
+  report: AnalysisReport,
+  situation: { prSeen: PrSeen | undefined; cardConcluded: boolean; prMerged: boolean; reviewerKnown: boolean },
+): boolean {
+  const { prSeen } = situation;
+  const roundIsOver = report.stage === "done" && report.nextRound === undefined;
+  const prReadAfterRound = prSeen !== undefined && prSeen.at > report.updatedAt;
+  const prHasNewCommits = prReadAfterRound && prSeen.state === "OPEN" && prSeen.headSha !== nextRoundStartSha(report);
+  return roundIsOver && prHasNewCommits && !situation.cardConcluded && !situation.prMerged && situation.reviewerKnown;
 }
 
 export interface AnalysisMergeRefusal {

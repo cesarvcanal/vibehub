@@ -16,12 +16,13 @@ import { isBusy, sendToTerminal, SEND_READY_WAIT_MS } from "../maestro/maestro.j
 import { logger } from "../../utils/logger.js";
 import { getSettings, type Settings } from "../settings/settings.js";
 import {
-  nextRoundStartSha, reportRound, uncheckedDimensions, type AnalysisReport, type AnalysisRoundRequest,
+  canOpenNextRound, nextRoundStartSha, reportRound, uncheckedDimensions, type AnalysisReport, type AnalysisRoundRequest,
 } from "./analysisModel.js";
 import { analysisCardPr, findActiveAnalysisCard, inheritOpenFindings } from "./analysisReport.js";
 import {
   clearAnalysisRoundRequest, getAnalysis, getAnalysisRoles, saveAnalysisRoles, saveAnalysisRoundRequest,
 } from "./analysisStore.js";
+import { readPrSeen } from "./analysisMerge.js";
 import { plantPrAnalysisWorkflow } from "./analysisWorkflow.js";
 import { analysisPrompt } from "./prompts.js";
 import { activeReviewForPr } from "./store.js";
@@ -390,6 +391,15 @@ export async function requestAnalysisRound(cardId: string, requestedBy: string):
   const prHeadSha = await readOpenPrHead(card, pr);
   const { request, created } = await saveAnalysisRoundRequest(cardId, (saved) => buildRoundRequest(saved, prHeadSha, requestedBy));
   return { request, prompt: roundPrompt(card, pr, current, request, coauthorTrailer), created };
+}
+
+export async function canRequestAnalysisRound(card: Card, analysis: AnalysisReport): Promise<boolean> {
+  return canOpenNextRound(analysis, {
+    prSeen: readPrSeen(card.id),
+    cardConcluded: card.column === "done",
+    prMerged: analysisCardPr(card)?.mergedAt !== undefined,
+    reviewerKnown: (await getAnalysisRoles(card.id)) !== undefined,
+  });
 }
 
 async function requireAnalysisReviewer(card: Card): Promise<PublicUser> {

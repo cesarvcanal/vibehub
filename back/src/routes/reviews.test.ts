@@ -2043,20 +2043,20 @@ describe("rodada nova da análise pela rota", () => {
     }
   });
 
-  it("recusa vira 409 com o motivo e o código", async () => {
+  it("recusa vira 409 no formato de erro das rotas, com o código na frente da mensagem", async () => {
     const w = await world();
     const cardId = await analysisCardOf(w);
     prState = { state: "OPEN", headSha: DELIVERED };
     const res = await askRound(cardId, w.autor);
     expect(res.statusCode).toBe(409);
-    expect(res.json()).toMatchObject({ reason: "sem_commit_novo", error: expect.stringContaining("sem_commit_novo") });
+    expect(res.json()).toEqual({ error: expect.stringMatching(/^sem_commit_novo: /) });
   });
 
   it("card que não é de análise responde 404", async () => {
     const w = await world();
     const res = await askRound(w.cardId, w.autor);
     expect(res.statusCode).toBe(404);
-    expect(res.json()).toMatchObject({ reason: "nao_e_analise" });
+    expect(res.json()).toEqual({ error: expect.stringMatching(/^nao_e_analise: /) });
   });
 
   it("painel lista as rodadas anteriores e libera o botão com commit novo", async () => {
@@ -2074,6 +2074,8 @@ describe("rodada nova da análise pela rota", () => {
     const read = (await readAnalysis(cardId, w.autor)).json();
     expect(read.analysis.round).toBe(2);
     expect(read.previousRounds.map((previous: AnalysisReport) => previous.analysedSha)).toEqual([ANALYSED]);
+    expect(read.previousRounds[0]).toMatchObject({ verdict: "not_apt" });
+    expect(read.previousRounds[0].nextRound).toBeUndefined();
     expect(read.canRequestRound).toBe(true);
     expect((await readAnalysis(cardId, w.leitor)).json().canRequestRound).toBe(false);
   });
@@ -2089,6 +2091,36 @@ describe("rodada nova da análise pela rota", () => {
     const concluded = await analysisCardOf(w);
     await (await registry()).updateCard(concluded, { column: "done" });
     expect((await readAnalysis(concluded, w.autor)).json().canRequestRound).toBe(false);
+  });
+
+  it("head do PR lido antes do relatório concluído não libera o botão: o card pode ter acabado de entregar", async () => {
+    const w = await world();
+    const cardId = await analysisCardOf(w, { stage: "analysed", deliveredSha: undefined });
+    await readAnalysis(cardId, w.autor);
+    const analysisStore = await import("../services/review/analysisStore.js");
+    const saved = (await analysisStore.getAnalysis(cardId))!;
+    const doneAfterTheRead = { ...saved, stage: "done" as const, deliveredSha: DELIVERED, updatedAt: Date.now() + 1_000 };
+    await analysisStore.saveAnalysis(cardId, () => ({ report: doneAfterTheRead, archiveCurrent: false }));
+    expect((await readAnalysis(cardId, w.autor)).json().canRequestRound).toBe(false);
+  });
+
+  it("PR fechado sem merge não libera o botão", async () => {
+    const w = await world();
+    prState = { state: "CLOSED", headSha: PR_HEAD_WITH_NEW_COMMIT };
+    const cardId = await analysisCardOf(w);
+    expect((await readAnalysis(cardId, w.autor)).json().canRequestRound).toBe(false);
+  });
+
+  it("análise aberta antes das rodadas (sem revisor guardado) não mostra o botão que recusaria", async () => {
+    const w = await world();
+    const cardId = await analysisCardOf(w);
+    const analysisStore = await import("../services/review/analysisStore.js");
+    const reg = await registry();
+    const legacy = await reg.createAnalysisCard({ projectId: w.projectId, accountSlug: undefined, prBranch: ANALYSIS_PR.branch, title: "Análise antiga" });
+    await reg.recordCardPr(legacy.id, ANALYSIS_PR);
+    const saved = (await analysisStore.getAnalysis(cardId))!;
+    await analysisStore.saveAnalysis(legacy.id, () => ({ report: { ...saved, cardId: legacy.id }, archiveCurrent: false }));
+    expect((await readAnalysis(legacy.id, w.owner)).json().canRequestRound).toBe(false);
   });
 
   it("vinte leituras seguidas do painel leem o GitHub uma vez", async () => {
