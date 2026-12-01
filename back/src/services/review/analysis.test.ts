@@ -37,6 +37,10 @@ const sendToTerminal = vi.fn(async (cardId: string, _text: string, opts: SendOpt
   return { sent: true, cardId, title: "", project: "" };
 });
 
+const PR_HEAD_AFTER_ROUND_1 = "e".repeat(40);
+const readPrState = vi.fn(async (): Promise<{ state: "OPEN" | "MERGED" | "CLOSED"; headSha: string; mergeable: "MERGEABLE" } | null> =>
+  ({ state: "OPEN", headSha: PR_HEAD_AFTER_ROUND_1, mergeable: "MERGEABLE" }));
+
 const hostAnswersEmpty = async (_script: string, _opts?: unknown) => ({ stdout: "", stderr: "" });
 const runScriptOnHost = vi.fn(hostAnswersEmpty);
 
@@ -65,6 +69,10 @@ async function load() {
   vi.doMock("../maestro/maestro.js", async () => ({
     ...(await vi.importActual<typeof import("../maestro/maestro.js")>("../maestro/maestro.js")),
     sendToTerminal,
+  }));
+  vi.doMock("../maestro/deliver.js", async () => ({
+    ...(await vi.importActual<typeof import("../maestro/deliver.js")>("../maestro/deliver.js")),
+    readPrState,
   }));
   vi.doMock("../board/workspace.js", async () => ({
     ...(await vi.importActual<typeof import("../board/workspace.js")>("../board/workspace.js")),
@@ -108,6 +116,7 @@ beforeEach(async () => {
   listOpenPulls.mockClear();
   readPull.mockClear();
   sendToTerminal.mockClear();
+  readPrState.mockClear();
   runScriptOnHost.mockReset();
   runScriptOnHost.mockImplementation(hostAnswersEmpty);
   vanished = undefined;
@@ -115,6 +124,7 @@ beforeEach(async () => {
 afterEach(async () => {
   vi.doUnmock("../github/client.js");
   vi.doUnmock("../maestro/maestro.js");
+  vi.doUnmock("../maestro/deliver.js");
   vi.doUnmock("../board/workspace.js");
   vi.doUnmock("../../runtime/host.js");
   vi.doUnmock("../../auth/users.js");
@@ -400,5 +410,200 @@ describe("startAnalysis", () => {
     expect(readPull).toHaveBeenCalledWith(expect.any(String), "acme", "widgets", 9);
     expect(await registry.listCards(project.id)).toHaveLength(0);
     expect(sendToTerminal).not.toHaveBeenCalled();
+  });
+});
+
+describe("rodada nova da análise", () => {
+  const ANALYSED_SHA = "a".repeat(40);
+  const DELIVERED_SHA = "d".repeat(40);
+  const everyDimension = ["correctness", "security", "performance", "contracts", "tests", "repoRules"]
+    .map((key) => ({ key: key as "correctness", status: "ran" as const }));
+  const openBlocking = {
+    id: "f1", severity: "blocking" as const, title: "corrida no merge", problem: "p", fix: "x", dimension: "correctness" as const,
+    status: "open" as const, proof: { kind: "scenario" as const, ref: "a.ts:1" },
+  };
+
+  async function loadWithRound1Done(opts: {
+    withCoauthor?: boolean; openedBeforeRounds?: boolean; findings?: typeof openBlocking[]; dimensions?: typeof everyDimension;
+  } = {}) {
+    const loaded = await load();
+    const coauthor = opts.withCoauthor ? await loaded.person("cesar", "cesar-gh", "Cesar Canal", "cesar@example.com") : undefined;
+    const card = opts.openedBeforeRounds
+      ? await openAnalysisCardWithoutRoles(loaded)
+      : await openAnalysisCard(loaded, coauthor?.id);
+    const reportService = await import("./analysisReport.js");
+    const round1 = { headSha: ANALYSED_SHA, summary: "s", refutedCount: 0, dimensions: opts.dimensions ?? everyDimension, findings: opts.findings ?? [] };
+    await reportService.recordAnalysisReport(card.id, { ...round1, stage: "analysed" });
+    await reportService.recordAnalysisReport(card.id, { ...round1, stage: "done", deliveredSha: DELIVERED_SHA });
+    sendToTerminal.mockClear();
+    return { ...loaded, card, store: await import("./analysisStore.js") };
+  }
+
+  async function openAnalysisCard(loaded: Awaited<ReturnType<typeof load>>, coauthorUserId?: string) {
+    const started = await loaded.analysis.startAnalysis({
+      projectId: loaded.project.id, prNumber: 7, requester: albert, reviewerUserId: mussa.id, ...(coauthorUserId ? { coauthorUserId } : {}),
+    });
+    await started.prompt;
+    return started.card;
+  }
+
+  async function openAnalysisCardWithoutRoles({ registry, project }: Awaited<ReturnType<typeof load>>) {
+    const card = await registry.createAnalysisCard({ projectId: project.id, accountSlug: undefined, prBranch: "feat/pr-7", title: "Análise PR #7" });
+    await registry.recordCardPr(card.id, { number: 7, url: pull(7).url, base: "dev", branch: "feat/pr-7" });
+    return card;
+  }
+
+  it("abrir a análise guarda o revisor e o coautor", async () => {
+    const { analysis, project, person } = await load();
+    const cesar = await person("cesar", "cesar-gh", "Cesar Canal", "cesar@example.com");
+    const started = await analysis.startAnalysis({ projectId: project.id, prNumber: 7, requester: albert, reviewerUserId: mussa.id, coauthorUserId: cesar.id });
+    await started.prompt;
+    const store = await import("./analysisStore.js");
+    expect(await store.getAnalysisRoles(started.card.id)).toEqual({ cardId: started.card.id, reviewerUserId: mussa.id, coauthorUserId: cesar.id });
+  });
+
+  it("pede a rodada 2 a partir do commit entregue pela 1, com os herdados no roteiro", async () => {
+    const { analysis, card, store } = await loadWithRound1Done({ findings: [openBlocking] });
+    const asked = await analysis.requestAnalysisRound(card.id, "albert");
+    expect(asked.created).toBe(true);
+    expect(asked.request).toMatchObject({ round: 2, sinceSha: DELIVERED_SHA, requestedBy: "albert" });
+    expect((await store.getAnalysis(card.id))?.nextRound).toEqual(asked.request);
+    expect(asked.prompt).toContain("rodada 2");
+    expect(asked.prompt).toContain(`"sinceSha":"${DELIVERED_SHA}"`);
+    expect(asked.prompt).toContain("r1-f1 · blocking · corrida no merge");
+  });
+
+  it("relatório antigo sem deliveredSha parte do commit analisado", async () => {
+    const { analysis, card, store } = await loadWithRound1Done();
+    const saved = (await store.getAnalysis(card.id))!;
+    const { deliveredSha: _delivered, ...legacy } = saved;
+    await store.saveAnalysis(card.id, () => ({ report: legacy, archiveCurrent: false }));
+    expect((await analysis.requestAnalysisRound(card.id, "albert")).request.sinceSha).toBe(ANALYSED_SHA);
+  });
+
+  it("dimensão não conferida na rodada anterior faz a nova ler o PR inteiro", async () => {
+    const { analysis, card } = await loadWithRound1Done({ dimensions: everyDimension.slice(1) });
+    const asked = await analysis.requestAnalysisRound(card.id, "albert");
+    expect(asked.request.sinceSha).toBeUndefined();
+    expect(asked.prompt).not.toContain("sinceSha");
+  });
+
+  it.each([
+    ["analise_concluida", async (ctx: Awaited<ReturnType<typeof loadWithRound1Done>>) => { await ctx.registry.updateCard(ctx.card.id, { column: "done" }); }],
+    ["pr_nao_aberta", async () => { readPrState.mockResolvedValueOnce({ state: "MERGED", headSha: PR_HEAD_AFTER_ROUND_1, mergeable: "MERGEABLE" }); }],
+    ["sem_commit_novo", async () => { readPrState.mockResolvedValueOnce({ state: "OPEN", headSha: DELIVERED_SHA, mergeable: "MERGEABLE" }); }],
+    ["revisao_ativa", async (ctx: Awaited<ReturnType<typeof loadWithRound1Done>>) => {
+      const now = Date.now();
+      await (await import("./store.js")).insertReview({
+        id: "rev-1", cardId: "card-a", projectId: ctx.project.id, prNumber: 7, prUrl: pull(7).url, prBranch: "feat/pr-7", base: "dev",
+        reviewerUserId: "u-r", authorUserId: "u-a", mergerUserId: "u-m", reviewerCardId: "card-r",
+        round: 1, phase: "reviewing", findings: [], log: [], nudges: 0, createdAt: now, updatedAt: now,
+      });
+    }],
+  ] as const)("recusa %s sem gravar pedido", async (code, arrange) => {
+    const ctx = await loadWithRound1Done();
+    await arrange(ctx);
+    await expect(ctx.analysis.requestAnalysisRound(ctx.card.id, "albert")).rejects.toMatchObject({ code });
+    expect((await ctx.store.getAnalysis(ctx.card.id))?.nextRound).toBeUndefined();
+  });
+
+  it("rodada em andamento (sem done) é recusada", async () => {
+    const { analysis, registry, project } = await load();
+    const started = await analysis.startAnalysis({ projectId: project.id, prNumber: 7, requester: albert, reviewerUserId: mussa.id });
+    await started.prompt;
+    await expect(analysis.requestAnalysisRound(started.card.id, "albert")).rejects.toMatchObject({ code: "rodada_em_andamento" });
+    const plain = await registry.createCard({ projectId: project.id, title: "Login" });
+    await expect(analysis.requestAnalysisRound(plain.id, "albert")).rejects.toMatchObject({ code: "nao_e_analise", status: 404 });
+  });
+
+  it("GitHub que não responde falha à vista e não grava pedido", async () => {
+    const { analysis, card, store } = await loadWithRound1Done();
+    readPrState.mockResolvedValueOnce(null);
+    await expect(analysis.requestAnalysisRound(card.id, "albert")).rejects.toThrow(/estado do PR/);
+    expect((await store.getAnalysis(card.id))?.nextRound).toBeUndefined();
+  });
+
+  it("chat (no meio do turno) e botão ao mesmo tempo abrem uma rodada só e nada é digitado por cima do card", async () => {
+    const { analysis, card, registry, store } = await loadWithRound1Done();
+    await registry.applyCardStatus(card.id, "working");
+    const [fromChat, fromPanel] = await Promise.allSettled([
+      analysis.requestAnalysisRound(card.id, "mussa"),
+      analysis.requestAnalysisRoundFromPanel(card.id, "albert"),
+    ]);
+    expect(fromChat).toMatchObject({ status: "fulfilled", value: { created: true } });
+    const panelOutcome = fromPanel.status === "fulfilled" ? fromPanel.value.delivered : (fromPanel.reason as { code: string }).code;
+    expect([false, "card_working"]).toContain(panelOutcome);
+    expect(sendToTerminal).not.toHaveBeenCalled();
+    expect((await store.getAnalysis(card.id))?.nextRound?.round).toBe(2);
+  });
+
+  it("dois pedidos pelo chat ao mesmo tempo abrem uma rodada só", async () => {
+    const { analysis, card } = await loadWithRound1Done();
+    const asked = await Promise.all([analysis.requestAnalysisRound(card.id, "mussa"), analysis.requestAnalysisRound(card.id, "albert")]);
+    expect(asked.filter((round) => round.created)).toHaveLength(1);
+    expect(asked[0].request).toEqual(asked[1].request);
+  });
+
+  it("o painel entrega em nome do revisor guardado, com o coautor no roteiro", async () => {
+    const { analysis, card, registry } = await loadWithRound1Done({ withCoauthor: true });
+    const outcome = await analysis.requestAnalysisRoundFromPanel(card.id, "albert");
+    expect(outcome.delivered).toBe(true);
+    const [cardId, text, opts] = sendToTerminal.mock.calls[0]!;
+    expect(cardId).toBe(card.id);
+    expect(text).toContain("rodada 2");
+    expect(text).toContain("Co-authored-by: Cesar Canal <cesar@example.com>");
+    expect(opts).toMatchObject({ by: "analysis:mussa", viaNativeChat: true });
+    expect((await registry.getCard(card.id))?.actorUserId).toBe(mussa.id);
+  });
+
+  it("segundo clique com o card parado entrega o roteiro de novo, sem outro pedido", async () => {
+    const { analysis, card, store } = await loadWithRound1Done();
+    const first = await analysis.requestAnalysisRoundFromPanel(card.id, "albert");
+    const second = await analysis.requestAnalysisRoundFromPanel(card.id, "albert");
+    expect(second.request).toEqual(first.request);
+    expect(second.delivered).toBe(true);
+    expect(sendToTerminal).toHaveBeenCalledTimes(2);
+    expect((await store.getAnalysis(card.id))?.nextRound?.round).toBe(2);
+  });
+
+  it("com o card trabalhando, pedido novo é recusado e pedido existente volta sem digitar", async () => {
+    const { analysis, card, registry, store } = await loadWithRound1Done();
+    await registry.applyCardStatus(card.id, "working");
+    await expect(analysis.requestAnalysisRoundFromPanel(card.id, "albert")).rejects.toMatchObject({ code: "card_working" });
+    expect((await store.getAnalysis(card.id))?.nextRound).toBeUndefined();
+    await analysis.requestAnalysisRound(card.id, "mussa");
+    const pending = await analysis.requestAnalysisRoundFromPanel(card.id, "albert");
+    expect(pending).toMatchObject({ delivered: false, request: { round: 2 } });
+    expect(sendToTerminal).not.toHaveBeenCalled();
+  });
+
+  it("revisor que saiu do projeto: o painel recusa e nada é gravado", async () => {
+    const { analysis, card, registry, store } = await loadWithRound1Done();
+    await registry.removeSharesForUser(mussa.id);
+    await expect(analysis.requestAnalysisRoundFromPanel(card.id, "albert")).rejects.toMatchObject({ code: "pessoa_sem_acesso" });
+    expect((await store.getAnalysis(card.id))?.nextRound).toBeUndefined();
+  });
+
+  it("análise aberta antes das rodadas (sem papéis guardados): o botão recusa com sem_papeis e o chat ainda pede", async () => {
+    const { analysis, card } = await loadWithRound1Done({ openedBeforeRounds: true });
+    await expect(analysis.requestAnalysisRoundFromPanel(card.id, "albert")).rejects.toMatchObject({ code: "sem_papeis" });
+    expect((await analysis.requestAnalysisRound(card.id, "mussa")).created).toBe(true);
+  });
+
+  it("coautor que perdeu a identidade git: a rodada é recusada antes de gravar o pedido", async () => {
+    const { analysis, card, store, userGit, users } = await loadWithRound1Done({ withCoauthor: true });
+    const cesar = (await users.listUsers()).find((user) => user.username === "cesar")!;
+    await userGit.setUserGit(cesar.id, { gitEmail: null });
+    await expect(analysis.requestAnalysisRoundFromPanel(card.id, "albert")).rejects.toThrow(/coautor_sem_identidade/);
+    await expect(analysis.requestAnalysisRound(card.id, "mussa")).rejects.toThrow(/coautor_sem_identidade/);
+    expect((await store.getAnalysis(card.id))?.nextRound).toBeUndefined();
+    expect(sendToTerminal).not.toHaveBeenCalled();
+  });
+
+  it("entrega que falha apaga o pedido novo e devolve o erro", async () => {
+    const { analysis, card, store } = await loadWithRound1Done();
+    sendToTerminal.mockRejectedValueOnce(new Error("no agent running"));
+    await expect(analysis.requestAnalysisRoundFromPanel(card.id, "albert")).rejects.toThrow(/no agent running/);
+    expect((await store.getAnalysis(card.id))?.nextRound).toBeUndefined();
   });
 });

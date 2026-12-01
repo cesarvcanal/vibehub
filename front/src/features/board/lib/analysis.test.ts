@@ -18,6 +18,8 @@ const readModel = (
   health: { correctness: "ok", security: "ok", performance: "ok", contracts: "ok", tests: "ok", repoRules: "ok", ...healthOver },
   verdict,
   uncheckedDimensions,
+  previousRounds: [],
+  canRequestRound: false,
   canMerge: false,
   merging: false,
   timeline: [],

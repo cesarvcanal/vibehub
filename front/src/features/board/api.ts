@@ -12,6 +12,7 @@ import type {
   BrainWriteResult,
   Card,
   AnalysisConversationResponse,
+  AnalysisRoundAsked,
   CardAnalysisResponse,
   CardBrowserStatus,
   CardCapture,
@@ -290,6 +291,8 @@ export const boardApi = {
   mergeCardAnalysis: (cardId: string) => post<unknown>(`/cards/${encodeURIComponent(cardId)}/analysis/merge`),
 
   rerunCardAnalysisMergeGate: (cardId: string) => post<unknown>(`/cards/${encodeURIComponent(cardId)}/analysis/merge-gate`),
+
+  requestAnalysisRound: (cardId: string) => post<AnalysisRoundAsked>(`/cards/${encodeURIComponent(cardId)}/analysis/rounds`),
 
   /** Opens the analysis card of a PR (or answers with the active one). */
   startPrAnalysis: (id: string, prNumber: number, roles: AnalysisRoles) =>

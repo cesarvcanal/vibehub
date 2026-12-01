@@ -3,9 +3,12 @@ import { CircleCheck, CirclePause, GitMerge, Loader2, MessageCircleQuestion, Rot
 import { Badge, BADGE_TEXT, type BadgeTone } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
-  ANALYSIS_DIMENSIONS, type AnalysisFinding, type AnalysisReadModel, type AnalysisSeverity, type AnalysisVerdict,
+  ANALYSIS_DIMENSIONS, type AnalysisFinding, type AnalysisReadModel, type AnalysisReport, type AnalysisSeverity, type AnalysisVerdict,
   type DimensionHealth,
 } from "@/api/types";
+import { AnalysisPreviousRounds } from "@/features/review/components/AnalysisPreviousRounds";
+import { AnalysisRoundRequest } from "@/features/review/components/AnalysisRoundRequest";
+import { reportRound } from "@/features/review/lib/analysisRounds";
 import * as React from "react";
 import { AnalysisConversation } from "@/features/board/components/AnalysisConversation";
 import { Markdown } from "@/features/board/components/ChatView";
@@ -30,13 +33,18 @@ const HEALTH_TONE: Record<DimensionHealth, BadgeTone> = {
   skipped: "muted",
 };
 
-const VERDICT_TONE: Record<AnalysisVerdict, BadgeTone> = { apt: "ok", not_apt: "critical", pending: "info" };
+export const VERDICT_TONE: Record<AnalysisVerdict, BadgeTone> = { apt: "ok", not_apt: "critical", pending: "info" };
 
 function mergeRefusalTitle(reason: string, t: Translate): string {
   if (reason === "gate") return t("analysis.merge.refused.gate");
   if (reason === "no_verify_script") return t("analysis.merge.refused.noVerifyScript");
   if (reason === "conflict") return t("analysis.merge.refused.conflict");
   return t("analysis.merge.refused.other");
+}
+
+function panelTitle(analysis: AnalysisReport, t: Translate): string {
+  const round = reportRound(analysis);
+  return round === 1 ? t("analysis.panel.title", { n: analysis.prNumber }) : t("analysis.panel.titleRound", { n: analysis.prNumber, round });
 }
 
 export function AnalysisPanel({ cardId, cardState, onClose }: { cardId: string; cardState?: CardState; onClose: () => void }) {
@@ -48,9 +56,7 @@ export function AnalysisPanel({ cardId, cardState, onClose }: { cardId: string; 
   const header = (
     <div className="flex shrink-0 items-start gap-2">
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <h2 className="text-sm font-semibold">
-          {read?.analysis ? t("analysis.panel.title", { n: read.analysis.prNumber }) : t("analysis.panel.label")}
-        </h2>
+        <h2 className="text-sm font-semibold">{read?.analysis ? panelTitle(read.analysis, t) : t("analysis.panel.label")}</h2>
         {read?.analysis ? (
           <p className="font-mono text-[11px] text-muted-foreground">{t("analysis.panel.head", { sha: read.analysis.analysedSha.slice(0, 7) })}</p>
         ) : null}
@@ -66,6 +72,7 @@ export function AnalysisPanel({ cardId, cardState, onClose }: { cardId: string; 
     <PanelFrame label={t("analysis.panel.label")} header={header}>
       {progress ? <FixProgress progress={progress} summary={cardState?.summary} /> : null}
       {read?.analysis ? <AnalysisMerge cardId={cardId} read={read} rereading={analysisQuery.isFetching} /> : null}
+      {read?.analysis ? <AnalysisRoundRequest cardId={cardId} read={read} cardWorking={cardState?.kind === "working"} /> : null}
       <div role="tablist" aria-label={t("analysis.panel.label")} className="flex shrink-0 gap-1 rounded-md border border-border/60 bg-background/40 p-0.5">
         <TabButton active={tab === "conversation"} onClick={() => setTab("conversation")}>{t("analysis.tab.conversation")}</TabButton>
         <TabButton active={tab === "report"} onClick={() => setTab("report")}>{t("analysis.tab.report")}</TabButton>
@@ -277,6 +284,7 @@ function AnalysisBody({ read }: { read: AnalysisReadModel }) {
           {group.findings.map((finding) => <FindingCard key={finding.id} finding={finding} />)}
         </section>
       ))}
+      <AnalysisPreviousRounds rounds={read.previousRounds} />
     </div>
   );
 }
@@ -292,7 +300,7 @@ function findingStatusText(finding: AnalysisFinding, t: Translate): string {
   }
 }
 
-function FindingCard({ finding }: { finding: AnalysisFinding }) {
+export function FindingCard({ finding }: { finding: AnalysisFinding }) {
   const t = useT();
   const location = finding.file && finding.line ? `${finding.file}:${finding.line}` : finding.file;
   return (
@@ -301,6 +309,9 @@ function FindingCard({ finding }: { finding: AnalysisFinding }) {
         <span className="font-mono text-[11px] text-muted-foreground">{finding.id}</span>
         <span className="min-w-0 flex-1 font-medium">{finding.title}</span>
         <span className="rounded-full bg-muted px-1.5 text-[11px] text-foreground/80">{t(`analysis.dimension.${finding.dimension}`)}</span>
+        {finding.fromRound === undefined ? null : (
+          <span className="rounded-full border border-border/60 px-1.5 text-[11px] text-muted-foreground">{t("analysis.finding.fromRound", { n: finding.fromRound })}</span>
+        )}
         <span className="text-[11px] text-muted-foreground">{findingStatusText(finding, t)}</span>
       </div>
       {location ? <span className="font-mono text-[11px] text-sky-400">{location}</span> : null}

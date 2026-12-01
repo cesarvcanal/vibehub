@@ -76,16 +76,18 @@ export const AnaliseCorrigindo = analysisStory("Análise · depois do juiz, corr
   health: { ...healthOk, tests: "problem" },
   verdict: "pending",
   uncheckedDimensions: [],
+  previousRounds: [],
+  canRequestRound: false,
   canMerge: false,
   merging: false,
   timeline: [],
 }, true);
-export const AnaliseApta = analysisStory("Análise · apta", { analysis: analysisReport(), health: healthOk, verdict: "apt", uncheckedDimensions: [], canMerge: false, merging: false, timeline: [] });
+export const AnaliseApta = analysisStory("Análise · apta", { analysis: analysisReport(), health: healthOk, verdict: "apt", uncheckedDimensions: [], previousRounds: [], canRequestRound: false, canMerge: false, merging: false, timeline: [] });
 export const AnaliseMergeando = analysisStory("Análise · apta, merge rodando", {
-  analysis: analysisReport(), health: healthOk, verdict: "apt", uncheckedDimensions: [], canMerge: true, merging: true, timeline: [],
+  analysis: analysisReport(), health: healthOk, verdict: "apt", uncheckedDimensions: [], previousRounds: [], canRequestRound: false, canMerge: true, merging: true, timeline: [],
 });
 export const AnaliseMergeBarrado = analysisStory("Análise · apta, último merge barrado", {
-  analysis: analysisReport(), health: healthOk, verdict: "apt", uncheckedDimensions: [], canMerge: true, merging: false, timeline: [],
+  analysis: analysisReport(), health: healthOk, verdict: "apt", uncheckedDimensions: [], previousRounds: [], canRequestRound: false, canMerge: true, merging: false, timeline: [],
   lastMergeRefusal: { cardId: "c1", analysedSha: analysisReport().analysedSha, reason: "gate", by: "mussa", at: 1 },
 });
 export const AnaliseNaoAptaSemConferencia = analysisStory("Análise · não apta, dimensão sem conferência", {
@@ -93,6 +95,8 @@ export const AnaliseNaoAptaSemConferencia = analysisStory("Análise · não apta
   health: { ...healthOk, security: "not_run" },
   verdict: "not_apt",
   uncheckedDimensions: ["security"],
+  previousRounds: [],
+  canRequestRound: false,
   canMerge: false,
   merging: false,
   timeline: [],
@@ -102,6 +106,8 @@ export const AnaliseFrotaIndisponivel = analysisStory("Análise · frota indispo
   health: { correctness: "not_run", security: "not_run", performance: "not_run", contracts: "not_run", tests: "not_run", repoRules: "not_run" },
   verdict: "not_apt",
   uncheckedDimensions: [...ANALYSIS_DIMENSIONS],
+  previousRounds: [],
+  canRequestRound: false,
   canMerge: false,
   merging: false,
   timeline: [],

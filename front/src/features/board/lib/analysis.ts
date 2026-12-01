@@ -5,7 +5,7 @@ import type { CardStateKind } from "@/features/board/lib/board";
 export const cardAnalysisKey = (cardId: string) => ["card-analysis", cardId] as const;
 export const cardAnalysisConversationKey = (cardId: string) => ["card-analysis-conversation", cardId] as const;
 
-const ANALYSIS_REREAD_TOOLS = ["vibehub_analysis_report", "vibehub_analysis_step", "vibehub_deliver"] as const;
+const ANALYSIS_REREAD_TOOLS = ["vibehub_analysis_report", "vibehub_analysis_step", "vibehub_analysis_round", "vibehub_deliver"] as const;
 
 export interface AnalysisPill {
   key: string;

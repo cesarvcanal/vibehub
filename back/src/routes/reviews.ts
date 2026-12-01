@@ -13,14 +13,19 @@ import { isBusy } from "../services/maestro/maestro.js";
 import { readCardAgentFeed, watchCardFleet } from "../services/sdk/manager.js";
 import { activeReviewFor, getReview, listReviewsFollowedBy, listReviewsForCards, newest } from "../services/review/store.js";
 import { canMergeReview, fleetRunForReaders, isReviewClosed, type Review } from "../services/review/model.js";
-import { getAnalysis, getAnalysisMergeGate, getAnalysisMergeRefusal, listAnalysisTimeline } from "../services/review/analysisStore.js";
 import {
-  analysedPr, currentMergeGate, currentMergeRefusal, isAnalysisMergeable, isAnalysisMerging, mergeAnalysedPr, startAnalysisMergeGate,
-  syncAnalysisWithGithub,
+  getAnalysis, getAnalysisMergeGate, getAnalysisMergeRefusal, listAnalysisTimeline, listPreviousRounds,
+} from "../services/review/analysisStore.js";
+import {
+  analysedPr, currentMergeGate, currentMergeRefusal, isAnalysisMergeable, isAnalysisMerging, mergeAnalysedPr,
+  startAnalysisMergeGate, syncAnalysisWithGithub,
 } from "../services/review/analysisMerge.js";
+import { AnalysisRoundRefusal, canRequestAnalysisRound, requestAnalysisRoundFromPanel } from "../services/review/analysis.js";
 import { readCardFleetConversation } from "../services/review/analysisConversation.js";
 import { InvalidWorkflowIdError } from "../services/sdk/workflowProbe.js";
-import { ANALYSIS_DIMENSIONS, analysisVerdict, dimensionHealth, uncheckedDimensions } from "../services/review/analysisModel.js";
+import {
+  ANALYSIS_DIMENSIONS, analysisVerdict, dimensionHealth, uncheckedDimensions,
+} from "../services/review/analysisModel.js";
 import { sendError, type ErrorStatusRule } from "./httpError.js";
 
 /**
@@ -184,8 +189,11 @@ export async function reviewRoutes(app: FastifyInstance): Promise<void> {
       : undefined;
     if (mergeable) await startAnalysisMergeGate(req.params.id);
     const mergeGate = mergeable ? currentMergeGate(analysis, await getAnalysisMergeGate(req.params.id)) : undefined;
+    const canRequestRound = requestCardLevel(req) === "work" && card !== undefined && await canRequestAnalysisRound(card, analysis);
+    const previousRounds = (await listPreviousRounds(req.params.id)).map((round) => ({ ...round, verdict: analysisVerdict(round) }));
     return await reply.send({
       analysis, health, verdict: analysisVerdict(analysis), uncheckedDimensions: uncheckedDimensions(analysis), canMerge,
+      canRequestRound, previousRounds,
       timeline: await listAnalysisTimeline(req.params.id),
       merging: isAnalysisMerging(req.params.id),
       ...(pr?.mergedAt !== undefined ? { mergedAt: pr.mergedAt } : {}),
@@ -212,6 +220,16 @@ export async function reviewRoutes(app: FastifyInstance): Promise<void> {
       return await reply.code(status).send(body);
     } catch (err) {
       return await sendError(reply, err, { fallback: 500 });
+    }
+  });
+
+  app.post<{ Params: { id: string } }>("/api/cards/:id/analysis/rounds", { preHandler: requireCardWork }, async (req, reply) => {
+    try {
+      const outcome = await requestAnalysisRoundFromPanel(req.params.id, (await requestUser(req))!.username);
+      return await reply.send({ round: outcome.request.round, delivered: outcome.delivered });
+    } catch (err) {
+      if (err instanceof AnalysisRoundRefusal) return await reply.code(err.status).send({ error: err.message });
+      return await sendError(reply, err, { fallback: 502 });
     }
   });
 

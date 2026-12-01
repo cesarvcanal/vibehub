@@ -1,9 +1,10 @@
-import { getCard, openAnalysisCards, updateCard, type Card } from "../board/registry.js";
+import { getCard, openAnalysisCards, updateCard, type Card, type CardPr } from "../board/registry.js";
 import { recordMessage } from "../events/cardEvents.js";
 import {
-  ANALYSIS_DIMENSIONS, reportTimelineEntry, type AnalysisFinding, type AnalysisReport, type AnalysisStage, type DimensionRun,
+  ANALYSIS_DIMENSIONS, reportRound, type AnalysisFinding, type AnalysisReport, type AnalysisRoundRequest, type AnalysisStage,
+  type DimensionRun,
 } from "./analysisModel.js";
-import { getAnalysis, saveAnalysis } from "./analysisStore.js";
+import { clearAnalysisRoundRequest, getAnalysis, saveAnalysis } from "./analysisStore.js";
 
 export interface AnalysisReportInput {
   headSha: string;
@@ -13,7 +14,12 @@ export interface AnalysisReportInput {
   findings: AnalysisFinding[];
   refutedCount: number;
   unavailableReason?: string;
+  round?: number;
+  sinceSha?: string;
+  deliveredSha?: string;
 }
+
+type AnalysisWithAskedRound = AnalysisReport & { nextRound: AnalysisRoundRequest };
 
 function stageMessage(report: AnalysisReport): string {
   switch (report.stage) {
@@ -49,9 +55,20 @@ function findChangedFromSavedReport(saved: AnalysisReport, report: AnalysisRepor
 
 class FleetDidNotRunError extends Error {}
 
+function opensAskedRound(saved: AnalysisReport | undefined, report: AnalysisReport): saved is AnalysisWithAskedRound {
+  return saved?.stage === "done" && saved.nextRound !== undefined && report.stage === "analysed";
+}
+
 function assertReportFollowsSaved(saved: AnalysisReport | undefined, report: AnalysisReport): void {
   if (saved?.stage === "fleet_unavailable") {
     throw new FleetDidNotRunError("a frota não rodou neste card: pare; um novo pedido da PR abre outro card");
+  }
+  if (opensAskedRound(saved, report)) {
+    const askedRound = saved.nextRound.round;
+    if (reportRound(report) !== askedRound) {
+      throw new Error(`a rodada pedida é a rodada ${askedRound}: grave o analysed com round: ${askedRound}`);
+    }
+    return;
   }
   if (saved?.stage === "done" && report.stage !== "done") {
     throw new Error("o relatório done já está gravado neste card: a análise está concluída, pare");
@@ -64,6 +81,9 @@ function assertReportFollowsSaved(saved: AnalysisReport | undefined, report: Ana
   }
   if (report.stage !== "done") return;
   if (!saved) throw new Error("grave antes o relatório analysed (passo 3): o done só confirma o que a frota achou");
+  if (!report.deliveredSha) {
+    throw new Error("o done leva deliveredSha: o head que você entregou (git rev-parse HEAD depois do vibehub_deliver)");
+  }
   if (report.analysedSha !== saved.analysedSha) {
     throw new Error(`o done leva o mesmo headSha do analysed (${saved.analysedSha}, o sha do passo 1), não o das correções`);
   }
@@ -84,17 +104,77 @@ export async function findActiveAnalysisCard(cards: Card[], prUrl: string): Prom
   return undefined;
 }
 
-export async function requireOpenAnalysisCardPr(cardId: string): Promise<NonNullable<Card["prs"]>[number]> {
+export function analysisCardPr(card: Card): CardPr | undefined {
+  return card.pushBranch === undefined ? undefined : card.prs?.[0];
+}
+
+export async function requireOpenAnalysisCardPr(cardId: string): Promise<CardPr> {
   const card = await getCard(cardId);
   if (!card) throw new Error(`card não encontrado: ${cardId}`);
-  const analysedPr = card.pushBranch === undefined ? undefined : card.prs?.[0];
+  const analysedPr = analysisCardPr(card);
   if (!analysedPr) throw new Error("este card não é um card de análise: passe em `card` o $VIBEHUB_CARD_ID do card que analisa a PR");
   if (card.column === "done") throw new Error("este card de análise já foi concluído: pare; um novo pedido da PR abre outro card");
   return analysedPr;
 }
 
+export function inheritOpenFindings(previous: AnalysisReport): AnalysisFinding[] {
+  const previousRound = reportRound(previous);
+  const holdsMerge = (finding: AnalysisFinding) =>
+    finding.status === "open" && (finding.severity === "blocking" || finding.severity === "question");
+  return previous.findings.filter(holdsMerge).map((finding) => finding.fromRound === undefined
+    ? { ...finding, id: `r${previousRound}-${finding.id}`, fromRound: previousRound }
+    : finding);
+}
+
+function placeInRound(saved: AnalysisReport | undefined, report: AnalysisReport): { report: AnalysisReport; archiveCurrent: boolean } {
+  assertReportFollowsSaved(saved, report);
+  if (opensAskedRound(saved, report)) {
+    return { report: { ...report, findings: [...report.findings, ...inheritOpenFindings(saved)] }, archiveCurrent: true };
+  }
+  if (report.stage !== "done" || !saved) return { report, archiveCurrent: false };
+  const { round: _sentRound, sinceSha: _sentSinceSha, ...doneReport } = report;
+  const savedRound = saved.round === undefined ? {} : { round: saved.round };
+  const savedSinceSha = saved.sinceSha === undefined ? {} : { sinceSha: saved.sinceSha };
+  const findings = report.findings.map((finding) => withSavedOrigin(finding, saved));
+  return { report: { ...doneReport, findings, ...savedRound, ...savedSinceSha }, archiveCurrent: false };
+}
+
+function withSavedOrigin(finding: AnalysisFinding, saved: AnalysisReport): AnalysisFinding {
+  const { fromRound: _sentOrigin, ...sent } = finding;
+  const savedOrigin = saved.findings.find((savedFinding) => savedFinding.id === finding.id)?.fromRound;
+  return savedOrigin === undefined ? sent : { ...sent, fromRound: savedOrigin };
+}
+
+async function dropUnstartedRound(current: AnalysisWithAskedRound, reason: string): Promise<AnalysisReport> {
+  const asked = current.nextRound;
+  await clearAnalysisRoundRequest(current.cardId, asked.round);
+  await recordMessage({
+    cardId: current.cardId,
+    type: "info",
+    severity: "warning",
+    text: `A rodada ${asked.round} da análise do PR #${current.prNumber} não rodou a frota de agentes: ${reason}. Peça a rodada de novo.`,
+    idempotencyKey: `analysis-round-unavailable-${asked.round}-${asked.at}`,
+  });
+  const { nextRound: _cleared, ...stillCurrent } = current;
+  return stillCurrent;
+}
+
+async function saveAnalysisInRound(report: AnalysisReport): Promise<AnalysisReport> {
+  try {
+    return await saveAnalysis(report.cardId, (saved) => placeInRound(saved, report));
+  } catch (err) {
+    if (err instanceof FleetDidNotRunError) await updateCard(report.cardId, { column: "done" });
+    throw err;
+  }
+}
+
 export async function recordAnalysisReport(cardId: string, input: AnalysisReportInput): Promise<AnalysisReport> {
   const analysedPr = await requireOpenAnalysisCardPr(cardId);
+  const current = await getAnalysis(cardId);
+  if (input.stage === "fleet_unavailable" && current?.nextRound) {
+    if (!input.unavailableReason) throw new Error("fleet_unavailable leva unavailableReason: o motivo de a frota não ter rodado");
+    return await dropUnstartedRound({ ...current, nextRound: current.nextRound }, input.unavailableReason);
+  }
   const report: AnalysisReport = {
     cardId,
     prUrl: analysedPr.url,
@@ -106,21 +186,19 @@ export async function recordAnalysisReport(cardId: string, input: AnalysisReport
     findings: input.findings,
     refutedCount: input.refutedCount,
     ...(input.unavailableReason ? { unavailableReason: input.unavailableReason } : {}),
+    ...(input.round === undefined ? {} : { round: input.round }),
+    ...(input.sinceSha ? { sinceSha: input.sinceSha.toLowerCase() } : {}),
+    ...(input.stage === "done" && input.deliveredSha ? { deliveredSha: input.deliveredSha.toLowerCase() } : {}),
     updatedAt: Date.now(),
   };
-  try {
-    await saveAnalysis(report, (saved) => assertReportFollowsSaved(saved, report), reportTimelineEntry(report));
-  } catch (err) {
-    if (err instanceof FleetDidNotRunError) await updateCard(cardId, { column: "done" });
-    throw err;
-  }
-  if (report.stage === "fleet_unavailable") await updateCard(cardId, { column: "done" });
+  const stored = await saveAnalysisInRound(report);
+  if (stored.stage === "fleet_unavailable") await updateCard(cardId, { column: "done" });
   await recordMessage({
     cardId,
     type: "info",
-    severity: report.stage === "fleet_unavailable" ? "warning" : "info",
-    text: stageMessage(report),
-    idempotencyKey: `analysis-${report.stage}-${report.analysedSha}`,
+    severity: stored.stage === "fleet_unavailable" ? "warning" : "info",
+    text: stageMessage(stored),
+    idempotencyKey: `analysis-${stored.stage}-${stored.analysedSha}`,
   });
-  return report;
+  return stored;
 }

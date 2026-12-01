@@ -7,7 +7,7 @@ import {
 import { NO_VERIFY_SCRIPT_OUTPUT, type GateResult } from "../maestro/verify.js";
 import { isBusy } from "../maestro/maestro.js";
 import { logger } from "../../utils/logger.js";
-import { analysisVerdict, type AnalysisMergeGate, type AnalysisMergeRefusal, type AnalysisReport } from "./analysisModel.js";
+import { analysisVerdict, type AnalysisMergeGate, type PrSeen, type AnalysisMergeRefusal, type AnalysisReport } from "./analysisModel.js";
 import { getAnalysis, getAnalysisMergeGate, saveAnalysisMergeGate, saveAnalysisMergeRefusal } from "./analysisStore.js";
 import { ownGithubConnection } from "./merge.js";
 
@@ -40,6 +40,11 @@ const mergeGateRunStarts = new Map<string, number>();
 
 const GITHUB_SYNC_MS = 60_000;
 const lastGithubSync = new Map<string, number>();
+const prSeen = new Map<string, PrSeen>();
+
+export function readPrSeen(cardId: string): PrSeen | undefined {
+  return prSeen.get(cardId);
+}
 
 export async function syncAnalysisWithGithub(cardId: string): Promise<void> {
   if (mergingCardIds.has(cardId)) return;
@@ -50,6 +55,7 @@ export async function syncAnalysisWithGithub(cardId: string): Promise<void> {
   if (now - (lastGithubSync.get(cardId) ?? 0) < GITHUB_SYNC_MS) return;
   lastGithubSync.set(cardId, now);
   const github = await readPrState(cardId, pr.url);
+  if (github) prSeen.set(cardId, { headSha: github.headSha.toLowerCase(), state: github.state, at: Date.now() });
   if (github?.state !== "MERGED" || mergingCardIds.has(cardId)) return;
   await afterPrMerged(cardId, pr.url, pr.base, pr.branch);
   logger.info(
