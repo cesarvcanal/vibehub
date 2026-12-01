@@ -284,8 +284,8 @@ async function tellAuthorHumanDecisions(reviewId: string): Promise<void> {
 async function readGithubReviewId(r: Review): Promise<number | undefined> {
   try {
     const [reviews, login] = await Promise.all([readPrReviews(r.cardId, r.prUrl), githubLogin(r.reviewerUserId)]);
-    const onReviewedCommit = (reviews ?? []).filter((review) => review.commit === r.reviewedSha && (!login || review.author === login));
-    return onReviewedCommit.at(-1)?.id;
+    const latestOnReviewedCommit = reviews?.findLast((review) => review.commit === r.reviewedSha && (!login || review.author === login));
+    return latestOnReviewedCommit?.id;
   } catch (err) {
     logger.warn({ review: r.id, detail: (err as Error).message }, "PR review could not read the reviewer's review on GitHub");
     return undefined;

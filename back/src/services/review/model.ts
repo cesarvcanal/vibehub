@@ -380,7 +380,10 @@ export interface ReviewNews {
 export function readReviewNewsSince(r: Review, since: number): ReviewNews | undefined {
   const newer = r.log.filter((event) => event.at > since && (event.who === "reviewer" || event.who === "human"));
   if (newer.length === 0) return undefined;
-  const itemsOf = (who: ReviewEvent["who"]) => newer.filter((event) => event.who === who).flatMap((event) => (event.items ?? []).map((item) => ({ item, by: event.by })));
+  const reviewerItems = newer.filter((event) => event.who === "reviewer").flatMap((event) => event.items ?? []);
+  const humanDecisions = newer
+    .filter((event) => event.who === "human")
+    .flatMap((event) => (event.items ?? []).map((item) => ({ id: item.id, status: item.status, ...(event.by ? { by: event.by } : {}) })));
   const actionable = r.findings.filter(actionableForAuthor);
   const questions = pendingQuestions(r.findings);
   const humanHeld = r.phase === "impasse" ? [...actionable, ...questions] : questions;
@@ -393,9 +396,9 @@ export function readReviewNewsSince(r: Review, since: number): ReviewNews | unde
       improvement: r.findings.filter((f) => f.severity === "improvement" && f.status === "open").length,
       suggestion: r.findings.filter((f) => f.severity === "suggestion" && f.status === "open").length,
     },
-    newFindingIds: [...new Set(itemsOf("reviewer").filter(({ item }) => item.isNew).map(({ item }) => item.id))],
+    newFindingIds: [...new Set(reviewerItems.filter((item) => item.isNew).map((item) => item.id))],
     withHuman: [...new Set(humanHeld.map((f) => f.id))],
-    humanDecisions: itemsOf("human").map(({ item, by }) => ({ id: item.id, status: item.status, ...(by ? { by } : {}) })),
+    humanDecisions,
   };
   if (r.reviewedSha) news.reviewedSha = r.reviewedSha;
   if (r.githubReviewId !== undefined) news.githubReviewId = r.githubReviewId;
