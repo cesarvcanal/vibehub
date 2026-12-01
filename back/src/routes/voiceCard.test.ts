@@ -280,6 +280,33 @@ describe("POST /api/cards/:id/voice/sessions", () => {
     expect(instructions).toContain("Pessoa (digitou): roda os testes");
   });
 
+  async function openCallAndReadCapturedFailures(summaryFailure: () => Response) {
+    const { onLogLine } = await import("../utils/logger.js");
+    const { isPlatformFailureLogLine } = await import("../services/platformFailures/backendError.js");
+    const loggedLines: import("../utils/logger.js").LogLine[] = [];
+    onTestFinished(onLogLine("warn", (line) => loggedLines.push(line)));
+    const id = await makeCard();
+    const { appendHistoryReported } = await import("../services/sdk/history.js");
+    await appendHistoryReported(id, { type: "user", text: "roda os testes", at: 1 });
+    openAi(summaryFailure);
+    const res = await app.inject({ method: "POST", url: `/api/cards/${id}/voice/sessions`, headers: { cookie: owner }, payload: { sdp: OFFER } });
+    expect(res.statusCode).toBe(201);
+    return loggedLines.filter((line) => isPlatformFailureLogLine(line, undefined, Date.now()));
+  }
+
+  it.each([
+    ["a OpenAI não respondeu no prazo", () => { throw new DOMException("The operation was aborted due to timeout", "TimeoutError"); }],
+    ["a conexão com a OpenAI caiu", () => { throw new TypeError("fetch failed"); }],
+  ])("resumo que falhou porque %s não vira falha da plataforma", async (_case, summaryFailure) => {
+    expect(await openCallAndReadCapturedFailures(summaryFailure)).toEqual([]);
+  });
+
+  it("resumo que a OpenAI recusou continua virando falha da plataforma", async () => {
+    expect(await openCallAndReadCapturedFailures(() => new Response("{}", { status: 400 }))).toEqual([
+      expect.objectContaining({ message: "voice: the conversation summary failed", fields: expect.objectContaining({ detail: expect.stringContaining("HTTP 400") }) }),
+    ]);
+  });
+
   it("um card sem conversa abre a chamada sem pedir resumo", async () => {
     const id = await makeCard();
     openAi(() => summaryAnswer("nunca"));
