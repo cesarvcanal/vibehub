@@ -274,9 +274,12 @@ countdown ("Deleted in 22 h"), computed in the browser from the same stamps and 
 `GET /api/features` serves (`front/src/features/board/lib/doneRetention.ts`). What is purged is the
 runner's copy: the card's LOCAL branch goes with it, so work that was never pushed is lost.
 
-An **hourly orphan sweep** is the backstop and the retroactive cleanup: it deletes only artifacts
-that belong to no card that exists, with three guards — the path must be unmistakably a card
-artifact, nothing younger than an hour is touched, and a pass is capped and logs what it left.
+An **hourly orphan sweep** is the backstop and the retroactive cleanup: it deletes the artifacts
+and kills the processes that belong to no card that exists, with four guards — a file must be
+unmistakably a card artifact, a process must carry a card id (`VIBEHUB_CARD_ID`) and have been
+started by THIS backend or by a local test backend whose port no longer answers
+(`VIBEHUB_STATUS_URL`), nothing younger than an hour is touched (a process counts from the oldest
+one of its card), and a pass is capped and logs what it left.
 
 The branch it drops is the one the card CREATED (`card/<worktreeSlug>`), and it drops it LOCALLY.
 Two guards, both structural:
