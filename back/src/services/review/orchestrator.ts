@@ -1884,6 +1884,17 @@ export function readAuthorAnswerOutcome(review: Review, since: number, answeredI
  * AI does now. A round that did not take (wrong, review in another phase) says whose turn it really is,
  * instead of an "ok" that would make the AI think it delivered.
  */
+export function reviewToolAnswer(r: Review, side: Side, askedRound: number): Record<string, unknown> {
+  const registered = side === "reviewer" ? r.lastSubmitRound === askedRound : r.lastRespondRound === askedRound;
+  const next = nextStepFor(r, side);
+  const sinceAnswer = side === "author" ? readReviewNewsSince(r, lastAuthorAnswerAt(r)) : undefined;
+  return {
+    review: r.id, registered, phase: r.phase, round: r.round,
+    findings: r.findings.length, blocking: blockingOpen(r.findings).length, next,
+    ...(sinceAnswer ? { reviewSinceYourLastAnswer: sinceAnswer } : {}),
+  };
+}
+
 function nextStepFor(r: Review, side: Side): string {
   const tool = side === "reviewer" ? TOOL_SUBMIT : TOOL_RESPOND;
   if (awaitingTool(r, side)) return `a vez é sua: rodada ${r.round}; chame ${tool} com round: ${r.round}`;
@@ -1892,7 +1903,6 @@ function nextStepFor(r: Review, side: Side): string {
   }
   if (r.phase === "fixing") return "a vez é do autor";
   if (r.phase === "ready") {
-    // The real reason the merge does not go out on its own: the AI passes this on to the person.
     if (r.approvePending) return "pronto, mas o Approve do revisor não chegou ao GitHub: o merge espera o 'tentar de novo' do painel";
     if (r.autoMergeFailedRound === r.round) return "pronto; o merge automático falhou nesta rodada: fica para o merge humano, pelo botão do responsável";
     if (autoMergeEligible(r)) {
@@ -1904,17 +1914,6 @@ function nextStepFor(r: Review, side: Side): string {
   }
   if (r.phase === "impasse") return `impasse: ${impasseText(r.impasseReason)}`;
   return `revisão encerrada (${r.phase})`;
-}
-
-export function reviewToolAnswer(r: Review, side: Side, askedRound: number): Record<string, unknown> {
-  const registered = side === "reviewer" ? r.lastSubmitRound === askedRound : r.lastRespondRound === askedRound;
-  const next = nextStepFor(r, side);
-  const sinceAnswer = side === "author" ? readReviewNewsSince(r, lastAuthorAnswerAt(r)) : undefined;
-  return {
-    review: r.id, registered, phase: r.phase, round: r.round,
-    findings: r.findings.length, blocking: blockingOpen(r.findings).length, next,
-    ...(sinceAnswer ? { reviewSinceYourLastAnswer: sinceAnswer } : {}),
-  };
 }
 
 export async function readReviewsSinceAuthorAnswer(cardId: string): Promise<({ review: string; pr: number } & ReviewNews)[]> {
