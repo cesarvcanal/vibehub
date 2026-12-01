@@ -714,6 +714,18 @@ describe("rodada do revisor", () => {
     expect(after.log.some((e) => e.who === "reviewer" && e.text.includes("o token vaza no log"))).toBe(true);
   });
 
+  it("achado novo guarda o commit revisado em que nasceu; o que já existia mantém o seu", async () => {
+    const o = await load();
+    const { author, review } = await started(o);
+    await o.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [BLOCKER], headSha: SHA1, summary: "r1" });
+    await o.orch.submitAuthorResponse(author.id, { round: 1, items: [{ id: "f1", status: "fixed", commit: "c1", reply: "feito" }], headSha: SHA2 });
+    const after = await o.orch.submitReviewerRound(review.reviewerCardId, {
+      round: 2, findings: [{ ...BLOCKER, title: "a correção quebrou o login", introducedInRound: 2 }], headSha: SHA2, summary: "r2",
+    });
+
+    expect(after.findings.map((f) => [f.id, f.introducedAtSha])).toEqual([["f1", SHA1], ["f2", SHA2]]);
+  });
+
   it("submit repetido na mesma rodada não manda de novo", async () => {
     const o = await load();
     const { review } = await started(o);

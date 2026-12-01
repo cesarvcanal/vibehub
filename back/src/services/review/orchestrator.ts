@@ -842,7 +842,7 @@ export async function submitReviewerRound(
     const skipped = verdicts.filter(overridesHuman).map((v) => `${v.id} (${v.status})`);
     const applied = verdicts.filter((v) => !overridesHuman(v));
     const judged = applyReviewerVerdicts(r, applied);
-    const added = normalizeSubmittedFindings(payload.findings, r.round, r.findings);
+    const added = normalizeSubmittedFindings(payload.findings, r.round, r.findings).map((f) => ({ ...f, introducedAtSha: headSha }));
     r.findings = [...judged, ...added];
     r.reviewedSha = headSha;
     r.prHeadSha = headSha;

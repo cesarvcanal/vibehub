@@ -903,6 +903,7 @@ export interface Finding {
   fix?: string;
   status: FindingStatus;
   introducedInRound: number;
+  introducedAtSha?: string;
   commit?: string;
   authorReply?: string;
   reviewerReply?: string;
