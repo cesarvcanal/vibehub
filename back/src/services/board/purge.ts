@@ -1,9 +1,17 @@
 import { readdir, rm, stat } from "node:fs/promises";
 import { hostExecutor, shQuote, assertSafeRemotePath } from "../../runtime/host.js";
 import { config, dataPath } from "../../config/env.js";
+import { statusUrl } from "../../runtime/runner.js";
 import * as registry from "./registry.js";
 import type { Card, Project } from "./registry.js";
-import { cardWorkPaths, purgeCardWorkspace, killCardSessionOrThrow, CARD_BRANCH_PREFIX } from "./workspace.js";
+import {
+  cardWorkPaths,
+  purgeCardWorkspace,
+  killCardSessionOrThrow,
+  killCardProcessLines,
+  CARD_BRANCH_PREFIX,
+  TMUX_SERVER_COMM,
+} from "./workspace.js";
 import { cardsWithPending, purgeCardQueue } from "./outbox.js";
 import { removeHistory, SDK_HISTORY_DIR } from "../sdk/history.js";
 import { removeQuestionDrafts, SDK_QUESTION_DRAFTS_DIR } from "../sdk/questionDrafts.js";
@@ -52,13 +60,6 @@ import { closeReviewsOfRemovedCard } from "../review/orchestrator.js";
  *     (an upload, a message, a status hook), so a card that is off the board cannot gain new
  *     content mid-purge — this is what makes "delete while an upload is in flight" safe.
  *  3. **Erase the files**, runner side and data-dir side, and REPORT each step.
- *
- * A step that fails does not abort the rest: the report names what survived, the audit log carries
- * it, and {@link sweepOrphanCardData} collects the FILES later — so a runner that was down during a
- * delete cannot turn into data that stays forever. The one process the sweep does retry is the
- * BROWSER, because its slot is held until the stop goes through (see {@link retryBrowserSlotHolds});
- * a session or a preview that could not be stopped is only ever surfaced by its failed step, which
- * is why those steps fail loudly instead of being swallowed.
  */
 
 /** One thing the purge tried to erase. */
@@ -162,8 +163,6 @@ async function releaseSlotIfBrowserStopped(card: Card, steps: PurgeStep[]): Prom
 /** Step 1 for both entry points: every process that could still write into the card. */
 async function stopEverything(card: Card, steps: PurgeStep[], by?: string): Promise<void> {
   await step(steps, "sessions", async () => {
-    // Tree-kills both tmux sessions AND ends the card's SDK driver (the kill listener). The STRICT
-    // kill: one that did not happen must fail this step — no sweep ever kills a session.
     await killCardSessionOrThrow(card, { includeShell: true });
   });
   await step(steps, "previews", async () => {
@@ -232,23 +231,6 @@ function finishReport(card: Card, steps: PurgeStep[], by?: string): PurgeReport 
 
 /* ------------------------------------------------------------------ the orphan sweep */
 
-/**
- * THE ORPHAN SWEEP — the backstop, and the one-time cleanup of everything older deletes left.
- *
- * It answers one question per artifact: does a card that EXISTS own this? Nothing else. So it
- * collects both what a failed purge left behind and what the deletes from before this feature left
- * on disk — without ever needing to know which card it used to be.
- *
- * Three rules keep it from being dangerous:
- *  - **Shape.** Only paths that are unmistakably vibehub card artifacts are even considered. A
- *    transcript directory that is not a card worktree's (the login terminal's, a hand-made cwd) is
- *    left alone, always.
- *  - **Grace.** Nothing younger than {@link SWEEP_GRACE_MS} is touched, so a card being created
- *    right now can never be swept out from under itself.
- *  - **Cap.** At most {@link SWEEP_MAX} artifacts per pass, and what was left over is logged — a
- *    sweep must never be a silent mass deletion.
- */
-
 /** How old an artifact must be before the sweep may consider it an orphan. */
 export const SWEEP_GRACE_MS = 60 * 60_000;
 
@@ -260,15 +242,19 @@ const LIST_DELIM = "VIBEHUB_ORPHAN_LIST";
 const SWEEP_DELIM = "VIBEHUB_ORPHAN_SWEEP";
 const CLAUDE_JSON_DELIM = "VIBEHUB_ORPHAN_CLAUDE_JSON";
 
-export type OrphanKind = "upload" | "browser" | "gh" | "git" | "transcript" | "worktree" | "tmp" | "task-output";
+const FILE_ORPHAN_KINDS = ["upload", "browser", "gh", "git", "transcript", "worktree", "tmp", "task-output"] as const;
 
-/** One candidate artifact in the runner, as the listing script reports it. */
-export interface OrphanEntry {
-  kind: OrphanKind;
-  path: string;
-  /** Last modification, epoch ms. */
-  mtimeMs: number;
+export type FileOrphanKind = (typeof FILE_ORPHAN_KINDS)[number];
+
+export type OrphanKind = FileOrphanKind | "process";
+
+function isFileOrphanKind(kind: string): kind is FileOrphanKind {
+  return (FILE_ORPHAN_KINDS as readonly string[]).includes(kind);
 }
+
+export type OrphanEntry =
+  | { kind: FileOrphanKind; path: string; mtimeMs: number }
+  | { kind: "process"; cardId: string; startedAtMs: number };
 
 /** What a live card owns, in the shapes the sweep compares against. */
 export interface LiveCardArtifacts {
@@ -314,11 +300,30 @@ export async function liveCardArtifacts(): Promise<LiveCardArtifacts> {
   return live;
 }
 
-/**
- * Read-only script: every candidate artifact in the runner with its mtime. `find -printf` (GNU
- * findutils, present in the runner image); every branch tolerates absence. PURE.
- */
-export function buildOrphanListScript(containerName: string): string {
+const PROCESS_ENVIRON_SEPARATOR = "VIBEHUB_ORPHAN_ENVIRONS";
+
+const OLDEST_PROCESS_PER_CARD_AND_OWNER_AWK = String.raw`$0 == separator { environs = 1; next }
+!environs { processId = $1; elapsedSeconds = $2; $1 = ""; $2 = ""; sub(/^ +/, ""); if (processId != 1 && $0 != server) startedAt[processId] = now - elapsedSeconds; next }
+match($0, /^\/proc\/[0-9]+\/environ:VIBEHUB_(CARD_ID|STATUS_URL)=/) { split($0, pathParts, "/"); processId = pathParts[3]; variable = substr($0, 1, RLENGTH); value = substr($0, RLENGTH + 1); if (variable ~ /CARD_ID=$/) cardIdOf[processId] = value; else ownerUrlOf[processId] = value }
+END { for (processId in cardIdOf) { if (!(processId in startedAt)) continue; cardAndOwner = cardIdOf[processId] "\t" ownerUrlOf[processId]; if (!(cardAndOwner in oldest) || startedAt[processId] < oldest[cardAndOwner]) oldest[cardAndOwner] = startedAt[processId] } for (cardAndOwner in oldest) printf "%s\t%d\n", cardAndOwner, oldest[cardAndOwner] }`;
+
+function listSweepableCardProcessLines(ownStatusUrl: string): string[] {
+  return [
+    "NOW=$(date +%s)",
+    "TAB=$(printf '\\t')",
+    `{ ps -eo pid=,etimes=,comm= 2>/dev/null; echo ${PROCESS_ENVIRON_SEPARATOR}; grep -Hasz -e '^VIBEHUB_CARD_ID=' -e '^VIBEHUB_STATUS_URL=' /proc/[0-9]*/environ | tr '\\0' '\\n'; } | ` +
+      `awk -v now="$NOW" -v server=${shQuote(TMUX_SERVER_COMM)} -v separator=${PROCESS_ENVIRON_SEPARATOR} '${OLDEST_PROCESS_PER_CARD_AND_OWNER_AWK}' | ` +
+      `while IFS="$TAB" read -r CARD_ID OWNER_URL STARTED_AT; do ` +
+      `case "$OWNER_URL" in ${shQuote(ownStatusUrl)}) ;; ` +
+      `http://127.0.0.1:*|http://localhost:*) OWNER_PORT=\${OWNER_URL#http://*:}; OWNER_PORT=\${OWNER_PORT%%/*}; ` +
+      `case "$OWNER_PORT" in ''|*[!0-9]*) continue ;; esac; ` +
+      `(exec 3<>"/dev/tcp/127.0.0.1/$OWNER_PORT") 2>/dev/null && continue ;; ` +
+      "*) continue ;; esac; " +
+      `printf 'process\\t%s\\t%s\\n' "$CARD_ID" "$STARTED_AT"; done || true`,
+  ];
+}
+
+export function buildOrphanListScript(containerName: string, ownStatusUrl: string): string {
   const find = (kind: OrphanKind, roots: string, extra: string): string =>
     `find ${roots} -mindepth 1 -maxdepth 1 ${extra} -printf '${kind}\\t%p\\t%T@\\n' 2>/dev/null || true`;
   return [
@@ -333,26 +338,23 @@ export function buildOrphanListScript(containerName: string): string {
     find("worktree", "/work/*-worktrees /work/scratch", "-type d"),
     find("tmp", CARD_TMP_ROOT, "-type d"),
     find("task-output", "/tmp/claude-[0-9]*", "-type d"),
+    ...listSweepableCardProcessLines(ownStatusUrl),
     "true",
     LIST_DELIM,
   ].join("\n");
 }
 
-const ORPHAN_KINDS: ReadonlySet<string> = new Set<OrphanKind>([
-  "upload", "browser", "gh", "git", "transcript", "worktree", "tmp", "task-output",
-]);
-
-/** Parses the listing (`kind \t path \t mtime-seconds`). Anything malformed is skipped. PURE. */
 export function parseOrphanListing(stdout: string): OrphanEntry[] {
   const out: OrphanEntry[] = [];
   for (const line of String(stdout ?? "").split("\n")) {
     const parts = line.trim().split("\t");
     if (parts.length < 3) continue;
-    const [kind, path, mtime] = parts as [string, string, string];
-    if (!ORPHAN_KINDS.has(kind) || !path.startsWith("/")) continue;
-    const seconds = Number.parseFloat(mtime);
+    const [kind, target, epochSeconds] = parts as [string, string, string];
+    const seconds = Number.parseFloat(epochSeconds);
     if (!Number.isFinite(seconds)) continue;
-    out.push({ kind: kind as OrphanKind, path, mtimeMs: Math.round(seconds * 1000) });
+    const epochMs = Math.round(seconds * 1000);
+    if (kind === "process") out.push({ kind, cardId: target, startedAtMs: epochMs });
+    else if (isFileOrphanKind(kind) && target.startsWith("/")) out.push({ kind, path: target, mtimeMs: epochMs });
   }
   return out;
 }
@@ -406,7 +408,7 @@ export function planOrphanPurge(
   const orphans: OrphanEntry[] = [];
   let young = 0;
   for (const entry of entries) {
-    const name = entry.path.split("/").pop() ?? "";
+    const name = entry.kind === "process" ? "" : (entry.path.split("/").pop() ?? "");
     let orphan = false;
     switch (entry.kind) {
       case "upload":
@@ -433,9 +435,13 @@ export function planOrphanPurge(
       case "worktree":
         orphan = SLUG_RE.test(name) && !live.slugs.has(name);
         break;
+      case "process":
+        orphan = CARD_ID_RE.test(entry.cardId) && !live.ids.has(entry.cardId);
+        break;
     }
     if (!orphan) continue;
-    if (now - entry.mtimeMs < graceMs) {
+    const sinceMs = entry.kind === "process" ? entry.startedAtMs : entry.mtimeMs;
+    if (now - sinceMs < graceMs) {
       young += 1;
       continue;
     }
@@ -451,8 +457,10 @@ export function planOrphanPurge(
  * was never the whole thing. PURE.
  */
 export function buildOrphanPurgeScript(containerName: string, entries: readonly OrphanEntry[]): string {
-  const inner: string[] = [];
-  for (const entry of entries) {
+  const orphanProcessCardIds = new Set(entries.flatMap((entry) => (entry.kind === "process" ? [entry.cardId] : [])));
+  const inner: string[] = killCardProcessLines([...orphanProcessCardIds]);
+  const fileEntries = entries.flatMap((entry) => (entry.kind === "process" ? [] : [entry]));
+  for (const entry of fileEntries) {
     assertSafeRemotePath(entry.path);
     if (entry.kind === "transcript") {
       const profile = entry.path.replace(/\/projects\/[^/]+$/, "");
@@ -641,7 +649,7 @@ export async function sweepOrphanCardData(
 
   // The runner half.
   try {
-    const { stdout } = await hostExecutor().runScript(buildOrphanListScript(config.runner.container), {
+    const { stdout } = await hostExecutor().runScript(buildOrphanListScript(config.runner.container, statusUrl()), {
       timeoutMs: 120_000,
     });
     const plan = planOrphanPurge(parseOrphanListing(stdout), live, { now, graceMs, max: opts.max });

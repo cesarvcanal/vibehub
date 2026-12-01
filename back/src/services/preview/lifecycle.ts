@@ -10,6 +10,8 @@ import {
   type CardPreview,
 } from "../board/registry.js";
 import { buildKillSessionScript } from "../board/workspace.js";
+import { CARD_ID_RE } from "../board/cardId.js";
+import { statusUrl } from "../../runtime/runner.js";
 import { scanListeningPorts } from "./announce.js";
 import { logger } from "../../utils/logger.js";
 import { setTimeout as delay } from "node:timers/promises";
@@ -121,13 +123,22 @@ export async function stopAllCardPreviews(cardId: string): Promise<string[]> {
  * command and cwd are normalized by the registry before they get here; both are shell-quoted on
  * top of that. PURE.
  */
-export function buildPreviewStartScript(container: string, session: string, cwd: string, command: string): string {
+export function buildPreviewStartScript(
+  container: string,
+  session: string,
+  cwd: string,
+  command: string,
+  owner: { cardId: string; statusUrl: string },
+): string {
   const cleanCwd = normalizePreviewCwd(cwd);
   const cleanCommand = normalizePreviewCommand(command);
   if (!cleanCwd || !cleanCommand) throw new Error("a preview relaunch needs both a command and a cwd");
+  if (!CARD_ID_RE.test(owner.cardId)) throw new Error(`invalid card id for a preview: '${owner.cardId}'`);
+  const ownerEnv =
+    `-e ${shQuote(`VIBEHUB_CARD_ID=${owner.cardId}`)} -e ${shQuote(`VIBEHUB_STATUS_URL=${owner.statusUrl}`)}`;
   const inner =
     `tmux kill-session -t ${shQuote(session)} 2>/dev/null || true; ` +
-    `tmux new-session -d -s ${shQuote(session)} -c ${shQuote(cleanCwd)} bash -lc ${shQuote(cleanCommand)}`;
+    `tmux new-session -d -s ${shQuote(session)} -c ${shQuote(cleanCwd)} ${ownerEnv} bash -lc ${shQuote(cleanCommand)}`;
   return `docker exec ${shQuote(container)} bash -c ${shQuote(inner)}`;
 }
 
@@ -172,7 +183,8 @@ export async function restartPreview(cardId: string, port: number): Promise<Rest
   }
   const container = config.runner.container;
   const session = previewSessionFor(card.id, preview.port);
-  await hostExecutor().runScript(buildPreviewStartScript(container, session, preview.cwd, preview.command), {
+  const owner = { cardId: card.id, statusUrl: statusUrl() };
+  await hostExecutor().runScript(buildPreviewStartScript(container, session, preview.cwd, preview.command, owner), {
     timeoutMs: 30_000,
   });
 

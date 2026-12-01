@@ -14,6 +14,7 @@ import { PROC_MARKER } from "./preview.js";
 
 let dir = "";
 const runScript = vi.fn();
+const PREVIEW_OWNER = { cardId: "a1b2c3d4-0000-0000-0000-000000000000", statusUrl: "http://vibehub:3010/api/runner/status" };
 
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "vibehub-lifecycle-"));
@@ -55,14 +56,22 @@ describe("previewSessionFor / scripts (pure)", () => {
   });
 
   it("start script kills any previous instance, then launches detached in the cwd via bash -lc", () => {
-    const s = buildPreviewStartScript("vibehub-runner", "preview-a1b2c3d4-5173", "/work/app", "npm run dev");
+    const s = buildPreviewStartScript("vibehub-runner", "preview-a1b2c3d4-5173", "/work/app", "npm run dev", PREVIEW_OWNER);
     // The inner line rides shell-quoted inside `bash -c '<inner>'`, so single quotes are escaped.
     expect(s).toContain("tmux kill-session -t '\\''preview-a1b2c3d4-5173'\\''");
-    expect(s).toContain(
-      "tmux new-session -d -s '\\''preview-a1b2c3d4-5173'\\'' -c '\\''/work/app'\\'' bash -lc '\\''npm run dev'\\''",
-    );
-    expect(() => buildPreviewStartScript("c", "s", "", "npm run dev")).toThrow(/needs both/);
-    expect(() => buildPreviewStartScript("c", "s", "/work", "a\nb")).toThrow(/single line/);
+    expect(s).toContain("tmux new-session -d -s '\\''preview-a1b2c3d4-5173'\\'' -c '\\''/work/app'\\''");
+    expect(s).toContain("bash -lc '\\''npm run dev'\\''");
+    expect(() => buildPreviewStartScript("c", "s", "", "npm run dev", PREVIEW_OWNER)).toThrow(/needs both/);
+    expect(() => buildPreviewStartScript("c", "s", "/work", "a\nb", PREVIEW_OWNER)).toThrow(/single line/);
+  });
+
+  it("o servidor do preview nasce com o id do card e o endereço do vibehub, para a faxina achar o dono dele", () => {
+    const s = buildPreviewStartScript("vibehub-runner", "preview-a1b2c3d4-5173", "/work/app", "npm run dev", PREVIEW_OWNER);
+    expect(s).toContain(`-e '\\''VIBEHUB_CARD_ID=${PREVIEW_OWNER.cardId}'\\''`);
+    expect(s).toContain(`-e '\\''VIBEHUB_STATUS_URL=${PREVIEW_OWNER.statusUrl}'\\''`);
+    expect(() =>
+      buildPreviewStartScript("c", "s", "/work", "npm run dev", { ...PREVIEW_OWNER, cardId: "a1b2'; reboot; '" }),
+    ).toThrow(/invalid card id/);
   });
 
   it("capture script is read-only and tolerates a session that is gone", () => {

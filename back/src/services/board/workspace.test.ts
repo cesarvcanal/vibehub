@@ -2734,7 +2734,7 @@ describe("buildCardPurgeScript (everything the card left on the runner's disk)",
 
   it("mata pelo ambiente todo processo do card, inclusive o que saiu da árvore do tmux (setsid, nohup)", () => {
     const purgeScript = script();
-    expect(purgeScript).toContain(`grep -lsxzF 'VIBEHUB_CARD_ID=${CARD_ID}' /proc/[0-9]*/environ`);
+    expect(purgeScript).toContain(`grep -lsxzF -e 'VIBEHUB_CARD_ID=${CARD_ID}' /proc/[0-9]*/environ`);
     expect(purgeScript.indexOf("VIBEHUB_CARD_ID=")).toBeLessThan(purgeScript.indexOf(`rm -rf '${CWD}'`));
   });
 

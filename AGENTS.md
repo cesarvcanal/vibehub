@@ -264,10 +264,10 @@ SDK e CLI do Claude, GitHub, Docker e afins seguem a **documentação oficial do
 **Rodar testes no runner: curto, só do que você tocou.** A suíte inteira leva muitos minutos, disputa CPU com os outros cards e costuma ser morta por um deploy.
 
 1. **Enquanto trabalha:** só o arquivo do que mexeu, filtrado pelo caso: `cd back && npx vitest run <arquivo> -t "<caso>"` (idem em `front/`).
-2. **Antes de entregar:** `npm run lint:changed` e `npm run test:changed` (raiz) e o typecheck do pacote tocado, o mesmo do CI:
+2. **Antes de entregar:** `npm run verify:changed -- origin/<base>` (raiz; `<base>` é a branch que recebe o PR, em geral `main`), a verificação que o `vibehub_deliver` exige antes do merge: `lint:changed`, o typecheck do pacote tocado e `test:changed`. Para rodar só o typecheck:
    - **front:** `npx tsc -b`. O `tsconfig.json` é uma solution com project references: `tsc --noEmit -p` não checa nada e dá verde falso.
    - **back:** `npx tsc --noEmit` (`tsc -b` emitiria JS em `back/dist`). O `tsconfig.json` do back exclui `*.test.ts`: erro de tipo em teste só aparece ao rodar o teste.
-3. **Nunca** `npm test` ou `npx vitest run` sem filtro no runner: a suíte inteira é do CI (`gh pr checks <N>`). A exceção é `npm run test:lint`, a suíte pequena do lint da raiz (`eslint.config.js` e `scripts/`), inteira quando o PR mexe nela; o `test:changed` não a roda, só o CI.
+3. **Nunca** `npm test` ou `npx vitest run` sem filtro no runner: a suíte inteira fica para o CI do GitHub, quando ele roda no repositório (`gh pr checks <N>`). A exceção é `npm run test:lint`, a suíte pequena do lint da raiz (`eslint.config.js` e `scripts/`): o `verify:changed` não a roda, então o PR que mexe nela a roda inteira à mão.
 4. Teste de tempo (limite em ms) que falha de vez em quando sob carga não é regressão sua: confirme rodando sem a sua mudança; se já era instável, diga no PR e siga.
 
 Comando de teste que passaria de ~2 min vira recorte menor; o que ainda passa de ~1 min roda destacado do terminal (`setsid nohup sh -c '<comando> > /tmp/<log> 2>&1' &`, e o log se lê depois) se a instalação faz deploy reiniciando o servidor, que mata o terminal e o que roda nele. O que não deu para testar se relata: **o que foi e o que não foi validado**.
@@ -306,8 +306,8 @@ Decisão de produto, mudança de escopo, funcionalidade nova, mudança de compor
 |---------|-----|
 | `npm run install:all` | Instala a raiz (o lint), `back/` e `front/` |
 | `npm --prefix back run dev` · `npm --prefix front run dev` | Backend (tsx watch) e frontend (Vite) em dev |
-| `npm run lint:changed` · `npm run test:changed` | Lint do que a branch acrescentou (§12, passo 7) e testes afetados por ela, desde a base (`$VIBEHUB_BASE_REF`, padrão `origin/main`): o recorte que se roda antes de entregar (o lint roda também no CI) |
-| `npm run verify:changed -- origin/main` | A verificação que o `vibehub_deliver` roda no runner antes do merge, no commit que vai entrar: o lint e os testes do recorte acima e o typecheck do pacote tocado |
+| `npm run lint:changed` · `npm run test:changed` | Lint do que a branch acrescentou (§12, passo 7) e testes afetados por ela, desde a base (`$VIBEHUB_BASE_REF`, padrão `origin/main`) |
+| `npm run verify:changed -- origin/main` | O recorte que se roda antes de entregar e que o `vibehub_deliver` roda no runner antes do merge, no commit que vai entrar: os dois acima e o typecheck do pacote tocado |
 | `npm run build` | Build de back + front |
 | `npm --prefix front run storybook` | Storybook dos componentes |
 
@@ -366,7 +366,7 @@ Em pt-BR, markdown, com estas seções (`##`) nesta ordem, profundidade proporci
 5. **Detalhamento técnico**: fluxos, componentes, services, eventos de websocket, ferramentas MCP, scripts do runner e regras envolvidas.
 6. **Comportamento esperado**: o sistema depois da mudança, com cenários e exceções.
 7. **Impactos**: o que muda, quando tudo dá certo, para outras áreas, usuários, dados persistidos, contratos e **performance** (o que roda a mais ou a menos), e o que o deploy exige (migração, configuração, reinício de runner).
-8. **Testes e validações**: o **executado** (comando e resultado), separado do só **recomendado** e do que não deu para testar. Mudança de comportamento traz a prova **antes e depois**: o teste que falhava sem a mudança e passa com ela (nome e falha observada) e, se visual, o print antes e depois; tela que ninguém viu rodando é pendência que bloqueia, como integração não exercitada (§6). Performance traz a medição (§8). Documentação e configuração não têm teste vermelho e dizem isso. CI verde, sem warning novo.
+8. **Testes e validações**: o **executado** (comando e resultado), separado do só **recomendado** e do que não deu para testar. Mudança de comportamento traz a prova **antes e depois**: o teste que falhava sem a mudança e passa com ela (nome e falha observada) e, se visual, o print antes e depois; tela que ninguém viu rodando é pendência que bloqueia, como integração não exercitada (§6). Performance traz a medição (§8). Documentação e configuração não têm teste vermelho e dizem isso. O `verify:changed` verde e, quando o CI do GitHub roda, CI verde, sem warning novo.
 9. **Pontos de atenção**: riscos do merge, limitações conhecidas, pendências deliberadas com o motivo e onde olhar com cuidado. Abre com duas respostas curtas:
    - **o merge tem volta?** Mão dupla quando reverter o commit desfaz tudo; mão única com dado migrado ou apagado, contrato publicado ou outro efeito que o revert não desfaz;
    - **até onde vai o estrago se der errado?** Quem e o que pode quebrar: telas, cards em andamento, runner, dados das instalações, consumidores da API.
@@ -499,7 +499,7 @@ com login saudável a tarefa em segundo plano continua protegida.
 
 - **PR pequeno e específico:** uma unidade lógica. Regra deste arquivo que o código do PR segue, criada ou ajustada, vai no mesmo PR; regra de processo que o PR só viveu (como revisar, entregar, quantas rodadas) vai num PR próprio.
 - **Mudança neste arquivo:** a regra vale para qualquer agente e área, é clara para quem nunca viu o repositório, diz o que fazer e por quê, e funciona fora do caso que a motivou. Fato que muda (ferramenta instalada, nome de branch) entra como condição ("se…").
-- **Merge só com autorização explícita** (§12), testes e CI verdes sem warning novo, e revisão independente ("Como revisar um PR"). Pendência que bloqueia, aberta, segura o merge mesmo com a ordem dada, até o aval dela. Autorizado: **merge commit, nunca squash**, SHA verificado, título Gitmoji (`gh pr merge <N> --merge --match-head-commit <sha> --subject "🔀 merge: ..."`); depois, confira o pipeline pós-merge (CI e publicação da imagem).
+- **Merge só com autorização explícita** (§12), o `verify:changed` verde e revisão independente ("Como revisar um PR"). Pendência que bloqueia, aberta, segura o merge mesmo com a ordem dada, até o aval dela. Autorizado: **merge commit, nunca squash**, SHA verificado, título Gitmoji (`gh pr merge <N> --merge --match-head-commit <sha> --subject "🔀 merge: ..."`); depois, confira o que roda depois do merge (o deploy e, quando rodam, o CI e a publicação da imagem).
 
 ### Como revisar um PR
 
