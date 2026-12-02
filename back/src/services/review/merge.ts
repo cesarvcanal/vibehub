@@ -119,10 +119,13 @@ export async function mergeReviewedPr(
     logger.info(
       {
         audit: true, action: opts.auto ? "review.automerge" : "review.merge", review: review.id,
-        merged: result.merged, reason: result.reason, by: user.username, auto: opts.auto === true,
+        merged: result.merged, reason: result.reason, by: user.username, auto: opts.auto === true, alreadyMerged: result.alreadyMerged,
       },
       result.merged ? "PR review merged by its merger" : "PR review merge did not happen",
     );
+    if (result.alreadyMerged) {
+      return { kind: "merged", review: await markReviewMerged(review.id, "GitHub", { outsidePanel: { headSha: review.reviewedSha } }), result };
+    }
     if (result.merged) {
       return { kind: "merged", review: await markReviewMerged(review.id, user.username, { auto: opts.auto }), result };
     }

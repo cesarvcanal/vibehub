@@ -491,6 +491,13 @@ describe("deliverCard — merge feito pelo próprio card o conclui", () => {
     await deliverCard(card.id, { branch: "dev", authorized: true, from: card.id });
     expect((await registry.getCard(card.id))?.column).toBe("done");
   });
+
+  it("revisão pronta cujo PR já estava mergeado: a resposta ao card diz alreadyMerged", async () => {
+    const { deliverCard, card } = await cardUnderReview("ready", "u-m");
+    mergeAnswer = { kind: "merged", review: { phase: "merged" } as never, result: { ...mergedAnswer, alreadyMerged: true } };
+    const out = await deliverCard(card.id, { branch: "dev", authorized: true, from: card.id });
+    expect(out).toMatchObject({ merged: true, reason: "merged", alreadyMerged: true });
+  });
 });
 
 describe("deliverCard — ordem de merge com a verificação na fila fica guardada no card", () => {

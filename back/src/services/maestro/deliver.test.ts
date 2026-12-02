@@ -1064,6 +1064,36 @@ describe("deliver no modo só-merge (botão de merge da revisão de PR)", () => 
     expect(scripts().filter((script) => !script.includes("VIBEHUB_WS_PROBE"))).toHaveLength(1);
   });
 
+  it("mergeOnly sem PR aberto nem mergeado no commit revisado diz qual PR faltou", async () => {
+    const { deliver, card } = await makeCard();
+    wireMergeOnly(REVIEWED, { resolve: "__VIBEHUB_DELIVER__ error nopr\n" });
+    const out = await deliver.deliver(card.id, { branch: "dev", authorized: true, mergeOnly: true, expectedHeadSha: REVIEWED });
+    expect(out.output).toBe(`nenhum PR aberto de card/${card.worktreeSlug} para dev, nem mergeado no commit ${REVIEWED.slice(0, 7)}`);
+  });
+
+  it("mergeOnly com o PR já mergeado no commit revisado (outra entrega chegou antes) dá merged, sem mergear de novo", async () => {
+    const { deliver, registry, card } = await makeCard();
+    wire({ push: `pushed\n__VIBEHUB_DELIVER__ pr ${PR}` });
+    await deliver.deliver(card.id, { branch: "dev" });
+    runScript.mockClear();
+    wireMergeOnly(REVIEWED, { resolve: `__VIBEHUB_DELIVER__ merged_pr ${PR} ${REVIEWED}\n__VIBEHUB_DELIVER__ error nopr\n` });
+    const out = await deliver.deliver(card.id, { branch: "dev", authorized: true, mergeOnly: true, expectedHeadSha: REVIEWED });
+    expect(out).toMatchObject({ merged: true, reason: "merged", prUrl: PR, branch: "dev", alreadyMerged: true });
+    expect(mergeRan()).toBe(false);
+    expect(scripts().some((script) => script.includes("__VIBEHUB_VERIFY__"))).toBe(false);
+    expect((await registry.getCard(card.id))?.prs?.[0]?.mergedAt).toBeTypeOf("number");
+  });
+
+  it("mergeOnly com um PR antigo da mesma branch mergeado em outro commit continua pr_failed, sem merge", async () => {
+    const { deliver, card } = await makeCard();
+    const oldPr = "https://github.com/acme/repo/pull/3";
+    wireMergeOnly(REVIEWED, { resolve: `__VIBEHUB_DELIVER__ merged_pr ${oldPr} ${MOVED}\n__VIBEHUB_DELIVER__ error nopr\n` });
+    const out = await deliver.deliver(card.id, { branch: "dev", authorized: true, mergeOnly: true, expectedHeadSha: REVIEWED });
+    expect(out).toMatchObject({ merged: false, reason: "pr_failed" });
+    expect(out.prUrl).toBeUndefined();
+    expect(mergeRan()).toBe(false);
+  });
+
   it("card locked mergeia pelo botão do responsável quando a base é a do card", async () => {
     const { deliver, registry, card } = await makeCard();
     await registry.updateCard(card.id, { base: "dev", locked: true });
@@ -1160,6 +1190,54 @@ describe("a branch do card sai do GitHub depois do merge (o trabalho já está n
     wire({ merge: "nope\n__VIBEHUB_DELIVER__ error merge\n" });
     expect(await deliver.deliver(card.id, { branch: "dev", authorized: true })).toMatchObject({ merged: false });
     expect(deleteScript()).toBeUndefined();
+  });
+});
+
+describe("buildResolvePrScript executado de verdade (gh falso): o só-merge acha o PR aberto ou o já mergeado", () => {
+  const REVIEWED = "a".repeat(40);
+
+  async function runResolve({ open = "", merged = "", mergedError = "" }) {
+    const { deliver } = await load();
+    const root = await mkdtemp(join(tmpdir(), "vibehub-resolve-"));
+    onTestFinished(() => rm(root, { recursive: true, force: true }));
+    await mkdir(join(root, "bin"));
+    await writeFile(join(root, "bin", "gh"), [
+      "#!/bin/bash",
+      'echo "gh $*" >> "$ROOT/log"',
+      'case "$*" in',
+      '  *"--state open"*) printf "%s" "$FAKE_OPEN" ;;',
+      '  *"--state merged"*) [ -z "$FAKE_MERGED_ERROR" ] || { echo "$FAKE_MERGED_ERROR" >&2; exit 1; }; printf "%s" "$FAKE_MERGED" ;;',
+      "esac",
+    ].join("\n"), { mode: 0o755 });
+    const script = deliver.buildResolvePrScript("vibehub-runner", TOKEN, root, "card/x", "dev");
+    const PATH = `${join(root, "bin")}:${await pathWithFakeDocker()}`;
+    const env = { PATH, ROOT: root, FAKE_OPEN: open, FAKE_MERGED: merged, FAKE_MERGED_ERROR: mergedError };
+    const stdout = execFileSync("bash", ["-c", script], { env, encoding: "utf8" });
+    const log = await readFile(join(root, "log"), "utf8");
+    return { log, parsed: deliver.parseResolvePr(stdout, REVIEWED) };
+  }
+
+  it("PR aberto: devolve a cabeça dele sem procurar os mergeados", async () => {
+    const { parsed, log } = await runResolve({ open: `${PR} ${REVIEWED}` });
+    expect(parsed).toEqual({ found: "open", prUrl: PR, headSha: REVIEWED });
+    expect(log).not.toContain("--state merged");
+  });
+
+  it("sem PR aberto e com o PR mergeado no commit revisado: devolve o PR como já mergeado", async () => {
+    const oldPr = "https://github.com/acme/repo/pull/3";
+    const { parsed, log } = await runResolve({ merged: `${oldPr} ${"b".repeat(40)}\n${PR} ${REVIEWED}` });
+    expect(parsed).toEqual({ found: "merged", prUrl: PR });
+    expect(log).toContain("gh pr list --head card/x --base dev --state merged");
+  });
+
+  it("sem PR aberto e sem mergeado no commit revisado: nopr, sem texto do gh", async () => {
+    const { parsed } = await runResolve({ merged: `https://github.com/acme/repo/pull/3 ${"b".repeat(40)}` });
+    expect(parsed).toEqual({ found: "none" });
+  });
+
+  it("a leitura dos mergeados falhou: ilegível, com o erro do gh na saída", async () => {
+    const { parsed } = await runResolve({ mergedError: "HTTP 502: Bad Gateway" });
+    expect(parsed).toEqual({ found: "unreadable", stage: "view", output: "HTTP 502: Bad Gateway" });
   });
 });
 

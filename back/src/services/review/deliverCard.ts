@@ -195,7 +195,10 @@ async function whoMerges(review: Review): Promise<string> {
 
 /** The outcome of the review's merge as the deliver's answer, on top of what had already been done (`base`). */
 function mergeResult(outcome: ReviewMergeOutcome, base: DeliverResult, review: Review): DeliverResult {
-  if (outcome.kind === "merged") return { ...base, merged: true, reason: "merged", headBranch: outcome.result.headBranch };
+  if (outcome.kind === "merged") {
+    const { headBranch, alreadyMerged } = outcome.result;
+    return { ...base, merged: true, reason: "merged", headBranch, ...(alreadyMerged ? { alreadyMerged } : {}) };
+  }
   if (outcome.reason === "head_moved") {
     const round = outcome.review?.round ?? review.round + 1;
     return {

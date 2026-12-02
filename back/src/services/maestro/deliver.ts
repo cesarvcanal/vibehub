@@ -98,6 +98,7 @@ export interface DeliverResult {
    * it would close that PR), or `failed` (the merge stands; the branch is just still there).
    */
   headBranch?: "deleted" | "kept" | "failed";
+  alreadyMerged?: true;
   /**
    * The comments on the diff this delivery was given: how many went up, how many were already on the PR,
    * and how many the call itself repeated (same file and text twice — posted once).
@@ -389,12 +390,6 @@ async function postPrComments(
   return { ok: true, posted: fresh.length, skipped };
 }
 
-/**
- * Merge-only step (a)+(b): NO push — find the open PR from `branch` to `target` and print its head.
- * Filtered by head AND base (a card may have a PR to `dev` and another to `prod` from the same
- * branch; `gh pr view <branch>` would pick either). Emits `__VIBEHUB_DELIVER__ head <url> <sha>`, or
- * `__VIBEHUB_DELIVER__ error <stage>` (`nopr` = no open PR there). PURE.
- */
 export function buildResolvePrScript(
   containerName: string, token: string, cwd: string, branch: string, target: string,
 ): string {
@@ -406,8 +401,13 @@ export function buildResolvePrScript(
       `--jq '.[0] // empty | .url + " " + .headRefOid' 2>&1); then`,
     `  printf '%s\\n' "$J"; echo "${MARKER} error view"; exit 0;`,
     `fi`,
-    `if [ -z "$J" ]; then echo "${MARKER} error nopr"; exit 0; fi`,
-    `echo "${MARKER} head $J"`,
+    `if [ -n "$J" ]; then echo "${MARKER} head $J"; exit 0; fi`,
+    `if ! M=$(gh pr list --head ${shQuote(branch)} --base ${shQuote(target)} --state merged --json url,headRefOid ` +
+      `--jq '.[] | .url + " " + .headRefOid' 2>&1); then`,
+    `  printf '%s\\n' "$M"; echo "${MARKER} error view"; exit 0;`,
+    `fi`,
+    `[ -z "$M" ] || printf '%s\\n' "$M" | sed 's/^/${MARKER} merged_pr /'`,
+    `echo "${MARKER} error nopr"`,
   ];
   return dockerBashScript(containerName, body);
 }
@@ -467,15 +467,22 @@ export function parsePushAndPr(
   return { ok: false, stage, output, ...(err?.[2] ? { prUrl: err[2] } : {}) };
 }
 
-/** Parses the merge-only PR lookup into the PR url and its head, or a staged error. PURE. */
 export function parseResolvePr(
-  stdout: string,
-): { ok: true; prUrl: string; headSha: string } | { ok: false; stage: string; output: string } {
+  stdout: string, reviewedSha: string,
+):
+  | { found: "open"; prUrl: string; headSha: string }
+  | { found: "merged"; prUrl: string }
+  | { found: "none" }
+  | { found: "unreadable"; stage: string; output: string } {
   const head = new RegExp(`${MARKER} head (\\S+) ([0-9a-fA-F]{40,64})\\b`).exec(stdout);
-  if (head && head[1] && head[2]) return { ok: true, prUrl: head[1], headSha: head[2].toLowerCase() };
-  const err = new RegExp(`${MARKER} error (\\S+)`).exec(stdout);
-  const output = stdout.replace(new RegExp(`${MARKER} (head|error).*`, "g"), "").trimEnd();
-  return { ok: false, stage: err?.[1] ?? "unknown", output };
+  if (head && head[1] && head[2]) return { found: "open", prUrl: head[1], headSha: head[2].toLowerCase() };
+  const mergedAtReviewed = [...stdout.matchAll(new RegExp(`${MARKER} merged_pr (\\S+) ([0-9a-fA-F]{40,64})\\b`, "g"))]
+    .find((mergedPr) => mergedPr[2]?.toLowerCase() === reviewedSha.toLowerCase());
+  if (mergedAtReviewed?.[1]) return { found: "merged", prUrl: mergedAtReviewed[1] };
+  const stage = new RegExp(`${MARKER} error (\\S+)`).exec(stdout)?.[1] ?? "unknown";
+  if (stage === "nopr") return { found: "none" };
+  const output = stdout.replace(new RegExp(`${MARKER} (head|error|merged_pr).*\\n?`, "g"), "").trimEnd();
+  return { found: "unreadable", stage, output };
 }
 
 /** Parses the merge output; `movedTo` = the PR was already past the pinned commit (nothing merged). PURE. */
@@ -1141,24 +1148,38 @@ async function runDelivery(cardId: string, opts: DeliverOpts): Promise<DeliverRe
       buildResolvePrScript(container, token, cwd, source, target),
       { timeoutMs: 120_000 },
     );
-    const found = parseResolvePr(out.stdout);
-    if (!found.ok) {
+    const resolvedPr = parseResolvePr(out.stdout, expectedHead);
+    if (resolvedPr.found === "merged") {
       logger.info(
-        { audit: true, action: "maestro.deliver", card: card.worktreeSlug, stage: found.stage, merged: false, mergeOnly, by: opts.by },
+        { audit: true, action: "maestro.deliver", card: card.worktreeSlug, merged: true, mergeOnly, pin: expectedHead, by: opts.by },
+        "merge-only deliver found the PR already merged at the reviewed commit",
+      );
+      const headBranch = await afterPrMerged(card.id, resolvedPr.prUrl, target, source, opts.connectionId);
+      return {
+        prUrl: resolvedPr.prUrl, merged: true, reason: "merged", branch: target, cardBranch: source, ...lock, headBranch, alreadyMerged: true,
+      };
+    }
+    if (resolvedPr.found === "none" || resolvedPr.found === "unreadable") {
+      const stage = resolvedPr.found === "none" ? "nopr" : resolvedPr.stage;
+      logger.info(
+        { audit: true, action: "maestro.deliver", card: card.worktreeSlug, stage, merged: false, mergeOnly, by: opts.by },
         "merge-only deliver found no PR to merge",
       );
-      return { merged: false, reason: "pr_failed", branch: target, cardBranch: source, ...lock, output: cleanOutput(found.output) || undefined };
+      const output = resolvedPr.found === "none"
+        ? `nenhum PR aberto de ${source} para ${target}, nem mergeado no commit ${expectedHead.slice(0, 7)}`
+        : cleanOutput(resolvedPr.output) || undefined;
+      return { merged: false, reason: "pr_failed", branch: target, cardBranch: source, ...lock, output };
     }
-    prUrl = found.prUrl;
-    if (found.headSha !== expectedHead) {
+    prUrl = resolvedPr.prUrl;
+    if (resolvedPr.headSha !== expectedHead) {
       logger.info(
         { audit: true, action: "maestro.deliver", card: card.worktreeSlug, merged: false, reason: "head_moved",
-          head: found.headSha, reviewed: expectedHead, by: opts.by },
+          head: resolvedPr.headSha, reviewed: expectedHead, by: opts.by },
         "merge-only deliver refused: the PR moved past the reviewed commit",
       );
       return {
         prUrl, merged: false, reason: "head_moved", branch: target, cardBranch: source, ...lock,
-        output: `o PR está em ${found.headSha.slice(0, 7)}, a revisão aprovou ${expectedHead.slice(0, 7)}`,
+        output: `o PR está em ${resolvedPr.headSha.slice(0, 7)}, a revisão aprovou ${expectedHead.slice(0, 7)}`,
       };
     }
   } else {
