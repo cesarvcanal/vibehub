@@ -84,6 +84,22 @@ function requireExplainedFinding(finding: { severity: string; problem?: string; 
   }
 }
 
+const COMMIT_SHA_IN_TEXT = /\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,64}\b/;
+const FINDING_ID_IN_TEXT = /\bf\d+\b/;
+const PLAIN_TEXT_MESSAGE =
+  "is read by a person deciding from the panel, without the code: no commit sha and no finding id (f12) here; " +
+  "say what the person sees (the screen, the PR, the test that fails) in plain Portuguese, and keep shas and ids in fix and proof";
+
+function requirePlainFindingText(finding: { severity: string; title: string; problem?: string }, ctx: z.RefinementCtx): void {
+  if (finding.severity === "refuted") return;
+  const textsForPerson = { title: finding.title, problem: finding.problem ?? "" };
+  for (const [field, text] of Object.entries(textsForPerson)) {
+    if (COMMIT_SHA_IN_TEXT.test(text) || FINDING_ID_IN_TEXT.test(text)) {
+      ctx.addIssue({ code: "custom", path: [field], message: `${field} ${PLAIN_TEXT_MESSAGE}` });
+    }
+  }
+}
+
 export const reviewFinding = z.object({
   severity: z.enum(["blocking", "improvement", "suggestion", "question", "refuted"])
     .describe(
@@ -100,6 +116,7 @@ export const reviewFinding = z.object({
     .describe("round 2+: the current round, ONLY for a bug the author's own fix created"),
 }).superRefine((finding, ctx) => {
   requireExplainedFinding(finding, ctx);
+  requirePlainFindingText(finding, ctx);
   if (finding.severity === "question" && !finding.answerOptions) {
     ctx.addIssue({
       code: "custom", path: ["answerOptions"], message: "answerOptions is required for question: 2 or 3 concrete answers, the recommended one first",
@@ -733,7 +750,8 @@ export function registerMaestroTools(server: McpServer, actor: string): void {
         "(failing_test, rule or scenario), or the server downgrades it to a suggestion. Every finding is read " +
         "by a person deciding from the panel, without the code: `problem` (what is wrong and what happens if it " +
         "stays) is required except on refuted, and `fix` (how to solve it, concretely) on blocking, improvement and " +
-        "suggestion — a finding with only a title is refused. An improvement without `file` is downgraded to a " +
+        "suggestion — a finding with only a title is refused, and so is a `title` or `problem` with a commit sha or a " +
+        "finding id (f12): write them in plain Portuguese, the sha goes in `fix` or `proof`. An improvement without `file` is downgraded to a " +
         "suggestion (the author applies it on its own only inside the PR). Calling twice for " +
         "the same round is harmless. This never merges; the merge is a human button. Returns the review's " +
         "phase and `next`, or { error }.",

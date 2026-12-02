@@ -158,6 +158,20 @@ const FINDING_FIELDS =
   "findings: [{ severity: \"blocking\" | \"improvement\" | \"suggestion\" | \"question\" | \"refuted\", title, problem, file?, line?, " +
   "proof?: { kind: \"failing_test\" | \"rule\" | \"scenario\", ref, detail? }, fix, answerOptions? }]";
 
+export const FINDING_TEXT_RULES = [
+  "Escreva cada achado para uma pessoa que vai decidir pelo painel, sem abrir o código e sem saber programar:",
+  "- title: uma linha com o defeito como quem usa o sistema o vê (\"A descrição do PR não diz qual mudança " +
+    "corrigiu o teste da entrada de mercadoria\"), não como o código o chama.",
+  "- problem: o problema em português do dia a dia, 2 a 4 frases curtas: o que está errado, em que situação aparece " +
+    "e o que acontece se ficar assim (quem é afetado, o que quebra ou piora).",
+  "- Em title e problem, NUNCA: código de commit (e6cfac8da), número de achado (f52), nome de função, de arquivo " +
+    "ou de variável, termo de teste ou de git (commit, describe, mock, stub, thread, hunk, HEAD, rebase). Diga o que a coisa " +
+    "faz: \"o teste da tela de entrada de mercadoria\", não \"a describe do seletor\"; \"a resposta no comentário do " +
+    "PR\", não \"a thread\"; \"uma mudança\", não \"um commit\". O servidor recusa title e problem com código de commit ou número de achado.",
+  "- O que é técnico (commit, arquivo:linha, nome de função, comando) vai em file, line, proof e fix, onde a IA do " +
+    "autor lê.",
+];
+
 function classification(): string {
   return [
     "Classifique cada achado:",
@@ -177,10 +191,7 @@ function classification(): string {
       "rodada seguinte. O ciclo segue com o resto.",
     "- refuted: achado que a verificação derrubou (fica só no histórico).",
     "",
-    "Escreva cada achado para uma pessoa que vai decidir pelo painel, sem abrir o código:",
-    "- title: um rótulo curto, uma linha.",
-    "- problem: o problema em português claro, 2 a 4 frases: o que está errado, em que situação aparece e o que " +
-      "acontece se ficar assim (quem é afetado, o que quebra ou piora). Nada de jargão solto nem só o nome da função.",
+    ...FINDING_TEXT_RULES,
     "- fix: como resolver, de forma concreta: o que mudar, em qual arquivo/função e o resultado esperado — o bastante " +
       "para a IA do autor aplicar sem adivinhar. Obrigatório em todo blocking, improvement e suggestion.",
     "- answerOptions: obrigatório em question: 2 ou 3 respostas concretas para a pessoa escolher no painel, cada uma " +
@@ -345,6 +356,7 @@ export function reviewerDeltaPrompt(r: Review): string {
       "reviewerReply), dropped (você aceita a contestação do autor).",
     `4. Achado novo só entra se a PRÓPRIA correção criou o bug: marque introducedInRound: ${r.round}. Qualquer outro achado ` +
       "novo é recusado pelo servidor (a lista é fechada).",
+    ...FINDING_TEXT_RULES,
     `5. Publique a rodada no GitHub: gh pr review ${r.prNumber} --request-changes --body "<vereditos>" se sobrar bloqueante ` +
       `aberto; senão gh pr review ${r.prNumber} --comment --body "<vereditos>".`,
     ghReviewFallback(TOOL_SUBMIT),
