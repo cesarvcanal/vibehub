@@ -82,6 +82,12 @@ describe("prompts da revisão: achado explicado", () => {
     expect(text).toMatch(/O que é técnico[^\n]*vai em file, line, proof e fix/);
   });
 
+  it("da rodada 2 em diante, o achado novo que a correção criou segue a mesma regra de escrita", () => {
+    const text = reviewerDeltaPrompt({ ...review(), round: 2, reviewedSha: "a".repeat(40) });
+    expect(text).toMatch(/Em title e problem, NUNCA: código de commit[^\n]*número de achado[^\n]*nome de função/);
+    expect(text).toMatch(/O que é técnico[^\n]*vai em file, line, proof e fix/);
+  });
+
   it("o autor recebe o problema e como resolver de cada sugestão pedida", () => {
     const f: Finding = {
       id: "f1", severity: "suggestion", title: "cache sem teto", status: "open", introducedInRound: 1,
