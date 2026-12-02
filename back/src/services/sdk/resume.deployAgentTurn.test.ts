@@ -125,7 +125,7 @@ afterEach(async () => {
   manager.setDriverSpawnerForTesting(null);
   vi.doUnmock("../board/workspace.js");
   vi.doUnmock("../board/outbox.js");
-  await rm(dir, { recursive: true, force: true });
+  await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });
 });
 
 describe("deploy no meio de uma ordem do maestro (card a28ffa23)", () => {
