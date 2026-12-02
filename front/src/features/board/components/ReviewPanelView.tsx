@@ -6,7 +6,8 @@ import { Button } from "@/components/ui/button";
 import type { Finding, FindingDecision, FindingSeverity, Review, ReviewFleetRun, ReviewPhase, ReviewWorking } from "@/api/types";
 import type { RunAgentDetail } from "@/features/board/components/ReviewFleet";
 import type { RunConversationRead } from "@/features/board/types/reviewConversation";
-import { ENTER, ReviewConversation } from "@/features/board/components/ReviewConversation";
+import { ReviewAgentsTab } from "@/features/review/components/ReviewAgentsTab";
+import { ReviewReportTab } from "@/features/review/components/ReviewReportTab";
 import { FOLDED_TEXT_MIN_CHARS, FoldedTextToggle } from "@/components/FoldedTextToggle";
 import { cardHref } from "@/features/board/lib/board";
 import {
@@ -29,8 +30,10 @@ import type { FindingOrigin, FindingProgress, FindingProgressSummary } from "@/f
  * this draws — which is what lets every state be seen in the Storybook without a back-end.
  */
 
-export type ReviewTab = "agents" | "findings";
+export type ReviewTab = "agents" | "findings" | "report";
 type Tab = ReviewTab;
+
+const ENTER = "animate-in fade-in-0 slide-in-from-bottom-2 duration-300 ease-out motion-reduce:animate-none";
 
 /** A banner over the footer's buttons: what the last merge click came to. */
 export interface PanelNotice {
@@ -51,6 +54,7 @@ export interface ReviewPanelViewProps {
   notice?: PanelNotice | null;
   onMerge: () => void;
   onRetry: () => void;
+  onRerun: () => void;
   onCancel: () => void;
   onDecide: (finding: Finding, decision: FindingDecision, answer?: string) => void;
   /** What to do with open suggestions: `apply` goes to the author's AI, `skip` leaves the list. */
@@ -69,7 +73,7 @@ const NO_FLEET: ReviewFleetRun[] = [];
 
 export function ReviewPanelView(props: ReviewPanelViewProps) {
   const {
-    review, working, fleet = NO_FLEET, nameOf, actions, busy, mergeBusy, notice, onMerge, onRetry, onCancel, onDecide, onDecideSuggestions, onClose,
+    review, working, fleet = NO_FLEET, nameOf, actions, busy, mergeBusy, notice, onMerge, onRetry, onRerun, onCancel, onDecide, onDecideSuggestions, onClose,
     initialTab, conversations, onAgentsTabShown, agentDetail,
   } = props;
   const t = useT();
@@ -82,7 +86,7 @@ export function ReviewPanelView(props: ReviewPanelViewProps) {
   const waitingOnPeople = progressSummary.withHuman;
   const decisionsHere = actions.decide ? waitingOnPeople : 0;
   const [chosen, setTab] = React.useState<Tab | null>(initialTab ?? null);
-  const tab: Tab = chosen ?? (decisionsHere > 0 ? "findings" : "agents");
+  const tab: Tab = chosen ?? "agents";
   React.useEffect(() => onAgentsTabShown?.(tab === "agents"), [onAgentsTabShown, tab]);
   // The author's AI is on a PR that was ready: what it pushes goes back to the reviewer, so the merge
   // waits for it to finish instead of racing it.
@@ -149,11 +153,28 @@ export function ReviewPanelView(props: ReviewPanelViewProps) {
           </span>
           {decisionsHere > 0 ? <span aria-label={t("review.tab.decisions", { n: decisionsHere })} className="h-1.5 w-1.5 rounded-full bg-sky-400" /> : null}
         </TabButton>
+        <TabButton active={tab === "report"} onClick={() => setTab("report")}>
+          {t("review.tab.report")}
+        </TabButton>
       </div>
 
       <div role="tabpanel" hidden={tab !== "agents"} className={cn("min-h-0 flex-1 flex-col", tab === "agents" ? "flex" : "hidden")}>
-        <ReviewConversation review={review} working={working} fleet={fleet} conversations={conversations} nameOf={nameOf} agentDetail={agentDetail} />
+        <ReviewAgentsTab
+          review={review}
+          working={working}
+          fleet={fleet}
+          conversations={conversations}
+          agentDetail={agentDetail}
+          rerun={actions.rerun}
+          busy={busy || mergeBusy}
+          onRerun={onRerun}
+        />
       </div>
+      {tab === "report" ? (
+        <div role="tabpanel" className="min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden [overflow-wrap:anywhere]">
+          <ReviewReportTab review={review} fleet={fleet} progressSummary={progressSummary} nameOf={nameOf} />
+        </div>
+      ) : null}
       <div role="tabpanel" hidden={tab !== "findings"} className={cn("min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden [overflow-wrap:anywhere]", tab !== "findings" && "hidden")}>
         <FindingsList
           review={review}

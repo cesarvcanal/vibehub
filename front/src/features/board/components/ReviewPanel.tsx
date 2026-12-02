@@ -222,6 +222,7 @@ export function ReviewPanel({ cardId, prNumber: pr, onClose }: {
       notice={noticeOf(mergeNote, t)}
       onMerge={() => merge.mutate()}
       onRetry={() => act.mutate({ path: "retry" })}
+      onRerun={() => act.mutate({ path: "rounds" })}
       onCancel={cancel}
       onDecide={(finding, decision, answer) => act.mutate({ path: "decide", body: { findingId: finding.id, decision, answer } })}
       onDecideSuggestions={(choice, done) => act.mutate({ path: "suggestions", body: choice }, { onSuccess: done })}

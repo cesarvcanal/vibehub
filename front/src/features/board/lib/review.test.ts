@@ -6,8 +6,6 @@ import {
   REVIEW_MAX_ROUNDS,
   cardReviewKey,
   cardPeopleKey,
-  conversationRows,
-  type ConversationRow,
   findingCounts,
   findingIsOpen,
   githubAuthor,
@@ -27,7 +25,7 @@ import {
   summaryForPr,
   visiblePrs,
 } from "@/features/board/lib/review";
-import type { CardPr, Finding, MergeGate, Person, Review, ReviewFleetRun, ReviewSummary } from "@/api/types";
+import type { CardPr, Finding, MergeGate, Person, Review, ReviewSummary } from "@/api/types";
 
 function pr(number: number, openedAt: number, base = "dev"): CardPr {
   return { number, url: `https://github.com/acme/x/pull/${number}`, base, branch: "card/x", openedAt };
@@ -352,6 +350,26 @@ describe("reviewActions", () => {
     expect(reviewActions(open, as("coa"))).toMatchObject({ retry: true, cancel: true, request: true, decide: false });
   });
 
+  it.each([
+    ["pronta", "open", { phase: "ready" as const }],
+    ["em impasse", "open", { phase: "impasse" as const, impasseReason: "rodadas" }],
+    ["esperando decisão das dúvidas", "open", { phase: "reviewing" as const, round: 2, lastSubmitRound: 2 }],
+    ["com o revisor trabalhando", "waiting", { phase: "reviewing" as const, round: 2, lastSubmitRound: 1 }],
+    ["com o autor corrigindo", "waiting", { phase: "fixing" as const }],
+    ["mergeada", "hidden", { phase: "merged" as const }],
+    ["cancelada", "hidden", { phase: "cancelled" as const }],
+  ])("rodar os agentes de novo, com a revisão %s, fica %s para o revisor", (_case, expected, state) => {
+    expect(reviewActions(full(state), as("rev")).rerun).toBe(expected);
+  });
+
+  it("rodar os agentes de novo é do revisor, de quem mergeia, do co-autor ou do dono; o autor não vê", () => {
+    const ready = full({ phase: "ready", coauthorUserId: "coa" });
+    for (const id of ["rev", "mer", "coa"]) expect({ id, rerun: reviewActions(ready, as(id)).rerun }).toEqual({ id, rerun: "open" });
+    expect(reviewActions(ready, as("own", true)).rerun).toBe("open");
+    expect(reviewActions(ready, as("aut")).rerun).toBe("hidden");
+    expect(reviewActions(ready, null).rerun).toBe("hidden");
+  });
+
   it("deciding is the reviewer's or an owner's, while the review is open to decisions", () => {
     expect(reviewActions(full(), as("rev")).decide).toBe(true);
     expect(reviewActions(full(), as("own", true)).decide).toBe(true);
@@ -399,7 +417,9 @@ describe("reviewActions", () => {
   });
 
   it("nobody signed in can do anything", () => {
-    expect(reviewActions(full({ phase: "ready" }), null)).toEqual({ decide: false, retry: false, cancel: false, merge: false, request: false });
+    expect(reviewActions(full({ phase: "ready" }), null)).toEqual({
+      decide: false, retry: false, cancel: false, merge: false, request: false, rerun: "hidden",
+    });
   });
 });
 
@@ -469,74 +489,6 @@ describe("reviewTurn", () => {
   });
 });
 
-describe("conversationRows", () => {
-  const rowText = (row: ConversationRow) =>
-    row.kind === "round" ? `#${row.round}` : row.kind === "fleet" ? `fleet:${row.runs.map((run) => run.runId).join(",")}` : row.event.text;
-
-  it("a divider before the first line of each round, then the lines in order", () => {
-    const log = [
-      { at: 1, round: 1, who: "system" as const, text: "início" },
-      { at: 2, round: 1, who: "reviewer" as const, text: "r1" },
-      { at: 3, round: 2, who: "author" as const, text: "a1" },
-      { at: 4, round: 2, who: "reviewer" as const, text: "r2" },
-    ];
-    expect(conversationRows(log, new Map()).map(rowText)).toEqual(["#1", "início", "r1", "#2", "a1", "r2"]);
-  });
-
-  it("an AI line with findings becomes its summary, then its findings as one group of messages, in order", () => {
-    const log = [
-      { at: 1, round: 1, who: "reviewer" as const, text: "achei duas coisas", items: [{ id: "f1", status: "open" as const, isNew: true }, { id: "f2", status: "open" as const, isNew: true }] },
-      { at: 2, round: 1, who: "author" as const, text: "corrigi", items: [{ id: "f1", status: "fixed" as const, reply: "feito", commit: "abc1234" }] },
-    ];
-    const rows = conversationRows(log, new Map());
-    expect(rows.map((row) => (row.kind === "items" ? `${row.event.who}:${row.event.items!.map((item) => item.id).join(",")}` : rowText(row))))
-      .toEqual(["#1", "achei duas coisas", "reviewer:f1,f2", "corrigi", "author:f1"]);
-    // The summary and its findings are the same line: same index, so they animate (or not) together.
-    expect(rows.flatMap((row) => (row.kind === "line" || row.kind === "items" ? [row.index] : []))).toEqual([0, 0, 1, 1]);
-    const keys = rows.map((r) => r.key);
-    expect(new Set(keys).size).toBe(keys.length);
-  });
-
-  it("system and human lines are not split: no findings group follows them", () => {
-    const log = [{ at: 1, round: 1, who: "human" as const, by: "albert", text: "Decisão humana em f6: retira.", items: [{ id: "f6", status: "dropped" as const }] }];
-    const rows = conversationRows(log, new Map());
-    expect(rows.map((r) => r.kind)).toEqual(["round", "line"]);
-  });
-
-  describe("with the reviewer's agent fleet", () => {
-    const fleetRun = (runId: string): ReviewFleetRun => ({ runId, name: "vibehub-pr-analysis", phases: [], total: 0, done: 0, at: 1, finished: true, agents: [] });
-
-    it("the agents of a round speak before the reviewer's line of that round, after what the server said", () => {
-      const log = [
-        { at: 1, round: 1, who: "system" as const, text: "início" },
-        { at: 2, round: 1, who: "reviewer" as const, text: "r1" },
-        { at: 3, round: 1, who: "author" as const, text: "a1" },
-        { at: 4, round: 2, who: "system" as const, text: "rodada 2" },
-        { at: 5, round: 2, who: "reviewer" as const, text: "r2" },
-      ];
-      const fleets = new Map([[1, [fleetRun("wf_1")]], [2, [fleetRun("wf_2")]]]);
-      expect(conversationRows(log, fleets).map(rowText)).toEqual(["#1", "início", "fleet:wf_1", "r1", "a1", "#2", "rodada 2", "fleet:wf_2", "r2"]);
-    });
-
-    it("agents still working, before the reviewer spoke, close the round they belong to", () => {
-      const log = [{ at: 1, round: 1, who: "system" as const, text: "início" }];
-      expect(conversationRows(log, new Map([[1, [fleetRun("wf_1")]]])).map(rowText)).toEqual(["#1", "início", "fleet:wf_1"]);
-    });
-
-    it("a round that only the agents opened gets its divider, in round order", () => {
-      const log = [{ at: 1, round: 2, who: "system" as const, text: "rodada 2" }];
-      const fleets = new Map([[3, [fleetRun("wf_3")]], [1, [fleetRun("wf_1")]]]);
-      expect(conversationRows(log, fleets).map(rowText)).toEqual(["#1", "fleet:wf_1", "#2", "rodada 2", "#3", "fleet:wf_3"]);
-    });
-  });
-
-  it("an empty log has no rows, and every key is unique", () => {
-    expect(conversationRows([], new Map())).toEqual([]);
-    const same = [{ at: 5, round: 1, who: "system" as const, text: "x" }, { at: 5, round: 1, who: "system" as const, text: "x" }];
-    const keys = conversationRows(same, new Map()).map((r) => r.key);
-    expect(new Set(keys).size).toBe(keys.length);
-  });
-});
 
 describe("requestedAtText", () => {
   it("dá a hora de São Paulo, qualquer que seja o fuso do navegador", () => {

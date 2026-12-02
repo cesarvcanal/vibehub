@@ -19,7 +19,7 @@ const PEOPLE: Record<string, string> = { "u-albert": "albert", "u-mussa": "mussa
 const nameOf = (id: string | undefined) => (id ? PEOPLE[id] ?? id : "—");
 
 const NOBODY: ReviewWorking = { author: false, reviewer: false };
-const NO_ACTIONS: ReviewActions = { decide: false, retry: false, cancel: false, merge: false, request: false };
+const NO_ACTIONS: ReviewActions = { decide: false, retry: false, cancel: false, merge: false, request: false, rerun: "hidden" };
 
 const f = (o: Partial<Finding> & Pick<Finding, "id" | "title">): Finding => ({
   severity: "suggestion", status: "open", introducedInRound: 1, ...o,
@@ -128,6 +128,7 @@ const base: ReviewPanelViewProps = {
   notice: null,
   onMerge: () => {},
   onRetry: () => {},
+  onRerun: () => {},
   onCancel: () => {},
   onDecide: () => {},
   onDecideSuggestions: (_choice, done) => done(),
@@ -439,7 +440,7 @@ export const Impasse: Story = {
       findings: FINDINGS.map((x) => (x.id === "f2" ? { ...x, status: "contested" as const, authorReply: "o limite é do navegador, não do código" } : x)),
       log: ROUND1,
     }),
-    actions: { decide: true, retry: false, cancel: true, merge: false, request: true },
+    actions: { decide: true, retry: false, cancel: true, merge: false, request: true, rerun: "open" },
   },
 };
 
@@ -479,7 +480,7 @@ export const ImpasseLongo: Story = {
         },
       ],
     }),
-    actions: { decide: true, retry: false, cancel: true, merge: false, request: true },
+    actions: { decide: true, retry: false, cancel: true, merge: false, request: true, rerun: "open" },
   },
 };
 
