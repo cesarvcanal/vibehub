@@ -341,6 +341,11 @@ export interface ReviewActions {
 
 export type RerunAvailability = "open" | "waiting" | "hidden";
 
+function rerunAvailabilityOf(canRerun: boolean, turnOpen: boolean): RerunAvailability {
+  if (!canRerun) return "hidden";
+  return turnOpen ? "waiting" : "open";
+}
+
 /**
  * Who sees which button — the server's rules (`routes/reviews.ts`), so the panel never offers one
  * that would answer 403/409:
@@ -376,13 +381,12 @@ export function reviewActions(
   const approveStuck = phase === "ready" && review.approvePending === true;
   const gateFailed = phase === "ready" && mergeGateOf(review)?.state === "failed";
   const turnOpen = phase === "fixing" || (phase === "reviewing" && review.lastSubmitRound !== review.round);
-  const keepsWorkGoing = isReviewer || isMerger || isCoauthor || me.isOwner;
-  const rerun: RerunAvailability = !keepsWorkGoing || !reviewIsOpen(phase) ? "hidden" : turnOpen ? "waiting" : "open";
+  const canRestartTurn = isReviewer || isMerger || isCoauthor || me.isOwner;
   return {
-    rerun,
+    rerun: rerunAvailabilityOf(canRestartTurn && reviewIsOpen(phase), turnOpen),
     merge: hasRole && phase === "ready",
     decide: (isReviewer || me.isOwner) && (reviewIsWorking(phase) || phase === "impasse"),
-    retry: (isReviewer || isMerger || isCoauthor || me.isOwner) && (failedImpasse || approveStuck || gateFailed || turnOpen),
+    retry: canRestartTurn && (failedImpasse || approveStuck || gateFailed || turnOpen),
     cancel: (hasRole || me.isOwner) && reviewIsOpen(phase),
     request: (hasRole || me.isOwner) && reviewIsOpen(phase),
   };

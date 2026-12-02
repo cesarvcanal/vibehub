@@ -1,4 +1,4 @@
-import { ANALYSIS_DIMENSIONS, type FindingSeverity, type Review, type ReviewFleetRun } from "@/api/types";
+import { ANALYSIS_DIMENSIONS, type Finding, type FindingSeverity, type Review, type ReviewFleetRun } from "@/api/types";
 import { BADGE_TEXT, Badge, type BadgeTone } from "@/components/ui/badge";
 import { Markdown } from "@/features/board/components/ChatView";
 import { ToneAvatar } from "@/features/board/components/FleetChat";
@@ -34,7 +34,7 @@ export function ReviewReportTab({
   const stillOpen = review.findings.filter(findingIsOpen);
   return (
     <div data-testid="review-report" className="space-y-4 py-1 pr-1 text-xs">
-      <Verdict review={review} openCount={stillOpen.length} />
+      <Verdict review={review} stillOpen={stillOpen} />
       <section className="space-y-1.5">
         <h4 className="text-[13px] font-semibold">{t("review.report.dimensions")}</h4>
         <DimensionGrid runs={latestRuns} />
@@ -70,9 +70,9 @@ function verdictText(review: Review, blockingOpen: number, t: Translate): string
   return blockingOpen > 0 ? t("review.report.verdict.blocking", { n: blockingOpen }) : t("review.report.verdict.open");
 }
 
-function Verdict({ review, openCount }: { review: Review; openCount: number }) {
+function Verdict({ review, stillOpen }: { review: Review; stillOpen: Finding[] }) {
   const t = useT();
-  const blockingOpen = review.findings.filter((finding) => finding.severity === "blocking" && findingIsOpen(finding)).length;
+  const blockingOpen = stillOpen.filter((finding) => finding.severity === "blocking").length;
   const approved = review.phase === "ready" || review.phase === "merged";
   return (
     <div
@@ -81,7 +81,7 @@ function Verdict({ review, openCount }: { review: Review; openCount: number }) {
     >
       <p className={cn("text-[13px] font-semibold", approved ? "text-emerald-300" : "text-foreground")}>{verdictText(review, blockingOpen, t)}</p>
       <p className="mt-0.5 text-muted-foreground">
-        {t("review.report.meta", { round: review.round, total: review.findings.length, resolved: review.findings.length - openCount })}
+        {t("review.report.meta", { round: review.round, total: review.findings.length, resolved: review.findings.length - stillOpen.length })}
       </p>
     </div>
   );

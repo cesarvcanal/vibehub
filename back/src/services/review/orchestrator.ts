@@ -1343,24 +1343,24 @@ export async function retryReview(reviewId: string, by: string): Promise<Review>
 }
 
 export async function requestFleetRound(reviewId: string, by: string): Promise<Review> {
-  const after = await mutateReview(reviewId, (r) => {
-    if (r.phase === "merged" || r.phase === "cancelled") {
-      throw new Error(`revisao_encerrada: a revisão está em ${r.phase}`);
+  const after = await mutateReview(reviewId, (review) => {
+    if (review.phase === "merged" || review.phase === "cancelled") {
+      throw new Error(`revisao_encerrada: a revisão está em ${review.phase}`);
     }
-    const reviewerRoundSubmitted = r.phase === "reviewing" && r.lastSubmitRound === r.round;
-    if (r.phase !== "ready" && r.phase !== "impasse" && !reviewerRoundSubmitted) {
-      throw new Error(`rodada_em_andamento: a vez está com ${r.phase === "fixing" ? "o autor" : "o revisor"} na rodada ${r.round}`);
+    const reviewerRoundSubmitted = review.phase === "reviewing" && review.lastSubmitRound === review.round;
+    if (review.phase !== "ready" && review.phase !== "impasse" && !reviewerRoundSubmitted) {
+      throw new Error(`rodada_em_andamento: a vez está com ${review.phase === "fixing" ? "o autor" : "o revisor"} na rodada ${review.round}`);
     }
-    r.lastSubmitRound = r.round;
-    r.round += 1;
-    r.fullFleetRound = r.round;
-    r.phase = "reviewing";
-    r.approvePending = undefined;
-    r.impasseReason = undefined;
-    r.nudges = 0;
-    delete r.usageLimitWait;
-    delete r.usageLimitResumes;
-    note(r, "human", `Rodar os agentes de novo: rodada ${r.round}, a frota lê o PR inteiro.`, { by });
+    review.lastSubmitRound = review.round;
+    review.round += 1;
+    review.fullFleetRound = review.round;
+    review.phase = "reviewing";
+    review.approvePending = undefined;
+    review.impasseReason = undefined;
+    review.nudges = 0;
+    delete review.usageLimitWait;
+    delete review.usageLimitResumes;
+    note(review, "human", `Rodar os agentes de novo: rodada ${review.round}, a frota lê o PR inteiro.`, { by });
   });
   cancelUsageResume(reviewId);
   logger.info({ audit: true, action: "review.fleet_round", review: reviewId, round: after.round, by }, "PR review: fleet round requested");

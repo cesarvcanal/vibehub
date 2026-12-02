@@ -296,6 +296,8 @@ export async function reviewRoutes(app: FastifyInstance): Promise<void> {
     return { review, user };
   }
   const isOwner = (u: PublicUser) => u.role === "owner";
+  const canRestartReviewTurn = (review: Review, user: PublicUser) =>
+    [review.reviewerUserId, review.mergerUserId, review.coauthorUserId].includes(user.id) || isOwner(user);
 
   app.post<{ Params: { id: string }; Body: { findingId?: unknown; decision?: unknown; answer?: unknown } }>(
     "/api/reviews/:id/decide", { preHandler: requireSession },
@@ -322,10 +324,7 @@ export async function reviewRoutes(app: FastifyInstance): Promise<void> {
   );
 
   app.post<{ Params: { id: string } }>("/api/reviews/:id/retry", { preHandler: requireSession }, async (req, reply) => {
-    const found = await reviewFor(
-      req.params.id, await requestUser(req),
-      (r, u) => [r.reviewerUserId, r.mergerUserId, r.coauthorUserId].includes(u.id) || isOwner(u), reply,
-    );
+    const found = await reviewFor(req.params.id, await requestUser(req), canRestartReviewTurn, reply);
     if (!found) return;
     try {
       return await reply.send({ review: await retryReview(found.review.id, found.user.username) });
@@ -335,10 +334,7 @@ export async function reviewRoutes(app: FastifyInstance): Promise<void> {
   });
 
   app.post<{ Params: { id: string } }>("/api/reviews/:id/rounds", { preHandler: requireSession }, async (req, reply) => {
-    const found = await reviewFor(
-      req.params.id, await requestUser(req),
-      (r, u) => [r.reviewerUserId, r.mergerUserId, r.coauthorUserId].includes(u.id) || isOwner(u), reply,
-    );
+    const found = await reviewFor(req.params.id, await requestUser(req), canRestartReviewTurn, reply);
     if (!found) return;
     try {
       return await reply.send({ review: await requestFleetRound(found.review.id, found.user.username) });
