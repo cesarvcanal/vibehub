@@ -426,6 +426,25 @@ describe("CardTerminalView — which chat the Chat tab mounts (the INSTALL flag,
     await waitFor(() => expect(screen.queryByTestId("account-loan-notice")).toBeNull());
   });
 
+  it("aberto por link direto, o Voltar também tira o aviso: vale o card devolvido, não o da abertura", async () => {
+    serveFeaturesOn();
+    const loan = { originalCardAccountSlug: "albert", originalEffectiveAccount: "albert", renewsAt: 1, exhausted: [] };
+    const base = mockGet.getMockImplementation() as (url: string) => Promise<unknown>;
+    mockGet.mockImplementation((url: string) => (url === "/cards/c1"
+      ? Promise.resolve({ card: card({ accountSlug: "cesar", accountLoan: loan }) })
+      : base(url)));
+    mockPost.mockImplementation((url: string) => (url === "/cards/c1/account-return"
+      ? Promise.resolve({ card: card({ openedAt: 10, accountSlug: "albert" }), session: "restarted" })
+      : Promise.resolve({ card: card({ openedAt: 10, accountSlug: "cesar", accountLoan: loan }) })));
+    writeCardMode("c1", "chat");
+    renderApp(<CardTerminalView project={project} cardId="c1" onBack={vi.fn()} />);
+
+    await userEvent.click(await screen.findByRole("button", { name: "Back to albert" }));
+
+    await waitFor(() => expect(mockPost).toHaveBeenCalledWith("/cards/c1/account-return"));
+    await waitFor(() => expect(screen.queryByTestId("account-loan-notice")).toBeNull());
+  });
+
   it("card sem empréstimo de conta não mostra o aviso", async () => {
     serveFeaturesOn();
     renderWithCache([card({ openedAt: 10, accountSlug: "cesar" })], testQueryClient(), "chat");
