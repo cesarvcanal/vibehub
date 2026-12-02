@@ -3433,6 +3433,25 @@ describe("gate do merge rodado quando a revisão fica pronta", () => {
     expect(notice?.text).not.toMatch(/vezes|Tentar de novo/);
   });
 
+  it.each([
+    { scenario: "o repositório sem o script verify:changed", verdict: { passed: false, output: "sem script", noVerifyScript: true as const }, conflicting: false, reason: /não tem o script verify:changed/ },
+    { scenario: "testes do merge vermelhos", verdict: RED, conflicting: false, reason: /a IA do autor está corrigindo/ },
+    { scenario: "o PR em conflito com a base", verdict: RED, conflicting: true, reason: /a IA do autor está trazendo dev para a branch/ },
+  ])("pronta e sem nada em pé, mas com $scenario: a situação diz que o merge está parado, sem prometer que sai sozinho", async ({ verdict, conflicting, reason }) => {
+    const o = await load();
+    const { review } = await started(o);
+    prHeadNow = SHA1;
+    githubPr.mergeable = conflicting ? "CONFLICTING" : "MERGEABLE";
+    mergeGateVerdict.answer = verdict;
+    await o.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [], headSha: SHA1, summary: "limpo" });
+    await vi.waitFor(async () => expect((await o.store.getReview(review.id))?.mergeGate?.state).toBe("failed"));
+    const situation = o.orch.reviewToolAnswer((await o.store.getReview(review.id))!, "author", 1).next;
+    expect(situation).not.toMatch(/mergeia sozinho/);
+    expect(situation).toMatch(/^pronto, mas o merge está parado: /);
+    expect(situation).toMatch(reason);
+    expect(situation).not.toMatch(/PR #7|\.$/);
+  });
+
   it("verificação que não rodou (worktree do autor fora do commit aprovado) não vira teste vermelho, nem ordem de correção ao autor", async () => {
     const o = await load();
     const { author, review } = await started(o);
