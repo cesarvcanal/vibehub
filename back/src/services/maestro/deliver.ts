@@ -472,7 +472,6 @@ export function parsePushAndPr(
   return { ok: false, stage, output, ...(err?.[2] ? { prUrl: err[2] } : {}) };
 }
 
-/** Parses the merge-only PR lookup into the PR url and its head, or a staged error. PURE. */
 export function parseResolvePr(
   stdout: string, reviewedSha: string,
 ):
@@ -1152,34 +1151,34 @@ async function runDelivery(cardId: string, opts: DeliverOpts): Promise<DeliverRe
       buildResolvePrScript(container, token, cwd, source, target),
       { timeoutMs: 120_000 },
     );
-    const found = parseResolvePr(out.stdout, expectedHead);
-    if (found.found === "merged") {
+    const resolvedPr = parseResolvePr(out.stdout, expectedHead);
+    if (resolvedPr.found === "merged") {
       logger.info(
         { audit: true, action: "maestro.deliver", card: card.worktreeSlug, merged: true, mergeOnly, pin: expectedHead, by: opts.by },
         "merge-only deliver found the PR already merged at the reviewed commit",
       );
-      const headBranch = await afterPrMerged(card.id, found.prUrl, target, source, opts.connectionId);
-      return { prUrl: found.prUrl, merged: true, reason: "merged", branch: target, cardBranch: source, ...lock, headBranch };
+      const headBranch = await afterPrMerged(card.id, resolvedPr.prUrl, target, source, opts.connectionId);
+      return { prUrl: resolvedPr.prUrl, merged: true, reason: "merged", branch: target, cardBranch: source, ...lock, headBranch };
     }
-    if (found.found === "none") {
+    if (resolvedPr.found === "none") {
       logger.info(
-        { audit: true, action: "maestro.deliver", card: card.worktreeSlug, stage: found.stage, merged: false, mergeOnly, by: opts.by },
+        { audit: true, action: "maestro.deliver", card: card.worktreeSlug, stage: resolvedPr.stage, merged: false, mergeOnly, by: opts.by },
         "merge-only deliver found no PR to merge",
       );
       const missingPr = `nenhum PR aberto de ${source} para ${target}, nem mergeado no commit ${expectedHead.slice(0, 7)}`;
-      const output = found.stage === "nopr" ? missingPr : cleanOutput(found.output) || undefined;
+      const output = resolvedPr.stage === "nopr" ? missingPr : cleanOutput(resolvedPr.output) || undefined;
       return { merged: false, reason: "pr_failed", branch: target, cardBranch: source, ...lock, output };
     }
-    prUrl = found.prUrl;
-    if (found.headSha !== expectedHead) {
+    prUrl = resolvedPr.prUrl;
+    if (resolvedPr.headSha !== expectedHead) {
       logger.info(
         { audit: true, action: "maestro.deliver", card: card.worktreeSlug, merged: false, reason: "head_moved",
-          head: found.headSha, reviewed: expectedHead, by: opts.by },
+          head: resolvedPr.headSha, reviewed: expectedHead, by: opts.by },
         "merge-only deliver refused: the PR moved past the reviewed commit",
       );
       return {
         prUrl, merged: false, reason: "head_moved", branch: target, cardBranch: source, ...lock,
-        output: `o PR está em ${found.headSha.slice(0, 7)}, a revisão aprovou ${expectedHead.slice(0, 7)}`,
+        output: `o PR está em ${resolvedPr.headSha.slice(0, 7)}, a revisão aprovou ${expectedHead.slice(0, 7)}`,
       };
     }
   } else {
