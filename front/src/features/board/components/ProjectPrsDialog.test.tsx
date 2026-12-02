@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act, configure, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { renderApp, setupState } from "@/test/render";
+import { renderApp, setupState, testQueryClient } from "@/test/render";
 import type { ProjectPull } from "@/api/types";
 import { toast } from "sonner";
 import { RECONNECT_JITTER, RECONNECT_MAX_MS } from "@/features/board/lib/reconnect";
@@ -210,6 +210,43 @@ describe("ProjectPrsDialog", () => {
     expect(screen.getByText("Comes from a fork")).toBeInTheDocument();
     expect(screen.getByText("Analysing")).toBeInTheDocument();
     expect(post).not.toHaveBeenCalled();
+  });
+
+  it("a PR already under analysis asks for the next round right in the list, without opening the card", async () => {
+    serve([pull(636, { analysisCardId: "c7" })]);
+    post.mockResolvedValue({ round: 3, delivered: true });
+    const onOpenCard = open();
+
+    await userEvent.click(await screen.findByRole("button", { name: "Analyse what changed in PR #636" }));
+
+    await waitFor(() => expect(post).toHaveBeenCalledWith("/cards/c7/analysis/rounds"));
+    expect(toast.success).toHaveBeenCalledWith(
+      "Round 3 of PR #636 requested: the analysis reads what changed since the last round", expect.anything(),
+    );
+    expect(onOpenCard).not.toHaveBeenCalled();
+    expect(screen.getByTestId("project-prs-dialog")).toBeInTheDocument();
+  });
+
+  it("the round asked in the list makes the open analysis panel read the analysis again", async () => {
+    serve([pull(636, { analysisCardId: "c7" })]);
+    post.mockResolvedValue({ round: 2, delivered: true });
+    const queryClient = testQueryClient();
+    const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+    renderApp(<ProjectPrsDialog projectId="p1" open onOpenChange={() => {}} onOpenCard={vi.fn()} />, { queryClient });
+
+    await userEvent.click(await screen.findByRole("button", { name: "Analyse what changed in PR #636" }));
+
+    await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ["card-analysis", "c7"] }));
+  });
+
+  it("a refused round says why in the list (no new commits since the last round)", async () => {
+    serve([pull(636, { analysisCardId: "c7" })]);
+    post.mockRejectedValue(new Error("sem_commit_novo: head abc is the last analysed commit"));
+    open();
+
+    await userEvent.click(await screen.findByRole("button", { name: "Analyse what changed in PR #636" }));
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("The PR got no commits after the last round."));
   });
 
   it("a PR whose branch name vibehub refuses cannot be analysed, and says why", async () => {

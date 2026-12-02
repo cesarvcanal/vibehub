@@ -519,6 +519,40 @@ describe("NewCardDialog", () => {
       expect(onSubmit).toHaveBeenCalledWith({ projectId: "p1", title: "x" });
     });
 
+    it("com conta própria, a conta padrão do runner (a do César) aparece como opção e cria o card nela", async () => {
+      const { user, onSubmit } = setup({ ownAccountSlug: "personal" });
+      await user.click(screen.getByRole("button", { name: "Options" }));
+      await user.selectOptions(screen.getByLabelText("Claude account"), screen.getByRole("option", { name: /^the runner default/ }));
+      await user.type(screen.getByLabelText("Title"), "x");
+      await user.click(screen.getByRole("button", { name: "Create card" }));
+      expect(onSubmit).toHaveBeenCalledWith({ projectId: "p1", title: "x", accountSlug: null });
+    });
+
+    it("projeto que fixa conta não oferece a padrão, e trocar para ele depois de escolhê-la cria na conta mostrada", async () => {
+      const { user, onSubmit } = setup({
+        ownAccountSlug: "personal",
+        initialProjectId: null,
+        projects: [
+          { id: "p1", name: "P1", repoFullName: "acme/p1", baseBranch: "dev", position: 0, createdAt: 1 },
+          { id: "p2", name: "P2", repoFullName: "acme/p2", baseBranch: "dev", position: 1, createdAt: 1, defaultAccountSlug: "personal" },
+        ],
+      });
+      await user.click(screen.getByRole("button", { name: "Options" }));
+      await user.selectOptions(screen.getByLabelText("Claude account"), screen.getByRole("option", { name: /^the runner default/ }));
+      await user.selectOptions(screen.getByLabelText("Project"), "p2");
+
+      expect(screen.queryByRole("option", { name: /^the runner default/ })).toBeNull();
+      await user.type(screen.getByLabelText("Title"), "x");
+      await user.click(screen.getByRole("button", { name: "Create card" }));
+      expect(onSubmit).toHaveBeenCalledWith({ projectId: "p2", title: "x" });
+    });
+
+    it("sem conta própria, a padrão do runner não se repete: a primeira opção já é ela", async () => {
+      const { user } = setup();
+      await user.click(screen.getByRole("button", { name: "Options" }));
+      expect(screen.getAllByRole("option", { name: /the runner default/ })).toHaveLength(1);
+    });
+
     it("ligado à conta embutida do runner (o César), 'herdar' mostra ela como dele", async () => {
       const { user } = setup({ ownAccountSlug: "default" });
       await user.click(screen.getByRole("button", { name: "Options" }));

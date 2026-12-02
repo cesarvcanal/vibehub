@@ -4,16 +4,10 @@ import { Button } from "@/components/ui/button";
 import type { AnalysisReadModel } from "@/api/types";
 import { boardApi } from "@/features/board/api";
 import { cardAnalysisKey } from "@/features/board/lib/analysis";
-import { analysisRoundRefusalCode } from "@/features/review/lib/analysisRounds";
-import { apiErrorMessage } from "@/lib/apiError";
-import { useT, type Translate } from "@/i18n";
+import { analysisRoundRefusalText } from "@/features/review/lib/analysisRounds";
+import { useT } from "@/i18n";
 
 const ROUND_BUTTON_CLASS = "h-7 shrink-0 gap-1.5 px-2.5 text-xs [&_svg]:size-3.5";
-
-function refusalText(err: unknown, t: Translate): string {
-  const code = analysisRoundRefusalCode(err);
-  return code ? t(`analysis.round.error.${code}`) : apiErrorMessage(err);
-}
 
 export function AnalysisRoundRequest({ cardId, read, cardWorking }: { cardId: string; read: AnalysisReadModel; cardWorking: boolean }) {
   const t = useT();
@@ -23,7 +17,7 @@ export function AnalysisRoundRequest({ cardId, read, cardWorking }: { cardId: st
     onSettled: () => queryClient.invalidateQueries({ queryKey: cardAnalysisKey(cardId) }),
   });
   const askedRound = read.analysis.nextRound;
-  const failure = requestRound.isError ? <p role="alert" className="whitespace-pre-wrap text-xs text-destructive">{refusalText(requestRound.error, t)}</p> : null;
+  const failure = requestRound.isError ? <p role="alert" className="whitespace-pre-wrap text-xs text-destructive">{analysisRoundRefusalText(requestRound.error, t)}</p> : null;
   if (askedRound) {
     const askedText = askedRound.sinceSha ? "analysis.round.requested" : "analysis.round.requestedWholePr";
     return (

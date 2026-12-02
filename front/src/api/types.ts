@@ -746,7 +746,7 @@ export interface NewCard {
   base?: string;
   /** Lock the card to that base: delivery is a PR against it, never a merge. */
   locked?: boolean;
-  accountSlug?: string;
+  accountSlug?: string | null;
   model?: string;
   resumeSessionId?: string;
 }

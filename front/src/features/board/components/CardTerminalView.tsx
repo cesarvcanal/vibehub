@@ -244,7 +244,7 @@ export function CardTerminalView({
   }, [open, needsOpen, cacheMiss, fetchingCard]);
 
   const card: BoardCard | null =
-    cards?.find((c) => c.id === cardId) ?? openMutation.data ?? fetchedCard ?? null;
+    cards?.find((c) => c.id === cardId) ?? fetchedCard ?? null;
   const queuedMergeOrder = card ? findQueuedMergeOrder(card) : undefined;
 
   /**

@@ -85,8 +85,10 @@ export function NewCardDialog({
   // "Your account" whenever the card lands on the person's: their own slug, or the default one
   // when the project does not point elsewhere.
   const landsOnOwn = Boolean(personalAccount) || (Boolean(ownAccountSlug) && !inheritedAccount);
+  const canPickDefaultAccount = Boolean(personalAccount) && !projectAccountSlug(selectedProject);
   const defaultBranch = projectBaseBranch(selectedProject);
   const [account, setAccount] = React.useState("");
+  const shownAccount = account === DEFAULT_ACCOUNT_SLUG && !canPickDefaultAccount ? "" : account;
   const [model, setModel] = React.useState("");
   const [branch, setBranch] = React.useState("");
   const [base, setBase] = React.useState("");
@@ -161,7 +163,7 @@ export function NewCardDialog({
     onSubmit({
       projectId,
       title: trimmed,
-      ...(account ? { accountSlug: account } : {}),
+      ...(shownAccount ? { accountSlug: shownAccount === DEFAULT_ACCOUNT_SLUG ? null : shownAccount } : {}),
       ...(model ? { model } : {}),
       ...(branch.trim() ? { branch: branch.trim() } : {}),
       ...(base.trim() ? { base: base.trim() } : {}),
@@ -310,7 +312,7 @@ export function NewCardDialog({
                 <select
                   id="new-card-account"
                   className={SELECT_CLASS}
-                  value={account}
+                  value={shownAccount}
                   onChange={(e) => setAccount(e.target.value)}
                 >
                   <option value="">
@@ -323,6 +325,9 @@ export function NewCardDialog({
                       inheritedAccount ?? DEFAULT_ACCOUNT_SLUG,
                     )}
                   </option>
+                  {canPickDefaultAccount ? (
+                    <option value={DEFAULT_ACCOUNT_SLUG}>{withPercent(defaultAccountLabel, DEFAULT_ACCOUNT_SLUG)}</option>
+                  ) : null}
                   {accounts.map((a) => (
                     <option key={a.slug} value={a.slug}>
                       {withPercent(accountLabel(a), a.slug)}
