@@ -4208,4 +4208,20 @@ describe("Rodar os agentes de novo: rodada pedida no painel", () => {
     });
     expect(after).toMatchObject({ phase: "impasse", impasseReason: "rodadas" });
   });
+
+  it("o pedido ao revisor não diz que o autor corrigiu nem fecha a lista", async () => {
+    const o = await load();
+    const { review } = await readyAtRound(o, 1);
+    await o.orch.requestFleetRound(review.id, "merger");
+    expect(lastText()).not.toContain("O autor respondeu à lista");
+    expect(lastText()).not.toContain("a lista é fechada");
+  });
+
+  it("a rodada pedida no painel aceita achado novo em qualquer ponto do PR", async () => {
+    const o = await load();
+    const { review } = await readyAtRound(o, 1);
+    await o.orch.requestFleetRound(review.id, "merger");
+    const after = await o.orch.submitReviewerRound(review.reviewerCardId, { round: 2, findings: [BLOCKER], headSha: SHA1, summary: "achou um bloqueante" });
+    expect(after.findings).toEqual([expect.objectContaining({ id: "f1", severity: "blocking", introducedInRound: 2 })]);
+  });
 });

@@ -926,7 +926,9 @@ export async function submitReviewerRound(
     const skipped = verdicts.filter(overridesHuman).map((v) => `${v.id} (${v.status})`);
     const applied = verdicts.filter((v) => !overridesHuman(v));
     const judged = applyReviewerVerdicts(r, applied);
-    const added = normalizeSubmittedFindings(payload.findings, r.round, r.findings).map((finding) => ({ ...finding, introducedAtSha: headSha }));
+    const requestedOnPanel = r.fullFleetRound === r.round;
+    const submitted = requestedOnPanel ? payload.findings.map((finding) => ({ ...finding, introducedInRound: r.round })) : payload.findings;
+    const added = normalizeSubmittedFindings(submitted, r.round, r.findings).map((finding) => ({ ...finding, introducedAtSha: headSha }));
     r.findings = [...judged, ...added];
     r.reviewedSha = headSha;
     r.prHeadSha = headSha;

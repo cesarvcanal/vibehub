@@ -315,10 +315,13 @@ export function reviewerDeltaPrompt(r: Review): string {
   const since = r.reviewedSha
     ? `git diff ${r.reviewedSha}..HEAD`
     : "o PR inteiro (não há sha da rodada anterior)";
+  const requestedOnPanel = r.fullFleetRound === r.round;
   return [
     header(r),
     reviewerIdentity(),
-    "O autor respondeu à lista da rodada anterior e empurrou as correções.",
+    requestedOnPanel
+      ? "Uma pessoa pediu no painel para rodar os agentes de novo: revise o PR inteiro outra vez, sem esperar correção do autor."
+      : "O autor respondeu à lista da rodada anterior e empurrou as correções.",
     rules(),
     "",
     FINDING_CLASSES,
@@ -327,9 +330,13 @@ export function reviewerDeltaPrompt(r: Review): string {
     `   git fetch origin && git reset --hard origin/${r.prBranch}`,
     "   e guarde o sha: git rev-parse HEAD",
     ...fleetStep(r),
-    `   Nesta rodada, use o resultado da frota para conferir a lista fechada e achar bug que a correção criou, olhando o que mudou desde a rodada anterior: ${since}`,
-    "   Confira cada item da lista fechada contra esse diff, contra a frota e contra a resposta do autor.",
-    "3. Lista fechada (dê um veredito para cada item):",
+    ...(requestedOnPanel
+      ? ["   Nesta rodada, use o resultado da frota para conferir cada item da lista abaixo e para achar o que ainda não foi achado, em qualquer ponto do PR."]
+      : [
+        `   Nesta rodada, use o resultado da frota para conferir a lista fechada e achar bug que a correção criou, olhando o que mudou desde a rodada anterior: ${since}`,
+        "   Confira cada item da lista fechada contra esse diff, contra a frota e contra a resposta do autor.",
+      ]),
+    `3. ${requestedOnPanel ? "Lista da revisão" : "Lista fechada"} (dê um veredito para cada item):`,
     lines(judged, "nenhum item em aberto"),
     ...(humanBlocked.length
       ? [
@@ -364,8 +371,10 @@ export function reviewerDeltaPrompt(r: Review): string {
       : []),
     "   Vereditos possíveis, e só estes: fixed (corrigido de verdade, conferido no diff), open (continua; diga o porquê em " +
       "reviewerReply), dropped (você aceita a contestação do autor).",
-    `4. Achado novo só entra se a PRÓPRIA correção criou o bug: marque introducedInRound: ${r.round}. Qualquer outro achado ` +
-      "novo é recusado pelo servidor (a lista é fechada).",
+    requestedOnPanel
+      ? `4. Achado novo entra em qualquer ponto do PR, com introducedInRound: ${r.round}; não repita item que já está na lista.`
+      : `4. Achado novo só entra se a PRÓPRIA correção criou o bug: marque introducedInRound: ${r.round}. Qualquer outro achado ` +
+        "novo é recusado pelo servidor (a lista é fechada).",
     ...FINDING_TEXT_RULES,
     `5. Publique a rodada no GitHub: gh pr review ${r.prNumber} --request-changes --body "<vereditos>" se sobrar bloqueante ` +
       `aberto; senão gh pr review ${r.prNumber} --comment --body "<vereditos>".`,
