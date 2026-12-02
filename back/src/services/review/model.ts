@@ -232,6 +232,7 @@ export interface Review {
   usageLimitResumes?: number;
   fleet?: { round: number; runs: ReviewFleetRun[] }[];
   lastSubmitRound?: number;
+  fullFleetRound?: number;
   lastRespondRound?: number;
   githubReviewId?: number;
   authorNotifiedAt?: number;

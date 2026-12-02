@@ -1342,6 +1342,32 @@ export async function retryReview(reviewId: string, by: string): Promise<Review>
   return (await getReview(reviewId)) ?? after;
 }
 
+export async function requestFleetRound(reviewId: string, by: string): Promise<Review> {
+  const after = await mutateReview(reviewId, (r) => {
+    if (r.phase === "merged" || r.phase === "cancelled") {
+      throw new Error(`revisao_encerrada: a revisão está em ${r.phase}`);
+    }
+    const reviewerRoundSubmitted = r.phase === "reviewing" && r.lastSubmitRound === r.round;
+    if (r.phase !== "ready" && r.phase !== "impasse" && !reviewerRoundSubmitted) {
+      throw new Error(`rodada_em_andamento: a vez está com ${r.phase === "fixing" ? "o autor" : "o revisor"} na rodada ${r.round}`);
+    }
+    r.lastSubmitRound = r.round;
+    r.round += 1;
+    r.fullFleetRound = r.round;
+    r.phase = "reviewing";
+    r.approvePending = undefined;
+    r.impasseReason = undefined;
+    r.nudges = 0;
+    delete r.usageLimitWait;
+    delete r.usageLimitResumes;
+    note(r, "human", `Rodar os agentes de novo: rodada ${r.round}, a frota lê o PR inteiro.`, { by });
+  });
+  cancelUsageResume(reviewId);
+  logger.info({ audit: true, action: "review.fleet_round", review: reviewId, round: after.round, by }, "PR review: fleet round requested");
+  await relayReview(after, "reviewer", reviewerDeltaPrompt(after));
+  return (await getReview(reviewId)) ?? after;
+}
+
 /**
  * The review closed (`merged` or `cancelled`): the reviewer's card goes to `done`, the same write as dragging
  * on the board. Hidden from the board, nobody would see or delete it, and each review would leave a worktree

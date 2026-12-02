@@ -55,6 +55,17 @@ describe("rodadas 2 e 3 do revisor: a frota só no que mudou", () => {
     expect(reviewerRoundPrompt(review())).not.toContain("sinceSha");
     expect(reviewerDeltaPrompt({ ...review(), round: 2 })).not.toContain("sinceSha");
   });
+
+  it("rodada pedida pelo botão Rodar os agentes de novo manda a frota ler o PR inteiro, mesmo com sha revisado", () => {
+    const text = reviewerDeltaPrompt({ ...review(), round: 4, reviewedSha: "a".repeat(40), fullFleetRound: 4 });
+    expect(text).not.toContain("sinceSha");
+    expect(text).toContain("a frota lê o PR inteiro");
+  });
+
+  it("a rodada automática depois de uma pedida pelo botão volta a ler só o que mudou", () => {
+    const text = reviewerDeltaPrompt({ ...review(), round: 3, reviewedSha: "a".repeat(40), fullFleetRound: 2 });
+    expect(text).toContain(`"sinceSha":"${"a".repeat(40)}"`);
+  });
 });
 
 describe("frota do revisor interrompida por um deploy", () => {

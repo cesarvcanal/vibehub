@@ -236,7 +236,8 @@ const FLEET_RESUME_STEP =
   'resumeFromRunId: "<runId do lançamento>" }); os agentes que já terminaram voltam do cache.';
 
 function fleetStep(review: Review): string[] {
-  const sinceSha = review.round > 1 ? review.reviewedSha : undefined;
+  const readsWholePr = review.round === 1 || review.fullFleetRound === review.round;
+  const sinceSha = readsWholePr ? undefined : review.reviewedSha;
   const workflowArgs = JSON.stringify({
     prNumber: review.prNumber, branch: review.prBranch, base: review.base, headSha: "<sha do passo 1>",
     ...(sinceSha ? { sinceSha } : {}),
@@ -249,7 +250,9 @@ function fleetStep(review: Review): string[] {
         `   O sinceSha faz a frota ler só o que mudou desde a rodada anterior. Antes, rode git rev-list --merges ${sinceSha}..HEAD: ` +
           "se sair algum commit (o autor fez merge da base), tire o sinceSha do args, porque esse diff traria o código da base, e a frota lê o PR inteiro.",
       ]
-      : []),
+      : review.fullFleetRound === review.round
+        ? ["   Esta rodada foi pedida no painel (Rodar os agentes de novo): a frota lê o PR inteiro, não só o que mudou."]
+        : []),
     "   O args vai como objeto JSON, com o sha do passo 1 no headSha. A frota roda em segundo plano: especialistas por " +
       "dimensão, um verificador que tenta derrubar cada achado e um juiz. Espere a notificação de que ela terminou antes " +
       "de seguir; a revisão acompanha a frota e não conta esse intervalo como turno sem resposta. O resultado é " +

@@ -4129,3 +4129,83 @@ describe("decisões humanas no painel chegam ao autor numa mensagem só", () => 
     await vi.waitFor(() => expect(readTextsSentTo(author.id)).toEqual([expect.stringContaining("f2: retirado (mussa)")]));
   });
 });
+
+describe("Rodar os agentes de novo: rodada pedida no painel", () => {
+  async function readyAtRound(o: Loaded, round: 1 | 3) {
+    const { author, review } = await started(o);
+    if (round === 3) {
+      await o.store.mutateReview(review.id, (r) => {
+        r.round = 3;
+      });
+    }
+    const ready = await o.orch.submitReviewerRound(review.reviewerCardId, { round, findings: [], headSha: SHA1, summary: "ok" });
+    send.mockClear();
+    calls.length = 0;
+    return { author, review: ready };
+  }
+
+  it("num PR pronto, abre a rodada seguinte e manda o revisor rodar a frota no PR inteiro", async () => {
+    const o = await load();
+    const { review } = await readyAtRound(o, 1);
+    const after = await o.orch.requestFleetRound(review.id, "merger");
+    expect(after).toMatchObject({ phase: "reviewing", round: 2, fullFleetRound: 2, lastSubmitRound: 1 });
+    expect(after.approvePending).toBeUndefined();
+    expect(readOrdersSentTo(review.reviewerCardId)).toHaveLength(1);
+    expect(lastText()).toContain("a frota lê o PR inteiro");
+    expect(lastText()).not.toContain("sinceSha");
+    expect(after.log.at(-1)).toMatchObject({ who: "human", by: "merger" });
+  });
+
+  it("com dúvida esperando decisão, abre a rodada seguinte sem esperar a decisão", async () => {
+    const o = await load();
+    const { review } = await started(o);
+    const waiting = await o.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [QUESTION], headSha: SHA1, summary: "uma dúvida" });
+    expect(waiting).toMatchObject({ phase: "reviewing", lastSubmitRound: 1 });
+    const after = await o.orch.requestFleetRound(review.id, "revisor");
+    expect(after).toMatchObject({ phase: "reviewing", round: 2, fullFleetRound: 2 });
+  });
+
+  it("com a vez do revisor, é recusado e nada muda", async () => {
+    const o = await load();
+    const { review } = await started(o);
+    await expect(o.orch.requestFleetRound(review.id, "revisor")).rejects.toThrow(/rodada_em_andamento/);
+    expect(await o.store.getReview(review.id)).toMatchObject({ round: 1, phase: "reviewing" });
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("com o autor corrigindo, é recusado", async () => {
+    const o = await load();
+    const { review } = await started(o);
+    await o.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [BLOCKER], headSha: SHA1, summary: "um bloqueante" });
+    send.mockClear();
+    await expect(o.orch.requestFleetRound(review.id, "revisor")).rejects.toThrow(/rodada_em_andamento/);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("dois cliques ao mesmo tempo abrem uma rodada só", async () => {
+    const o = await load();
+    const { review } = await readyAtRound(o, 1);
+    const results = await Promise.allSettled([o.orch.requestFleetRound(review.id, "merger"), o.orch.requestFleetRound(review.id, "merger")]);
+    expect(results.map((result) => result.status).sort()).toEqual(["fulfilled", "rejected"]);
+    expect(await o.store.getReview(review.id)).toMatchObject({ round: 2 });
+    expect(readOrdersSentTo(review.reviewerCardId)).toHaveLength(1);
+  });
+
+  it("revisão encerrada não roda de novo", async () => {
+    const o = await load();
+    const { review } = await readyAtRound(o, 1);
+    await o.orch.cancelReview(review.id, "autor");
+    await expect(o.orch.requestFleetRound(review.id, "merger")).rejects.toThrow(/revisao_encerrada/);
+  });
+
+  it("depois da 3ª rodada abre a 4ª, e um bloqueante nela leva ao impasse, sem voltar ao autor", async () => {
+    const o = await load();
+    const { review } = await readyAtRound(o, 3);
+    const fourth = await o.orch.requestFleetRound(review.id, "merger");
+    expect(fourth).toMatchObject({ phase: "reviewing", round: 4 });
+    const after = await o.orch.submitReviewerRound(review.reviewerCardId, {
+      round: 4, findings: [{ ...BLOCKER, introducedInRound: 4 }], headSha: SHA2, summary: "achou um bloqueante",
+    });
+    expect(after).toMatchObject({ phase: "impasse", impasseReason: "rodadas" });
+  });
+});
