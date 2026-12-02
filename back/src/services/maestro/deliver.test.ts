@@ -1078,7 +1078,7 @@ describe("deliver no modo só-merge (botão de merge da revisão de PR)", () => 
     runScript.mockClear();
     wireMergeOnly(REVIEWED, { resolve: `__VIBEHUB_DELIVER__ merged_pr ${PR} ${REVIEWED}\n__VIBEHUB_DELIVER__ error nopr\n` });
     const out = await deliver.deliver(card.id, { branch: "dev", authorized: true, mergeOnly: true, expectedHeadSha: REVIEWED });
-    expect(out).toMatchObject({ merged: true, reason: "merged", prUrl: PR, branch: "dev" });
+    expect(out).toMatchObject({ merged: true, reason: "merged", prUrl: PR, branch: "dev", alreadyMerged: true });
     expect(mergeRan()).toBe(false);
     expect(scripts().some((script) => script.includes("__VIBEHUB_VERIFY__"))).toBe(false);
     expect((await registry.getCard(card.id))?.prs?.[0]?.mergedAt).toBeTypeOf("number");

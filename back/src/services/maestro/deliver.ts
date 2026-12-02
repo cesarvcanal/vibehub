@@ -98,6 +98,7 @@ export interface DeliverResult {
    * it would close that PR), or `failed` (the merge stands; the branch is just still there).
    */
   headBranch?: "deleted" | "kept" | "failed";
+  alreadyMerged?: true;
   /**
    * The comments on the diff this delivery was given: how many went up, how many were already on the PR,
    * and how many the call itself repeated (same file and text twice — posted once).
@@ -1154,7 +1155,9 @@ async function runDelivery(cardId: string, opts: DeliverOpts): Promise<DeliverRe
         "merge-only deliver found the PR already merged at the reviewed commit",
       );
       const headBranch = await afterPrMerged(card.id, resolvedPr.prUrl, target, source, opts.connectionId);
-      return { prUrl: resolvedPr.prUrl, merged: true, reason: "merged", branch: target, cardBranch: source, ...lock, headBranch };
+      return {
+        prUrl: resolvedPr.prUrl, merged: true, reason: "merged", branch: target, cardBranch: source, ...lock, headBranch, alreadyMerged: true,
+      };
     }
     if (resolvedPr.found === "none" || resolvedPr.found === "unreadable") {
       const stage = resolvedPr.found === "none" ? "nopr" : resolvedPr.stage;

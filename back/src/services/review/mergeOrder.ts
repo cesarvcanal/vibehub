@@ -70,8 +70,10 @@ async function runMergeOrder(cardId: string, now: number): Promise<void> {
   if (result.merged) {
     await deleteMergeOrderAt(cardId, order.sha);
     const concluded = await concludeMergedCard(cardId);
-    await notifyMergeOrder(card, order, "merged", "done",
-      `Mergeado: a verificação ficou verde e a ordem de merge guardada saiu em ${order.target} (commit ${shortSha}). ${concluded}`.trim());
+    const mergedText = result.alreadyMerged
+      ? `O PR já estava mergeado em ${order.target} no commit ${shortSha} (outra entrega chegou antes): a ordem de merge guardada terminou sem merge novo.`
+      : `Mergeado: a verificação ficou verde e a ordem de merge guardada saiu em ${order.target} (commit ${shortSha}).`;
+    await notifyMergeOrder(card, order, "merged", "done", `${mergedText} ${concluded}`.trim());
     return;
   }
   await dropMergeOrder(card, order, result.reason, `A ordem de merge guardada caiu sem merge do commit ${shortSha}. ${describeDroppedOrder(result)}`);

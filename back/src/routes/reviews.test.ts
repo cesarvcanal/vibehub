@@ -1059,6 +1059,17 @@ describe("merge", () => {
    * has a role in the review (reviewer, author, co-author) merges a READY review, with their OWN GitHub
    * connection (the merge goes through their permission on GitHub).
    */
+  it("PR que outra entrega já mergeou no commit revisado: a revisão fecha como mergeada fora do painel, não no nome de quem clicou", async () => {
+    const w = await world();
+    const review = await readyReview(w);
+    deliverResult = { prUrl: PR.url, merged: true, reason: "merged", branch: "dev", cardBranch: PR.branch, alreadyMerged: true };
+    const res = await merge(review.id, w.merger);
+    expect(res.statusCode).toBe(200);
+    const lastNote = res.json().review.log.at(-1);
+    expect(lastNote.text).toMatch(/Mergeado em dev fora do painel/);
+    expect(lastNote.by).toBeUndefined();
+  });
+
   it("revisor, autor e coautor também mergeiam a revisão pronta, cada um na própria conta GitHub", async () => {
     const w = await world();
     const review = await readyReview(w);

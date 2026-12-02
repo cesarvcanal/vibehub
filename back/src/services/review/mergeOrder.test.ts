@@ -104,6 +104,19 @@ describe("servidor cumpre a ordem de merge guardada", { timeout: 30_000 }, () =>
     expect(await messagesOf(events, card.id)).toEqual([expect.objectContaining({ messageType: "done", text: expect.stringContaining("Mergeado") })]);
   });
 
+  it("PR que outra entrega já mergeou no commit da ordem: apaga a ordem, avisa que já estava mergeado e não acorda o agente", async () => {
+    const { mergeOrder, registry, events, card } = await cardWithOrder();
+    deliverAnswers.push(answer({ merged: true, reason: "merged", alreadyMerged: true }));
+    await mergeOrder.runMergeOrders(ORDERED_AT + 60_000);
+    const after = await registry.getCard(card.id);
+    expect(after?.mergeOrder).toBeUndefined();
+    expect(after?.column).toBe("done");
+    const messages = await messagesOf(events, card.id);
+    expect(messages).toEqual([expect.objectContaining({ messageType: "done", text: expect.stringContaining("já estava mergeado") })]);
+    expect(messages[0]?.text).not.toContain("verificação ficou verde");
+    expect(sendToTerminal).not.toHaveBeenCalled();
+  });
+
   it.each([
     ["verificação vermelha", answer({ reason: "gate", output: "FAIL back/x.test.ts" }), "corrija"],
     ["verificação vermelha, com o fim da saída", answer({ reason: "gate", output: "FAIL back/x.test.ts" }), "FAIL back/x.test.ts"],
