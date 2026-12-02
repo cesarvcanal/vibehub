@@ -85,6 +85,7 @@ export function NewCardDialog({
   // "Your account" whenever the card lands on the person's: their own slug, or the default one
   // when the project does not point elsewhere.
   const landsOnOwn = Boolean(personalAccount) || (Boolean(ownAccountSlug) && !inheritedAccount);
+  const canPickDefaultAccount = Boolean(personalAccount) && !projectAccountSlug(selectedProject);
   const defaultBranch = projectBaseBranch(selectedProject);
   const [account, setAccount] = React.useState("");
   const [model, setModel] = React.useState("");
@@ -161,7 +162,7 @@ export function NewCardDialog({
     onSubmit({
       projectId,
       title: trimmed,
-      ...(account ? { accountSlug: account } : {}),
+      ...(account ? { accountSlug: account === DEFAULT_ACCOUNT_SLUG ? null : account } : {}),
       ...(model ? { model } : {}),
       ...(branch.trim() ? { branch: branch.trim() } : {}),
       ...(base.trim() ? { base: base.trim() } : {}),
@@ -323,6 +324,9 @@ export function NewCardDialog({
                       inheritedAccount ?? DEFAULT_ACCOUNT_SLUG,
                     )}
                   </option>
+                  {canPickDefaultAccount ? (
+                    <option value={DEFAULT_ACCOUNT_SLUG}>{withPercent(defaultAccountLabel, DEFAULT_ACCOUNT_SLUG)}</option>
+                  ) : null}
                   {accounts.map((a) => (
                     <option key={a.slug} value={a.slug}>
                       {withPercent(accountLabel(a), a.slug)}

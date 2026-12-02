@@ -232,6 +232,20 @@ describe("o card nasce na conta Claude de quem o criou", () => {
     expect(res.json().card.accountSlug).toBe(other);
   });
 
+  it("quem tem conta própria escolhe a conta padrão do runner ao criar (accountSlug null) e o card nasce nela", async () => {
+    const owner = await signUpOwner();
+    const albert = await addUser(owner, "albert", "owner");
+    await assignAccount(owner, albert.id, await createAccount(owner, "albert"));
+    const projectId = await makeProject(owner);
+
+    const res = await app.inject({
+      method: "POST", url: "/api/cards", headers: { cookie: albert.cookie },
+      payload: { projectId, title: "x", accountSlug: null },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().card.accountSlug).toBeUndefined();
+  });
+
   it("quem não tem conta própria continua caindo no padrão (comportamento antigo)", async () => {
     const owner = await signUpOwner();
     const albert = await addUser(owner, "albert", "owner");
