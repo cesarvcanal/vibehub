@@ -1407,7 +1407,7 @@ describe("ReviewPanel — merge", () => {
 });
 
 describe("ReviewPanel — dúvidas e impasse", () => {
-  const loaded = async () => {
+  const openFindingsTab = async () => {
     const header = await screen.findByText("PR #553");
     await userEvent.click(screen.getByRole("tab", { name: /Achados/ }));
     return header;
@@ -1425,7 +1425,7 @@ describe("ReviewPanel — dúvidas e impasse", () => {
 
   it("dúvida pendente: o aviso no topo diz que precisa da decisão, e as escolhas (a recomendada primeiro, e o comentário) aparecem só pro revisor", async () => {
     open("rev", review({ phase: "reviewing", findings: [doubt()] }));
-    await loaded();
+    await openFindingsTab();
     expect(screen.getByTestId("decision-banner")).toHaveTextContent("Precisa da sua decisão: 1 dúvida do revisor");
     const card = cardOf("O cálculo está certo?");
     expect(within(card).getAllByRole("radio").map((radio) => radio.closest("label")?.querySelector("[data-choice-title]")?.textContent)).toEqual([
@@ -1440,14 +1440,14 @@ describe("ReviewPanel — dúvidas e impasse", () => {
 
     // The owner decides too.
     open("own", review({ phase: "reviewing", findings: [doubt()] }));
-    await loaded();
+    await openFindingsTab();
     expect(within(cardOf("O cálculo está certo?")).getAllByRole("radio")).toHaveLength(4);
     cleanup();
 
     // Author, merge assignee and co-author see the doubt and whom it waits for, without the choices.
     for (const who of ["aut", "mer", "co"] as const) {
       open(who, review({ phase: "reviewing", findings: [doubt()] }));
-      await loaded();
+      await openFindingsTab();
       expect(screen.getByTestId("decision-banner")).toHaveTextContent("Esperando mussa decidir 1 dúvida");
       expect(screen.queryByRole("button", { name: "Decidir agora" })).toBeNull();
       await userEvent.click(screen.getByRole("tab", { name: /Achados/ }));
@@ -1459,7 +1459,7 @@ describe("ReviewPanel — dúvidas e impasse", () => {
 
   it("escolher e confirmar manda a decisão daquele achado", async () => {
     open("rev", review({ phase: "reviewing", findings: [doubt({ id: "q1" }), doubt({ id: "q2", title: "Outra dúvida" })] }));
-    await loaded();
+    await openFindingsTab();
     await decide("Outra dúvida", /É problema/);
     expect(post).toHaveBeenLastCalledWith("/reviews/r1/decide", { findingId: "q2", decision: "block" });
     await decide("O cálculo está certo?", /Não é problema/);
@@ -1471,7 +1471,7 @@ describe("ReviewPanel — dúvidas e impasse", () => {
   it("dúvida com respostas do revisor: elas na ordem dele, a primeira recomendada, depois descartar e 'Outra: comente'", async () => {
     const answerOptions = ["Recusar o CPF repetido agora", "Registrar como pendência deliberada"];
     open("rev", review({ phase: "reviewing", findings: [doubt({ answerOptions })] }));
-    await loaded();
+    await openFindingsTab();
     const card = cardOf("O cálculo está certo?");
     expect(within(card).getAllByRole("radio").map((radio) => radio.closest("label")?.querySelector("[data-choice-title]")?.textContent)).toEqual([
       "Recusar o CPF repetido agora (recomendado)", "Registrar como pendência deliberada", "Não é problema: descartar", "Outra: comente",
@@ -1486,7 +1486,7 @@ describe("ReviewPanel — dúvidas e impasse", () => {
 
   it("'Outra: comente' só confirma com o texto escrito, e o texto vai como a resposta", async () => {
     open("rev", review({ phase: "reviewing", findings: [doubt({ answerOptions: ["a", "b"] })] }));
-    await loaded();
+    await openFindingsTab();
     const card = cardOf("O cálculo está certo?");
     expect(within(card).queryByRole("textbox")).toBeNull();
     await userEvent.click(within(card).getByRole("radio", { name: /Outra: comente/ }));
@@ -1501,7 +1501,7 @@ describe("ReviewPanel — dúvidas e impasse", () => {
 
   it("dúvida decidida mostra a resposta de quem decidiu", async () => {
     open("rev", review({ phase: "fixing", findings: [doubt({ humanDecision: "block", humanAnswer: "Recusar o CPF repetido agora" })] }));
-    await loaded();
+    await openFindingsTab();
     await userEvent.click(screen.getByRole("tab", { name: /Achados/ }));
     expect(within(cardOf("O cálculo está certo?")).getByText(/^Resposta de quem decidiu:/).parentElement)
       .toHaveTextContent("Resposta de quem decidiu: Recusar o CPF repetido agora");
@@ -1509,7 +1509,7 @@ describe("ReviewPanel — dúvidas e impasse", () => {
 
   it("'Decidir agora' leva à aba Achados", async () => {
     open("rev", review({ phase: "reviewing", findings: [doubt()] }));
-    await loaded();
+    await openFindingsTab();
     await userEvent.click(screen.getByRole("tab", { name: /Agentes/ }));
     await userEvent.click(screen.getByRole("button", { name: "Decidir agora" }));
     expect(screen.getByRole("tab", { name: /Achados/ })).toHaveAttribute("aria-selected", "true");
@@ -1526,7 +1526,7 @@ describe("ReviewPanel — dúvidas e impasse", () => {
         finding({ id: "f5", title: "Contestado", status: "contested" }),
       ],
     }));
-    await loaded();
+    await openFindingsTab();
     const tab = screen.getByRole("tab", { name: /Achados/ });
     expect(tab).toHaveTextContent("2");
     await userEvent.click(tab);
@@ -1550,7 +1550,7 @@ describe("ReviewPanel — dúvidas e impasse", () => {
 
   it("tudo resolvido: diz que não há pendência, e o histórico fica em 'Resolvidos'", async () => {
     open("rev", review({ phase: "ready", findings: [finding({ id: "f1", status: "fixed" })] }));
-    await loaded();
+    await openFindingsTab();
     await userEvent.click(screen.getByRole("tab", { name: /Achados/ }));
     expect(screen.queryAllByTestId("finding-group")).toHaveLength(0);
     expect(screen.getByText("Nada pendente: todos os achados foram resolvidos.")).toBeInTheDocument();
@@ -1559,28 +1559,28 @@ describe("ReviewPanel — dúvidas e impasse", () => {
 
   it("dúvida já decidida não pede decisão de novo, e o aviso some", async () => {
     open("rev", review({ phase: "reviewing", findings: [doubt({ humanDecision: "block" })] }));
-    await loaded();
+    await openFindingsTab();
     expect(screen.queryByRole("radio")).toBeNull();
     expect(screen.queryByTestId("decision-banner")).toBeNull();
   });
 
   it("dúvida que o autor resolveu (fixed) não espera ninguém", async () => {
     open("rev", review({ phase: "reviewing", findings: [doubt({ status: "fixed", authorReply: "resolvido" })] }));
-    await loaded();
+    await openFindingsTab();
     expect(screen.queryByTestId("decision-banner")).toBeNull();
     expect(screen.queryByRole("radio")).toBeNull();
   });
 
   it("dúvida fora de fase aberta (mergeado) não mostra escolhas", async () => {
     open("rev", review({ phase: "merged", findings: [doubt()] }));
-    await loaded();
+    await openFindingsTab();
     expect(screen.queryByRole("radio")).toBeNull();
   });
 
   it("falha ao decidir avisa e a escolha continua lá pra confirmar de novo", async () => {
     post.mockRejectedValue(failure(409, { error: "a revisão está em ready: não há decisão pendente" }));
     open("rev", review({ phase: "reviewing", findings: [doubt()] }));
-    await loaded();
+    await openFindingsTab();
     await decide("O cálculo está certo?", /É problema/);
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith("a revisão está em ready: não há decisão pendente"));
     expect(within(cardOf("O cálculo está certo?")).getByRole("button", { name: "Confirmar decisão" })).toBeEnabled();
@@ -1596,7 +1596,7 @@ describe("ReviewPanel — dúvidas e impasse", () => {
         finding({ id: "d", title: "Só sugestão", severity: "suggestion" }),
       ],
     }));
-    await loaded();
+    await openFindingsTab();
     expect(screen.getByTestId("decision-banner")).toHaveTextContent("O impasse precisa da sua decisão em 2 itens travados");
     // One pair of choices per stuck item (open or disputed), none on the others.
     expect(screen.getAllByRole("radio", { name: /Manter o bloqueio/ })).toHaveLength(2);
@@ -1627,7 +1627,7 @@ describe("ReviewPanel — dúvidas e impasse", () => {
     const otherStuckFinding = finding({ id: "b", title: "Outro travado" });
     const stuckReview = review({ phase: "impasse", round: 3, impasseReason: "rodadas", findings: [stuckFinding, otherStuckFinding] });
     open("rev", stuckReview);
-    await loaded();
+    await openFindingsTab();
     post.mockImplementation(async () => ({ review: { ...stuckReview, findings: [{ ...stuckFinding, humanDecision: "keep" }, otherStuckFinding] } }));
     await decide("Travado aberto", /Manter o bloqueio/);
     await waitFor(() => expect(within(cardOf("Travado aberto")).queryByRole("radio", { name: /Manter o bloqueio/ })).toBeNull());
@@ -1639,13 +1639,13 @@ describe("ReviewPanel — dúvidas e impasse", () => {
   it("impasse: quem não é revisor nem owner vê por quem espera, sem as escolhas", async () => {
     for (const who of ["aut", "mer", "co"] as const) {
       open(who, review({ phase: "impasse", round: 3, impasseReason: "rodadas", findings: [finding()] }));
-      await loaded();
+      await openFindingsTab();
       expect(screen.getByTestId("decision-banner")).toHaveTextContent("Impasse: esperando mussa decidir 1 item travado");
       expect(screen.queryByRole("radio")).toBeNull();
       cleanup();
     }
     open("own", review({ phase: "impasse", round: 3, impasseReason: "rodadas", findings: [finding()] }));
-    await loaded();
+    await openFindingsTab();
     expect(screen.getByRole("radio", { name: /Manter o bloqueio/ })).toBeInTheDocument();
   });
 
@@ -1654,7 +1654,7 @@ describe("ReviewPanel — dúvidas e impasse", () => {
       phase: "impasse", round: 3, impasseReason: "rodadas",
       findings: [doubt({ humanDecision: "block", title: "Dúvida bloqueada" })],
     }));
-    await loaded();
+    await openFindingsTab();
     const card = cardOf("Dúvida bloqueada");
     expect(within(card).getByRole("radio", { name: /Aceitar o risco/ })).toBeInTheDocument();
     expect(within(card).getByRole("radio", { name: /Não é problema/ })).toBeInTheDocument();
@@ -1669,7 +1669,7 @@ describe("ReviewPanel — dúvidas e impasse", () => {
         finding({ id: "f14", title: "Outro travado" }),
       ],
     }));
-    await loaded();
+    await openFindingsTab();
     expect(screen.getByTestId("decision-banner")).toHaveTextContent("O impasse precisa da sua decisão em 1 item travado");
     const kept = cardOf("Descrição não acompanhou o push");
     expect(kept).toHaveTextContent("Bloqueio mantido: a revisão segue em impasse enquanto este item segurar o merge. Aceitar o risco o libera.");
@@ -1679,7 +1679,7 @@ describe("ReviewPanel — dúvidas e impasse", () => {
 
   it("fora do impasse, bloqueante aberto não pede decisão", async () => {
     open("rev", review({ phase: "fixing", findings: [finding()] }));
-    await loaded();
+    await openFindingsTab();
     expect(screen.queryByRole("radio")).toBeNull();
     expect(screen.queryByTestId("decision-banner")).toBeNull();
   });
@@ -1691,7 +1691,7 @@ describe("ReviewPanel — dúvidas e impasse", () => {
         proof: { kind: "scenario", ref: "src/a.ts:9", detail: "soma de centavos perde precisão" },
       })],
     }));
-    await loaded();
+    await openFindingsTab();
     const card = cardOf("O cálculo está certo?");
     expect(within(card).getAllByText("src/a.ts:9")).toHaveLength(2);
     expect(within(card).getByText(/^Por quê:/).parentElement).toHaveTextContent("Por quê: cenário src/a.ts:9soma de centavos perde precisão");
@@ -1701,7 +1701,7 @@ describe("ReviewPanel — dúvidas e impasse", () => {
 
   it("problema longo no card vem recolhido, com ver mais / ver menos", async () => {
     open("rev", review({ phase: "reviewing", findings: [doubt({ problem: "o total sai errado. ".repeat(30) })] }));
-    await loaded();
+    await openFindingsTab();
     const card = cardOf("O cálculo está certo?");
     const more = within(card).getByRole("button", { name: "ver mais" });
     expect(more).toHaveAttribute("aria-expanded", "false");
@@ -1711,7 +1711,7 @@ describe("ReviewPanel — dúvidas e impasse", () => {
 
   it("achado antigo, sem problema nem proposta, não mostra os blocos vazios", async () => {
     open("rev", review({ phase: "reviewing", findings: [doubt()] }));
-    await loaded();
+    await openFindingsTab();
     const card = cardOf("O cálculo está certo?");
     expect(within(card).queryByText("O problema")).toBeNull();
     expect(within(card).queryByText("Como resolver")).toBeNull();
