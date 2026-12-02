@@ -25,6 +25,34 @@ describe("reviewFinding — o achado chega explicado ou é recusado na porta da 
     expect(reviewFinding.safeParse({ ...base, severity: "question", answerOptions }).success).toBe(false);
   });
 
+  it.each([
+    ["código de commit no título", { title: "Descrição atribui a correção só ao e6cfac8da" }],
+    ["código de commit no problema", { problem: "A describe só recebeu os mocks no ea3f6cb3e, que o PR não cita." }],
+    ["número interno do achado no título", { title: "Descrição e thread do f52 não batem" }],
+    ["número interno do achado no problema", { problem: "O item F52 da descrição diz outra coisa." }],
+  ])("achado com %s é recusado: quem decide pelo painel não sabe o que é", (_case, text) => {
+    const parsed = reviewFinding.safeParse({ ...base, severity: "blocking", ...text });
+    expect(parsed.success).toBe(false);
+  });
+
+  it("código de commit e número de achado continuam aceitos onde a IA do autor lê: como resolver e a prova", () => {
+    const finding = {
+      ...base, severity: "blocking",
+      fix: "Atualize o item f52 da descrição citando ea3f6cb3e.",
+      proof: { kind: "rule", ref: "AGENTS.md §14", detail: "o grep por ea3f6 no corpo do PR não acha nada" },
+    };
+    expect(reviewFinding.safeParse(finding).success).toBe(true);
+  });
+
+  it("texto claro com número comum, hora e palavra com f e dígito no meio passa", () => {
+    const finding = {
+      ...base, severity: "blocking",
+      title: "A descrição do PR diz que 34 testes passaram, mas a tela de entrada de mercadoria não foi testada",
+      problem: "Quem lê o PR às 10:24 acha que a tela foi conferida em 2026. O campo cpf2 e o arquivo f52a.ts não contam.",
+    };
+    expect(reviewFinding.safeParse(finding).success).toBe(true);
+  });
+
   it("dúvida com 2 ou 3 respostas passa, na ordem do revisor (a recomendada primeiro)", () => {
     const answerOptions = ["Recusar o CPF repetido agora", "Registrar como pendência deliberada", "Unificar os cadastros"];
     const parsed = reviewFinding.parse({ ...base, severity: "question", answerOptions });

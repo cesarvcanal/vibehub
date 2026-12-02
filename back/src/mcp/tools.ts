@@ -84,6 +84,22 @@ function requireExplainedFinding(finding: { severity: string; problem?: string; 
   }
 }
 
+const COMMIT_SHA_IN_TEXT = /\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,64}\b/i;
+const FINDING_ID_IN_TEXT = /\bf\d+\b/i;
+const PLAIN_TEXT_MESSAGE =
+  "is read by a person deciding from the panel, without the code: no commit sha and no finding id (f12) here; " +
+  "say what the person sees (the screen, the PR, the test that fails) in plain Portuguese, and keep shas and ids in fix and proof";
+
+function requirePlainFindingText(finding: { severity: string; title: string; problem?: string }, ctx: z.RefinementCtx): void {
+  if (finding.severity === "refuted") return;
+  const textsForPerson = { title: finding.title, problem: finding.problem ?? "" };
+  for (const [field, text] of Object.entries(textsForPerson)) {
+    if (COMMIT_SHA_IN_TEXT.test(text) || FINDING_ID_IN_TEXT.test(text)) {
+      ctx.addIssue({ code: "custom", path: [field], message: `${field} ${PLAIN_TEXT_MESSAGE}` });
+    }
+  }
+}
+
 export const reviewFinding = z.object({
   severity: z.enum(["blocking", "improvement", "suggestion", "question", "refuted"])
     .describe(
@@ -100,6 +116,7 @@ export const reviewFinding = z.object({
     .describe("round 2+: the current round, ONLY for a bug the author's own fix created"),
 }).superRefine((finding, ctx) => {
   requireExplainedFinding(finding, ctx);
+  requirePlainFindingText(finding, ctx);
   if (finding.severity === "question" && !finding.answerOptions) {
     ctx.addIssue({
       code: "custom", path: ["answerOptions"], message: "answerOptions is required for question: 2 or 3 concrete answers, the recommended one first",
