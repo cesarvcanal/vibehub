@@ -137,8 +137,8 @@ const SUBAGENT_REMINDER =
 
 // external: Claude Code hooks (code.claude.com/docs/en/hooks; CLI 2.1.334): UserPromptSubmit adds plain stdout to the context; PreToolUse adds hookSpecificOutput.additionalContext and, without permissionDecision, leaves the permission flow untouched; CLAUDE_PROJECT_DIR is the session's project root
 const REPO_WORKFLOW_REMINDER_COMMAND =
-  `{ [ -f "$CLAUDE_PROJECT_DIR/.claude/CLAUDE.md" ] || [ -f "$CLAUDE_PROJECT_DIR/CLAUDE.md" ] || ` +
-  `[ -f "$CLAUDE_PROJECT_DIR/AGENTS.md" ]; } && echo ${shQuote(REPO_WORKFLOW_REMINDER)} || true`;
+  `if [ -f "$CLAUDE_PROJECT_DIR/.claude/CLAUDE.md" ] || [ -f "$CLAUDE_PROJECT_DIR/CLAUDE.md" ] || ` +
+  `[ -f "$CLAUDE_PROJECT_DIR/AGENTS.md" ]; then echo ${shQuote(REPO_WORKFLOW_REMINDER)}; fi`;
 
 const SUBAGENT_REMINDER_COMMAND =
   `echo ${shQuote(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", additionalContext: SUBAGENT_REMINDER } }))}`;
