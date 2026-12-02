@@ -23,6 +23,7 @@ export function ReviewAgentsTab({
   onRerun: () => void;
 }) {
   const t = useT();
+  const authorOnReadyPr = review.phase === "ready" && working.author;
   const runsByRound = fleetsByRound(review, fleet);
   const rounds = [...runsByRound.keys()].sort((first, second) => first - second);
   const agentsAnswered = [...runsByRound.values()].flat().reduce((total, run) => total + run.done, 0);
@@ -69,7 +70,13 @@ export function ReviewAgentsTab({
         <JumpToLatest stick={stick} />
       </div>
       {rerun === "hidden" ? null : (
-        <RerunBar round={review.round} rerun={rerun} authorWorking={review.phase === "fixing"} busy={busy} onRerun={onRerun} />
+        <RerunBar
+          round={review.round}
+          rerun={authorOnReadyPr ? "waiting" : rerun}
+          authorWorking={review.phase === "fixing" || authorOnReadyPr}
+          busy={busy}
+          onRerun={onRerun}
+        />
       )}
     </div>
   );

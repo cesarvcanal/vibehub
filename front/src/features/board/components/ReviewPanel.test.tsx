@@ -476,6 +476,14 @@ describe("ReviewPanel — o que mostra", () => {
       expect(screen.getByText("O autor está corrigindo: libera quando ele terminar.")).toBeInTheDocument();
     });
 
+    it("com o PR pronto e a IA do autor aplicando sugestões, o botão espera o autor", async () => {
+      working = { author: true, reviewer: false };
+      open("rev", review({ phase: "ready", round: 1, lastSubmitRound: 1 }));
+      await loaded();
+      expect(screen.getByRole("button", { name: "Rodar os agentes de novo" })).toBeDisabled();
+      expect(screen.getByText("O autor está corrigindo: libera quando ele terminar.")).toBeInTheDocument();
+    });
+
     it("com os agentes trabalhando, o botão espera e diz por quê", async () => {
       open("rev", review({ phase: "reviewing", round: 2, lastSubmitRound: 1 }));
       await loaded();
