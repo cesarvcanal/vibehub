@@ -29,7 +29,7 @@ describe("reviewFinding — o achado chega explicado ou é recusado na porta da 
     ["código de commit no título", { title: "Descrição atribui a correção só ao e6cfac8da" }],
     ["código de commit no problema", { problem: "A describe só recebeu os mocks no ea3f6cb3e, que o PR não cita." }],
     ["número interno do achado no título", { title: "Descrição e thread do f52 não batem" }],
-    ["número interno do achado no problema", { problem: "O item F52 da descrição diz outra coisa." }],
+    ["número interno do achado no problema", { problem: "O item f52 da descrição diz outra coisa." }],
   ])("achado com %s é recusado: quem decide pelo painel não sabe o que é", (_case, text) => {
     const parsed = reviewFinding.safeParse({ ...base, severity: "blocking", ...text });
     expect(parsed.success).toBe(false);
@@ -42,6 +42,14 @@ describe("reviewFinding — o achado chega explicado ou é recusado na porta da 
       proof: { kind: "rule", ref: "AGENTS.md §14", detail: "o grep por ea3f6 no corpo do PR não acha nada" },
     };
     expect(reviewFinding.safeParse(finding).success).toBe(true);
+  });
+
+  it.each([
+    ["tecla de função do PDV", "O atalho F4 do PDV não abre mais a tela de pagamento"],
+    ["dar F5 na tela", "A tela só mostra o pedido novo depois de apertar F5"],
+    ["código de lote em maiúsculas", "Etiqueta do lote CFE2024 sai em branco"],
+  ])("texto de quem usa o sistema não é confundido com código: %s", (_case, title) => {
+    expect(reviewFinding.safeParse({ ...base, severity: "blocking", title }).success).toBe(true);
   });
 
   it("texto claro com número comum, hora e palavra com f e dígito no meio passa", () => {
