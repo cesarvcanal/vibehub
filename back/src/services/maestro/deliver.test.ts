@@ -1209,10 +1209,10 @@ describe("buildResolvePrScript executado de verdade (gh falso): o só-merge acha
       '  *"--state merged"*) [ -z "$FAKE_MERGED_ERROR" ] || { echo "$FAKE_MERGED_ERROR" >&2; exit 1; }; printf "%s" "$FAKE_MERGED" ;;',
       "esac",
     ].join("\n"), { mode: 0o755 });
-    const lines = deliver.buildResolvePrScript("vibehub-runner", TOKEN, root, "card/x", "dev").split("\n");
-    const inner = lines.slice(lines.findIndex((line) => line.startsWith("docker exec")) + 1, -1).join("\n");
-    const env = { PATH: `${join(root, "bin")}:${process.env.PATH}`, ROOT: root, FAKE_OPEN: open, FAKE_MERGED: merged, FAKE_MERGED_ERROR: mergedError };
-    const stdout = execFileSync("bash", ["-s"], { input: inner, env, encoding: "utf8" });
+    const script = deliver.buildResolvePrScript("vibehub-runner", TOKEN, root, "card/x", "dev");
+    const PATH = `${join(root, "bin")}:${await pathWithFakeDocker()}`;
+    const env = { PATH, ROOT: root, FAKE_OPEN: open, FAKE_MERGED: merged, FAKE_MERGED_ERROR: mergedError };
+    const stdout = execFileSync("bash", ["-c", script], { env, encoding: "utf8" });
     const log = await readFile(join(root, "log"), "utf8");
     return { log, parsed: deliver.parseResolvePr(stdout, REVIEWED) };
   }
@@ -1232,12 +1232,12 @@ describe("buildResolvePrScript executado de verdade (gh falso): o só-merge acha
 
   it("sem PR aberto e sem mergeado no commit revisado: nopr, sem texto do gh", async () => {
     const { parsed } = await runResolve({ merged: `https://github.com/acme/repo/pull/3 ${"b".repeat(40)}` });
-    expect(parsed).toEqual({ found: "none", stage: "nopr", output: "" });
+    expect(parsed).toEqual({ found: "none" });
   });
 
-  it("a leitura dos mergeados falhou: o erro do gh volta na saída", async () => {
+  it("a leitura dos mergeados falhou: ilegível, com o erro do gh na saída", async () => {
     const { parsed } = await runResolve({ mergedError: "HTTP 502: Bad Gateway" });
-    expect(parsed).toEqual({ found: "none", stage: "view", output: "HTTP 502: Bad Gateway" });
+    expect(parsed).toEqual({ found: "unreadable", stage: "view", output: "HTTP 502: Bad Gateway" });
   });
 });
 

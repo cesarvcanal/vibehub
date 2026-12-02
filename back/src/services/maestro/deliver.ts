@@ -389,12 +389,6 @@ async function postPrComments(
   return { ok: true, posted: fresh.length, skipped };
 }
 
-/**
- * Merge-only step (a)+(b): NO push — find the open PR from `branch` to `target` and print its head.
- * Filtered by head AND base (a card may have a PR to `dev` and another to `prod` from the same
- * branch; `gh pr view <branch>` would pick either). Emits `__VIBEHUB_DELIVER__ head <url> <sha>`, or
- * `__VIBEHUB_DELIVER__ error <stage>` (`nopr` = no open PR there). PURE.
- */
 export function buildResolvePrScript(
   containerName: string, token: string, cwd: string, branch: string, target: string,
 ): string {
@@ -477,15 +471,17 @@ export function parseResolvePr(
 ):
   | { found: "open"; prUrl: string; headSha: string }
   | { found: "merged"; prUrl: string }
-  | { found: "none"; stage: string; output: string } {
+  | { found: "none" }
+  | { found: "unreadable"; stage: string; output: string } {
   const head = new RegExp(`${MARKER} head (\\S+) ([0-9a-fA-F]{40,64})\\b`).exec(stdout);
   if (head && head[1] && head[2]) return { found: "open", prUrl: head[1], headSha: head[2].toLowerCase() };
   const mergedAtReviewed = [...stdout.matchAll(new RegExp(`${MARKER} merged_pr (\\S+) ([0-9a-fA-F]{40,64})\\b`, "g"))]
     .find((mergedPr) => mergedPr[2]?.toLowerCase() === reviewedSha.toLowerCase());
   if (mergedAtReviewed?.[1]) return { found: "merged", prUrl: mergedAtReviewed[1] };
-  const err = new RegExp(`${MARKER} error (\\S+)`).exec(stdout);
+  const stage = new RegExp(`${MARKER} error (\\S+)`).exec(stdout)?.[1] ?? "unknown";
+  if (stage === "nopr") return { found: "none" };
   const output = stdout.replace(new RegExp(`${MARKER} (head|error|merged_pr).*\\n?`, "g"), "").trimEnd();
-  return { found: "none", stage: err?.[1] ?? "unknown", output };
+  return { found: "unreadable", stage, output };
 }
 
 /** Parses the merge output; `movedTo` = the PR was already past the pinned commit (nothing merged). PURE. */
@@ -1160,13 +1156,15 @@ async function runDelivery(cardId: string, opts: DeliverOpts): Promise<DeliverRe
       const headBranch = await afterPrMerged(card.id, resolvedPr.prUrl, target, source, opts.connectionId);
       return { prUrl: resolvedPr.prUrl, merged: true, reason: "merged", branch: target, cardBranch: source, ...lock, headBranch };
     }
-    if (resolvedPr.found === "none") {
+    if (resolvedPr.found === "none" || resolvedPr.found === "unreadable") {
+      const stage = resolvedPr.found === "none" ? "nopr" : resolvedPr.stage;
       logger.info(
-        { audit: true, action: "maestro.deliver", card: card.worktreeSlug, stage: resolvedPr.stage, merged: false, mergeOnly, by: opts.by },
+        { audit: true, action: "maestro.deliver", card: card.worktreeSlug, stage, merged: false, mergeOnly, by: opts.by },
         "merge-only deliver found no PR to merge",
       );
-      const missingPr = `nenhum PR aberto de ${source} para ${target}, nem mergeado no commit ${expectedHead.slice(0, 7)}`;
-      const output = resolvedPr.stage === "nopr" ? missingPr : cleanOutput(resolvedPr.output) || undefined;
+      const output = resolvedPr.found === "none"
+        ? `nenhum PR aberto de ${source} para ${target}, nem mergeado no commit ${expectedHead.slice(0, 7)}`
+        : cleanOutput(resolvedPr.output) || undefined;
       return { merged: false, reason: "pr_failed", branch: target, cardBranch: source, ...lock, output };
     }
     prUrl = resolvedPr.prUrl;
