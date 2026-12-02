@@ -1,4 +1,4 @@
-import type { Finding, FindingSeverity, Review, ReviewEvent } from "@/api/types";
+import type { Finding, FindingSeverity, Review, ReviewEvent, ReviewEventItem } from "@/api/types";
 
 export interface RoundDecision {
   by: string;
@@ -45,7 +45,7 @@ function joinDecisions(decisions: RoundDecision[]): RoundDecision[] {
 
 function summarizeAuthorLine(event: ReviewEvent): AuthorAnswer {
   const items = event.items ?? [];
-  const countOf = (status: string) => items.filter((item) => item.status === status).length;
+  const countOf = (status: ReviewEventItem["status"]) => items.filter((item) => item.status === status).length;
   const commit = items.find((item) => item.commit)?.commit;
   return { fixed: countOf("fixed"), contested: countOf("contested"), wontfix: countOf("wontfix"), ...(commit ? { commit } : {}) };
 }
