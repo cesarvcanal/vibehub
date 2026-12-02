@@ -121,6 +121,28 @@ export interface RunnerSettingsOpts {
 /** How long Claude Code keeps an idle transcript in the runner (its `cleanupPeriodDays`). */
 export const TRANSCRIPT_RETENTION_DAYS = 365;
 
+const REPO_WORKFLOW_REMINDER =
+  "This repository defines how to work in it: its .claude/CLAUDE.md (or CLAUDE.md) and AGENTS.md bind every step of this " +
+  "turn. A vibehub instruction says WHAT to do; the repository says HOW. Start each step with the skill its workflow map " +
+  "names for that situation, invoked with the Skill tool, and delegate only through the agent or skill it names. A step " +
+  "the map does not cover is done by hand, and you tell the user which step had no skill. A repository with only an " +
+  "AGENTS.md: read it before acting.";
+
+const SUBAGENT_REMINDER =
+  "Before this subagent: dispatch the agent type or skill that this repository's .claude/CLAUDE.md (or AGENTS.md) maps " +
+  "to this step. general-purpose only when the repository maps nothing for it, and tell the user so. A review or a " +
+  "verification gets none of this conversation's context: only the diff, the PR and the repository rules. The " +
+  "multi-agent review of a pull request is vibehub's own (vibehub_review_start, vibehub_attach_prs, and " +
+  "vibehub_review_respond hands a round back to its reviewers), never reviewers or auditors you assemble.";
+
+// external: Claude Code hooks (code.claude.com/docs/en/hooks; CLI 2.1.334): UserPromptSubmit adds plain stdout to the context; PreToolUse adds hookSpecificOutput.additionalContext and, without permissionDecision, leaves the permission flow untouched; CLAUDE_PROJECT_DIR is the session's project root
+const REPO_WORKFLOW_REMINDER_COMMAND =
+  `{ [ -f "$CLAUDE_PROJECT_DIR/.claude/CLAUDE.md" ] || [ -f "$CLAUDE_PROJECT_DIR/CLAUDE.md" ] || ` +
+  `[ -f "$CLAUDE_PROJECT_DIR/AGENTS.md" ]; } && echo ${shQuote(REPO_WORKFLOW_REMINDER)} || true`;
+
+const SUBAGENT_REMINDER_COMMAND =
+  `echo ${shQuote(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", additionalContext: SUBAGENT_REMINDER } }))}`;
+
 /**
  * Claude Code settings.json inside the runner: status hooks + forced session persistence. PURE.
  *
@@ -159,8 +181,8 @@ export function runnerSettingsJson(opts: RunnerSettingsOpts = { autonomous: true
         ],
         // What UserPromptSubmit prints goes into the agent's context: asked as text, the route only
         // speaks when the card was reopened out of `done` (routes/board.ts).
-        UserPromptSubmit: hook("working", true),
-        PreToolUse: hook("working"),
+        UserPromptSubmit: [...hook("working", true), { hooks: [{ type: "command", command: REPO_WORKFLOW_REMINDER_COMMAND }] }],
+        PreToolUse: [...hook("working"), { matcher: "Agent", hooks: [{ type: "command", command: SUBAGENT_REMINDER_COMMAND }] }],
         Stop: hook("waiting"),
         PermissionRequest: hook("waiting"),
         StopFailure: hook("waiting"),
