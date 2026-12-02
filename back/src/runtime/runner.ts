@@ -131,17 +131,21 @@ const REPO_WORKFLOW_REMINDER =
 const SUBAGENT_REMINDER =
   "Before this subagent: dispatch the agent type or skill that this repository's .claude/CLAUDE.md (or AGENTS.md) maps " +
   "to this step. general-purpose only when the repository maps nothing for it, and tell the user so. A review or a " +
-  "verification gets none of this conversation's context: only the diff, the PR and the repository rules. The " +
-  "multi-agent review of a pull request is vibehub's own (vibehub_review_start, vibehub_attach_prs, and " +
-  "vibehub_review_respond hands a round back to its reviewers), never reviewers or auditors you assemble.";
+  "verification the repository defines goes through the skill or agent it names, with none of this conversation's " +
+  "context: only the diff, the PR and the repository rules. When the user asks for the multi-agent review of a pull " +
+  "request, it is vibehub's own (vibehub_review_start, vibehub_attach_prs, and vibehub_review_respond hands a round " +
+  "back to its reviewers), never reviewers or auditors you put together in its place.";
+
+const REPO_RULES_PRESENT =
+  `[ -f "$CLAUDE_PROJECT_DIR/.claude/CLAUDE.md" ] || [ -f "$CLAUDE_PROJECT_DIR/CLAUDE.md" ] || ` +
+  `[ -f "$CLAUDE_PROJECT_DIR/AGENTS.md" ]`;
 
 // external: Claude Code hooks (code.claude.com/docs/en/hooks; CLI 2.1.334): UserPromptSubmit adds plain stdout to the context; PreToolUse adds hookSpecificOutput.additionalContext and, without permissionDecision, leaves the permission flow untouched; CLAUDE_PROJECT_DIR is the session's project root
-const REPO_WORKFLOW_REMINDER_COMMAND =
-  `if [ -f "$CLAUDE_PROJECT_DIR/.claude/CLAUDE.md" ] || [ -f "$CLAUDE_PROJECT_DIR/CLAUDE.md" ] || ` +
-  `[ -f "$CLAUDE_PROJECT_DIR/AGENTS.md" ]; then echo ${shQuote(REPO_WORKFLOW_REMINDER)}; fi`;
+const REPO_WORKFLOW_REMINDER_COMMAND = `if ${REPO_RULES_PRESENT}; then echo ${shQuote(REPO_WORKFLOW_REMINDER)}; fi`;
 
 const SUBAGENT_REMINDER_COMMAND =
-  `echo ${shQuote(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", additionalContext: SUBAGENT_REMINDER } }))}`;
+  `if ${REPO_RULES_PRESENT}; then echo ` +
+  `${shQuote(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", additionalContext: SUBAGENT_REMINDER } }))}; fi`;
 
 /**
  * Claude Code settings.json inside the runner: status hooks + forced session persistence. PURE.

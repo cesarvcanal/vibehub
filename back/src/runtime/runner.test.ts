@@ -141,13 +141,25 @@ describe("fluxo de trabalho do repositório: os lembretes que todo card recebe",
   it("chamar um subagente entrega ao agente o lembrete de usar o agente que o repositório indica, sem decidir a permissão", () => {
     const entry = workflowEntry("PreToolUse");
     expect(entry.matcher).toBe("Agent");
-    const output = JSON.parse(runHook(entry.hooks[0].command, [])) as {
+    const output = JSON.parse(runHook(entry.hooks[0].command, [".claude/CLAUDE.md"])) as {
       hookSpecificOutput: { hookEventName: string; additionalContext: string; permissionDecision?: string };
     };
     expect(output.hookSpecificOutput.hookEventName).toBe("PreToolUse");
     expect(output.hookSpecificOutput.permissionDecision).toBeUndefined();
     expect(output.hookSpecificOutput.additionalContext).toContain("general-purpose");
     expect(output.hookSpecificOutput.additionalContext).toContain("vibehub_review_start");
+  });
+
+  it("o lembrete do subagente não proíbe a revisão que o próprio repositório define: só os revisores que o terminal inventa no lugar da do painel", () => {
+    const output = JSON.parse(runHook(workflowEntry("PreToolUse").hooks[0].command, ["AGENTS.md"])) as {
+      hookSpecificOutput: { additionalContext: string };
+    };
+    expect(output.hookSpecificOutput.additionalContext).toContain("A review or a verification the repository defines goes through the skill or agent it names");
+    expect(output.hookSpecificOutput.additionalContext).toContain("When the user asks for the multi-agent review of a pull request");
+  });
+
+  it("card sem regras de repositório chama subagente sem lembrete nenhum", () => {
+    expect(runHook(workflowEntry("PreToolUse").hooks[0].command, ["CLAUDE.local.md"])).toBe("");
   });
 });
 
