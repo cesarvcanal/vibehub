@@ -2966,19 +2966,20 @@ describe("falha de entrega e fim de turno sem ferramenta", () => {
 
     it("tentar de novo durante a espera reenvia uma vez só", async () => {
       const o = await load();
-      const { review, stop } = await limitedReviewer(o, { resetsAt: Date.now() + 300 });
+      const resetsAt = Date.now() + 2_000;
+      const { review, stop } = await limitedReviewer(o, { resetsAt });
       try {
         await endTurn(o, review.reviewerCardId);
         await vi.waitFor(async () => expect((await o.store.getReview(review.id))?.usageLimitWait).toBeDefined());
         await o.orch.retryReview(review.id, "u-merger");
         expect(send).toHaveBeenCalledTimes(1);
         expect((await o.store.getReview(review.id))?.usageLimitWait).toBeUndefined();
-        await new Promise((r) => setTimeout(r, 500));
+        await new Promise((r) => setTimeout(r, Math.max(0, resetsAt - Date.now()) + 300));
         expect(send).toHaveBeenCalledTimes(1);
       } finally {
         stop();
       }
-    });
+    }, 20_000);
   });
 
   it("turno com pergunta ou permissão em aberto não conta", async () => {
