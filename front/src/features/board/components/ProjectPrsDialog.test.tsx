@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act, configure, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { renderApp, setupState } from "@/test/render";
+import { renderApp, setupState, testQueryClient } from "@/test/render";
 import type { ProjectPull } from "@/api/types";
 import { toast } from "sonner";
 import { RECONNECT_JITTER, RECONNECT_MAX_MS } from "@/features/board/lib/reconnect";
@@ -225,6 +225,18 @@ describe("ProjectPrsDialog", () => {
     );
     expect(onOpenCard).not.toHaveBeenCalled();
     expect(screen.getByTestId("project-prs-dialog")).toBeInTheDocument();
+  });
+
+  it("the round asked in the list makes the open analysis panel read the analysis again", async () => {
+    serve([pull(636, { analysisCardId: "c7" })]);
+    post.mockResolvedValue({ round: 2, delivered: true });
+    const queryClient = testQueryClient();
+    const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+    renderApp(<ProjectPrsDialog projectId="p1" open onOpenChange={() => {}} onOpenCard={vi.fn()} />, { queryClient });
+
+    await userEvent.click(await screen.findByRole("button", { name: "Analyse what changed in PR #636" }));
+
+    await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ["card-analysis", "c7"] }));
   });
 
   it("a refused round says why in the list (no new commits since the last round)", async () => {

@@ -11,6 +11,7 @@ import { apiErrorMessage } from "@/lib/apiError";
 import { SELECT_CLASS } from "@/components/ui/select";
 import type { AnalysisPerson, AnalysisRoles, ProjectPull } from "@/api/types";
 import { analysisPeopleKey, boardApi, projectPullsKey } from "@/features/board/api";
+import { cardAnalysisKey } from "@/features/board/lib/analysis";
 import { defaultReviewerId, isPrAuthor } from "@/features/board/lib/analysisRoles";
 import { prSettingUpHolder } from "@/features/board/lib/prSettingUp";
 import { repoAccessRefusal } from "@/features/board/lib/repoAccess";
@@ -94,6 +95,7 @@ export function ProjectPrsDialog({ projectId, open, onOpenChange, onOpenCard }: 
       toast.success(translate(message, { n: round, number: prNumber }), { action });
     },
     onError: (e) => toast.error(analysisRoundRefusalText(e, translate)),
+    onSettled: (_data, _error, { cardId }) => qc.invalidateQueries({ queryKey: cardAnalysisKey(cardId) }),
   });
   const settingUpByOthers = new Map(
     live.claims.filter((claim) => claim.userId !== user?.id).map((claim) => [claim.prNumber, claim.username]),
