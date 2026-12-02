@@ -1053,12 +1053,6 @@ describe("merge", () => {
     expect(deliver).toHaveBeenCalledTimes(1);
   });
 
-  /**
-   * CONTINUITY WITHOUT THE OWNER (production, 2026-11-09): César was the merge owner and Albert, reviewer
-   * and co-author, had no button at all — the ready review stopped waiting for César to come back. Whoever
-   * has a role in the review (reviewer, author, co-author) merges a READY review, with their OWN GitHub
-   * connection (the merge goes through their permission on GitHub).
-   */
   it("PR que outra entrega já mergeou no commit revisado: a revisão fecha como mergeada fora do painel, não no nome de quem clicou", async () => {
     const w = await world();
     const review = await readyReview(w);
@@ -1070,6 +1064,12 @@ describe("merge", () => {
     expect(lastNote.by).toBeUndefined();
   });
 
+  /**
+   * CONTINUITY WITHOUT THE OWNER (production, 2026-11-09): César was the merge owner and Albert, reviewer
+   * and co-author, had no button at all — the ready review stopped waiting for César to come back. Whoever
+   * has a role in the review (reviewer, author, co-author) merges a READY review, with their OWN GitHub
+   * connection (the merge goes through their permission on GitHub).
+   */
   it("revisor, autor e coautor também mergeiam a revisão pronta, cada um na própria conta GitHub", async () => {
     const w = await world();
     const review = await readyReview(w);
