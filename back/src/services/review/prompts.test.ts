@@ -581,11 +581,13 @@ describe("prompt da rodada nova da análise de PR", () => {
 describe("correção e análise de PR seguem o fluxo de trabalho do repositório", () => {
   const analysisInput = { cardId: "card-9", prNumber: 636, prUrl: "https://github.com/acme/erp/pull/636", branch: "feat-x", base: "dev" };
 
-  it("o autor e a análise usam em cada etapa a skill ou o agente que o .claude/CLAUDE.md do repositório indica", () => {
-    for (const text of [authorFixPrompt(review()), analysisPrompt(analysisInput)]) {
-      expect(text).toMatch(/Em cada etapa[^\n]*skill ou o agente que o \.claude\/CLAUDE\.md \(ou o AGENTS\.md\) do repositório indica/);
-      expect(text).toMatch(/general-purpose só quando o repositório não cobre a etapa, e diga isso no chat/);
-    }
+  it.each([
+    ["a correção do autor", () => authorFixPrompt(review())],
+    ["a análise de PR", () => analysisPrompt(analysisInput)],
+  ])("%s usa em cada etapa a skill ou o agente que o .claude/CLAUDE.md do repositório indica", (_prompt, buildPrompt) => {
+    const text = buildPrompt();
+    expect(text).toMatch(/Em cada etapa[^\n]*skill ou o agente que o \.claude\/CLAUDE\.md \(ou o AGENTS\.md\) do repositório indica/);
+    expect(text).toMatch(/general-purpose só quando o repositório não cobre a etapa, e diga isso no chat/);
   });
 
   it("a reconferência da análise despacha o revisor que o repositório indica para revisão independente", () => {
