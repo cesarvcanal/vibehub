@@ -5,7 +5,7 @@ import { getUserGit, linkedAccountSlug } from "../auth/userGit.js";
 import type { PublicUser } from "../auth/users.js";
 import * as registry from "../services/board/registry.js";
 import {
-  cancelReview, decideQuestion, decideSuggestions, retryReview, reviewForRead,
+  cancelReview, decideQuestion, decideSuggestions, requestFleetRound, retryReview, reviewForRead,
 } from "../services/review/orchestrator.js";
 import { reachingCard, startReviewChecked } from "../services/review/start.js";
 import { mergeReviewedPr } from "../services/review/merge.js";
@@ -296,6 +296,8 @@ export async function reviewRoutes(app: FastifyInstance): Promise<void> {
     return { review, user };
   }
   const isOwner = (u: PublicUser) => u.role === "owner";
+  const canRestartReviewTurn = (review: Review, user: PublicUser) =>
+    [review.reviewerUserId, review.mergerUserId, review.coauthorUserId].includes(user.id) || isOwner(user);
 
   app.post<{ Params: { id: string }; Body: { findingId?: unknown; decision?: unknown; answer?: unknown } }>(
     "/api/reviews/:id/decide", { preHandler: requireSession },
@@ -322,15 +324,22 @@ export async function reviewRoutes(app: FastifyInstance): Promise<void> {
   );
 
   app.post<{ Params: { id: string } }>("/api/reviews/:id/retry", { preHandler: requireSession }, async (req, reply) => {
-    const found = await reviewFor(
-      req.params.id, await requestUser(req),
-      (r, u) => [r.reviewerUserId, r.mergerUserId, r.coauthorUserId].includes(u.id) || isOwner(u), reply,
-    );
+    const found = await reviewFor(req.params.id, await requestUser(req), canRestartReviewTurn, reply);
     if (!found) return;
     try {
       return await reply.send({ review: await retryReview(found.review.id, found.user.username) });
     } catch (err) {
       return await sendError(reply, err, { rules: [REVIEW_NOT_FOUND, [/nada_a_tentar/, 409]] });
+    }
+  });
+
+  app.post<{ Params: { id: string } }>("/api/reviews/:id/rounds", { preHandler: requireSession }, async (req, reply) => {
+    const found = await reviewFor(req.params.id, await requestUser(req), canRestartReviewTurn, reply);
+    if (!found) return;
+    try {
+      return await reply.send({ review: await requestFleetRound(found.review.id, found.user.username) });
+    } catch (err) {
+      return await sendError(reply, err, { rules: [REVIEW_NOT_FOUND, [/rodada_em_andamento|revisao_encerrada|merge_em_andamento/, 409]] });
     }
   });
 

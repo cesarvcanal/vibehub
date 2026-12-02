@@ -1,6 +1,6 @@
 import type { BadgeTone } from "@/components/ui/badge";
 import type {
-  CardPr, Finding, FindingSeverity, FindingStatus, MergeGate, Person, Review, ReviewEvent, ReviewFleetRun, ReviewPhase, ReviewSummary, ReviewWorking,
+  CardPr, Finding, FindingSeverity, FindingStatus, MergeGate, Person, Review, ReviewPhase, ReviewSummary, ReviewWorking,
 } from "@/api/types";
 
 /**
@@ -47,7 +47,7 @@ export const cardReviewKey = (cardId: string, pr?: number) =>
 export interface ReviewPill {
   /** i18n key of the label. */
   key: string;
-  vars?: { round: number; max: number };
+  vars?: { round: number; max?: number };
   tone: BadgeTone;
 }
 
@@ -81,6 +81,7 @@ export function reviewPill(
     case "reviewing":
     case "fixing":
       if (awaitingDecision(review)) return { key: "review.pill.decision", tone: "info" };
+      if (review.round > REVIEW_MAX_ROUNDS) return { key: "review.pill.roundExtra", vars: { round: review.round }, tone: "warn" };
       return { key: "review.pill.round", vars: { round: review.round, max: REVIEW_MAX_ROUNDS }, tone: "warn" };
     case "ready":
       if (live.authorWorking) return { key: "review.pill.authorWorking", tone: "warn" };
@@ -336,6 +337,14 @@ export interface ReviewActions {
   merge: boolean;
   /** Choose open suggestions and ask the author's AI to apply them. */
   request: boolean;
+  rerun: RerunAvailability;
+}
+
+export type RerunAvailability = "open" | "waiting" | "hidden";
+
+function rerunAvailabilityOf(canRerun: boolean, turnOpen: boolean): RerunAvailability {
+  if (!canRerun) return "hidden";
+  return turnOpen ? "waiting" : "open";
 }
 
 /**
@@ -361,7 +370,7 @@ export function reviewActions(
   >,
   me: { id: string; isOwner: boolean } | null,
 ): ReviewActions {
-  if (!me) return { decide: false, retry: false, cancel: false, merge: false, request: false };
+  if (!me) return { decide: false, retry: false, cancel: false, merge: false, request: false, rerun: "hidden" };
   const isReviewer = me.id === review.reviewerUserId;
   const isMerger = me.id === review.mergerUserId;
   const isCoauthor = review.coauthorUserId !== undefined && me.id === review.coauthorUserId;
@@ -373,10 +382,12 @@ export function reviewActions(
   const approveStuck = phase === "ready" && review.approvePending === true;
   const gateFailed = phase === "ready" && mergeGateOf(review)?.state === "failed";
   const turnOpen = phase === "fixing" || (phase === "reviewing" && review.lastSubmitRound !== review.round);
+  const canRestartTurn = isReviewer || isMerger || isCoauthor || me.isOwner;
   return {
+    rerun: rerunAvailabilityOf(canRestartTurn && reviewIsOpen(phase), turnOpen),
     merge: hasRole && phase === "ready",
     decide: (isReviewer || me.isOwner) && (reviewIsWorking(phase) || phase === "impasse"),
-    retry: (isReviewer || isMerger || isCoauthor || me.isOwner) && (failedImpasse || approveStuck || gateFailed || turnOpen),
+    retry: canRestartTurn && (failedImpasse || approveStuck || gateFailed || turnOpen),
     cancel: (hasRole || me.isOwner) && reviewIsOpen(phase),
     request: (hasRole || me.isOwner) && reviewIsOpen(phase),
   };
@@ -446,60 +457,6 @@ export function reviewTurn(
     default:
       return { who: "nobody" };
   }
-}
-
-export type ConversationRow =
-  | { kind: "round"; round: number; key: string; index: number }
-  | { kind: "fleet"; round: number; runs: ReviewFleetRun[]; key: string }
-  | { kind: "line"; event: ReviewEvent; key: string; index: number }
-  /** The findings of an AI line, drawn right after its summary as one group of messages, one per finding. */
-  | { kind: "items"; event: ReviewEvent; key: string; index: number };
-
-type LoggedLine = { event: ReviewEvent; index: number };
-
-/**
- * The log as the conversation draws it: a "Rodada N" divider before the first line of each round —
- * the way a chat app marks a new day — then the lines in the order they happened. An AI line that is
- * about findings is split the way a person would type it: the summary first, then its findings, one
- * message each, so each subject reads on its own instead of in one long bubble. Both rows share the
- * line's `index` (they arrived together). PURE.
- */
-export function conversationRows(log: ReviewEvent[], fleets: ReadonlyMap<number, ReviewFleetRun[]>): ConversationRow[] {
-  const segments = log.reduce<{ round: number; lines: LoggedLine[] }[]>((grouped, event, index) => {
-    const current = grouped.at(-1);
-    if (current?.round === event.round) current.lines.push({ event, index });
-    else grouped.push({ round: event.round, lines: [{ event, index }] });
-    return grouped;
-  }, []);
-  const loggedRounds = new Set(segments.map((segment) => segment.round));
-  const fleetOnlyRounds = [...fleets.keys()].filter((round) => !loggedRounds.has(round)).sort((left, right) => left - right);
-  const fleetRows = (round: number): ConversationRow[] => {
-    const runs = fleets.get(round);
-    return runs ? [{ kind: "fleet", round, runs, key: `fleet-${round}` }] : [];
-  };
-  const lineRows = ({ event, index }: LoggedLine): ConversationRow[] => {
-    const line: ConversationRow = { kind: "line", event, key: `${event.at}-${index}`, index };
-    const splitsFindings = (event.who === "reviewer" || event.who === "author") && Boolean(event.items?.length);
-    return splitsFindings ? [line, { kind: "items", event, key: `${event.at}-${index}-items`, index }] : [line];
-  };
-  const segmentRows = ({ round, lines }: { round: number; lines: LoggedLine[] }): ConversationRow[] => {
-    const reviewerSpeaks = lines.findIndex((line) => line.event.who === "reviewer");
-    const fleetAt = reviewerSpeaks < 0 ? lines.length : reviewerSpeaks;
-    const first = lines[0]!.index;
-    return [
-      { kind: "round", round, key: `round-${round}-${first}`, index: first },
-      ...lines.slice(0, fleetAt).flatMap(lineRows),
-      ...fleetRows(round),
-      ...lines.slice(fleetAt).flatMap(lineRows),
-    ];
-  };
-  const fleetOnlyRows = (round: number): ConversationRow[] => [
-    { kind: "round", round, key: `round-${round}-fleet`, index: log.length },
-    ...fleetRows(round),
-  ];
-  const segmentAfter = (round: number) => segments.findIndex((segment) => segment.round > round);
-  const fleetOnlyBefore = (segmentIndex: number) => fleetOnlyRounds.filter((round) => segmentAfter(round) === segmentIndex).flatMap(fleetOnlyRows);
-  return [...segments.flatMap((segment, segmentIndex) => [...fleetOnlyBefore(segmentIndex), ...segmentRows(segment)]), ...fleetOnlyBefore(-1)];
 }
 
 /**

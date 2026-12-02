@@ -15,6 +15,10 @@ import type { WorkflowAgent, WorkflowRun } from "../sdk/workflowProbe.js";
 
 export const MAX_ROUNDS = 3;
 
+export function roundOfMaxText(round: number): string {
+  return round > MAX_ROUNDS ? `${round}, além das ${MAX_ROUNDS} automáticas` : `${round} de ${MAX_ROUNDS}`;
+}
+
 export type ReviewPhase = "reviewing" | "fixing" | "ready" | "impasse" | "merged" | "cancelled";
 /** Review closed: the PR was merged or the review cancelled. `impasse` is NOT here: it waits for a human. */
 export const isReviewClosed = (phase: ReviewPhase): boolean => phase === "merged" || phase === "cancelled";
@@ -232,6 +236,7 @@ export interface Review {
   usageLimitResumes?: number;
   fleet?: { round: number; runs: ReviewFleetRun[] }[];
   lastSubmitRound?: number;
+  fullFleetRound?: number;
   lastRespondRound?: number;
   githubReviewId?: number;
   authorNotifiedAt?: number;

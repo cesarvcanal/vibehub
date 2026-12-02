@@ -3,7 +3,7 @@ import { clipLine } from "../../utils/clipLine.js";
 import { defuseUltraWords } from "../../utils/ultraWords.js";
 import { PR_ANALYSIS_WORKFLOW_PATH } from "./analysisWorkflow.js";
 import {
-  actionableForAuthor, autoMergeEligible, waivedText, IMPASSE_ROUNDS, MAX_ROUNDS, MERGE_GATE_AUTO_RETRIES, pendingImprovements, pendingQuestions, type Finding,
+  actionableForAuthor, autoMergeEligible, waivedText, IMPASSE_ROUNDS, MAX_ROUNDS, MERGE_GATE_AUTO_RETRIES, pendingImprovements, pendingQuestions, roundOfMaxText, type Finding,
   type FindingStatus, type HeadMovedCause, type HeadMovedFrom, type Review, type ReviewNews,
 } from "./model.js";
 import type { AnalysisFinding } from "./analysisModel.js";
@@ -58,7 +58,7 @@ const STATUS_PT: Record<FindingStatus, string> = {
 function header(r: Review): string {
   return (
     `[vibehub · revisão de PR] Revisão ${r.id} · PR #${r.prNumber} (${r.prUrl}) · ` +
-    `branch ${r.prBranch} -> ${r.base} · rodada ${r.round} de ${MAX_ROUNDS}.`
+    `branch ${r.prBranch} -> ${r.base} · rodada ${roundOfMaxText(r.round)}.`
   );
 }
 
@@ -235,8 +235,23 @@ const FLEET_RESUME_STEP =
   `como num reinício do painel), relance uma vez: Workflow({ scriptPath: "${PR_ANALYSIS_WORKFLOW_PATH}", args: o mesmo, ` +
   'resumeFromRunId: "<runId do lançamento>" }); os agentes que já terminaram voltam do cache.';
 
+function fleetScopeNote(sinceSha: string | undefined, requestedOnPanel: boolean): string[] {
+  if (sinceSha) {
+    return [
+      `   O sinceSha faz a frota ler só o que mudou desde a rodada anterior. Antes, rode git rev-list --merges ${sinceSha}..HEAD: ` +
+        "se sair algum commit (o autor fez merge da base), tire o sinceSha do args, porque esse diff traria o código da base, e a frota lê o PR inteiro.",
+    ];
+  }
+  if (requestedOnPanel) {
+    return ["   Esta rodada foi pedida no painel (Rodar os agentes de novo): a frota lê o PR inteiro, não só o que mudou."];
+  }
+  return [];
+}
+
 function fleetStep(review: Review): string[] {
-  const sinceSha = review.round > 1 ? review.reviewedSha : undefined;
+  const requestedOnPanel = review.fullFleetRound === review.round;
+  const readsWholePr = review.round === 1 || requestedOnPanel;
+  const sinceSha = readsWholePr ? undefined : review.reviewedSha;
   const workflowArgs = JSON.stringify({
     prNumber: review.prNumber, branch: review.prBranch, base: review.base, headSha: "<sha do passo 1>",
     ...(sinceSha ? { sinceSha } : {}),
@@ -244,12 +259,7 @@ function fleetStep(review: Review): string[] {
   return [
     "2. Rode a frota de agentes da revisão com a ferramenta Workflow (este pedido é explícito: rode o workflow):",
     `   Workflow({ scriptPath: "${PR_ANALYSIS_WORKFLOW_PATH}", args: ${workflowArgs} })`,
-    ...(sinceSha
-      ? [
-        `   O sinceSha faz a frota ler só o que mudou desde a rodada anterior. Antes, rode git rev-list --merges ${sinceSha}..HEAD: ` +
-          "se sair algum commit (o autor fez merge da base), tire o sinceSha do args, porque esse diff traria o código da base, e a frota lê o PR inteiro.",
-      ]
-      : []),
+    ...fleetScopeNote(sinceSha, requestedOnPanel),
     "   O args vai como objeto JSON, com o sha do passo 1 no headSha. A frota roda em segundo plano: especialistas por " +
       "dimensão, um verificador que tenta derrubar cada achado e um juiz. Espere a notificação de que ela terminou antes " +
       "de seguir; a revisão acompanha a frota e não conta esse intervalo como turno sem resposta. O resultado é " +
@@ -305,10 +315,13 @@ export function reviewerDeltaPrompt(r: Review): string {
   const since = r.reviewedSha
     ? `git diff ${r.reviewedSha}..HEAD`
     : "o PR inteiro (não há sha da rodada anterior)";
+  const requestedOnPanel = r.fullFleetRound === r.round;
   return [
     header(r),
     reviewerIdentity(),
-    "O autor respondeu à lista da rodada anterior e empurrou as correções.",
+    requestedOnPanel
+      ? "Uma pessoa pediu no painel para rodar os agentes de novo: revise o PR inteiro outra vez, sem esperar correção do autor."
+      : "O autor respondeu à lista da rodada anterior e empurrou as correções.",
     rules(),
     "",
     FINDING_CLASSES,
@@ -317,9 +330,13 @@ export function reviewerDeltaPrompt(r: Review): string {
     `   git fetch origin && git reset --hard origin/${r.prBranch}`,
     "   e guarde o sha: git rev-parse HEAD",
     ...fleetStep(r),
-    `   Nesta rodada, use o resultado da frota para conferir a lista fechada e achar bug que a correção criou, olhando o que mudou desde a rodada anterior: ${since}`,
-    "   Confira cada item da lista fechada contra esse diff, contra a frota e contra a resposta do autor.",
-    "3. Lista fechada (dê um veredito para cada item):",
+    ...(requestedOnPanel
+      ? ["   Nesta rodada, use o resultado da frota para conferir cada item da lista abaixo e para achar o que ainda não foi achado, em qualquer ponto do PR."]
+      : [
+        `   Nesta rodada, use o resultado da frota para conferir a lista fechada e achar bug que a correção criou, olhando o que mudou desde a rodada anterior: ${since}`,
+        "   Confira cada item da lista fechada contra esse diff, contra a frota e contra a resposta do autor.",
+      ]),
+    `3. ${requestedOnPanel ? "Lista da revisão" : "Lista fechada"} (dê um veredito para cada item):`,
     lines(judged, "nenhum item em aberto"),
     ...(humanBlocked.length
       ? [
@@ -354,8 +371,10 @@ export function reviewerDeltaPrompt(r: Review): string {
       : []),
     "   Vereditos possíveis, e só estes: fixed (corrigido de verdade, conferido no diff), open (continua; diga o porquê em " +
       "reviewerReply), dropped (você aceita a contestação do autor).",
-    `4. Achado novo só entra se a PRÓPRIA correção criou o bug: marque introducedInRound: ${r.round}. Qualquer outro achado ` +
-      "novo é recusado pelo servidor (a lista é fechada).",
+    requestedOnPanel
+      ? `4. Achado novo entra em qualquer ponto do PR, com introducedInRound: ${r.round}; não repita item que já está na lista.`
+      : `4. Achado novo só entra se a PRÓPRIA correção criou o bug: marque introducedInRound: ${r.round}. Qualquer outro achado ` +
+        "novo é recusado pelo servidor (a lista é fechada).",
     ...FINDING_TEXT_RULES,
     `5. Publique a rodada no GitHub: gh pr review ${r.prNumber} --request-changes --body "<vereditos>" se sobrar bloqueante ` +
       `aberto; senão gh pr review ${r.prNumber} --comment --body "<vereditos>".`,
@@ -577,7 +596,7 @@ export function headMovedPrefix(r: Review, cause: HeadMovedCause, from: HeadMove
 
 /** The phase change notice, recorded on the author's card: PR, phase and the reason on one line. */
 export function phaseNoticeText(r: Review): string {
-  const at = `rodada ${r.round} de ${MAX_ROUNDS}`;
+  const at = `rodada ${roundOfMaxText(r.round)}`;
   switch (r.phase) {
     case "ready":
       return autoMergeEligible(r)
