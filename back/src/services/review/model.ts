@@ -128,6 +128,10 @@ export interface MergeGate {
  */
 export const MERGE_GATE_AUTO_RETRIES = 3;
 
+export function mergeGateFailedOnReviewedSha(review: Review): review is Review & { mergeGate: MergeGate } {
+  return review.mergeGate?.sha === review.reviewedSha && review.mergeGate?.state === "failed";
+}
+
 /**
  * The red gate that still comes back on its own: the author's AI has the failure and, at the end of its
  * turn, the tests run again. False = red that waits for a person. PURE.
