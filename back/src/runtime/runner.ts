@@ -140,13 +140,6 @@ const REPO_RULES_PRESENT =
   `[ -f "$CLAUDE_PROJECT_DIR/.claude/CLAUDE.md" ] || [ -f "$CLAUDE_PROJECT_DIR/CLAUDE.md" ] || ` +
   `[ -f "$CLAUDE_PROJECT_DIR/AGENTS.md" ]`;
 
-// external: Claude Code hooks (code.claude.com/docs/en/hooks; CLI 2.1.334): UserPromptSubmit adds plain stdout to the context; PreToolUse adds hookSpecificOutput.additionalContext and, without permissionDecision, leaves the permission flow untouched; CLAUDE_PROJECT_DIR is the session's project root
-const REPO_WORKFLOW_REMINDER_COMMAND = `if ${REPO_RULES_PRESENT}; then echo ${shQuote(REPO_WORKFLOW_REMINDER)}; fi`;
-
-const SUBAGENT_REMINDER_COMMAND =
-  `if ${REPO_RULES_PRESENT}; then echo ` +
-  `${shQuote(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", additionalContext: SUBAGENT_REMINDER } }))}; fi`;
-
 /**
  * Claude Code settings.json inside the runner: status hooks + forced session persistence. PURE.
  *
@@ -166,6 +159,11 @@ export function runnerSettingsJson(opts: RunnerSettingsOpts = { autonomous: true
   const hook = (status: "working" | "waiting", asText = false) => [
     { hooks: [{ type: "command", command: hookCommand(status, { asText }) }] },
   ];
+  // external: Claude Code hooks (code.claude.com/docs/en/hooks; CLI 2.1.334): UserPromptSubmit adds plain stdout to the context; PreToolUse adds hookSpecificOutput.additionalContext and, without permissionDecision, leaves the permission flow untouched; CLAUDE_PROJECT_DIR is the session's project root
+  const repoWorkflowReminderCommand = `if ${REPO_RULES_PRESENT}; then echo ${shQuote(REPO_WORKFLOW_REMINDER)}; fi`;
+  const subagentReminderCommand =
+    `if ${REPO_RULES_PRESENT}; then echo ` +
+    `${shQuote(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", additionalContext: SUBAGENT_REMINDER } }))}; fi`;
   return JSON.stringify(
     {
       env: { CLAUDE_CODE_FORCE_SESSION_PERSISTENCE: "1" },
@@ -185,8 +183,8 @@ export function runnerSettingsJson(opts: RunnerSettingsOpts = { autonomous: true
         ],
         // What UserPromptSubmit prints goes into the agent's context: asked as text, the route only
         // speaks when the card was reopened out of `done` (routes/board.ts).
-        UserPromptSubmit: [...hook("working", true), { hooks: [{ type: "command", command: REPO_WORKFLOW_REMINDER_COMMAND }] }],
-        PreToolUse: [...hook("working"), { matcher: "Agent", hooks: [{ type: "command", command: SUBAGENT_REMINDER_COMMAND }] }],
+        UserPromptSubmit: [...hook("working", true), { hooks: [{ type: "command", command: repoWorkflowReminderCommand }] }],
+        PreToolUse: [...hook("working"), { matcher: "Agent", hooks: [{ type: "command", command: subagentReminderCommand }] }],
         Stop: hook("waiting"),
         PermissionRequest: hook("waiting"),
         StopFailure: hook("waiting"),
