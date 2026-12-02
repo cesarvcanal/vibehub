@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Finding, Review, ReviewNews } from "./model.js";
 import {
-  authorFixPrompt, authorMergeGatePrompt, authorReviewNewsText, authorSuggestionsPrompt, phaseNoticeText, reviewerApprovePrompt, reviewerDeltaPrompt, reviewerRoundPrompt,
+  analysisPrompt, authorFixPrompt, authorMergeGatePrompt, authorReviewNewsText, authorSuggestionsPrompt, phaseNoticeText, reviewerApprovePrompt, reviewerDeltaPrompt, reviewerRoundPrompt,
 } from "./prompts.js";
 
 function review(findings: Finding[] = []): Review {
@@ -587,5 +587,22 @@ describe("prompt da rodada nova da análise de PR", () => {
     const { analysisPrompt } = await import("./prompts.js");
     expect(analysisPrompt({ ...round2, round: undefined, sinceSha: undefined, inherited: undefined }))
       .toMatch(/^\[vibehub · análise de PR\] PR #636/);
+  });
+});
+
+describe("correção e análise de PR seguem o fluxo de trabalho do repositório", () => {
+  const analysisInput = { cardId: "card-9", prNumber: 636, prUrl: "https://github.com/acme/erp/pull/636", branch: "feat-x", base: "dev" };
+
+  it.each([
+    ["a correção do autor", () => authorFixPrompt(review())],
+    ["a análise de PR", () => analysisPrompt(analysisInput)],
+  ])("%s usa em cada etapa a skill ou o agente que o .claude/CLAUDE.md do repositório indica", (_prompt, buildPrompt) => {
+    const text = buildPrompt();
+    expect(text).toMatch(/Em cada etapa[^\n]*skill ou o agente que o \.claude\/CLAUDE\.md \(ou o AGENTS\.md\) do repositório indica/);
+    expect(text).toMatch(/general-purpose só quando o repositório não cobre a etapa, e diga isso no chat/);
+  });
+
+  it("a reconferência da análise despacha o revisor que o repositório indica para revisão independente", () => {
+    expect(analysisPrompt(analysisInput)).toMatch(/6\. Reconferência:[^\n]*pelo agente ou pela skill de revisão independente que o repositório indica/);
   });
 });
