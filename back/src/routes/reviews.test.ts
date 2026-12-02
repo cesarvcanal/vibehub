@@ -1394,6 +1394,29 @@ describe("decidir, tentar de novo e cancelar", () => {
     expect(send).toHaveBeenCalledTimes(1);
   });
 
+  it("rodar os agentes de novo: revisor, merger ou owner abrem a rodada seguinte; com a vez de alguém ou encerrada é 409", async () => {
+    const w = await world();
+    const review = await withQuestion(w);
+    const rerun = async (id: string, as: Person) =>
+      await app.inject({ method: "POST", url: `/api/reviews/${id}/rounds`, headers: { cookie: as.cookie } });
+    for (const who of [w.autor, w.leitor, w.outro]) expect((await rerun(review.id, who)).statusCode).toBe(403);
+    expect((await rerun("nao-existe", w.owner)).statusCode).toBe(404);
+    send.mockClear();
+    const opened = await rerun(review.id, w.revisor);
+    expect(opened.statusCode).toBe(200);
+    expect(opened.json().review).toMatchObject({ phase: "reviewing", round: 2, fullFleetRound: 2 });
+    expect(send.mock.calls.map(([cardId]) => cardId)).toEqual([review.reviewerCardId]);
+    const busy = await rerun(review.id, w.merger);
+    expect(busy.statusCode).toBe(409);
+    expect(busy.json().error).toMatch(/rodada_em_andamento/);
+    await (await store()).mutateReview(review.id, (r) => {
+      r.phase = "cancelled";
+    });
+    const closed = await rerun(review.id, w.owner);
+    expect(closed.statusCode).toBe(409);
+    expect(closed.json().error).toMatch(/revisao_encerrada/);
+  });
+
   it("cancelar: revisor, autor, merger ou owner; encerrada é 409", async () => {
     const w = await world();
     const cancel = async (id: string, as: Person) =>
