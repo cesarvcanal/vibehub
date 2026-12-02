@@ -15,6 +15,7 @@ import { defaultReviewerId, isPrAuthor } from "@/features/board/lib/analysisRole
 import { prSettingUpHolder } from "@/features/board/lib/prSettingUp";
 import { repoAccessRefusal } from "@/features/board/lib/repoAccess";
 import { usePrClaims } from "@/features/board/lib/usePrClaims";
+import { analysisRoundRefusalText } from "@/features/review/lib/analysisRounds";
 import { useAuth } from "@/providers/auth";
 import { t as translate, useT } from "@/i18n";
 
@@ -85,6 +86,15 @@ export function ProjectPrsDialog({ projectId, open, onOpenChange, onOpenCard }: 
       live.release(prNumber);
     },
   });
+  const requestRound = useMutation({
+    mutationFn: ({ cardId }: { cardId: string; prNumber: number }) => boardApi.requestAnalysisRound(cardId),
+    onSuccess: ({ round, delivered }, { cardId, prNumber }) => {
+      const action = { label: translate("prs.openAnalysis"), onClick: () => openCard(cardId) };
+      const message = delivered ? "prs.roundRequested" : "prs.roundAlreadyRequested";
+      toast.success(translate(message, { n: round, number: prNumber }), { action });
+    },
+    onError: (e) => toast.error(analysisRoundRefusalText(e, translate)),
+  });
   const settingUpByOthers = new Map(
     live.claims.filter((claim) => claim.userId !== user?.id).map((claim) => [claim.prNumber, claim.username]),
   );
@@ -150,6 +160,8 @@ export function ProjectPrsDialog({ projectId, open, onOpenChange, onOpenCard }: 
                 onCancel={() => live.release(pull.number)}
                 onStart={(roles) => analyse.mutate({ prNumber: pull.number, roles })}
                 onOpenAnalysis={openCard}
+                requestingRound={requestRound.isPending && requestRound.variables.prNumber === pull.number}
+                onRequestRound={(cardId) => requestRound.mutate({ cardId, prNumber: pull.number })}
               />
             ))}
           </ul>
@@ -166,7 +178,9 @@ function blockedReason(pull: ProjectPull): string | null {
   return null;
 }
 
-function PullRow({ pull, starting, choosing, settingUpBy, people, onChoose, onCancel, onStart, onOpenAnalysis }: {
+function PullRow({
+  pull, starting, choosing, settingUpBy, people, onChoose, onCancel, onStart, onOpenAnalysis, requestingRound, onRequestRound,
+}: {
   pull: ProjectPull;
   starting: boolean;
   choosing: boolean;
@@ -177,6 +191,8 @@ function PullRow({ pull, starting, choosing, settingUpBy, people, onChoose, onCa
   onCancel: () => void;
   onStart: (roles: AnalysisRoles) => void;
   onOpenAnalysis: (cardId: string) => void;
+  requestingRound: boolean;
+  onRequestRound: (cardId: string) => void;
 }) {
   const t = useT();
   const { analysisCardId } = pull;
@@ -205,6 +221,16 @@ function PullRow({ pull, starting, choosing, settingUpBy, people, onChoose, onCa
         {analysisCardId ? (
           <div className="flex shrink-0 items-center gap-2">
             <Badge tone="info">{t("prs.analysing")}</Badge>
+            <Button
+              type="button"
+              size="sm"
+              aria-label={t("prs.roundOf", { number: pull.number })}
+              disabled={requestingRound}
+              onClick={() => onRequestRound(analysisCardId)}
+            >
+              {requestingRound ? <Loader2 className="animate-spin" /> : null}
+              {t("analysis.round.request")}
+            </Button>
             <Button
               type="button"
               size="sm"

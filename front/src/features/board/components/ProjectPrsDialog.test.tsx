@@ -212,6 +212,31 @@ describe("ProjectPrsDialog", () => {
     expect(post).not.toHaveBeenCalled();
   });
 
+  it("a PR already under analysis asks for the next round right in the list, without opening the card", async () => {
+    serve([pull(636, { analysisCardId: "c7" })]);
+    post.mockResolvedValue({ round: 3, delivered: true });
+    const onOpenCard = open();
+
+    await userEvent.click(await screen.findByRole("button", { name: "Analyse what changed in PR #636" }));
+
+    await waitFor(() => expect(post).toHaveBeenCalledWith("/cards/c7/analysis/rounds"));
+    expect(toast.success).toHaveBeenCalledWith(
+      "Round 3 of PR #636 requested: the analysis reads what changed since the last round", expect.anything(),
+    );
+    expect(onOpenCard).not.toHaveBeenCalled();
+    expect(screen.getByTestId("project-prs-dialog")).toBeInTheDocument();
+  });
+
+  it("a refused round says why in the list (no new commits since the last round)", async () => {
+    serve([pull(636, { analysisCardId: "c7" })]);
+    post.mockRejectedValue(new Error("sem_commit_novo: head abc is the last analysed commit"));
+    open();
+
+    await userEvent.click(await screen.findByRole("button", { name: "Analyse what changed in PR #636" }));
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("The PR got no commits after the last round."));
+  });
+
   it("a PR whose branch name vibehub refuses cannot be analysed, and says why", async () => {
     serve([pull(642, { branch: "feat/ação-estoque", unsupportedBranch: true })]);
     open();

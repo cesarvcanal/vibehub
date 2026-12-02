@@ -1,5 +1,6 @@
 import type { AnalysisReport, AnalysisTimelineEntry } from "@/api/types";
 import { apiErrorMessage } from "@/lib/apiError";
+import type { Translate } from "@/i18n";
 
 const ROUND_REFUSAL_CODES = new Set([
   "nao_e_analise", "analise_concluida", "rodada_em_andamento", "revisao_ativa", "pr_nao_aberta", "sem_commit_novo",
@@ -33,4 +34,9 @@ export function currentRoundSteps(timeline: AnalysisTimelineEntry[], report: Pic
 export function analysisRoundRefusalCode(err: unknown): string | null {
   const code = /^([a-z_]+):/.exec(apiErrorMessage(err))?.[1];
   return code && ROUND_REFUSAL_CODES.has(code) ? code : null;
+}
+
+export function analysisRoundRefusalText(err: unknown, t: Translate): string {
+  const code = analysisRoundRefusalCode(err);
+  return code ? t(`analysis.round.error.${code}`) : apiErrorMessage(err);
 }
