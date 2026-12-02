@@ -158,16 +158,16 @@ const FINDING_FIELDS =
   "findings: [{ severity: \"blocking\" | \"improvement\" | \"suggestion\" | \"question\" | \"refuted\", title, problem, file?, line?, " +
   "proof?: { kind: \"failing_test\" | \"rule\" | \"scenario\", ref, detail? }, fix, answerOptions? }]";
 
-const FINDING_TEXT_RULES = [
+export const FINDING_TEXT_RULES = [
   "Escreva cada achado para uma pessoa que vai decidir pelo painel, sem abrir o código e sem saber programar:",
   "- title: uma linha com o defeito como quem usa o sistema o vê (\"A descrição do PR não diz qual mudança " +
     "corrigiu o teste da entrada de mercadoria\"), não como o código o chama.",
   "- problem: o problema em português do dia a dia, 2 a 4 frases curtas: o que está errado, em que situação aparece " +
     "e o que acontece se ficar assim (quem é afetado, o que quebra ou piora).",
   "- Em title e problem, NUNCA: código de commit (e6cfac8da), número de achado (f52), nome de função, de arquivo " +
-    "ou de variável, termo de teste ou de git (describe, mock, stub, thread, hunk, HEAD, rebase). Diga o que a coisa " +
+    "ou de variável, termo de teste ou de git (commit, describe, mock, stub, thread, hunk, HEAD, rebase). Diga o que a coisa " +
     "faz: \"o teste da tela de entrada de mercadoria\", não \"a describe do seletor\"; \"a resposta no comentário do " +
-    "PR\", não \"a thread\". O servidor recusa title e problem com código de commit ou número de achado.",
+    "PR\", não \"a thread\"; \"uma mudança\", não \"um commit\". O servidor recusa title e problem com código de commit ou número de achado.",
   "- O que é técnico (commit, arquivo:linha, nome de função, comando) vai em file, line, proof e fix, onde a IA do " +
     "autor lê.",
 ];

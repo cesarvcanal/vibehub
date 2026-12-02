@@ -156,7 +156,7 @@ const PROOF_RULE =
 const PLAIN_LANGUAGE_RULE =
   'O title e o problem são lidos por quem decide pelo painel, sem abrir o código e sem saber programar: o defeito como ' +
   'quem usa o sistema o vê, em português do dia a dia, frases curtas. Em title e problem, NUNCA: código de commit ' +
-  '(e6cfac8da), número de achado (f52), nome de função, de arquivo ou de variável, termo de teste ou de git (describe, ' +
+  '(e6cfac8da), número de achado (f52), nome de função, de arquivo ou de variável, termo de teste ou de git (commit, describe, ' +
   'mock, stub, thread, hunk, HEAD). O que é técnico (commit, arquivo:linha, função, comando) vai em file, line, proof e fix.'
 
 const briefText = (brief) =>
