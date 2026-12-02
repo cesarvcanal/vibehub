@@ -577,3 +577,20 @@ describe("prompt da rodada nova da análise de PR", () => {
       .toMatch(/^\[vibehub · análise de PR\] PR #636/);
   });
 });
+
+describe("correção e análise de PR seguem o fluxo de trabalho do repositório", () => {
+  const analysisInput = { cardId: "card-9", prNumber: 636, prUrl: "https://github.com/acme/erp/pull/636", branch: "feat-x", base: "dev" };
+
+  it("o autor e a análise usam em cada etapa a skill ou o agente que o .claude/CLAUDE.md do repositório indica", async () => {
+    const { analysisPrompt } = await import("./prompts.js");
+    for (const text of [authorFixPrompt(review()), analysisPrompt(analysisInput)]) {
+      expect(text).toMatch(/Em cada etapa[^\n]*skill ou o agente que o \.claude\/CLAUDE\.md \(ou o AGENTS\.md\) do repositório indica/);
+      expect(text).toMatch(/general-purpose só quando o repositório não cobre a etapa, e diga isso no chat/);
+    }
+  });
+
+  it("a reconferência da análise despacha o revisor que o repositório indica para revisão independente", async () => {
+    const { analysisPrompt } = await import("./prompts.js");
+    expect(analysisPrompt(analysisInput)).toMatch(/6\. Reconferência:[^\n]*pelo agente ou pela skill de revisão independente que o repositório indica/);
+  });
+});
