@@ -1913,6 +1913,8 @@ function describeNextStep(r: Review, side: Side): string {
   if (r.phase === "ready") {
     if (r.approvePending) return "pronto, mas o Approve do revisor não chegou ao GitHub: o merge espera o 'tentar de novo' do painel";
     if (r.autoMergeFailedRound === r.round) return "pronto; o merge automático falhou nesta rodada: fica para o merge humano, pelo botão do responsável";
+    const mergeGateFailed = r.mergeGate?.sha === r.reviewedSha && r.mergeGate?.state === "failed";
+    if (mergeGateFailed) return `pronto, mas o merge está parado: ${mergeGateFailedText(r)}`;
     if (autoMergeEligible(r)) {
       const waived = waivedText(r);
       return `pronto${waived ? ` (${waived})` : " e sem nada em pé"}: o painel mergeia sozinho; nenhuma IA mergeia daqui`;

@@ -536,6 +536,24 @@ describe("iniciar a revisão pela IA do card (vibehub_review_start)", () => {
     expect(reviewToolAnswer({ ...base, mergeAuthorized: true }, "author", 1).next).toMatch(/mergeia sozinho/);
   });
 
+  it.each([
+    { caso: "o repositório sem o script verify:changed", gate: { noVerifyScript: true as const, exhausted: true as const }, motivo: /verify:changed/ },
+    { caso: "testes do merge vermelhos que esperam uma pessoa", gate: { exhausted: true as const, failures: 4 }, motivo: /espera alguém/ },
+    { caso: "testes do merge vermelhos que a IA do autor corrige", gate: { failures: 1 }, motivo: /rodam de novo sozinhos/ },
+  ])("em ready com nada em pé, mas $caso no commit aprovado, a situação não promete o merge sozinho", async ({ gate, motivo }) => {
+    const { reviewToolAnswer } = await orchestrator();
+    const reviewedSha = "a".repeat(40);
+    const review = {
+      id: "r", cardId: "c", projectId: "p", prNumber: 7, prUrl: "u", prBranch: "b", base: "main",
+      reviewerUserId: "a", authorUserId: "b", mergerUserId: "c", reviewerCardId: "rc", round: 1,
+      phase: "ready" as const, reviewedSha, log: [], nudges: 0, createdAt: 0, updatedAt: 0, findings: [],
+      mergeGate: { sha: reviewedSha, state: "failed" as const, at: 0, ...gate },
+    };
+    const next = reviewToolAnswer(review, "author", 1).next;
+    expect(next).not.toMatch(/mergeia sozinho/);
+    expect(next).toMatch(motivo);
+  });
+
   it("revisão sem a ordem de concluir, mergeada: o card do autor fica onde está", async () => {
     const w = await world();
     await actor(w.cardId, w.merger.id);
