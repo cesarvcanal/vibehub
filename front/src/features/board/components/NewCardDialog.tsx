@@ -88,6 +88,7 @@ export function NewCardDialog({
   const canPickDefaultAccount = Boolean(personalAccount) && !projectAccountSlug(selectedProject);
   const defaultBranch = projectBaseBranch(selectedProject);
   const [account, setAccount] = React.useState("");
+  const shownAccount = account === DEFAULT_ACCOUNT_SLUG && !canPickDefaultAccount ? "" : account;
   const [model, setModel] = React.useState("");
   const [branch, setBranch] = React.useState("");
   const [base, setBase] = React.useState("");
@@ -162,7 +163,7 @@ export function NewCardDialog({
     onSubmit({
       projectId,
       title: trimmed,
-      ...(account ? { accountSlug: account === DEFAULT_ACCOUNT_SLUG ? null : account } : {}),
+      ...(shownAccount ? { accountSlug: shownAccount === DEFAULT_ACCOUNT_SLUG ? null : shownAccount } : {}),
       ...(model ? { model } : {}),
       ...(branch.trim() ? { branch: branch.trim() } : {}),
       ...(base.trim() ? { base: base.trim() } : {}),
@@ -311,7 +312,7 @@ export function NewCardDialog({
                 <select
                   id="new-card-account"
                   className={SELECT_CLASS}
-                  value={account}
+                  value={shownAccount}
                   onChange={(e) => setAccount(e.target.value)}
                 >
                   <option value="">
