@@ -547,6 +547,14 @@ describe("ReviewPanel — o que mostra", () => {
     expect(steps.map((s) => s.getAttribute("data-state"))).toEqual(["done", "current", "todo"]);
   });
 
+  it("na rodada pedida no painel além das 3 automáticas, a barra ganha o segmento dela", async () => {
+    open("rev", review({ round: 4 }));
+    await loaded();
+    const steps = within(screen.getByTestId("review-steps")).getAllByTestId("review-step");
+    expect(steps.map((step) => step.getAttribute("data-state"))).toEqual(["done", "done", "done", "current"]);
+    expect(screen.getByTestId("review-steps")).toHaveAccessibleName("Rodada 4, além das 3 automáticas");
+  });
+
   it("cada grupo diz em palavras o que aquele tipo é e quantos estão pendentes", async () => {
     open("rev", review({
       phase: "reviewing",

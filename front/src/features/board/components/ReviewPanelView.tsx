@@ -337,14 +337,17 @@ function stepState(step: number, round: number, over: boolean): StepState {
 function Steps({ round, phase }: { round: number; phase: ReviewPhase }) {
   const t = useT();
   const over = phase === "ready" || phase === "merged";
+  const beyondAutomatic = round > REVIEW_MAX_ROUNDS;
+  const stepCount = Math.max(round, REVIEW_MAX_ROUNDS);
   return (
     <div
       data-testid="review-steps"
       role="img"
-      aria-label={t("review.steps.aria", { round, max: REVIEW_MAX_ROUNDS })}
-      className="grid w-20 shrink-0 grid-cols-3 gap-1"
+      aria-label={t(beyondAutomatic ? "review.steps.ariaExtra" : "review.steps.aria", { round, max: REVIEW_MAX_ROUNDS })}
+      className="grid w-20 shrink-0 gap-1"
+      style={{ gridTemplateColumns: `repeat(${stepCount}, minmax(0, 1fr))` }}
     >
-      {Array.from({ length: REVIEW_MAX_ROUNDS }, (_, index) => {
+      {Array.from({ length: stepCount }, (_, index) => {
         const state = stepState(index + 1, round, over);
         return <div key={index} data-testid="review-step" data-state={state} className={cn("h-1.5 rounded-full", STEP_STYLE[state])} />;
       })}

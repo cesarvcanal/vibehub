@@ -3,7 +3,7 @@ import { clipLine } from "../../utils/clipLine.js";
 import { defuseUltraWords } from "../../utils/ultraWords.js";
 import { PR_ANALYSIS_WORKFLOW_PATH } from "./analysisWorkflow.js";
 import {
-  actionableForAuthor, autoMergeEligible, waivedText, IMPASSE_ROUNDS, MAX_ROUNDS, MERGE_GATE_AUTO_RETRIES, pendingImprovements, pendingQuestions, type Finding,
+  actionableForAuthor, autoMergeEligible, waivedText, IMPASSE_ROUNDS, MAX_ROUNDS, MERGE_GATE_AUTO_RETRIES, pendingImprovements, pendingQuestions, roundOfMaxText, type Finding,
   type FindingStatus, type HeadMovedCause, type HeadMovedFrom, type Review, type ReviewNews,
 } from "./model.js";
 import type { AnalysisFinding } from "./analysisModel.js";
@@ -58,7 +58,7 @@ const STATUS_PT: Record<FindingStatus, string> = {
 function header(r: Review): string {
   return (
     `[vibehub · revisão de PR] Revisão ${r.id} · PR #${r.prNumber} (${r.prUrl}) · ` +
-    `branch ${r.prBranch} -> ${r.base} · rodada ${r.round} de ${MAX_ROUNDS}.`
+    `branch ${r.prBranch} -> ${r.base} · rodada ${roundOfMaxText(r.round)}.`
   );
 }
 
@@ -596,7 +596,7 @@ export function headMovedPrefix(r: Review, cause: HeadMovedCause, from: HeadMove
 
 /** The phase change notice, recorded on the author's card: PR, phase and the reason on one line. */
 export function phaseNoticeText(r: Review): string {
-  const at = `rodada ${r.round} de ${MAX_ROUNDS}`;
+  const at = `rodada ${roundOfMaxText(r.round)}`;
   switch (r.phase) {
     case "ready":
       return autoMergeEligible(r)

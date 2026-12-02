@@ -4244,4 +4244,12 @@ describe("Rodar os agentes de novo: rodada pedida no painel", () => {
     await expect(o.orch.requestFleetRound(review.id, "merger")).rejects.toThrow(/merge_em_andamento/);
     expect(await o.store.getReview(review.id)).toMatchObject({ round: 1, phase: "ready" });
   });
+
+  it("acima das 3 rodadas automáticas, o pedido ao revisor não diz 'rodada 4 de 3'", async () => {
+    const o = await load();
+    const { review } = await readyAtRound(o, 3);
+    await o.orch.requestFleetRound(review.id, "merger");
+    expect(lastText()).toContain("rodada 4, além das 3 automáticas");
+    expect(lastText()).not.toContain("rodada 4 de 3");
+  });
 });

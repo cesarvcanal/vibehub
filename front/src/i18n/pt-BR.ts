@@ -1519,6 +1519,7 @@ export const ptBR: Record<string, string> = {
   /* ----------------------------------------------------------- PR review */
   "review.pill.none": "sem revisão",
   "review.pill.round": "rodada {round}/{max}",
+  "review.pill.roundExtra": "rodada {round} (extra)",
   "review.pill.ready": "pronto pra merge",
   "review.pill.impasse": "impasse",
   "review.pill.merged": "mergeado",
@@ -1755,6 +1756,7 @@ export const ptBR: Record<string, string> = {
   "review.stage.merged": "O PR foi mergeado.",
   "review.stage.cancelled": "A revisão foi encerrada.",
   "review.steps.aria": "Rodada {round} de {max}",
+  "review.steps.ariaExtra": "Rodada {round}, além das {max} automáticas",
   "review.roles.reviewer": "Revisor",
   "review.roles.author": "Responsável",
   "review.roles.coauthor": "Co-autor",

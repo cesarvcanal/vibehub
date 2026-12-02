@@ -17,7 +17,7 @@ import { eventsAfter, onCardEvent, recordMessage, type CardEvent, type Severity 
 import { logger } from "../../utils/logger.js";
 import { clipLine } from "../../utils/clipLine.js";
 import {
-  actionableForAuthor, MAX_ROUNDS, MERGE_GATE_AUTO_RETRIES, mergeGateFailedOnReviewedSha, mergeGateSelfHealing, applyAuthorResponses, applyReviewerVerdicts, autoMergeEligible, cardsToConclude, waivedText, type ReviewOrders, blockingOpen, normalizeSubmittedFindings, pendingImprovements, pendingQuestions,
+  actionableForAuthor, MAX_ROUNDS, MERGE_GATE_AUTO_RETRIES, mergeGateFailedOnReviewedSha, mergeGateSelfHealing, applyAuthorResponses, applyReviewerVerdicts, autoMergeEligible, cardsToConclude, waivedText, type ReviewOrders, blockingOpen, normalizeSubmittedFindings, pendingImprovements, pendingQuestions, roundOfMaxText,
   isOpen, isReviewClosed, phaseAfterReviewerRound, reopensOnNewHead, IMPASSE_ROUNDS, type HeadMovedCause, type HeadMovedFrom,
   type AuthorAnswerStatus, type Finding, type FindingStatus, type IgnoredAnswer, type IgnoredAnswerReason, type Review, type ReviewEvent, type ReviewEventItem,
   fleetRunForReaders, type ReviewFleetRun, type SubmittedFinding, readDistinctHubCardId, readReviewNewsSince, type ReviewNews,
@@ -821,7 +821,7 @@ export async function startReview(input: {
         createdAt: now,
         updatedAt: now,
       };
-      note(fresh, "system", `Revisão iniciada: o revisor confere o PR #${pr.number} (rodada 1 de ${MAX_ROUNDS}).`);
+      note(fresh, "system", `Revisão iniciada: o revisor confere o PR #${pr.number} (rodada ${roundOfMaxText(1)}).`);
       if (input.orders) applyReviewOrders(fresh, input.orders, card.id);
       if (fixCard) note(fresh, "system", `A correção roda no card "${fixCard.title}", na conta Claude do autor.`);
       else if (authorCard.id !== card.id) note(fresh, "system", `A correção roda no card "${authorCard.title}", que já trabalha a branch do PR.`);
@@ -1127,7 +1127,7 @@ export async function submitAuthorResponse(
     if (doubts) {
       if (r.round < MAX_ROUNDS) r.round += 1;
       else r.lastSubmitRound = r.round - 1;
-      note(r, "system", `O autor respondeu dúvida: rodada ${r.round} de ${MAX_ROUNDS}, o revisor confere.`);
+      note(r, "system", `O autor respondeu dúvida: rodada ${roundOfMaxText(r.round)}, o revisor confere.`);
       opened = true;
       return;
     }
@@ -1139,7 +1139,7 @@ export async function submitAuthorResponse(
     if (r.round < MAX_ROUNDS) r.round += 1;
     else r.lastSubmitRound = r.round - 1;
     r.phase = "reviewing";
-    note(r, "system", `Rodada ${r.round} de ${MAX_ROUNDS}: o revisor confere só o diff.`);
+    note(r, "system", `Rodada ${roundOfMaxText(r.round)}: o revisor confere só o diff.`);
     opened = true;
   });
   if (!opened) return after;
@@ -1335,7 +1335,7 @@ export async function retryReview(reviewId: string, by: string): Promise<Review>
     delete r.usageLimitWait;
     delete r.usageLimitResumes;
     note(r, "human", side === "approve" ? "Tentar de novo: o pedido de Approve volta ao revisor." :
-      `Tentar de novo: a vez volta ao ${side === "reviewer" ? "revisor" : "autor"} (rodada ${r.round} de ${MAX_ROUNDS}).`, { by });
+      `Tentar de novo: a vez volta ao ${side === "reviewer" ? "revisor" : "autor"} (rodada ${roundOfMaxText(r.round)}).`, { by });
   });
   cancelUsageResume(reviewId);
   logger.info({ audit: true, action: "review.retry", review: reviewId, side, by }, "PR review retried");
@@ -1482,13 +1482,13 @@ export async function reopenAfterHeadMoved(
     r.phase = "reviewing";
     if (r.round < MAX_ROUNDS) {
       r.round += 1;
-      note(r, "system", `${why} Rodada ${r.round} de ${MAX_ROUNDS}: o revisor confere o que entrou.`);
+      note(r, "system", `${why} Rodada ${roundOfMaxText(r.round)}: o revisor confere o que entrou.`);
     } else {
       // With no round left, the reviewer still checks what came in (applying suggestions after ready must not
       // lock the PR): the last round reopens for them. If they find a blocking one, the cap on rounds applies
       // as always — impasse.
       r.lastSubmitRound = r.round - 1;
-      note(r, "system", `${why} Rodada ${r.round} de ${MAX_ROUNDS} (conferência extra): o revisor confere o que entrou.`);
+      note(r, "system", `${why} Rodada ${roundOfMaxText(r.round)} (conferência extra): o revisor confere o que entrou.`);
     }
     outcome.reopenedFrom = from;
   });

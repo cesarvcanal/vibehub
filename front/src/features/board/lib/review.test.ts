@@ -48,6 +48,10 @@ describe("reviewPill", () => {
     });
   });
 
+  it("a rodada pedida no painel além das 3 automáticas não aparece como 4/3", () => {
+    expect(reviewPill(review({ phase: "reviewing", round: 4 }))).toEqual({ key: "review.pill.roundExtra", vars: { round: 4 }, tone: "warn" });
+  });
+
   it("ready, impasse and merged each have their own label", () => {
     expect(reviewPill(review({ phase: "ready" }))).toMatchObject({ key: "review.pill.ready", tone: "ok" });
     expect(reviewPill(review({ phase: "impasse" }))).toMatchObject({ key: "review.pill.impasse", tone: "info" });

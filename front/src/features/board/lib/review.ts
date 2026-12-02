@@ -47,7 +47,7 @@ export const cardReviewKey = (cardId: string, pr?: number) =>
 export interface ReviewPill {
   /** i18n key of the label. */
   key: string;
-  vars?: { round: number; max: number };
+  vars?: { round: number; max?: number };
   tone: BadgeTone;
 }
 
@@ -81,6 +81,7 @@ export function reviewPill(
     case "reviewing":
     case "fixing":
       if (awaitingDecision(review)) return { key: "review.pill.decision", tone: "info" };
+      if (review.round > REVIEW_MAX_ROUNDS) return { key: "review.pill.roundExtra", vars: { round: review.round }, tone: "warn" };
       return { key: "review.pill.round", vars: { round: review.round, max: REVIEW_MAX_ROUNDS }, tone: "warn" };
     case "ready":
       if (live.authorWorking) return { key: "review.pill.authorWorking", tone: "warn" };

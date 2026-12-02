@@ -1507,6 +1507,7 @@ export const en: Record<string, string> = {
   /* ------------------------------------------------------- PR review */
   "review.pill.none": "no review",
   "review.pill.round": "round {round}/{max}",
+  "review.pill.roundExtra": "round {round} (extra)",
   "review.pill.ready": "ready to merge",
   "review.pill.impasse": "impasse",
   "review.pill.merged": "merged",
@@ -1743,6 +1744,7 @@ export const en: Record<string, string> = {
   "review.stage.merged": "The PR was merged.",
   "review.stage.cancelled": "The review was closed.",
   "review.steps.aria": "Round {round} of {max}",
+  "review.steps.ariaExtra": "Round {round}, beyond the {max} automatic ones",
   "review.roles.reviewer": "Reviewer",
   "review.roles.author": "In charge",
   "review.roles.coauthor": "Co-author",
