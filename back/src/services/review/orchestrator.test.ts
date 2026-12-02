@@ -4224,4 +4224,15 @@ describe("Rodar os agentes de novo: rodada pedida no painel", () => {
     const after = await o.orch.submitReviewerRound(review.reviewerCardId, { round: 2, findings: [BLOCKER], headSha: SHA1, summary: "achou um bloqueante" });
     expect(after.findings).toEqual([expect.objectContaining({ id: "f1", severity: "blocking", introducedInRound: 2 })]);
   });
+
+  it("depois que o revisor entrega a rodada pedida no painel, a conferência seguinte lê só o que mudou", async () => {
+    const o = await load();
+    const { review } = await readyAtRound(o, 3);
+    await o.orch.requestFleetRound(review.id, "merger");
+    await o.orch.submitReviewerRound(review.reviewerCardId, { round: 4, findings: [], headSha: SHA1, summary: "nada novo" });
+    send.mockClear();
+    await o.orch.reopenAfterHeadMoved(review.id, "autor", { cause: "push", headSha: SHA2 });
+    expect(lastText()).toContain("sinceSha");
+    expect(lastText()).not.toContain("pedida no painel");
+  });
 });

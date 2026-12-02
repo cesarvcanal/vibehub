@@ -935,6 +935,7 @@ export async function submitReviewerRound(
     if (githubReviewId !== undefined && githubReviewId > (r.githubReviewId ?? 0)) r.githubReviewId = githubReviewId;
     else delete r.githubReviewId;
     r.lastSubmitRound = r.round;
+    delete r.fullFleetRound;
     r.nudges = 0;
     delete r.usageLimitWait;
     delete r.usageLimitResumes;
