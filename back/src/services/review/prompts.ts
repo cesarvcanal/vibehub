@@ -355,6 +355,11 @@ export function reviewerDeltaPrompt(r: Review): string {
   ].join("\n");
 }
 
+const REPO_WORKFLOW_STEPS =
+  "Em cada etapa (diagnóstico, correção em TDD, verificação, subagente), use a skill ou o agente que o .claude/CLAUDE.md " +
+  "(ou o AGENTS.md) do repositório indica para ela: este texto diz o que fazer, o repositório diz como; general-purpose " +
+  "só quando o repositório não cobre a etapa, e diga isso no chat.";
+
 /**
  * Corrective autonomy (AGENTS.md §12): what breaks what the PR meant to do gets fixed without asking;
  * what widens the scope is not done; a doubt about intent belongs to the person, not the AI.
@@ -387,6 +392,7 @@ export function authorFixPrompt(
     ...(opts.news ? [...reviewNewsLines(r, opts.news.summary, opts.news.situation), ""] : []),
     "O revisor encontrou problemas no seu PR. Siga a skill superpowers:receiving-code-review: confira cada item com rigor " +
       "técnico antes de agir, sem concordar por educação.",
+    REPO_WORKFLOW_STEPS,
     rules(),
     "",
     FINDING_CLASSES,
@@ -734,6 +740,7 @@ export function analysisPrompt(a: AnalysisInput): string {
     `   git fetch origin && git reset --hard origin/${a.branch} && git rev-parse HEAD`,
     ...(a.sinceSha ? [sinceShaCheckLine({ ...a, sinceSha: a.sinceSha })] : []),
     "   Leia o AGENTS.md (e o CLAUDE.md, se houver) da raiz: é contra eles que o código é julgado e corrigido.",
+    `   ${REPO_WORKFLOW_STEPS}`,
     "2. Rode a frota de agentes da análise com a ferramenta Workflow (este pedido é explícito: rode o workflow):",
     `   Workflow({ scriptPath: "${PR_ANALYSIS_WORKFLOW_PATH}", args: ${workflowArgs} })`,
     "   O args vai como objeto JSON, com o sha do passo 1 no headSha. A frota lê o diff, revisa em paralelo por " +
@@ -765,7 +772,8 @@ export function analysisPrompt(a: AnalysisInput): string {
       "marque fixed com o commit; se não pede, marque com status \"decided\" e decision (a decisão dela, numa frase). Nos " +
       "dois casos, se o done já foi gravado, grave de novo o relatório done (passo 8).",
     ...(a.coauthorTrailer ? [`   Em cada commit, termine a mensagem com esta linha (o crédito do coautor no Git): ${a.coauthorTrailer}`] : []),
-    "6. Reconferência: dispare UM subagente novo, sem o seu contexto, para revisar só git diff <sha analisado>..HEAD, " +
+    "6. Reconferência: dispare UM subagente novo, sem o seu contexto, pelo agente ou pela skill de revisão independente que " +
+      "o repositório indica, para revisar só git diff <sha analisado>..HEAD, " +
       "procurando bug que a própria correção criou. Achado com prova: corrija do mesmo jeito (uma volta a mais, só uma). " +
       `Ao fim, chame vibehub_analysis_step com ${reportTarget}, kind: "recheck" e outcome: "clean", ou "found" com a note do que achou.`,
     `7. Entregue as correções: chame vibehub_deliver com card = "${a.cardId}" e branch = "${a.base}", sem title nem body ` +

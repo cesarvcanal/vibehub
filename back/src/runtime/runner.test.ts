@@ -1,4 +1,8 @@
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, onTestFinished } from "vitest";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { config } from "../config/env.js";
 import {
   buildStatusUrlProbeScript,
@@ -93,6 +97,69 @@ describe("runnerSettingsJson", () => {
   });
   it("keeps transcripts far longer than Claude Code's 30-day default: a card idle for weeks must still resume", () => {
     expect(JSON.parse(runnerSettingsJson()).cleanupPeriodDays).toBeGreaterThanOrEqual(365);
+  });
+});
+
+describe("fluxo de trabalho do repositório: os lembretes que todo card recebe", () => {
+  type HookEntry = { matcher?: string; hooks: [{ command: string }] };
+  const settingsHooks = (): Record<string, HookEntry[]> =>
+    (JSON.parse(runnerSettingsJson()) as { hooks: Record<string, HookEntry[]> }).hooks;
+  const workflowEntry = (event: string): HookEntry => {
+    const entries = settingsHooks()[event]?.filter((entry) => !entry.hooks[0].command.includes("VIBEHUB_STATUS_URL")) ?? [];
+    expect(entries).toHaveLength(1);
+    return entries[0]!;
+  };
+  const runHook = (command: string, projectFiles: string[]): string => {
+    const projectDir = mkdtempSync(join(tmpdir(), "vibehub-repo-workflow-"));
+    onTestFinished(() => rmSync(projectDir, { recursive: true, force: true }));
+    for (const file of projectFiles) {
+      mkdirSync(dirname(join(projectDir, file)), { recursive: true });
+      writeFileSync(join(projectDir, file), "# regras\n");
+    }
+    return execFileSync("bash", ["-c", command], { env: { ...process.env, CLAUDE_PROJECT_DIR: projectDir }, encoding: "utf8" });
+  };
+
+  it("os hooks de status continuam na primeira posição de cada evento", () => {
+    expect(settingsHooks().UserPromptSubmit?.[0]?.hooks[0].command).toContain("VIBEHUB_STATUS_URL");
+    expect(settingsHooks().PreToolUse?.[0]?.hooks[0].command).toContain("VIBEHUB_STATUS_URL");
+  });
+
+  it.each([[".claude/CLAUDE.md"], ["CLAUDE.md"], ["AGENTS.md"]])(
+    "repositório com %s: cada mensagem do usuário lembra que o fluxo dele é obrigatório",
+    (file) => {
+      const printed = runHook(workflowEntry("UserPromptSubmit").hooks[0].command, [file]);
+      expect(printed).toContain(".claude/CLAUDE.md");
+      expect(printed).toContain("AGENTS.md");
+      expect(printed).toContain("Skill");
+    },
+  );
+
+  it("repositório sem regras próprias não recebe lembrete nenhum a cada mensagem", () => {
+    expect(runHook(workflowEntry("UserPromptSubmit").hooks[0].command, ["CLAUDE.local.md", "README.md"])).toBe("");
+  });
+
+  it("chamar um subagente entrega ao agente o lembrete de usar o agente que o repositório indica, sem decidir a permissão", () => {
+    const entry = workflowEntry("PreToolUse");
+    expect(entry.matcher).toBe("Agent");
+    const output = JSON.parse(runHook(entry.hooks[0].command, [".claude/CLAUDE.md"])) as {
+      hookSpecificOutput: { hookEventName: string; additionalContext: string; permissionDecision?: string };
+    };
+    expect(output.hookSpecificOutput.hookEventName).toBe("PreToolUse");
+    expect(output.hookSpecificOutput.permissionDecision).toBeUndefined();
+    expect(output.hookSpecificOutput.additionalContext).toContain("general-purpose");
+    expect(output.hookSpecificOutput.additionalContext).toContain("vibehub_review_start");
+  });
+
+  it("o lembrete do subagente não proíbe a revisão que o próprio repositório define: só os revisores que o terminal inventa no lugar da do painel", () => {
+    const output = JSON.parse(runHook(workflowEntry("PreToolUse").hooks[0].command, ["AGENTS.md"])) as {
+      hookSpecificOutput: { additionalContext: string };
+    };
+    expect(output.hookSpecificOutput.additionalContext).toContain("A review or a verification the repository defines goes through the skill or agent it names");
+    expect(output.hookSpecificOutput.additionalContext).toContain("When the user asks for the multi-agent review of a pull request");
+  });
+
+  it("card sem regras de repositório chama subagente sem lembrete nenhum", () => {
+    expect(runHook(workflowEntry("PreToolUse").hooks[0].command, ["CLAUDE.local.md"])).toBe("");
   });
 });
 
