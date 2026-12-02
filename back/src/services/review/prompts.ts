@@ -594,22 +594,26 @@ export function phaseNoticeText(r: Review): string {
 
 /** The notice, on both cards, that the merge gate failed on the approved commit. */
 export function mergeGateFailedText(r: Review): string {
+  return `PR #${r.prNumber}: ${mergeGateFailedReason(r)}.`;
+}
+
+export function mergeGateFailedReason(r: Review): string {
   if (r.mergeGate?.noVerifyScript) {
-    return `PR #${r.prNumber}: o merge foi recusado porque o repositório não tem o script verify:changed — adicione o script ` +
-      "verify:changed ao package.json; o vibehub roda ele no commit aprovado e só mergeia com ele verde. Depois, tente o merge de novo.";
+    return "o merge foi recusado porque o repositório não tem o script verify:changed — adicione o script " +
+      "verify:changed ao package.json; o vibehub roda ele no commit aprovado e só mergeia com ele verde. Depois, tente o merge de novo";
   }
   if (r.mergeGate?.conflict && r.mergeGate.exhausted) {
-    return `PR #${r.prNumber}: o PR segue em conflito com ${r.base} depois de ${MERGE_GATE_AUTO_RETRIES} ordens à IA do autor — ` +
-      "o merge espera alguém trazer a base para a branch.";
+    return `o PR segue em conflito com ${r.base} depois de ${MERGE_GATE_AUTO_RETRIES} ordens à IA do autor — ` +
+      "o merge espera alguém trazer a base para a branch";
   }
   if (r.mergeGate?.conflict) {
-    return `PR #${r.prNumber}: ${mergeConflictOutput(r)} — a IA do autor está trazendo ${r.base} para a branch.`;
+    return `${mergeConflictOutput(r)} — a IA do autor está trazendo ${r.base} para a branch`;
   }
   if (r.mergeGate?.exhausted) {
-    return `PR #${r.prNumber}: os testes do merge seguem falhando depois de rodarem de novo sozinhos ${MERGE_GATE_AUTO_RETRIES} vezes — ` +
-      "o merge espera alguém conferir e clicar em \"Tentar de novo\".";
+    return `os testes do merge seguem falhando depois de rodarem de novo sozinhos ${MERGE_GATE_AUTO_RETRIES} vezes — ` +
+      "o merge espera alguém conferir e clicar em \"Tentar de novo\"";
   }
-  return `PR #${r.prNumber}: os testes do merge falharam no commit aprovado — a IA do autor está corrigindo, e eles rodam de novo sozinhos.`;
+  return "os testes do merge falharam no commit aprovado — a IA do autor está corrigindo, e eles rodam de novo sozinhos";
 }
 
 export function mergeGateNotRunText(sha: string, output: string, opts: { rerunMinutes: number }): string {
