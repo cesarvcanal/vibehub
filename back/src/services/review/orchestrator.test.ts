@@ -4235,4 +4235,13 @@ describe("Rodar os agentes de novo: rodada pedida no painel", () => {
     expect(lastText()).toContain("sinceSha");
     expect(lastText()).not.toContain("pedida no painel");
   });
+
+  it("com o merge saindo, é recusado e nada muda", async () => {
+    const o = await load();
+    const { review } = await readyAtRound(o, 1);
+    expect(o.orch.claimMerge(review.id)).toBe(true);
+    onTestFinished(() => o.orch.releaseMerge(review.id));
+    await expect(o.orch.requestFleetRound(review.id, "merger")).rejects.toThrow(/merge_em_andamento/);
+    expect(await o.store.getReview(review.id)).toMatchObject({ round: 1, phase: "ready" });
+  });
 });

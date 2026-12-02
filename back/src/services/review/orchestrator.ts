@@ -1350,6 +1350,7 @@ export async function requestFleetRound(reviewId: string, by: string): Promise<R
     if (review.phase === "merged" || review.phase === "cancelled") {
       throw new Error(`revisao_encerrada: a revisão está em ${review.phase}`);
     }
+    if (merging.has(review.id)) throw new Error("merge_em_andamento: o PR está sendo mergeado");
     const reviewerRoundSubmitted = review.phase === "reviewing" && review.lastSubmitRound === review.round;
     if (review.phase !== "ready" && review.phase !== "impasse" && !reviewerRoundSubmitted) {
       throw new Error(`rodada_em_andamento: a vez está com ${review.phase === "fixing" ? "o autor" : "o revisor"} na rodada ${review.round}`);
