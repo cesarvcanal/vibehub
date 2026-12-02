@@ -1,5 +1,6 @@
 import { ANALYSIS_DIMENSIONS, type Finding, type FindingSeverity, type Review, type ReviewFleetRun } from "@/api/types";
-import { BADGE_TEXT, Badge, type BadgeTone } from "@/components/ui/badge";
+import { BADGE_TEXT, Badge } from "@/components/ui/badge";
+import { HEALTH_TONE } from "@/features/board/components/AnalysisPanel";
 import { Markdown } from "@/features/board/components/ChatView";
 import { ToneAvatar } from "@/features/board/components/FleetChat";
 import { FINDING_SEVERITY_TONE, findingIsOpen } from "@/features/board/lib/review";
@@ -7,15 +8,13 @@ import { fleetsByRound } from "@/features/board/lib/reviewFleet";
 import { chatClockText } from "@/features/board/lib/fleetChat";
 import { AnalysisReportPending } from "@/features/review/components/AnalysisReportPlaceholder";
 import { FindingsSummary } from "@/features/review/components/FindingsSummary";
-import { readDimensionReadings, type DimensionReading } from "@/features/review/lib/reviewDimensions";
+import { readDimensionReadings } from "@/features/review/lib/reviewDimensions";
 import { readRoundStories, type AuthorAnswer, type RoundStory } from "@/features/review/lib/reviewRoundStory";
 import type { FindingProgressSummary } from "@/features/review/types/findingProgress";
 import { useT, type Translate } from "@/i18n";
 import { cn } from "@/lib/utils";
 
 const OPENED_ORDER = ["blocking", "question", "improvement", "suggestion"] as const satisfies readonly FindingSeverity[];
-
-const HEALTH_TONE: Record<DimensionReading["health"], BadgeTone> = { ok: "ok", problem: "critical", not_run: "muted" };
 
 export function ReviewReportTab({
   review, fleet, progressSummary, nameOf,

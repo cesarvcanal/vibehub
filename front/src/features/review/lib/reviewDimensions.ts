@@ -2,7 +2,7 @@ import { ANALYSIS_DIMENSIONS, type AnalysisDimension, type DimensionHealth, type
 import { agentRole, readAgentResult } from "@/features/board/lib/reviewFleet";
 
 export interface DimensionReading {
-  health: Extract<DimensionHealth, "ok" | "problem" | "not_run">;
+  health: Extract<DimensionHealth, "ok" | "attention" | "not_run">;
   confirmed: number;
 }
 
@@ -16,7 +16,7 @@ export function readDimensionReadings(runs: ReviewFleetRun[]): Record<AnalysisDi
       const reading = readAgentResult(agent.result);
       return reading.kind === "verdict" && reading.confirmed;
     }).length;
-    return { health: confirmed > 0 ? "problem" : "ok", confirmed };
+    return { health: confirmed > 0 ? "attention" : "ok", confirmed };
   };
   return Object.fromEntries(ANALYSIS_DIMENSIONS.map((dimension) => [dimension, readingOf(dimension)])) as Record<AnalysisDimension, DimensionReading>;
 }

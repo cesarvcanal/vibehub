@@ -25,7 +25,7 @@ import { cn } from "@/lib/utils";
 
 const SEVERITY_ORDER: readonly AnalysisSeverity[] = ["blocking", "improvement", "question", "suggestion"];
 
-const HEALTH_TONE: Record<DimensionHealth, BadgeTone> = {
+export const HEALTH_TONE: Record<DimensionHealth, BadgeTone> = {
   ok: "ok",
   attention: "warn",
   problem: "critical",

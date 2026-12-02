@@ -532,7 +532,7 @@ describe("ReviewPanel — o que mostra", () => {
       await userEvent.click(screen.getByRole("tab", { name: "Relatório" }));
       const report = screen.getByTestId("review-report");
       expect(within(report).getByTestId("review-report-verdict")).toHaveTextContent("Ainda não apto: 1 item bloqueia");
-      expect(within(report).getByTestId("review-report-dimension-security")).toHaveTextContent("problema · 1 confirmado");
+      expect(within(report).getByTestId("review-report-dimension-security")).toHaveTextContent("atenção · 1 confirmado");
       expect(within(report).getByTestId("review-report-dimension-tests")).toHaveTextContent("não rodou");
       const story = within(report).getByTestId("review-report-round-1");
       expect(within(story).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["token no log", "rota sem dono"]);

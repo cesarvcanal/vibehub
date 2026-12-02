@@ -23,13 +23,13 @@ describe("readDimensionReadings", () => {
     expect(readings.tests).toEqual({ health: "ok", confirmed: 0 });
   });
 
-  it("cada achado confirmado pela verificação conta como problema do assunto", () => {
+  it("cada achado confirmado pela verificação pede atenção no assunto, não problema: a frota não diz a severidade", () => {
     const readings = readDimensionReadings([run([
       agent("revisão: security", '{"findings":[{"title":"token no log"},{"title":"rota sem dono"}]}'),
       agent("verificação: security · token no log", '{"confirmed":true}'),
       agent("verificação: security · rota sem dono", '{"confirmed":true}'),
     ])]);
-    expect(readings.security).toEqual({ health: "problem", confirmed: 2 });
+    expect(readings.security).toEqual({ health: "attention", confirmed: 2 });
   });
 
   it("verificação ainda sem resposta não conta como confirmada", () => {
