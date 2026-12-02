@@ -750,7 +750,8 @@ export function registerMaestroTools(server: McpServer, actor: string): void {
         "(failing_test, rule or scenario), or the server downgrades it to a suggestion. Every finding is read " +
         "by a person deciding from the panel, without the code: `problem` (what is wrong and what happens if it " +
         "stays) is required except on refuted, and `fix` (how to solve it, concretely) on blocking, improvement and " +
-        "suggestion — a finding with only a title is refused. An improvement without `file` is downgraded to a " +
+        "suggestion — a finding with only a title is refused, and so is a `title` or `problem` with a commit sha or a " +
+        "finding id (f12): write them in plain Portuguese, the sha goes in `fix` or `proof`. An improvement without `file` is downgraded to a " +
         "suggestion (the author applies it on its own only inside the PR). Calling twice for " +
         "the same round is harmless. This never merges; the merge is a human button. Returns the review's " +
         "phase and `next`, or { error }.",

@@ -35,6 +35,10 @@ describe("reviewFinding — o achado chega explicado ou é recusado na porta da 
     expect(parsed.success).toBe(false);
   });
 
+  it("achado derrubado com código de commit passa: é só histórico e não pode recusar a rodada inteira", () => {
+    expect(reviewFinding.safeParse({ severity: "refuted", title: "e6cfac8da já corrigiu o f3" }).success).toBe(true);
+  });
+
   it("código de commit e número de achado continuam aceitos onde a IA do autor lê: como resolver e a prova", () => {
     const finding = {
       ...base, severity: "blocking",
