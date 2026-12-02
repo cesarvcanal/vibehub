@@ -182,6 +182,20 @@ describe("frota da análise de PR", () => {
     expect(reviewPrompt).toContain("confira no código cada causa, teste, número e arquivo:linha que ela cita");
   });
 
+  it("revisores e juiz escrevem título e problema para quem não sabe programar; o técnico fica em file, proof e fix", async () => {
+    const { calls } = await runFleet(async (_prompt, opts) => {
+      if (opts.phase === "Contexto") return brief(ONLY_CORRECTNESS);
+      if (opts.phase === "Revisão") return { findings: [scenarioFinding("achado-real")] };
+      if (opts.phase === "Verificação") return { confirmed: true, evidence: "e" };
+      return { findings: [] };
+    });
+    const promptOf = (phase: string) => calls.find((call) => call.opts.phase === phase)!.prompt;
+    for (const prompt of [promptOf("Revisão"), promptOf("Julgamento")]) {
+      expect(prompt).toMatch(/Em title e problem, NUNCA: código de commit[^\n]*número de achado[^\n]*nome de função/);
+      expect(prompt).toContain("vai em file, line, proof e fix");
+    }
+  });
+
   it("o juiz bloqueia regra escrita violada e deixa para improvement e suggestion só o que nenhuma regra escrita decide", async () => {
     const { calls } = await runFleet(async (_prompt, opts) => {
       if (opts.phase === "Contexto") return brief(ONLY_CORRECTNESS);

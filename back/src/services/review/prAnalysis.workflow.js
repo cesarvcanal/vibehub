@@ -153,6 +153,12 @@ const PROOF_RULE =
   'Bloqueante só com prova: failing_test (o teste que falha), rule (a regra escrita do repo, com o trecho em detail) ' +
   'ou scenario (arquivo:linha e o caso concreto que dá errado). Sem prova, não é blocking.'
 
+const PLAIN_LANGUAGE_RULE =
+  'O title e o problem são lidos por quem decide pelo painel, sem abrir o código e sem saber programar: o defeito como ' +
+  'quem usa o sistema o vê, em português do dia a dia, frases curtas. Em title e problem, NUNCA: código de commit ' +
+  '(e6cfac8da), número de achado (f52), nome de função, de arquivo ou de variável, termo de teste ou de git (describe, ' +
+  'mock, stub, thread, hunk, HEAD). O que é técnico (commit, arquivo:linha, função, comando) vai em file, line, proof e fix.'
+
 const briefText = (brief) =>
   `Resumo do PR:\n${brief.summary}\nÁreas tocadas: ${brief.touchedAreas.join(', ')}\nConsumidores: ${brief.consumers.join(', ')}`
 
@@ -174,7 +180,8 @@ const reviewPrompt = (dimension, brief) =>
   `Procure o que está ERRADO, não confirme o que o PR diz. A descrição do PR (gh pr view ${args.prNumber}) é o que o autor ` +
   'afirma: confira no código cada causa, teste, número e arquivo:linha que ela cita, e a afirmação falsa é achado. ' +
   'Para cada achado: title (uma linha), problem (o que está errado e o que acontece se ficar assim, para quem não abre ' +
-  'o código), file e line, proof, fix (o que mudar e onde) e suggestedSeverity. Nenhum achado é uma resposta válida.'
+  'o código), file e line, proof, fix (o que mudar e onde) e suggestedSeverity. Nenhum achado é uma resposta válida.\n' +
+  PLAIN_LANGUAGE_RULE
 
 const indentUnderFinding = (text) => text.split('\n').map((line) => `    ${line}`).join('\n')
 
@@ -213,7 +220,8 @@ const judgePrompt = (confirmedGroups, brief) =>
   '\nJunte os repetidos (o mesmo defeito visto por duas dimensões vira um achado, na dimensão mais precisa) e classifique ' +
   'cada um: blocking (bug ou regra violada, com prova; a IA corrige sozinha), improvement (melhoria no código que o PR ' +
   'mexe, que preserva o comportamento e que nenhuma regra escrita exige), question (resolver exige decidir intenção ou produto), suggestion (opcional, ' +
-  `fora do escopo, ou gosto que nenhuma regra escrita decide). ${PROOF_RULE}`
+  `fora do escopo, ou gosto que nenhuma regra escrita decide). ${PROOF_RULE}\n` +
+  `Reescreva o title e o problem de cada achado que não seguir esta regra: ${PLAIN_LANGUAGE_RULE}`
 
 phase('Contexto')
 const brief = await agent(contextPrompt, { label: 'contexto', phase: 'Contexto', model: 'opus', effort: 'high', schema: BRIEF_SCHEMA })
