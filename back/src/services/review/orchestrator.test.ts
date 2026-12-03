@@ -3254,7 +3254,7 @@ describe("ferramentas MCP", () => {
     expect(answer.unchanged).toEqual([]);
   });
 
-  it("caso real (f86/f87): no impasse por rodadas, o next da resposta do autor diz que o push volta ao revisor no fim do turno", async () => {
+  it("caso real (impasse de 02/12/2026 registrado como falha): no impasse por rodadas, o next da resposta do autor diz que o push volta ao revisor no fim do turno", async () => {
     const o = await load();
     const { author, review } = await stuckOnRounds(o);
     const call = await connect();
@@ -3265,16 +3265,22 @@ describe("ferramentas MCP", () => {
     })).text);
 
     expect(answer.ignored).toEqual([{ id: "f1", title: "token vaza no log", reason: "outside_fixing_round" }]);
-    expect(answer.next).toMatch(/push .* volta ao revisor numa conferência extra quando o seu turno terminar/);
+    expect(answer.next).toMatch(/push seu que mude o diff do PR volta ao revisor numa conferência extra quando o seu turno terminar/);
   });
 
-  it("no impasse por falha, e para o revisor, o next não promete que o push reabre a revisão", async () => {
+  it.each([
+    ["para o revisor, no impasse por rodadas", "reviewer", undefined],
+    ["para o autor, no impasse por falha", "author", "envio ao autor falhou"],
+  ] as const)("o next não promete que o push reabre a revisão %s", async (_case, side, impasseReason) => {
     const o = await load();
     const { review } = await stuckOnRounds(o);
-    const stuck = (await o.store.getReview(review.id))!;
+    const stuck = await o.store.getReview(review.id);
+    if (!stuck) throw new Error("a revisão sumiu do store");
 
-    expect(o.orch.reviewToolAnswer(stuck, "reviewer", 3).next).not.toMatch(/push/);
-    expect(o.orch.reviewToolAnswer({ ...stuck, impasseReason: "envio ao autor falhou" }, "author", 3).next).not.toMatch(/push/);
+    const next = o.orch.reviewToolAnswer({ ...stuck, impasseReason: impasseReason ?? stuck.impasseReason }, side, 3).next;
+
+    expect(next).toMatch(/^impasse: /);
+    expect(next).not.toMatch(/push/);
   });
 
   it("a mesma resposta de novo, fora da rodada, volta em unchanged: nem gravada, nem ignorada", async () => {
