@@ -13,8 +13,7 @@ import { FULL_SHA_RE, cleanOutput, buildDecodeCommand, ghTokenPreamble } from ".
 import { verifyCommandLine, verifyCommit, type GateResult, type VerifyTarget } from "./verify.js";
 import { activeReviewFor, activeReviewForPr } from "../review/store.js";
 import {
-  validatePrDocs, canOpenPr, undocumentedOutput, freshComments, reviewPayload,
-  type PrDocs, type CleanPrDocs, type CleanComment, type PostedComment,
+  validatePrDocs, canOpenPr, undocumentedOutput, type PrDocs, type CleanPrDocs,
 } from "./prDocs.js";
 import { logger } from "../../utils/logger.js";
 
@@ -31,9 +30,6 @@ import { logger } from "../../utils/logger.js";
  *   a. push the card branch (`--force-with-lease` — the card owns its branch; a branch the last merge
  *      deleted on GitHub goes up again, see forgetDeletedRemoteBranch).
  *   b. open a PR to the target branch, or reuse the open one. A NEW PR opens only DOCUMENTED (prDocs.ts):
- *      title, a body with every section of the team's standard, and comments on the diff — otherwise
- *      the branch is pushed and the delivery stops at `undocumented`. Then the comments go up as one
- *      COMMENT review on the pushed commit (those already on the PR are skipped).
  *   d. MERGE only when the caller passed `authorized: true` AND the gate is green. A merge commit,
  *      NEVER a squash, pinned to the commit the gate passed on: a PR that moved meanwhile is
  *      `head_moved`, never merged unchecked.
@@ -72,7 +68,7 @@ export type DeliverReason =
   | "pushed"
   /** No PR opened: its documentation is missing or invalid (prDocs.ts). The branch may have been pushed. */
   | "undocumented"
-  /** The PR is open, but GitHub refused its comments (a line outside the diff, say). Nothing merged. */
+  // legacy-name: reason of the author's diff comments, no longer produced; analysis timelines saved before still carry it
   | "comments_failed"
   | "base_divergente"
   | "no_verify_script"
@@ -99,11 +95,6 @@ export interface DeliverResult {
    */
   headBranch?: "deleted" | "kept" | "failed";
   alreadyMerged?: true;
-  /**
-   * The comments on the diff this delivery was given: how many went up, how many were already on the PR,
-   * and how many the call itself repeated (same file and text twice — posted once).
-   */
-  comments?: { posted: number; skipped: number; repeated?: number };
   queuedSha?: string;
 }
 
@@ -133,11 +124,6 @@ export interface DeliverOpts {
    * message to the card in the meantime cannot swap the identity under it.
    */
   connectionId?: string;
-  /**
-   * The PR's documentation, written by the AI that did the work: required to OPEN a new PR (title, body
-   * and comments), optional on an existing one (rewrites its title/body, adds the comments). Ignored in
-   * merge-only, which writes nothing.
-   */
   docs?: PrDocs;
   queueWhileVerifying?: boolean;
 }
@@ -182,7 +168,7 @@ export function forgetDeletedRemoteBranch(branch: string): string {
  */
 export function buildPushAndPrScript(
   containerName: string, token: string, cwd: string, branch: string, target: string,
-  docs: CleanPrDocs = { comments: [] }, opts: { pushHeadOnto?: boolean; offBaseOf?: string } = {},
+  docs: CleanPrDocs = {}, opts: { pushHeadOnto?: boolean; offBaseOf?: string } = {},
 ): string {
   assertSafeRemotePath(cwd);
   const pushCommand = opts.pushHeadOnto
@@ -255,139 +241,6 @@ export function buildBaseDivergenceStop(branch: string, target: string, base: st
       `${shQuote(base)} ${shQuote(target)}`,
     `echo "${MARKER} error base_divergente $COMMITS $FILES"; exit 0`,
   ];
-}
-
-/** How long the comments step waits for the PR to point at the pushed commit (rounds × seconds). */
-const COMMENTS_HEAD_ROUNDS = 12;
-const COMMENTS_HEAD_POLL_SECONDS = 5;
-
-/**
- * Before commenting: wait (bounded) for the PR to point at the commit just pushed — the comment lines
- * belong to THAT diff, and a reused PR moves to it a few seconds after the push. "Just pushed" is the
- * tip of `branch` (what the push sent), not the worktree's HEAD, which may be on something else. Then list the review
- * comments already on the PR, so a repeated delivery does not post them again. Emits
- * `__VIBEHUB_DELIVER__ prcomments <head> <base64 of JSON lines {path, body}>` (`tojson`: one comment per
- * line whatever gh's own formatting, a body's newlines escaped), or `error stale` /
- * `error comments`. PURE.
- */
-export function buildPrCommentsReadScript(
-  containerName: string, token: string, cwd: string, prUrl: string, branch: string,
-): string {
-  assertSafeRemotePath(cwd);
-  const pr = parsePrUrl(prUrl);
-  if (!pr) throw new Error(`not a GitHub PR url: ${prUrl}`);
-  const body = [
-    ...ghTokenPreamble(token),
-    `cd ${shQuote(cwd)} || { echo "${MARKER} error cwd"; exit 0; }`,
-    `HEAD=$(git rev-parse ${shQuote(`refs/heads/${branch}`)})`,
-    `i=0`,
-    `while :; do`,
-    `  i=$((i+1))`,
-    `  PH=$(gh pr view ${shQuote(prUrl)} --json headRefOid --jq .headRefOid 2>/dev/null)`,
-    `  [ "$PH" = "$HEAD" ] && break`,
-    `  if [ "$i" -ge ${COMMENTS_HEAD_ROUNDS} ]; then echo "${MARKER} error stale"; exit 0; fi`,
-    `  sleep ${COMMENTS_HEAD_POLL_SECONDS}`,
-    `done`,
-    `if ! J=$(gh api ${shQuote(`repos/${pr.repo}/pulls/${pr.number}/comments`)} --paginate --jq '.[] | {path, body} | tojson' 2>&1); then`,
-    `  printf '%s\\n' "$J"; echo "${MARKER} error comments"; exit 0;`,
-    `fi`,
-    `echo "${MARKER} prcomments $HEAD $(printf '%s' "$J" | base64 -w0)"`,
-  ];
-  return dockerBashScript(containerName, body);
-}
-
-/** Parses the comments lookup: the pushed head and the comments already on the PR. PURE. */
-export function parsePrComments(
-  stdout: string,
-): { ok: true; head: string; posted: PostedComment[] } | { ok: false; stage: string; output: string } {
-  const m = new RegExp(`${MARKER} prcomments ([0-9a-fA-F]{40,64}) ?([A-Za-z0-9+/=]*)`).exec(stdout);
-  if (m) {
-    try {
-      const posted = Buffer.from(m[2] ?? "", "base64").toString("utf8").split("\n").filter((l) => l.trim())
-        .map((l) => JSON.parse(l) as { path?: unknown; body?: unknown })
-        .map((c) => ({ path: String(c?.path ?? ""), body: String(c?.body ?? "") }));
-      return { ok: true, head: m[1]!.toLowerCase(), posted };
-    } catch {
-      return { ok: false, stage: "comments", output: "a lista de comentários do PR veio ilegível" };
-    }
-  }
-  const err = new RegExp(`${MARKER} error (\\S+)`).exec(stdout);
-  const output = stdout.replace(new RegExp(`${MARKER} (prcomments|error).*`, "g"), "").trim();
-  return { ok: false, stage: err?.[1] ?? "unknown", output };
-}
-
-/**
- * Posts ONE review with the comments (`POST /pulls/{n}/reviews`, event COMMENT). The payload travels
- * base64-encoded into a temp file read by `gh api --input`. GitHub takes all of the comments or none
- * (a line outside the diff refuses the whole review), so a failure leaves nothing half-posted. Emits
- * `__VIBEHUB_DELIVER__ review ok` or `error review` with GitHub's answer above it. PURE.
- */
-export function buildPrReviewScript(
-  containerName: string, token: string, cwd: string, prUrl: string, payload: unknown,
-): string {
-  assertSafeRemotePath(cwd);
-  const pr = parsePrUrl(prUrl);
-  if (!pr) throw new Error(`not a GitHub PR url: ${prUrl}`);
-  const body = [
-    ...ghTokenPreamble(token),
-    `cd ${shQuote(cwd)} || { echo "${MARKER} error cwd"; exit 0; }`,
-    `F=$(mktemp)`,
-    `trap 'rm -f "$F"' EXIT`,
-    `${buildDecodeCommand(JSON.stringify(payload))} > "$F"`,
-    `if OUT=$(gh api --method POST ${shQuote(`repos/${pr.repo}/pulls/${pr.number}/reviews`)} --input "$F" 2>&1); then`,
-    `  echo "${MARKER} review ok"`,
-    `else`,
-    `  printf '%s\\n' "$OUT"; echo "${MARKER} error review"`,
-    `fi`,
-  ];
-  return dockerBashScript(containerName, body);
-}
-
-/**
- * The comments step of a delivery: read what is on the PR, post the rest as one review pinned to the
- * pushed commit. Any failure comes back with what to tell the agent — the PR is open either way.
- */
-async function postPrComments(
-  container: string, token: string, cwd: string, prUrl: string, branch: string, comments: CleanComment[],
-): Promise<{ ok: true; posted: number; skipped: number } | { ok: false; output: string; positionRefused: boolean }> {
-  if (!parsePrUrl(prUrl)) {
-    return { ok: false, output: `a URL do PR não é do GitHub (${prUrl}): os comentários não foram publicados`, positionRefused: false };
-  }
-  const read = await hostExecutor().runScript(
-    buildPrCommentsReadScript(container, token, cwd, prUrl, branch),
-    { timeoutMs: (COMMENTS_HEAD_ROUNDS * COMMENTS_HEAD_POLL_SECONDS + 60) * 1000 },
-  );
-  const found = parsePrComments(read.stdout);
-  if (!found.ok) {
-    return {
-      ok: false,
-      output: found.stage === "stale"
-        ? "o PR ainda não aponta para o commit enviado: os comentários não foram publicados (entregue de novo em instantes)"
-        : `não deu para ler os comentários do PR: ${cleanOutput(found.output) || found.stage}`,
-      positionRefused: false,
-    };
-  }
-  const fresh = freshComments(found.posted, comments);
-  const skipped = comments.length - fresh.length;
-  if (fresh.length === 0) return { ok: true, posted: 0, skipped };
-  const post = await hostExecutor().runScript(
-    buildPrReviewScript(container, token, cwd, prUrl, reviewPayload(found.head, fresh)),
-    { timeoutMs: 60_000 },
-  );
-  if (!new RegExp(`${MARKER} review ok`).test(post.stdout)) {
-    const answer = cleanOutput(post.stdout.replace(new RegExp(`${MARKER} .*`, "g"), "").trim());
-    // The hint about lines only when GitHub refused a POSITION (422); a 403 or a token without the
-    // scope is not fixed by moving lines.
-    // Whole words only: "different", "deadline" or "pipeline" in a 403 are not a refused position.
-    const positionRefused = /\b(422|line|position|diff)\b/i.test(answer);
-    const lineHint = positionRefused
-      ? " Cada line tem que estar no diff do PR (side RIGHT = linha da versão nova; LEFT = linha removida)."
-      : "";
-    return {
-      ok: false, output: `o GitHub recusou os comentários (nenhum foi publicado): ${answer || "sem resposta"}.${lineHint}`, positionRefused,
-    };
-  }
-  return { ok: true, posted: fresh.length, skipped };
 }
 
 export function buildResolvePrScript(
@@ -1132,15 +985,13 @@ async function runDelivery(cardId: string, opts: DeliverOpts): Promise<DeliverRe
       output: `Documentação do PR recusada; nada foi enviado:\n- ${checked.problems.join("\n- ")}`,
     };
   }
-  const docs: CleanPrDocs = checked?.ok ? checked.docs : { comments: [] };
+  const docs: CleanPrDocs = checked?.ok ? checked.docs : {};
   const { cwd } = cardWorkPaths(project, card);
   const container = config.runner.container;
 
   const token = opts.connectionId ? await tokenFor(opts.connectionId) : await cardConnectionToken(card, project);
 
   let prUrl: string;
-  /** Spread into every result after the comments step: what this delivery posted on the diff. */
-  let commented: Pick<DeliverResult, "comments"> = {};
   if (mergeOnly) {
     // (a)+(b) merge-only: nothing is pushed — the PR is read as GitHub has it.
     await provisionMissingWorktree(card.id);
@@ -1204,23 +1055,8 @@ async function runDelivery(cardId: string, opts: DeliverOpts): Promise<DeliverRe
     }
     prUrl = pr.prUrl;
     await rememberPr(card, prUrl, target, source);
-    // The comments on the diff go up BEFORE the gate: a PR that gets merged already explains itself,
-    // and one GitHub refused them on stops here — merging it undocumented is what the rule forbids.
-    if (docs.comments.length) {
-      const posted = await postPrComments(container, token, cwd, prUrl, source, docs.comments);
-      logger.info(
-        { audit: true, action: "maestro.deliver", card: card.worktreeSlug, comments: posted.ok ? posted.posted : "failed", by: opts.by },
-        posted.ok ? "deliver posted the PR comments" : "deliver could not post the PR comments",
-      );
-      if (!posted.ok) {
-        if (!posted.positionRefused) logDeliverFailure(cardId, "comments_failed", posted.output);
-        return { prUrl, merged: false, reason: "comments_failed", branch: target, cardBranch: source, ...lock, output: posted.output };
-      }
-      const repeated = docs.repeated ? { repeated: docs.repeated } : {};
-      commented = { comments: { posted: posted.posted, skipped: posted.skipped, ...repeated } };
-    }
     // Push-only: the branch is on the PR, and that is all that was asked (no gate, no merge).
-    if (opts.pushOnly) return { prUrl, merged: false, reason: "pushed", branch: target, cardBranch: source, ...lock, ...commented };
+    if (opts.pushOnly) return { prUrl, merged: false, reason: "pushed", branch: target, cardBranch: source, ...lock };
   }
 
   // (d) merge. A LOCKED card never gets here on purpose: its delivery IS the open pull request, and
@@ -1233,7 +1069,7 @@ async function runDelivery(cardId: string, opts: DeliverOpts): Promise<DeliverRe
       { audit: true, action: "maestro.deliver", card: card.worktreeSlug, merged: false, reason: "locked", by: opts.by },
       "deliver opened a PR on a locked card — merging is the reviewer's",
     );
-    return { prUrl, merged: false, reason: "locked", branch: target, cardBranch: source, locked: true, ...commented };
+    return { prUrl, merged: false, reason: "locked", branch: target, cardBranch: source, locked: true };
   }
   const prOfLockedCard = card.pushBranch !== undefined &&
     (await listCards(card.projectId)).some((other) => other.locked === true && other.prs?.some((pr) => pr.url === prUrl));
@@ -1243,7 +1079,7 @@ async function runDelivery(cardId: string, opts: DeliverOpts): Promise<DeliverRe
       "analysis card refused to merge: the PR belongs to a locked card",
     );
     return {
-      prUrl, merged: false, reason: "locked", branch: target, cardBranch: source, locked: true, ...commented,
+      prUrl, merged: false, reason: "locked", branch: target, cardBranch: source, locked: true,
       output: "o card dono desta PR está bloqueado: o merge dela é de quem revisa, pelo botão da revisão, nunca pela análise",
     };
   }
@@ -1253,7 +1089,7 @@ async function runDelivery(cardId: string, opts: DeliverOpts): Promise<DeliverRe
       "deliver prepared a PR but was not authorized to merge",
     );
     return {
-      prUrl, merged: false, reason: "unauthorized", branch: target, cardBranch: source, ...commented,
+      prUrl, merged: false, reason: "unauthorized", branch: target, cardBranch: source,
       output: `o PR está aberto, mas o merge não foi pedido: falta authorized: true, que só vai quando a pessoa ` +
         `manda mergear em ${target}. Não é falta de permissão de quem deu a ordem. A verificação (verify:changed) roda só ` +
         "quando o merge for pedido, no commit que vai entrar.",
@@ -1263,7 +1099,7 @@ async function runDelivery(cardId: string, opts: DeliverOpts): Promise<DeliverRe
   if (!verifiedSha) {
     logger.warn({ card: card.worktreeSlug }, "deliver refused to merge: the worktree's HEAD could not be read");
     return {
-      prUrl, merged: false, reason: "gate", branch: target, cardBranch: source, ...lock, ...commented,
+      prUrl, merged: false, reason: "gate", branch: target, cardBranch: source, ...lock,
       output: "o HEAD da worktree do card não foi lido: sem o commit que vai entrar, a verificação não tem a que se prender e o merge não sai",
     };
   }
@@ -1278,7 +1114,7 @@ async function runDelivery(cardId: string, opts: DeliverOpts): Promise<DeliverRe
       { audit: true, action: "maestro.deliver", card: card.worktreeSlug, merged: false, gate: "red", reason, by: opts.by },
       "deliver stopped at the verification",
     );
-    return { prUrl, merged: false, reason, branch: target, cardBranch: source, ...lock, ...commented, output: gate.output };
+    return { prUrl, merged: false, reason, branch: target, cardBranch: source, ...lock, output: gate.output };
   }
 
   if (!mergeOnly || card.pushBranch !== undefined) {
@@ -1289,7 +1125,7 @@ async function runDelivery(cardId: string, opts: DeliverOpts): Promise<DeliverRe
         "deliver refused to merge: the PR is under review",
       );
       return {
-        prUrl, merged: false, reason: "review_active", branch: target, cardBranch: source, ...lock, ...commented,
+        prUrl, merged: false, reason: "review_active", branch: target, cardBranch: source, ...lock,
         output: `o PR #${review.prNumber} está em revisão: o merge é o botão do responsável no painel da revisão`,
       };
     }
@@ -1301,7 +1137,7 @@ async function runDelivery(cardId: string, opts: DeliverOpts): Promise<DeliverRe
       "deliver queued the merge: the verification is queued or running",
     );
     return {
-      prUrl, merged: false, reason: "merge_queued", branch: target, cardBranch: source, ...lock, ...commented, output: gate.output, queuedSha,
+      prUrl, merged: false, reason: "merge_queued", branch: target, cardBranch: source, ...lock, output: gate.output, queuedSha,
     };
   }
 
@@ -1316,19 +1152,19 @@ async function runDelivery(cardId: string, opts: DeliverOpts): Promise<DeliverRe
   );
   if (movedTo) {
     return {
-      prUrl, merged: false, reason: "head_moved", branch: target, cardBranch: source, ...lock, ...commented,
+      prUrl, merged: false, reason: "head_moved", branch: target, cardBranch: source, ...lock,
       output: `o PR está em ${movedTo.slice(0, 7)}, ${mergeOnly ? "a revisão aprovou" : "a verificação passou em"} ${verifiedSha.slice(0, 7)}`,
     };
   }
   if (conflict) {
     return {
-      prUrl, merged: false, reason: "conflict", branch: target, cardBranch: source, ...lock, ...commented,
+      prUrl, merged: false, reason: "conflict", branch: target, cardBranch: source, ...lock,
       output: `o PR tem conflito com ${target}: o merge commit não sai limpo até a branch do card receber ${target}`,
     };
   }
   if (!merged) {
-    return { prUrl, merged, reason: "merge_failed", branch: target, cardBranch: source, ...lock, ...commented, output: cleanOutput(output) };
+    return { prUrl, merged, reason: "merge_failed", branch: target, cardBranch: source, ...lock, output: cleanOutput(output) };
   }
   const headBranch = await afterPrMerged(card.id, prUrl, target, source, opts.connectionId);
-  return { prUrl, merged, reason: "merged", branch: target, cardBranch: source, ...lock, ...commented, headBranch };
+  return { prUrl, merged, reason: "merged", branch: target, cardBranch: source, ...lock, headBranch };
 }

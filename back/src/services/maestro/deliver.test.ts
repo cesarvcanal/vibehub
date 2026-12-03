@@ -42,7 +42,6 @@ beforeEach(async () => {
 afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
 
 const PR = "https://github.com/acme/repo/pull/7";
-/** The commit the card pushed, as the comments step reads it back. */
 const HEAD_SHA = "d".repeat(40);
 
 const VERIFY_GREEN = "ok\n__VIBEHUB_VERIFY__ commented\n__VIBEHUB_VERIFY__ pass 42\n";
@@ -50,14 +49,12 @@ const VERIFY_RED = "FAIL back/x.test.ts\n__VIBEHUB_VERIFY__ fail 1 30\n";
 const VERIFY_MISSING = "__VIBEHUB_VERIFY__ missing\n";
 
 function wire(
-  over: { push?: string; merge?: string; verify?: string; worktreeHead?: string; comments?: string; review?: string; worktreeMissing?: boolean } = {},
+  over: { push?: string; merge?: string; verify?: string; worktreeHead?: string; worktreeMissing?: boolean } = {},
 ) {
   const push = over.push ?? `pushed\n__VIBEHUB_DELIVER__ pr ${PR}`;
   const merge = over.merge ?? "Merged\n__VIBEHUB_DELIVER__ merged\n";
   runScript.mockImplementation(async (script: string) => {
     if (script.includes("VIBEHUB_WS_PROBE")) return { stdout: over.worktreeMissing ? "missing\n" : "present\n", stderr: "" };
-    if (script.includes("/comments' --paginate")) return { stdout: over.comments ?? `__VIBEHUB_DELIVER__ prcomments ${HEAD_SHA} `, stderr: "" };
-    if (script.includes("/reviews' --input")) return { stdout: over.review ?? "__VIBEHUB_DELIVER__ review ok", stderr: "" };
     if (script.includes("gh pr merge")) return { stdout: merge, stderr: "" };
     if (script.includes("__VIBEHUB_VERIFY__")) return { stdout: over.verify ?? VERIFY_GREEN, stderr: "" };
     if (script.includes("git push ")) return { stdout: push, stderr: "" };
@@ -193,7 +190,7 @@ describe("forgetDeletedRemoteBranch — a branch the merge deleted on GitHub doe
 describe("buildPushAndPrScript de um card de análise (push na branch da PR)", () => {
   it("empurra o HEAD da branch local para a branch da PR, sem force: commit alheio na PR nunca é sobrescrito", async () => {
     const { deliver } = await load();
-    const s = deliver.buildPushAndPrScript("vibehub-runner", TOKEN, "/work/scratch/x", "feat-7", "main", { comments: [] }, { pushHeadOnto: true });
+    const s = deliver.buildPushAndPrScript("vibehub-runner", TOKEN, "/work/scratch/x", "feat-7", "main", {}, { pushHeadOnto: true });
     expect(s).toContain("git push origin 'HEAD:refs/heads/feat-7'");
     expect(s).not.toContain("--force-with-lease");
     // the PR is found by the PR's branch, the remote one
@@ -221,7 +218,7 @@ describe("push do card do autor depois da análise (git de verdade, um repositó
     const sh = (cwd: string, script: string) => execFileSync("bash", ["-c", script], { cwd, encoding: "utf8", env: gitEnv });
     const commit = (m: string) => `git -c user.name=t -c user.email=t@t commit -q --allow-empty -m ${m}`;
     const pushLine = (opts: { pushHeadOnto?: boolean }) =>
-      deliver.buildPushAndPrScript("vibehub-runner", TOKEN, "/work/scratch/x", "card/x", "main", { comments: [] }, opts)
+      deliver.buildPushAndPrScript("vibehub-runner", TOKEN, "/work/scratch/x", "card/x", "main", {}, opts)
         .split("\n").find((l) => l.startsWith("if ! git push"))!.replace(/echo "[^"]*error push"/, "echo refused");
     sh(root, "git init -q --bare remote.git && git clone -q remote.git repo 2>/dev/null");
     const repo = join(root, "repo");
@@ -259,7 +256,7 @@ describe("push do card de análise numa PR que já foi mergeada (git de verdade)
     sh(repo, `git checkout -q -b card/a origin/feat-7 && ${commit("fix")}`);
     // the PR was merged meanwhile and GitHub deleted its branch
     sh(root, "git --git-dir=remote.git update-ref -d refs/heads/feat-7");
-    const body = deliver.buildPushAndPrScript("vibehub-runner", TOKEN, "/work/scratch/x", "feat-7", "main", { comments: [] }, { pushHeadOnto: true })
+    const body = deliver.buildPushAndPrScript("vibehub-runner", TOKEN, "/work/scratch/x", "feat-7", "main", {}, { pushHeadOnto: true })
       .split("\n");
     const steps = body.filter((l) => l.includes("ls-remote") || l.startsWith("if ! git push")).join("\n");
     expect(sh(repo, `${steps}\necho continued`)).toContain("__VIBEHUB_DELIVER__ error push");
@@ -1810,11 +1807,7 @@ const DOC_BODY = [
   "## Detalhamento técnico", "d", "## Comportamento esperado", "e", "## Impactos", "i",
   "## Testes e validações", "t", "## Pontos de atenção", "a", "## Conformidade com o AGENTS.md", "r",
 ].join("\n");
-/** A comment that explains its block (above prDocs.MIN_COMMENT_CHARS). */
-const EXPLAINED =
-  "Este bloco passa a validar a documentação antes do push: um corpo sem as seções obrigatórias volta para a IA " +
-  "com a lista do que falta, e nenhum script roda no runner.";
-const DOCS = { title: "feat: PR documentado", body: DOC_BODY, comments: [{ path: "back/src/a.ts", line: 3, body: EXPLAINED }] };
+const DOCS = { title: "feat: PR documentado", body: DOC_BODY };
 
 describe("buildPushAndPrScript executado de verdade (gh e git falsos): PR novo só abre documentado", () => {
   const roots: string[] = [];
@@ -1863,19 +1856,23 @@ describe("buildPushAndPrScript executado de verdade (gh e git falsos): PR novo s
     return { stdout, log: read("log"), title: read("title"), body: read("body"), script };
   }
 
-  const clean = (d: typeof DOCS) => ({ ...d, comments: d.comments.map((c) => ({ ...c, side: "RIGHT" as const })) });
-
   it("sem documentação e sem PR aberto: empurra, mas NÃO abre o PR (undocumented)", async () => {
-    const r = await run({ comments: [] });
+    const r = await run({});
     expect(r.log).toContain("git push");
     expect(r.log).not.toContain("gh pr create");
     expect(r.stdout).toContain("__VIBEHUB_DELIVER__ error undocumented");
   });
 
+  it("PR novo com título e descrição, sem comentários no diff: abre o PR", async () => {
+    const r = await run(DOCS);
+    expect(r.log).toContain("gh pr create");
+    expect(r.stdout).toContain("__VIBEHUB_DELIVER__ pr https://github.com/acme/repo/pull/9");
+  });
+
   it("título e corpo chegam ao gh exatamente como a IA escreveu — aspas, $(…), crases e a linha do heredoc não escapam", async () => {
     const body = `${DOC_BODY}\nVIBEHUB_DELIVER\nit's \`rm -rf /\` and $(echo pwned) "quoted" ação`;
     const title = `fix: it's "$(echo pwned)" \`x\``;
-    const r = await run(clean({ ...DOCS, title, body }));
+    const r = await run({ title, body });
     expect(r.log).toContain("gh pr create");
     expect(r.title).toBe(title);
     expect(r.body).toBe(body);
@@ -1885,7 +1882,7 @@ describe("buildPushAndPrScript executado de verdade (gh e git falsos): PR novo s
   });
 
   it("PR já aberto: reaproveita; com título/corpo novos ele é reescrito (gh pr edit)", async () => {
-    const r = await run(clean(DOCS), { existing: PR });
+    const r = await run(DOCS, { existing: PR });
     expect(r.log).not.toContain("gh pr create");
     expect(r.log).toContain("gh pr edit");
     expect(r.body).toBe(DOC_BODY);
@@ -1893,13 +1890,13 @@ describe("buildPushAndPrScript executado de verdade (gh e git falsos): PR novo s
   });
 
   it("gh pr edit falhou: o marcador do erro leva a URL do PR que está aberto", async () => {
-    const r = await run(clean(DOCS), { existing: PR, editResult: "exit 1" });
+    const r = await run(DOCS, { existing: PR, editResult: "exit 1" });
     expect(r.stdout).toContain(`__VIBEHUB_DELIVER__ error edit ${PR}`);
     expect(r.stdout).toContain("no permission");
   });
 
   it("a busca do PR aberto falhou no GitHub: a entrega para com o erro da busca, sem tentar criar outro PR", async () => {
-    const r = await run(clean(DOCS), {
+    const r = await run(DOCS, {
       existing: PR, listFailure: "GraphQL: Something went wrong while executing your query",
     });
     expect(r.log).not.toMatch(/gh pr (create|edit)/);
@@ -1908,23 +1905,20 @@ describe("buildPushAndPrScript executado de verdade (gh e git falsos): PR novo s
   });
 
   it("PR já aberto e nada de texto novo: reaproveitado sem tocar (a revisão empurra correção assim)", async () => {
-    const r = await run({ comments: [] }, { existing: PR });
+    const r = await run({}, { existing: PR });
     expect(r.log).not.toMatch(/gh pr (create|edit)/);
     expect(r.stdout).toContain(`__VIBEHUB_DELIVER__ pr ${PR}`);
   });
 
   it("aviso do gh numa busca que deu certo não entra na URL do PR", async () => {
     const { deliver } = await load();
-    const r = await run({ comments: [] }, { existing: PR, listWarning: "warning: a new release of gh is available" });
+    const r = await run({}, { existing: PR, listWarning: "warning: a new release of gh is available" });
     expect(r.stdout).toContain(`__VIBEHUB_DELIVER__ pr ${PR}\n`);
     expect(deliver.parsePushAndPr(r.stdout)).toEqual({ ok: true, prUrl: PR });
   });
 });
 
 describe("deliver abre PR documentado (diretriz de PR de todo repositório)", () => {
-  const reviewPosted = () => scripts().find((s) => s.includes("/reviews' --input"));
-  /** The JSON the review script carries (base64 in the script). */
-  const payloadOf = (script: string) => JSON.parse(Buffer.from(/printf '%s' '([A-Za-z0-9+/=]+)' \| base64 -d > "\$F"/.exec(script)![1]!, "base64").toString("utf8"));
 
   it("documentação inválida volta ANTES de qualquer script: nada é empurrado", async () => {
     const { deliver, card } = await makeCard();
@@ -1940,74 +1934,20 @@ describe("deliver abre PR documentado (diretriz de PR de todo repositório)", ()
     wire({ push: "pushed\n__VIBEHUB_DELIVER__ error undocumented" });
     const out = await deliver.deliver(card.id, { branch: "dev", authorized: true });
     expect(out).toMatchObject({ merged: false, reason: "undocumented" });
-    expect(out.output).toContain("falta title, body, comments");
+    expect(out.output).toContain("falta title, body.");
     expect(runScript).toHaveBeenCalledOnce();
     expect((await registry.getCard(card.id))?.prs).toBeUndefined();
   });
 
-  it("documentado: publica os comentários como UMA revisão COMMENT presa ao commit empurrado, e segue para o gate", async () => {
+  it("documentado: abre o PR com a descrição e segue para o gate, sem publicar nada nas linhas do diff", async () => {
     const { deliver, card } = await makeCard();
     wire();
     const out = await deliver.deliver(card.id, { branch: "dev", authorized: true, docs: DOCS });
-    expect(out).toMatchObject({ merged: true, reason: "merged", comments: { posted: 1, skipped: 0 } });
+    expect(out).toMatchObject({ merged: true, reason: "merged" });
     const push = scripts().find((s) => s.includes("git push --force-with-lease"))!;
     expect(push).toContain("--body-file");
-    const review = reviewPosted()!;
-    expect(review).toContain("gh api --method POST 'repos/acme/repo/pulls/7/reviews' --input");
-    expect(payloadOf(review)).toMatchObject({
-      commit_id: HEAD_SHA, event: "COMMENT",
-      comments: [{ path: "back/src/a.ts", line: 3, side: "RIGHT", body: EXPLAINED }],
-    });
-    // the comments go up before the gate: a PR that will be merged already carries them
-    const order = scripts().map((s) => (s.includes("/reviews' --input") ? "review" : s.includes("gh pr merge") ? "merge" : "")).filter(Boolean);
-    expect(order).toEqual(["review", "merge"]);
+    expect(scripts().some((s) => s.includes("/reviews' --input") || s.includes("/comments' --paginate"))).toBe(false);
     for (const s of scripts()) for (const line of s.split("\n").filter((l) => l.startsWith("docker exec"))) expect(line).not.toContain(TOKEN);
-  });
-
-  it("entregar de novo não duplica: o que já está no PR (mesmo arquivo e texto) é pulado", async () => {
-    const { deliver, card } = await makeCard();
-    const already = Buffer.from(JSON.stringify({ path: "back/src/a.ts", body: EXPLAINED })).toString("base64");
-    wire({ comments: `__VIBEHUB_DELIVER__ prcomments ${HEAD_SHA} ${already}` });
-    const second = { path: "back/src/b.ts", line: 8, body: EXPLAINED };
-    const out = await deliver.deliver(card.id, { branch: "dev", docs: { comments: [DOCS.comments[0]!, second] } });
-    expect(out).toMatchObject({ reason: "unauthorized", comments: { posted: 1, skipped: 1 } });
-    expect(payloadOf(reviewPosted()!).comments).toEqual([{ path: "back/src/b.ts", line: 8, side: "RIGHT", body: EXPLAINED }]);
-  });
-
-  it("comentário repetido na MESMA chamada é contado na resposta (repeated), não some calado", async () => {
-    const { deliver, card } = await makeCard();
-    wire();
-    const out = await deliver.deliver(card.id, { branch: "dev", docs: { comments: [DOCS.comments[0]!, DOCS.comments[0]!] } });
-    expect(out).toMatchObject({ reason: "unauthorized", comments: { posted: 1, skipped: 0, repeated: 1 } });
-  });
-
-  it("tudo já publicado: nenhuma revisão nova", async () => {
-    const { deliver, card } = await makeCard();
-    const already = Buffer.from(JSON.stringify({ path: "back/src/a.ts", body: EXPLAINED })).toString("base64");
-    wire({ comments: `__VIBEHUB_DELIVER__ prcomments ${HEAD_SHA} ${already}` });
-    const out = await deliver.deliver(card.id, { branch: "dev", docs: { comments: DOCS.comments } });
-    expect(out).toMatchObject({ reason: "unauthorized", comments: { posted: 0, skipped: 1 } });
-    expect(reviewPosted()).toBeUndefined();
-  });
-
-  it("GitHub recusa a posição de um comentário: comments_failed com o erro, PR aberto e gravado, sem gate e sem merge", async () => {
-    const { deliver, registry, card } = await makeCard();
-    wire({ review: 'gh: Line could not be resolved (HTTP 422)\n__VIBEHUB_DELIVER__ error review' });
-    const out = await deliver.deliver(card.id, { branch: "dev", authorized: true, docs: DOCS });
-    expect(out).toMatchObject({ merged: false, reason: "comments_failed", prUrl: PR });
-    expect(out.output).toContain("Line could not be resolved");
-    expect(out.output).toContain("tem que estar no diff");
-    expect(mergeRan()).toBe(false);
-    expect((await registry.getCard(card.id))?.prs?.[0]?.number).toBe(7);
-  });
-
-  it("recusa por permissão (403) não manda mexer em linha: só o erro do GitHub", async () => {
-    const { deliver, card } = await makeCard();
-    wire({ review: "gh: Resource not accessible by personal access token (HTTP 403)\n__VIBEHUB_DELIVER__ error review" });
-    const out = await deliver.deliver(card.id, { branch: "dev", docs: DOCS });
-    expect(out).toMatchObject({ reason: "comments_failed" });
-    expect(out.output).toContain("HTTP 403");
-    expect(out.output).not.toContain("tem que estar no diff");
   });
 
   it("gh pr edit falhou num PR aberto: pr_failed COM a URL, e o PR fica gravado no card", async () => {
@@ -2018,45 +1958,6 @@ describe("deliver abre PR documentado (diretriz de PR de todo repositório)", ()
     expect(out.output).toContain("no permission");
     expect((await registry.getCard(card.id))?.prs?.[0]?.number).toBe(7);
     expect(mergeRan()).toBe(false);
-  });
-
-  it("a dica de linha só sai com palavra inteira: 'different', 'deadline' e 'pipeline' não a disparam", async () => {
-    const { deliver, card } = await makeCard();
-    for (const [answer, hint] of [
-      ["gh: token from a different account, deadline passed in pipeline (HTTP 403)", false],
-      ["gh: pull_request_review_thread.line must be part of the diff (HTTP 422)", true],
-      ["Unprocessable Entity (HTTP 422)", true],
-    ] as const) {
-      runScript.mockClear();
-      wire({ review: `${answer}\n__VIBEHUB_DELIVER__ error review` });
-      const out = await deliver.deliver(card.id, { branch: "dev", docs: DOCS });
-      expect(out.output, answer).toContain(answer);
-      expect(String(out.output).includes("tem que estar no diff"), answer).toBe(hint);
-    }
-  });
-
-  it("o PR não chegou ao commit empurrado: comments_failed (as linhas seriam de outro diff)", async () => {
-    const { deliver, card } = await makeCard();
-    wire({ comments: "__VIBEHUB_DELIVER__ error stale" });
-    const out = await deliver.deliver(card.id, { branch: "dev", authorized: true, docs: DOCS });
-    expect(out).toMatchObject({ merged: false, reason: "comments_failed" });
-    expect(out.output).toContain("commit enviado");
-    expect(reviewPosted()).toBeUndefined();
-  });
-
-  it("a espera compara o PR com a branch do card que foi empurrada", async () => {
-    const { deliver, card } = await makeCard();
-    wire();
-    await deliver.deliver(card.id, { branch: "dev", docs: DOCS });
-    const read = scripts().find((s) => s.includes("/comments' --paginate"))!;
-    expect(read).toContain(`git rev-parse 'refs/heads/${card.branch ?? `card/${card.worktreeSlug}`}'`);
-  });
-
-  it("push-only (correção de PR em revisão) também publica os comentários que vierem", async () => {
-    const { deliver, card } = await makeCard();
-    wire();
-    const out = await deliver.deliver(card.id, { branch: "dev", pushOnly: true, docs: { comments: DOCS.comments } });
-    expect(out).toMatchObject({ reason: "pushed", comments: { posted: 1, skipped: 0 } });
   });
 
   it("só-merge ignora documentação: não empurra, não escreve no PR", async () => {
@@ -2072,47 +1973,6 @@ describe("deliver abre PR documentado (diretriz de PR de todo repositório)", ()
     expect(out).toMatchObject({ merged: true });
     const deliverScripts = scripts().filter((s) => !s.includes("__VIBEHUB_VERIFY__"));
     expect(deliverScripts.some((s) => s.includes("/comments' --paginate") || s.includes("--body-file"))).toBe(false);
-  });
-});
-
-describe("buildPrCommentsReadScript / parsePrComments", () => {
-  it("espera o PR apontar para o HEAD empurrado (limitado) e lê os comentários em base64", async () => {
-    const { deliver } = await load();
-    const s = deliver.buildPrCommentsReadScript("vibehub-runner", TOKEN, "/work/x", PR, "card/fix-1");
-    // the commit the push SENT (the card branch), not whatever the worktree has checked out
-    expect(s).toContain("HEAD=$(git rev-parse 'refs/heads/card/fix-1')");
-    expect(s).not.toContain("git rev-parse HEAD");
-    expect(s).toContain(`gh pr view '${PR}' --json headRefOid`);
-    expect(s).toContain("gh api 'repos/acme/repo/pulls/7/comments' --paginate --jq '.[] | {path, body} | tojson'");
-    expect(s).toContain("base64 -w0");
-    for (const line of s.split("\n").filter((l) => l.startsWith("docker exec"))) expect(line).not.toContain(TOKEN);
-  });
-
-  it("lê head e comentários; vazio é lista vazia; erro vem com o estágio", async () => {
-    const { deliver } = await load();
-    const lines = [{ path: "a", body: "x\ny" }, { path: "b", body: "z" }].map((o) => JSON.stringify(o)).join("\n");
-    const b64 = Buffer.from(lines).toString("base64");
-    expect(deliver.parsePrComments(`__VIBEHUB_DELIVER__ prcomments ${HEAD_SHA} ${b64}`)).toEqual({
-      ok: true, head: HEAD_SHA, posted: [{ path: "a", body: "x\ny" }, { path: "b", body: "z" }],
-    });
-    expect(deliver.parsePrComments(`__VIBEHUB_DELIVER__ prcomments ${HEAD_SHA} `)).toEqual({ ok: true, head: HEAD_SHA, posted: [] });
-    expect(deliver.parsePrComments("boom\n__VIBEHUB_DELIVER__ error comments")).toMatchObject({ ok: false, stage: "comments", output: "boom" });
-  });
-});
-
-describe("buildPrReviewScript", () => {
-  it("publica UMA revisão pela API com o payload em base64, token só pelo stdin", async () => {
-    const { deliver } = await load();
-    const payload = { commit_id: HEAD_SHA, event: "COMMENT", body: "b", comments: [{ path: "a.ts", line: 1, side: "RIGHT", body: "it's $(x)" }] };
-    const s = deliver.buildPrReviewScript("vibehub-runner", TOKEN, "/work/x", PR, payload);
-    expect(s).toContain("gh api --method POST 'repos/acme/repo/pulls/7/reviews' --input \"$F\"");
-    expect(s).toContain(`trap 'rm -f "$F"' EXIT`);
-    const b64 = /printf '%s' '([A-Za-z0-9+/=]+)' \| base64 -d > "\$F"/.exec(s)![1]!;
-    expect(JSON.parse(Buffer.from(b64, "base64").toString("utf8"))).toEqual(payload);
-    // the comment text is never shell source
-    expect(s).not.toContain("$(x)");
-    for (const line of s.split("\n").filter((l) => l.startsWith("docker exec"))) expect(line).not.toContain(TOKEN);
-    expect(() => deliver.buildPrReviewScript("vibehub-runner", TOKEN, "/work/x", "https://example.com/x", payload)).toThrow(/PR/);
   });
 });
 
@@ -2132,8 +1992,6 @@ describe("recusa do deliver vira aviso de erro no log, que o detector de falhas 
   it.each([
     ["push recusado", { push: "fatal: rejected\n__VIBEHUB_DELIVER__ error push" }, "push_failed", "fatal: rejected"],
     ["merge que o GitHub recusou", { merge: "GraphQL: Base branch was modified\n__VIBEHUB_DELIVER__ error merge\n" }, "merge_failed", "Base branch was modified"],
-    ["comentários que o token não pode publicar", { review: "gh: Resource not accessible by personal access token (HTTP 403)\n__VIBEHUB_DELIVER__ error review" }, "comments_failed", "HTTP 403"],
-    ["PR que não chegou ao commit dos comentários", { comments: "__VIBEHUB_DELIVER__ error stale" }, "comments_failed", "commit enviado"],
   ])("%s vira falha capturada, com o motivo e a saída", async (_case, over, reason, outputExcerpt) => {
     const { result, capturedFailures } = await deliverAndReadCapturedFailures(over, true);
     expect(result.reason).toBe(reason);
@@ -2146,7 +2004,6 @@ describe("recusa do deliver vira aviso de erro no log, que o detector de falhas 
     ["sem autorização", {}, false, "unauthorized"],
     ["gate vermelho pelo teste do próprio card", { verify: VERIFY_RED }, true, "gate"],
     ["merge feito", {}, true, "merged"],
-    ["comentário numa linha fora do diff, que o GitHub recusa", { review: "gh: Line could not be resolved (HTTP 422)\n__VIBEHUB_DELIVER__ error review" }, true, "comments_failed"],
     [
       "PR que o GitHub não criou por erro interno do GraphQL",
       { push: "Everything up-to-date\npull request create failed: GraphQL: Something went wrong while executing your query on 2026-11-25T15:47:26Z. Please include `D168:3898C2:1DEDA56:2C96A11:6B0703F1` when reporting this issue.\n__VIBEHUB_DELIVER__ error create" },
@@ -2154,7 +2011,6 @@ describe("recusa do deliver vira aviso de erro no log, que o detector de falhas 
     ],
     ["PR que o gh pr create não criou por HTTP 502", { push: "Everything up-to-date\nHTTP 502 (https://api.github.com/graphql)\n__VIBEHUB_DELIVER__ error create" }, true, "pr_failed"],
     ["merge que o gh pr merge não fez por HTTP 502", { merge: "HTTP 502: Bad Gateway (https://api.github.com/graphql)\n__VIBEHUB_DELIVER__ error merge\n" }, true, "merge_failed"],
-    ["comentários que o gh api não publicou por HTTP 502", { review: "gh: Bad Gateway (HTTP 502)\n__VIBEHUB_DELIVER__ error review" }, true, "comments_failed"],
   ])("%s não é falha da plataforma", async (_case, over, authorized, reason) => {
     const { result, capturedFailures } = await deliverAndReadCapturedFailures(over, authorized);
     expect(result.reason).toBe(reason);
