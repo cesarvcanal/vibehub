@@ -180,7 +180,7 @@ describe("vibehub_failure_investigation_report", () => {
     await connection.failures.setPlatformFailureInvestigationCard(recorded!.id, investigationCard.id);
     const reportInvestigation = (fields: Record<string, unknown> = {}) =>
       connection.callTool("vibehub_failure_investigation_report", { ...INVESTIGATION_REPORT, card: investigationCard.id, ...fields });
-    return { ...connection, failureId: recorded!.id, reportInvestigation };
+    return { ...connection, failureId: recorded!.id, investigationCardId: investigationCard.id, reportInvestigation };
   }
 
   it("grava a conclusão na falha que o card investiga", async () => {
@@ -214,6 +214,14 @@ describe("vibehub_failure_investigation_report", () => {
     expect((await reportInvestigation(FIXED_BY_PR)).isError).toBe(false);
     expect(readPull).toHaveBeenCalledWith(connection.id, "acme", "vibehub", 452);
     expect((await failures.getPlatformFailure(failureId)).investigationReport?.fixedByPrMergedAt).toBe(MERGE_OF_452);
+  });
+
+  it("bug já corrigido por PR de outro card: concluir o card de investigação, sem PR próprio, resolve a falha na hora daquele merge", async () => {
+    const { reportInvestigation, failures, failureId, investigationCardId } = await connectInvestigating({ pulls: MERGED_PR_452 });
+    await reportInvestigation(FIXED_BY_PR);
+    const { settleInvestigationOfCard } = await import("../services/platformFailures/investigation.js");
+    expect(await settleInvestigationOfCard(investigationCardId)).toMatchObject({ id: failureId, status: "resolved", resolvedAt: MERGE_OF_452 });
+    expect(await failures.listActivePlatformFailures()).toEqual([]);
   });
 
   it("card que não investiga falha nenhuma é recusado por isso, sem ler o PR no GitHub", async () => {
