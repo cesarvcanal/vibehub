@@ -17,20 +17,22 @@ import { eventsAfter, onCardEvent, recordMessage, type CardEvent, type Severity 
 import { logger } from "../../utils/logger.js";
 import { clipLine } from "../../utils/clipLine.js";
 import {
-  actionableForAuthor, MAX_ROUNDS, MERGE_GATE_AUTO_RETRIES, mergeGateFailedOnReviewedSha, mergeGateSelfHealing, applyAuthorResponses, applyReviewerVerdicts, autoMergeEligible, cardsToConclude, waivedText, type ReviewOrders, blockingOpen, normalizeSubmittedFindings, pendingImprovements, pendingQuestions, roundOfMaxText,
+  actionableForAuthor, MAX_ROUNDS, MERGE_GATE_AUTO_RETRIES, MERGE_GATE_NOT_RUN_RETRIES, mergeGateFailedOnReviewedSha, mergeGateSelfHealing, applyAuthorResponses, applyReviewerVerdicts, autoMergeEligible, cardsToConclude, waivedText, type ReviewOrders, blockingOpen, normalizeSubmittedFindings, pendingImprovements, pendingQuestions, roundOfMaxText,
   isOpen, isReviewClosed, phaseAfterReviewerRound, reopensOnNewHead, IMPASSE_ROUNDS, type HeadMovedCause, type HeadMovedFrom,
   type AuthorAnswerStatus, type Finding, type FindingStatus, type IgnoredAnswer, type IgnoredAnswerReason, type Review, type ReviewEvent, type ReviewEventItem,
   fleetRunForReaders, type ReviewFleetRun, type SubmittedFinding, readDistinctHubCardId, readReviewNewsSince, type ReviewNews,
+  type MergeGate, type MergeGateRetry,
 } from "./model.js";
 import { findActiveAnalysisCard } from "./analysisReport.js";
 import { plantPrAnalysisWorkflow } from "./analysisWorkflow.js";
 import { readCardFleet } from "../sdk/manager.js";
 import { stopInFlight } from "../sdk/workflowProbe.js";
+import { INFLIGHT_OWNER, isInflightOwnerAlive } from "../sdk/inflight.js";
 import {
   activeReviewForPr, getReview, insertReview, listOpenReviews, listReviewsForCards, listReviewsWaitingUsageLimit, mutateReview, reviewByReviewerCard,
 } from "./store.js";
 import {
-  approvePendingText, autoMergeFailedText, authorFixPrompt, authorReviewNewsText, authorMergeConflictPrompt, authorMergeGatePrompt, mergeConflictOutput, mergeGateFailedReason, mergeGateFailedText, mergeGateNotRunText, authorQuestionNoticeText, authorSuggestionsPrompt, headMovedPrefix,
+  approvePendingText, autoMergeFailedText, authorFixPrompt, authorReviewNewsText, authorMergeConflictPrompt, authorMergeGatePrompt, mergeConflictOutput, mergeGateFailedReason, mergeGateFailedText, mergeGateNotRunNextStep, mergeGateNotRunText, authorQuestionNoticeText, authorSuggestionsPrompt, headMovedPrefix,
   impasseText, nudgePrefix, phaseNoticeText, questionNoticeText, reviewerApprovePrompt, reviewerDeltaPrompt,
   reviewerRoundPrompt, TOOL_RESPOND, TOOL_SUBMIT,
 } from "./prompts.js";
@@ -81,8 +83,8 @@ const USAGE_LIMIT_STUCK = "conta Claude sem limite de uso depois de várias reto
 const USAGE_RESUME_MARGIN_MS = 60_000;
 const MAX_USAGE_LIMIT_RESUMES = 3;
 const MAX_TIMER_DELAY_MS = 2 ** 31 - 1;
-const USAGE_WAITS_READ_ATTEMPTS = 5;
-const USAGE_WAITS_RETRY_MS = 30_000;
+const BOOT_READ_ATTEMPTS = 5;
+const BOOT_READ_RETRY_MS = 30_000;
 /** Impasse reason when the PR moved after `ready` and no round is left to check what came in. */
 const HEAD_MOVED = "push depois do pronto";
 
@@ -488,7 +490,63 @@ const mergeGatesRunning = new Set<string>();
 
 export const MERGE_GATE_REREAD_MS = 5 * 60_000;
 
-const mergeGateNotRunAt = new Map<string, { sha: string; at: number }>();
+const mergeGateNotRuns = new Map<string, { sha: string; at: number; attempts: number }>();
+
+const mergeGateCheckTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+function scheduleMergeGateCheck(reviewId: string, sha: string): void {
+  cancelMergeGateCheck(reviewId);
+  const timer = setTimeout(() => {
+    mergeGateCheckTimers.delete(reviewId);
+    void checkMergeGate(reviewId, { scheduledFor: sha });
+  }, MERGE_GATE_REREAD_MS);
+  timer.unref?.();
+  mergeGateCheckTimers.set(reviewId, timer);
+}
+
+function cancelMergeGateCheck(reviewId: string): void {
+  clearTimeout(mergeGateCheckTimers.get(reviewId));
+  mergeGateCheckTimers.delete(reviewId);
+}
+
+export function cancelMergeGateChecks(): void {
+  for (const timer of mergeGateCheckTimers.values()) clearTimeout(timer);
+  mergeGateCheckTimers.clear();
+}
+
+async function runReadyMergeGates(): Promise<void> {
+  const ready = (await listOpenReviews()).filter((review) => review.phase === "ready");
+  await Promise.all(ready.map((review) => checkMergeGate(review.id)));
+}
+
+function countMergeGateNotRun(reviewId: string, sha: string): number {
+  const previous = mergeGateNotRuns.get(reviewId);
+  return previous?.sha === sha ? previous.attempts + 1 : 1;
+}
+
+function recordMergeGateNotRun(reviewId: string, sha: string, attempts = countMergeGateNotRun(reviewId, sha)): void {
+  mergeGateNotRuns.set(reviewId, { sha, at: Date.now(), attempts });
+}
+
+function nextMergeGateRetry(attempts: number): MergeGateRetry {
+  return attempts > MERGE_GATE_NOT_RUN_RETRIES ? { retriesOver: true } : { retriesOver: false, rerunMinutes: MERGE_GATE_REREAD_MS / 60_000 };
+}
+
+function scheduleMergeGateRetryIfDue(reviewId: string, sha: string): void {
+  const notRun = mergeGateNotRuns.get(reviewId);
+  if (notRun?.sha === sha && !nextMergeGateRetry(notRun.attempts).retriesOver) scheduleMergeGateCheck(reviewId, sha);
+}
+
+function readMergeGateNotRunRetry(review: Review): MergeGateRetry | undefined {
+  const notRun = mergeGateNotRuns.get(review.id);
+  if (!notRun || notRun.sha !== review.reviewedSha || review.mergeGate?.sha === review.reviewedSha) return undefined;
+  return nextMergeGateRetry(notRun.attempts);
+}
+
+async function mergeGateRunningElsewhere(gate: MergeGate | undefined): Promise<boolean> {
+  if (gate?.state !== "running" || !gate.owner || gate.owner === INFLIGHT_OWNER) return false;
+  return await isInflightOwnerAlive(gate.owner);
+}
 
 /** Whether that review's merge gate is running now, in this process. */
 export function mergeGateRunning(reviewId: string): boolean {
@@ -500,16 +558,19 @@ export function mergeGateRunning(reviewId: string): boolean {
  * `running` orphaned (the process running it died in a deploy). `again` = run even after a failure on that
  * commit (the panel's "rodar de novo", or the end of the author's turn that fixed the worktree).
  */
-function needsMergeGate(r: Review, again: boolean): boolean {
-  if (r.phase !== "ready" || !r.reviewedSha || mergeGatesRunning.has(r.id)) return false;
-  const gate = r.mergeGate?.sha === r.reviewedSha ? r.mergeGate : undefined;
+function needsMergeGate(review: Review, opts: MergeGateCheckOptions): boolean {
+  if (review.phase !== "ready" || !review.reviewedSha || mergeGatesRunning.has(review.id)) return false;
+  const gate = review.mergeGate?.sha === review.reviewedSha ? review.mergeGate : undefined;
   if (!gate) {
-    const notRun = mergeGateNotRunAt.get(r.id);
-    return notRun?.sha !== r.reviewedSha || Date.now() - notRun.at >= MERGE_GATE_REREAD_MS;
+    const notRun = mergeGateNotRuns.get(review.id);
+    if (notRun?.sha !== review.reviewedSha) return true;
+    return opts.scheduledFor === review.reviewedSha || Date.now() - notRun.at >= MERGE_GATE_REREAD_MS;
   }
   if (gate.state === "running") return true;
-  return again && gate.state === "failed";
+  return opts.again === true && gate.state === "failed";
 }
+
+type MergeGateCheckOptions = { again?: boolean; by?: string; scheduledFor?: string };
 
 type MergeVerdict = GateResult & { conflict?: true };
 
@@ -544,54 +605,68 @@ function mergeVerdictNote(r: Review, sha: string, verdict: MergeVerdict, exhaust
  * verdict, if the review is still ready on that commit. Green: the automatic merge goes out, if it applied.
  * Red: a notice on both cards and the failure to the author, to fix before somebody clicks. Never throws.
  */
-async function checkMergeGate(reviewId: string, opts: { again?: boolean; by?: string } = {}): Promise<void> {
+async function checkMergeGate(reviewId: string, opts: MergeGateCheckOptions = {}): Promise<void> {
   try {
     const r = await getReview(reviewId);
-    if (!r || !needsMergeGate(r, opts.again === true)) return;
+    if (!r || !needsMergeGate(r, opts)) return;
     const sha = r.reviewedSha as string;
     mergeGatesRunning.add(reviewId);
-    await runMergeGate(r, sha, opts)
-      .catch((err: unknown) => logger.warn({ review: reviewId, sha, detail: (err as Error).message }, "PR review merge gate failed to run"))
-      .finally(() => mergeGatesRunning.delete(reviewId));
+    try {
+      if (await mergeGateRunningElsewhere(r.mergeGate)) {
+        scheduleMergeGateCheck(reviewId, sha);
+        return;
+      }
+      await runMergeGate(r, sha, opts).catch((err: unknown) => {
+        logger.warn({ review: reviewId, sha, detail: (err as Error).message }, "PR review merge gate failed to run");
+        recordMergeGateNotRun(reviewId, sha);
+      });
+    } finally {
+      mergeGatesRunning.delete(reviewId);
+    }
+    scheduleMergeGateRetryIfDue(reviewId, sha);
   } catch (err) {
     logger.warn({ review: reviewId, detail: (err as Error).message }, "PR review merge gate could not read the review");
+    if (!opts.scheduledFor) return;
+    recordMergeGateNotRun(reviewId, opts.scheduledFor);
+    scheduleMergeGateRetryIfDue(reviewId, opts.scheduledFor);
   }
 }
 
-async function runMergeGate(r: Review, sha: string, opts: { again?: boolean; by?: string }): Promise<void> {
-  const previous = r.mergeGate?.sha === sha ? r.mergeGate : undefined;
+async function runMergeGate(review: Review, sha: string, opts: MergeGateCheckOptions): Promise<void> {
+  const previous = review.mergeGate?.sha === sha ? review.mergeGate : undefined;
   const failuresBefore = previous?.failures ?? (previous?.state === "failed" ? 1 : 0);
-  await mutateReview(r.id, (x) => {
-    x.mergeGate = {
-      sha, state: "running", at: Date.now(),
+  await mutateReview(review.id, (stored) => {
+    stored.mergeGate = {
+      sha, state: "running", at: Date.now(), owner: INFLIGHT_OWNER,
       ...(failuresBefore ? { failures: failuresBefore } : {}), ...(previous?.conflict ? { conflict: true as const } : {}),
     };
   });
-  const verdict = await readMergeVerdict(r, sha);
+  const verdict = await readMergeVerdict(review, sha);
   if (verdict.notRun) {
-    await clearMergeGateAfterNotRun(r.id, sha, verdict, opts.by);
+    await clearMergeGateAfterNotRun(review.id, sha, verdict, opts.by);
     return;
   }
-  mergeGateNotRunAt.delete(r.id);
+  mergeGateNotRuns.delete(review.id);
+  cancelMergeGateCheck(review.id);
   const outcome = { landed: false };
   const sameFailureKind = previous?.conflict === verdict.conflict;
   const failures = sameFailureKind ? failuresBefore + 1 : 1;
   const exhausted = failures > MERGE_GATE_AUTO_RETRIES || verdict.noVerifyScript === true;
-  const after = await mutateReview(r.id, (x) => {
-    if (x.phase !== "ready" || x.reviewedSha !== sha) return;
-    x.mergeGate = verdict.passed
+  const after = await mutateReview(review.id, (stored) => {
+    if (stored.phase !== "ready" || stored.reviewedSha !== sha) return;
+    stored.mergeGate = verdict.passed
       ? { sha, state: "passed", at: Date.now() }
       : {
         sha, state: "failed", output: verdict.output, at: Date.now(), failures,
         ...(exhausted ? { exhausted: true as const } : {}), ...(verdict.conflict ? { conflict: true as const } : {}),
         ...(verdict.noVerifyScript ? { noVerifyScript: true as const } : {}),
       };
-    note(x, "system", mergeVerdictNote(x, sha, verdict, exhausted), opts.by ? { by: opts.by } : {});
+    note(stored, "system", mergeVerdictNote(stored, sha, verdict, exhausted), opts.by ? { by: opts.by } : {});
     outcome.landed = true;
   });
   logger.info(
     {
-      audit: true, action: "review.merge_gate", review: r.id, sha, passed: verdict.passed, landed: outcome.landed,
+      audit: true, action: "review.merge_gate", review: review.id, sha, passed: verdict.passed, landed: outcome.landed,
       again: opts.again === true, by: opts.by,
     },
     verdict.passed ? "PR review merge gate passed" : "PR review merge gate failed",
@@ -605,8 +680,8 @@ async function runMergeGate(r: Review, sha: string, opts: { again?: boolean; by?
 }
 
 async function clearMergeGateAfterNotRun(reviewId: string, sha: string, verdict: MergeVerdict, by: string | undefined): Promise<void> {
-  mergeGateNotRunAt.set(reviewId, { sha, at: Date.now() });
-  const notRunText = mergeGateNotRunText(sha, verdict.output, { rerunMinutes: MERGE_GATE_REREAD_MS / 60_000 });
+  const attempts = countMergeGateNotRun(reviewId, sha);
+  const notRunText = mergeGateNotRunText(sha, verdict.output, nextMergeGateRetry(attempts));
   const outcome = { landed: false };
   const after = await mutateReview(reviewId, (stored) => {
     if (stored.phase !== "ready" || stored.reviewedSha !== sha) return;
@@ -614,13 +689,16 @@ async function clearMergeGateAfterNotRun(reviewId: string, sha: string, verdict:
     note(stored, "system", notRunText, by ? { by } : {});
     outcome.landed = true;
   });
+  recordMergeGateNotRun(reviewId, sha, attempts);
   logger.info(
     { audit: true, action: "review.merge_gate", review: reviewId, sha, passed: false, notRun: true, landed: outcome.landed, by },
     "PR review merge gate did not run",
   );
-  if (outcome.landed) {
-    await notifyBoth(after, `review:${reviewId}:merge_gate_not_run:${sha}`, `PR #${after.prNumber}: ${notRunText}`, "warning");
-  }
+  if (!outcome.landed) return;
+  const retriesJustEnded = nextMergeGateRetry(attempts).retriesOver && !nextMergeGateRetry(attempts - 1).retriesOver;
+  if (attempts !== 1 && !retriesJustEnded) return;
+  const noticeKey = `review:${reviewId}:merge_gate_not_run:${sha}${retriesJustEnded ? ":retries_over" : ""}`;
+  await notifyBoth(after, noticeKey, `PR #${after.prNumber}: ${notRunText}`, "warning");
 }
 
 async function sendMergeGateFailure(r: Review): Promise<void> {
@@ -1851,28 +1929,30 @@ async function failUsageResume(reviewId: string, err: unknown): Promise<void> {
  * Returns the unsubscribe.
  */
 export function startReviewOrchestrator(
-  opts: { graceMs?: number; usageResumeMarginMs?: number; usageWaitsRetryMs?: number } = {},
+  opts: { graceMs?: number; usageResumeMarginMs?: number; bootReadRetryMs?: number } = {},
 ): () => void {
   const graceMs = opts.graceMs ?? TURN_GRACE_MS;
-  const usageWaitsRetryMs = opts.usageWaitsRetryMs ?? USAGE_WAITS_RETRY_MS;
+  const bootReadRetryMs = opts.bootReadRetryMs ?? BOOT_READ_RETRY_MS;
   usageResume.marginMs = opts.usageResumeMarginMs ?? USAGE_RESUME_MARGIN_MS;
   const timers = new Set<NodeJS.Timeout>();
   let stopped = false;
-  const rescheduleUsageWaits = (attemptsLeft: number): void => {
-    void listReviewsWaitingUsageLimit().then((reviews) => {
-      if (!stopped) reviews.forEach(scheduleUsageResume);
-    }).catch((err: unknown) => {
-      logger.warn({ detail: (err as Error).message, attemptsLeft: attemptsLeft - 1 }, "PR review could not reschedule the usage limit waits");
+  const resumeFromStore = (resume: () => Promise<void>, failure: string, attemptsLeft: number): void => {
+    void resume().catch((err: unknown) => {
+      logger.warn({ detail: (err as Error).message, attemptsLeft: attemptsLeft - 1 }, failure);
       if (stopped || attemptsLeft <= 1) return;
       const retry = setTimeout(() => {
         timers.delete(retry);
-        rescheduleUsageWaits(attemptsLeft - 1);
-      }, usageWaitsRetryMs);
+        resumeFromStore(resume, failure, attemptsLeft - 1);
+      }, bootReadRetryMs);
       retry.unref?.();
       timers.add(retry);
     });
   };
-  rescheduleUsageWaits(USAGE_WAITS_READ_ATTEMPTS);
+  resumeFromStore(async () => {
+    const reviews = await listReviewsWaitingUsageLimit();
+    if (!stopped) reviews.forEach(scheduleUsageResume);
+  }, "PR review could not reschedule the usage limit waits", BOOT_READ_ATTEMPTS);
+  resumeFromStore(runReadyMergeGates, "PR review could not list the ready reviews to run their merge gate", BOOT_READ_ATTEMPTS);
   void scheduleUnsentHumanDecisions().catch((err: unknown) => {
     logger.warn({ detail: (err as Error).message }, "PR review could not schedule the human decisions the authors were not told");
   });
@@ -1898,6 +1978,7 @@ export function startReviewOrchestrator(
     timers.clear();
     for (const reviewId of [...usageResume.timers.keys()]) cancelUsageResume(reviewId);
     cancelHumanDecisionsNotices();
+    cancelMergeGateChecks();
   };
 }
 
@@ -1944,6 +2025,8 @@ function describeNextStep(r: Review, side: Side): string {
     if (r.approvePending) return "pronto, mas o Approve do revisor não chegou ao GitHub: o merge espera o 'tentar de novo' do painel";
     if (r.autoMergeFailedRound === r.round) return "pronto; o merge automático falhou nesta rodada: fica para o merge humano, pelo botão do responsável";
     if (mergeGateFailedOnReviewedSha(r)) return `pronto, mas o merge está parado: ${mergeGateFailedReason(r)}`;
+    const notRunRetry = readMergeGateNotRunRetry(r);
+    if (notRunRetry && autoMergeEligible(r)) return `pronto, mas a verificação do merge não chegou a rodar no commit aprovado: ${mergeGateNotRunNextStep(notRunRetry)}`;
     if (autoMergeEligible(r)) {
       const waived = waivedText(r);
       return `pronto${waived ? ` (${waived})` : " e sem nada em pé"}: o painel mergeia sozinho; nenhuma IA mergeia daqui`;

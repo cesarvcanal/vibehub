@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, onTestFinished, vi } from "vitest";
 import { mkdtemp, rm } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -9,6 +10,7 @@ import type { SendOpts, SendResult } from "../maestro/maestro.js";
 import type { PublicUser } from "../../auth/users.js";
 import type { MergeGate, SubmittedFinding } from "./model.js";
 import type { PrReview } from "../maestro/deliver.js";
+import { writeInflightOwnerHeartbeat } from "../../testkit/inflightOwner.js";
 
 /**
  * PR REVIEW ORCHESTRATOR — the reviewer <-> author relay. The board, the reviews store and the event log
@@ -29,7 +31,10 @@ const plant = vi.fn(async () => {
 const fleetRead = vi.fn<(cardId: string) => Promise<unknown[]>>(async () => []);
 let sendFailure: Error | null = null;
 const failingSend: { cardId: string | null; error: Error } = { cardId: null, error: new Error("paused") };
-const injected = { usageWaitsReadFailures: 0, userGitFailure: null as Error | null, reviewsReadFailure: null as Error | null };
+const injected = {
+  usageWaitsReadFailures: 0, openReviewsReadFailures: 0, reviewReadFailures: 0, userGitFailure: null as Error | null, reviewsReadFailure: null as Error | null,
+  reviewWriteFailure: null as { skip: number } | null,
+};
 /** Runs once before the next send (the race "the review moved while the text was going out"). */
 let sendHook: (() => Promise<void>) | null = null;
 /** The real board, so the mock refuses a paused card like the real `sendToTerminal` (`wake` does not unpause). */
@@ -153,6 +158,29 @@ async function load() {
         if (injected.reviewsReadFailure) throw injected.reviewsReadFailure;
         return await actual.listReviewsForCards(cardIds);
       },
+      listOpenReviews: async () => {
+        if (injected.openReviewsReadFailures > 0) {
+          injected.openReviewsReadFailures -= 1;
+          throw new Error("store unreadable");
+        }
+        return await actual.listOpenReviews();
+      },
+      mutateReview: async (...args: Parameters<typeof actual.mutateReview>) => {
+        const writeFailure = injected.reviewWriteFailure;
+        if (writeFailure && writeFailure.skip > 0) writeFailure.skip -= 1;
+        else if (writeFailure) {
+          injected.reviewWriteFailure = null;
+          throw new Error("store unwritable");
+        }
+        return await actual.mutateReview(...args);
+      },
+      getReview: async (reviewId: string) => {
+        if (injected.reviewReadFailures > 0) {
+          injected.reviewReadFailures -= 1;
+          throw new Error("store unreadable");
+        }
+        return await actual.getReview(reviewId);
+      },
       listReviewsWaitingUsageLimit: async () => {
         if (injected.usageWaitsReadFailures > 0) {
           injected.usageWaitsReadFailures -= 1;
@@ -200,6 +228,9 @@ beforeEach(async () => {
   prReviews.mockClear();
   githubReviews.now = [];
   injected.usageWaitsReadFailures = 0;
+  injected.openReviewsReadFailures = 0;
+  injected.reviewReadFailures = 0;
+  injected.reviewWriteFailure = null;
   injected.reviewsReadFailure = null;
   injected.userGitFailure = null;
   accountOf = { "u-revisor": "mussa" };
@@ -225,6 +256,7 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   loadedOrchestrator.module?.cancelHumanDecisionsNotices();
+  loadedOrchestrator.module?.cancelMergeGateChecks();
   loadedOrchestrator.module = null;
   for (const m of [
     "../maestro/maestro.js", "../board/actor.js", "../board/workspace.js", "../maestro/deliver.js",
@@ -2954,7 +2986,7 @@ describe("falha de entrega e fim de turno sem ferramenta", () => {
         stored.usageLimitWait = { side: "reviewer", until: Date.now() - 1000 };
       });
       injected.usageWaitsReadFailures = 2;
-      const off = o.orch.startReviewOrchestrator({ graceMs: 0, usageResumeMarginMs: 0, usageWaitsRetryMs: 10 });
+      const off = o.orch.startReviewOrchestrator({ graceMs: 0, usageResumeMarginMs: 0, bootReadRetryMs: 10 });
       try {
         await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1), { timeout: 3000 });
         expect(send.mock.calls[0]![0]).toBe(review.reviewerCardId);
@@ -3668,6 +3700,248 @@ describe("gate do merge rodado quando a revisão fica pronta", () => {
     } finally {
       off();
     }
+  });
+
+  describe("verificação do merge que não chegou a rodar tenta de novo sozinha", () => {
+    const NOT_RUN_VERDICT = { passed: false, output: NOT_RUN.output, notRun: true as const };
+    const useFakeClock = () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+      onTestFinished(() => { vi.useRealTimers(); });
+    };
+    const notRunNoticesOn = async (o: Loaded, cardId: string) =>
+      (await messagesOn(o, cardId)).filter((notice) => /não chegou a rodar/.test(notice.text));
+    const gateSettles = async (o: Loaded, reviewId: string, calls: number) => {
+      await vi.waitFor(() => expect(gateSpy).toHaveBeenCalledTimes(calls));
+      await vi.waitFor(() => expect(o.orch.mergeGateRunning(reviewId)).toBe(false));
+    };
+
+    it("sem ninguém abrir o painel, a tentativa agendada roda e o merge automático sai", async () => {
+      useFakeClock();
+      const o = await load();
+      const { review } = await started(o);
+      await o.registry.reportCardState(review.reviewerCardId, "ready", "PR #7 aprovado no GitHub");
+      gateSpy.mockImplementationOnce(async () => NOT_RUN_VERDICT);
+      const off = o.orch.startReviewOrchestrator({ graceMs: 0 });
+      try {
+        await o.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [], headSha: SHA1, summary: "limpo" });
+        await gateSettles(o, review.id, 1);
+        expect(mergeSpy).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(o.orch.MERGE_GATE_REREAD_MS);
+        await vi.waitFor(() => expect(mergeSpy).toHaveBeenCalledWith(review.id, "u-merger", { auto: true }));
+        expect((await o.store.getReview(review.id))?.mergeGate?.state).toBe("passed");
+      } finally {
+        off();
+      }
+    });
+
+    it("enquanto espera a próxima tentativa, a situação diz que o painel tenta de novo sozinho em vez de dizer que já mergeia sozinho", async () => {
+      const o = await load();
+      const { review } = await started(o);
+      mergeGateVerdict.answer = NOT_RUN_VERDICT;
+      const off = o.orch.startReviewOrchestrator({ graceMs: 0 });
+      try {
+        await o.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [], headSha: SHA1, summary: "limpo" });
+        await gateSettles(o, review.id, 1);
+        const situation = o.orch.reviewToolAnswer((await o.store.getReview(review.id))!, "author", 1).next;
+        expect(situation).not.toMatch(/mergeia sozinho/);
+        expect(situation).toMatch(/^pronto, mas a verificação do merge não chegou a rodar no commit aprovado: o painel tenta de novo sozinho em 5 min/);
+      } finally {
+        off();
+      }
+    });
+
+    it("com sugestão em aberto, a verificação que não rodou não troca o merge humano por uma promessa de merge sozinho", async () => {
+      const o = await load();
+      const { author, review } = await started(o);
+      mergeGateVerdict.answer = NOT_RUN_VERDICT;
+      const off = o.orch.startReviewOrchestrator({ graceMs: 0 });
+      try {
+        await o.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [SUGGESTION], headSha: SHA1, summary: "s" });
+        await gateSettles(o, review.id, 1);
+        const situation = o.orch.reviewToolAnswer((await o.store.getReview(review.id))!, "author", 1).next;
+        expect(situation).toMatch(/merge humano/);
+        await vi.waitFor(async () => expect(await notRunNoticesOn(o, author.id)).toHaveLength(1));
+        expect((await notRunNoticesOn(o, author.id))[0]?.text).not.toMatch(/o merge sai/);
+      } finally {
+        off();
+      }
+    });
+
+    it("esgotadas as tentativas, nada fica agendado, a situação aponta o Mergear e os cards recebem só o primeiro e o último aviso", async () => {
+      useFakeClock();
+      const o = await load();
+      const { author, review } = await started(o);
+      mergeGateVerdict.answer = NOT_RUN_VERDICT;
+      const off = o.orch.startReviewOrchestrator({ graceMs: 0 });
+      try {
+        await o.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [], headSha: SHA1, summary: "limpo" });
+        await gateSettles(o, review.id, 1);
+        for (const attempt of [2, 3, 4]) {
+          await vi.advanceTimersByTimeAsync(o.orch.MERGE_GATE_REREAD_MS);
+          await gateSettles(o, review.id, attempt);
+        }
+        expect(vi.getTimerCount()).toBe(0);
+        const situation = o.orch.reviewToolAnswer((await o.store.getReview(review.id))!, "author", 1).next;
+        expect(situation).not.toMatch(/mergeia sozinho|tenta de novo sozinho/);
+        expect(situation).toMatch(/só tenta com o painel da revisão aberto; o Mergear roda a verificação na hora$/);
+        await vi.waitFor(async () => expect(await notRunNoticesOn(o, author.id)).toHaveLength(2));
+        expect((await notRunNoticesOn(o, author.id)).at(-1)?.text).toMatch(/o Mergear roda a verificação na hora/);
+      } finally {
+        off();
+      }
+    });
+
+    it("esgotadas as tentativas, o painel aberto ainda roda a verificação a cada 5 min, mas sem avisar os cards de novo", async () => {
+      useFakeClock();
+      const o = await load();
+      const { author, review } = await started(o);
+      mergeGateVerdict.answer = NOT_RUN_VERDICT;
+      const off = o.orch.startReviewOrchestrator({ graceMs: 0 });
+      try {
+        await o.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [], headSha: SHA1, summary: "limpo" });
+        await gateSettles(o, review.id, 1);
+        for (const attempt of [2, 3, 4]) {
+          await vi.advanceTimersByTimeAsync(o.orch.MERGE_GATE_REREAD_MS);
+          await gateSettles(o, review.id, attempt);
+        }
+        vi.setSystemTime(Date.now() + o.orch.MERGE_GATE_REREAD_MS);
+        await o.orch.reviewForRead((await o.store.getReview(review.id))!);
+        await gateSettles(o, review.id, 5);
+        expect(await notRunNoticesOn(o, author.id)).toHaveLength(2);
+      } finally {
+        off();
+      }
+    });
+
+    it("tentativa agendada não roda de novo o vermelho que chegou antes dela, nem manda outra ordem de correção ao autor", async () => {
+      useFakeClock();
+      const o = await load();
+      const { author, review } = await started(o);
+      gateSpy.mockImplementationOnce(async () => NOT_RUN_VERDICT);
+      mergeGateVerdict.answer = RED;
+      const off = o.orch.startReviewOrchestrator({ graceMs: 0 });
+      try {
+        await o.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [], headSha: SHA1, summary: "limpo" });
+        await gateSettles(o, review.id, 1);
+        const approvedAgain = await o.store.mutateReview(review.id, (stored) => { stored.reviewedSha = SHA2; });
+        await o.orch.reviewForRead(approvedAgain);
+        await gateSettles(o, review.id, 2);
+        await vi.waitFor(() => expect(readOrdersSentTo(author.id)).toHaveLength(1));
+        await vi.advanceTimersByTimeAsync(o.orch.MERGE_GATE_REREAD_MS);
+        await gateSettles(o, review.id, 2);
+        expect(readOrdersSentTo(author.id)).toHaveLength(1);
+        expect((await o.store.getReview(review.id))?.mergeGate).toMatchObject({ sha: SHA2, state: "failed", failures: 1 });
+      } finally {
+        off();
+      }
+    });
+
+    it("tentativa agendada que não consegue ler a revisão conta como uma tentativa e agenda a próxima", async () => {
+      useFakeClock();
+      const o = await load();
+      const { review } = await started(o);
+      mergeGateVerdict.answer = NOT_RUN_VERDICT;
+      const off = o.orch.startReviewOrchestrator({ graceMs: 0 });
+      try {
+        await o.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [], headSha: SHA1, summary: "limpo" });
+        await gateSettles(o, review.id, 1);
+        injected.reviewReadFailures = 1;
+        await vi.advanceTimersByTimeAsync(o.orch.MERGE_GATE_REREAD_MS);
+        await vi.waitFor(() => expect(injected.reviewReadFailures).toBe(0));
+        await vi.waitFor(() => expect(vi.getTimerCount()).toBe(1));
+        for (const attempt of [2, 3]) {
+          await vi.advanceTimersByTimeAsync(o.orch.MERGE_GATE_REREAD_MS);
+          await gateSettles(o, review.id, attempt);
+        }
+        expect(vi.getTimerCount()).toBe(0);
+      } finally {
+        off();
+      }
+    });
+
+    it("tentativa cujo \"não rodou\" não consegue ser gravado conta uma tentativa só e agenda a próxima", async () => {
+      useFakeClock();
+      const o = await load();
+      const { review } = await started(o);
+      mergeGateVerdict.answer = NOT_RUN_VERDICT;
+      const off = o.orch.startReviewOrchestrator({ graceMs: 0 });
+      try {
+        await o.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [], headSha: SHA1, summary: "limpo" });
+        await gateSettles(o, review.id, 1);
+        injected.reviewWriteFailure = { skip: 1 };
+        await vi.advanceTimersByTimeAsync(o.orch.MERGE_GATE_REREAD_MS);
+        await gateSettles(o, review.id, 2);
+        await vi.waitFor(() => expect(injected.reviewWriteFailure).toBeNull());
+        for (const attempt of [3, 4]) {
+          await vi.advanceTimersByTimeAsync(o.orch.MERGE_GATE_REREAD_MS);
+          await gateSettles(o, review.id, attempt);
+        }
+        expect(vi.getTimerCount()).toBe(0);
+      } finally {
+        off();
+      }
+    });
+  });
+
+  describe("subida do servidor depois de um deploy no meio da verificação do merge", () => {
+    const readyWithGateRunning = async (o: Loaded, owner?: string) => {
+      const { review } = await started(o);
+      await o.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [], headSha: SHA1, summary: "limpo" });
+      await vi.waitFor(async () => expect((await o.store.getReview(review.id))?.mergeGate?.state).toBe("passed"));
+      await o.registry.reportCardState(review.reviewerCardId, "ready", "PR #7 aprovado no GitHub");
+      await o.store.mutateReview(review.id, (stored) => {
+        stored.mergeGate = { sha: SHA1, state: "running", at: 1, ...(owner ? { owner } : {}) };
+      });
+      gateSpy.mockClear();
+      mergeSpy.mockClear();
+      return review;
+    };
+
+    it("a verificação que o processo morto deixou rodando roda de novo na subida, e o merge automático sai", async () => {
+      const o = await load();
+      const review = await readyWithGateRunning(o);
+      const off = o.orch.startReviewOrchestrator({ graceMs: 0 });
+      try {
+        await vi.waitFor(() => expect(mergeSpy).toHaveBeenCalledWith(review.id, "u-merger", { auto: true }));
+        expect(gateSpy).toHaveBeenCalledTimes(1);
+        expect((await o.store.getReview(review.id))?.mergeGate?.state).toBe("passed");
+      } finally {
+        off();
+      }
+    });
+
+    it("a verificação que o servidor antigo ainda está rodando (deploy blue/green) não roda duas vezes; morto o antigo, a próxima checagem a retoma", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      onTestFinished(() => { vi.useRealTimers(); });
+      const o = await load();
+      const oldOwner = randomUUID();
+      const heartbeat = await writeInflightOwnerHeartbeat(dir, oldOwner);
+      const review = await readyWithGateRunning(o, oldOwner);
+      const off = o.orch.startReviewOrchestrator({ graceMs: 0 });
+      try {
+        await vi.waitFor(() => expect(vi.getTimerCount()).toBe(1));
+        expect(gateSpy).not.toHaveBeenCalled();
+        await rm(heartbeat);
+        await vi.advanceTimersByTimeAsync(o.orch.MERGE_GATE_REREAD_MS);
+        await vi.waitFor(() => expect(mergeSpy).toHaveBeenCalledWith(review.id, "u-merger", { auto: true }));
+        expect(gateSpy).toHaveBeenCalledTimes(1);
+      } finally {
+        off();
+      }
+    });
+
+    it("leitura das revisões que falha na subida tenta de novo e retoma a verificação", async () => {
+      const o = await load();
+      const review = await readyWithGateRunning(o);
+      injected.openReviewsReadFailures = 2;
+      const off = o.orch.startReviewOrchestrator({ graceMs: 0, bootReadRetryMs: 10 });
+      try {
+        await vi.waitFor(() => expect(mergeSpy).toHaveBeenCalledWith(review.id, "u-merger", { auto: true }), { timeout: 3000 });
+        expect(injected.openReviewsReadFailures).toBe(0);
+      } finally {
+        off();
+      }
+    });
   });
 
   it("o autor termina um turno com o gate vermelho: roda de novo sozinho, e o verde que a correção trouxe mergeia sem clique", async () => {

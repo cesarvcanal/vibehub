@@ -3,8 +3,8 @@ import { clipLine } from "../../utils/clipLine.js";
 import { defuseUltraWords } from "../../utils/ultraWords.js";
 import { PR_ANALYSIS_WORKFLOW_PATH } from "./analysisWorkflow.js";
 import {
-  actionableForAuthor, autoMergeEligible, waivedText, IMPASSE_ROUNDS, MAX_ROUNDS, MERGE_GATE_AUTO_RETRIES, pendingImprovements, pendingQuestions, roundOfMaxText, type Finding,
-  type FindingStatus, type HeadMovedCause, type HeadMovedFrom, type Review, type ReviewNews,
+  actionableForAuthor, autoMergeEligible, waivedText, IMPASSE_ROUNDS, MAX_ROUNDS, MERGE_GATE_AUTO_RETRIES, MERGE_GATE_NOT_RUN_RETRIES, pendingImprovements, pendingQuestions, roundOfMaxText, type Finding,
+  type FindingStatus, type HeadMovedCause, type HeadMovedFrom, type MergeGateRetry, type Review, type ReviewNews,
 } from "./model.js";
 import type { AnalysisFinding } from "./analysisModel.js";
 
@@ -635,9 +635,16 @@ export function mergeGateFailedReason(r: Review): string {
   return "os testes do merge falharam no commit aprovado — a IA do autor está corrigindo, e eles rodam de novo sozinhos";
 }
 
-export function mergeGateNotRunText(sha: string, output: string, opts: { rerunMinutes: number }): string {
+export function mergeGateNotRunText(sha: string, output: string, retry: MergeGateRetry): string {
   return `A verificação do merge não chegou a rodar no commit aprovado (${sha.slice(0, 7)}): ${clipLine(output, 300)}. ` +
-    `Não é teste vermelho; o painel da revisão aberto tenta de novo a cada ${opts.rerunMinutes} min, e o Mergear roda na hora.`;
+    `Não é teste vermelho; ${mergeGateNotRunNextStep(retry)}.`;
+}
+
+export function mergeGateNotRunNextStep(retry: MergeGateRetry): string {
+  if (retry.retriesOver) {
+    return `o painel já tentou de novo sozinho ${MERGE_GATE_NOT_RUN_RETRIES} vezes e agora só tenta com o painel da revisão aberto; o Mergear roda a verificação na hora`;
+  }
+  return `o painel tenta de novo sozinho em ${retry.rerunMinutes} min, e o Mergear roda a verificação na hora`;
 }
 
 export function authorMergeGatePrompt(r: Review): string {
