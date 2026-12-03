@@ -151,23 +151,16 @@ describe("registro de falhas da plataforma", () => {
     expect(await failures.listActivePlatformFailures()).toEqual([]);
   });
 
-  it("PR mergeado antes de a falha voltar a acontecer, passada a carência do deploy, não a corrigiu e é recusado", async () => {
+  it.each([
+    ["dentro da carência do deploy ainda era o código antigo no ar: o PR é aceito", 0, true],
+    ["passada a carência do deploy mostra que o PR não a corrigiu: ele é recusado", 1, false],
+  ])("falha vista depois do merge %s", async (_case, msAfterGrace, isAccepted) => {
     const failures = await fresh();
-    const recorded = await failures.recordPlatformFailure(backendReport("driver gone"), 4_000 + failures.RESOLVED_GRACE_MS + 1);
-    await failures.claimPlatformFailureInvestigation(recorded!.id);
-    await failures.setPlatformFailureInvestigationCard(recorded!.id, "fix-card");
-    await expect(failures.saveFailureInvestigationReport("fix-card", { ...INVESTIGATION_REPORT, verdict: "vibehub_bug", fixedByPrMergedAt: 4_000 }))
-      .rejects.toThrow(/after the PR was merged/);
-    expect((await failures.getPlatformFailure(recorded!.id)).investigationReport).toBeUndefined();
-  });
-
-  it("falha vista dentro da carência depois do merge ainda era o código antigo no ar: o PR é aceito", async () => {
-    const failures = await fresh();
-    const recorded = await failures.recordPlatformFailure(backendReport("driver gone"), 4_000 + failures.RESOLVED_GRACE_MS);
-    await failures.claimPlatformFailureInvestigation(recorded!.id);
-    await failures.setPlatformFailureInvestigationCard(recorded!.id, "fix-card");
-    await failures.saveFailureInvestigationReport("fix-card", { ...INVESTIGATION_REPORT, verdict: "vibehub_bug", fixedByPrMergedAt: 4_000 });
-    expect((await failures.getPlatformFailure(recorded!.id)).investigationReport).toMatchObject({ fixedByPrMergedAt: 4_000 });
+    const failureId = await startInvestigation(failures, "fix-card", 4_000 + failures.RESOLVED_GRACE_MS + msAfterGrace);
+    const saving = failures.saveFailureInvestigationReport("fix-card", { ...INVESTIGATION_REPORT, verdict: "vibehub_bug", fixedByPrMergedAt: 4_000 });
+    if (isAccepted) await saving;
+    else await expect(saving).rejects.toThrow(/after the PR was merged/);
+    expect((await failures.getPlatformFailure(failureId)).investigationReport?.fixedByPrMergedAt).toBe(isAccepted ? 4_000 : undefined);
   });
 
   it("PR que já corrigiu a falha, mas com pergunta aberta ao dono, deixa a falha na lista para o dono ler a pergunta", async () => {
