@@ -1951,7 +1951,11 @@ function describeNextStep(r: Review, side: Side): string {
     if (r.mergeAuthorized) return "pronto para o merge humano (sugestão pedida ao autor ainda em pé); ninguém mergeia daqui";
     return "pronto para o merge humano (há sugestão em aberto); ninguém mergeia daqui";
   }
-  if (r.phase === "impasse") return `impasse: ${impasseText(r.impasseReason)}`;
+  if (r.phase === "impasse") {
+    const pushReopens = side === "author" && reopensOnNewHead(r);
+    return `impasse: ${impasseText(r.impasseReason)}` +
+      (pushReopens ? "; um push seu no PR volta ao revisor numa conferência extra quando o seu turno terminar" : "");
+  }
   return `revisão encerrada (${r.phase})`;
 }
 
