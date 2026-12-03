@@ -3282,18 +3282,18 @@ describe("ferramentas MCP", () => {
   });
 
   it.each([
-    ["para o revisor, no impasse por rodadas", "reviewer", undefined],
-    ["para o autor, no impasse por falha", "author", "envio ao autor falhou"],
-  ] as const)("o next não promete que o push reabre a revisão %s", async (_case, side, impasseReason) => {
+    ["para o revisor, no impasse por rodadas", "reviewer", "rodadas", "impasse: 3 rodadas com bloqueante aberto ou contestado; o revisor humano decide cada item travado"],
+    ["para o autor, no impasse por envio que falhou", "author", "envio ao autor falhou", "impasse: envio ao autor falhou"],
+    ["para o autor, no impasse por IA sem resposta", "author", "IA não respondeu", "impasse: IA não respondeu"],
+    ["para o autor, no impasse por limite de uso", "author", "conta Claude sem limite de uso, sem horário de volta", "impasse: conta Claude sem limite de uso, sem horário de volta"],
+    ["para o autor, no impasse por push depois do pronto", "author", "push depois do pronto", "impasse: push depois do pronto"],
+  ] as const)("o next não promete que o push reabre a revisão %s", async (_case, side, impasseReason, expectedNext) => {
     const o = await load();
     const { review } = await stuckOnRounds(o);
     const stuck = await o.store.getReview(review.id);
     if (!stuck) throw new Error("a revisão sumiu do store");
 
-    const next = o.orch.reviewToolAnswer({ ...stuck, impasseReason: impasseReason ?? stuck.impasseReason }, side, 3).next;
-
-    expect(next).toMatch(/^impasse: /);
-    expect(next).not.toMatch(/push/);
+    expect(o.orch.reviewToolAnswer({ ...stuck, impasseReason }, side, 3).next).toBe(expectedNext);
   });
 
   it("a mesma resposta de novo, fora da rodada, volta em unchanged: nem gravada, nem ignorada", async () => {
