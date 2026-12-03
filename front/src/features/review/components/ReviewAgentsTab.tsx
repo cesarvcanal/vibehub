@@ -28,6 +28,7 @@ export function ReviewAgentsTab({
   const rounds = [...runsByRound.keys()].sort((first, second) => first - second);
   const agentsAnswered = [...runsByRound.values()].flat().reduce((total, run) => total + run.done, 0);
   const stick = useStickToBottom(`${rounds.length}:${agentsAnswered}`);
+  const nextFleetRound = review.lastSubmitRound === review.round ? review.round + 1 : review.round;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2">
@@ -71,7 +72,7 @@ export function ReviewAgentsTab({
       </div>
       {rerun === "hidden" ? null : (
         <RerunBar
-          nextRound={review.lastSubmitRound === review.round ? review.round + 1 : review.round}
+          nextRound={nextFleetRound}
           rerun={authorOnReadyPr ? "waiting" : rerun}
           authorWorking={review.phase === "fixing" || authorOnReadyPr}
           busy={busy}
