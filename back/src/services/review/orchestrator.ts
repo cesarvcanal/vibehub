@@ -1355,8 +1355,11 @@ export async function requestFleetRound(reviewId: string, by: string): Promise<R
     if (review.phase !== "ready" && review.phase !== "impasse" && !reviewerRoundSubmitted) {
       throw new Error(`rodada_em_andamento: a vez está com ${review.phase === "fixing" ? "o autor" : "o revisor"} na rodada ${review.round}`);
     }
-    review.lastSubmitRound = review.round;
-    review.round += 1;
+    const reviewerRoundMissing = review.lastSubmitRound !== review.round;
+    if (!reviewerRoundMissing) {
+      review.lastSubmitRound = review.round;
+      review.round += 1;
+    }
     review.fullFleetRound = review.round;
     review.phase = "reviewing";
     review.approvePending = undefined;

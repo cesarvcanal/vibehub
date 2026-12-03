@@ -4236,6 +4236,19 @@ describe("Rodar os agentes de novo: rodada pedida no painel", () => {
     expect(lastText()).not.toContain("pedida no painel");
   });
 
+  it("num impasse por falha antes de o revisor entregar a rodada, roda de novo a mesma rodada em vez de pulá-la", async () => {
+    const o = await load();
+    const { review } = await started(o);
+    await o.store.mutateReview(review.id, (r) => {
+      r.phase = "impasse";
+      r.impasseReason = "relay_failed";
+    });
+    send.mockClear();
+    const after = await o.orch.requestFleetRound(review.id, "merger");
+    expect(after).toMatchObject({ phase: "reviewing", round: 1, fullFleetRound: 1 });
+    expect(after.lastSubmitRound).toBeUndefined();
+  });
+
   it("com o merge saindo, é recusado e nada muda", async () => {
     const o = await load();
     const { review } = await readyAtRound(o, 1);

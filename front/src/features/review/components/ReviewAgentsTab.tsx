@@ -71,7 +71,7 @@ export function ReviewAgentsTab({
       </div>
       {rerun === "hidden" ? null : (
         <RerunBar
-          round={review.round}
+          nextRound={review.lastSubmitRound === review.round ? review.round + 1 : review.round}
           rerun={authorOnReadyPr ? "waiting" : rerun}
           authorWorking={review.phase === "fixing" || authorOnReadyPr}
           busy={busy}
@@ -107,9 +107,9 @@ function RoundAgents({
 }
 
 function RerunBar({
-  round, rerun, authorWorking, busy, onRerun,
+  nextRound, rerun, authorWorking, busy, onRerun,
 }: {
-  round: number;
+  nextRound: number;
   rerun: Exclude<RerunAvailability, "hidden">;
   authorWorking: boolean;
   busy: boolean;
@@ -117,7 +117,7 @@ function RerunBar({
 }) {
   const t = useT();
   const hint = rerun === "open"
-    ? t("review.rerun.open", { round: round + 1 })
+    ? t("review.rerun.open", { round: nextRound })
     : t(authorWorking ? "review.rerun.waitingAuthor" : "review.rerun.waitingAgents");
   return (
     <div className="flex shrink-0 items-center gap-3 border-t border-border/50 pt-2">
