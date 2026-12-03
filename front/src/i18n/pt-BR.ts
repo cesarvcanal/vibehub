@@ -1810,7 +1810,7 @@ export const ptBR: Record<string, string> = {
   "review.report.rounds": "Rodada a rodada",
   "review.report.round": "Rodada {round}",
   "review.report.reviewer": "{name} (revisor)",
-  "review.report.author": "{name} (autor)",
+  "review.report.author": "{name} (autor):",
   "review.report.found": "Achou:",
   "review.report.found.none": "nada novo",
   "review.report.opened.blocking.one": "{n} bloqueia",

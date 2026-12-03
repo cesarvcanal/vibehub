@@ -157,7 +157,7 @@ function RoundStoryCard({ story, review, nameOf }: { story: RoundStory; review: 
       ))}
       {story.authorAnswers.map((answer, index) => (
         <p key={index} className="leading-relaxed">
-          <span className="font-semibold text-emerald-300">{t("review.report.author", { name: nameOf(review.authorUserId) })}: </span>
+          <span className="font-semibold text-emerald-300">{t("review.report.author", { name: nameOf(review.authorUserId) })} </span>
           {answerText(answer, t)}
         </p>
       ))}

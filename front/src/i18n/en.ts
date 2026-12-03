@@ -1798,7 +1798,7 @@ export const en: Record<string, string> = {
   "review.report.rounds": "Round by round",
   "review.report.round": "Round {round}",
   "review.report.reviewer": "{name} (reviewer)",
-  "review.report.author": "{name} (author)",
+  "review.report.author": "{name} (author):",
   "review.report.found": "Found:",
   "review.report.found.none": "nothing new",
   "review.report.opened.blocking.one": "{n} blocking",
