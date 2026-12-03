@@ -351,7 +351,7 @@ Vale para todo relatório: o resultado ao usuário, o de um subagente e os achad
 
 ## 14. Pull Requests
 
-Todo PR é documentação: quem nunca viu o código entende a mudança e o porquê dela só pelo PR. Três partes obrigatórias: a **descrição**, a **conformidade com este AGENTS.md** e os **comentários no diff**. A conformidade vale para **todo PR, sem exceção** (qualquer tamanho e autor, inclusive correção de review e mudança só de documentação); PR sem ela volta do revisor antes de ele ler o diff.
+Todo PR é documentação: quem nunca viu o código entende a mudança e o porquê dela só pelo PR. Duas partes obrigatórias: a **descrição** e a **conformidade com este AGENTS.md**. A conformidade vale para **todo PR, sem exceção** (qualquer tamanho e autor, inclusive correção de review e mudança só de documentação); PR sem ela volta do revisor antes de ele ler o diff.
 
 **Título** em conventional commits, sem emoji: tipo em inglês (`fix`, `feat`, `docs`, `refactor`, `perf`, `test`) e descrição em pt-BR, `tipo(area): o que muda`, legível como o título de commit ("Commits", abaixo).
 
@@ -374,28 +374,17 @@ Em pt-BR, markdown, com estas seções (`##`) nesta ordem, profundidade proporci
 
 Causa, teste e justificativa só os reais; o não confirmado é dito como não confirmado.
 
-**O PR acompanha o código:** a cada push (correção, commit novo, merge da base), releia o PR publicado inteiro; número, `arquivo:linha` ou afirmação que o push tornou falsa se corrige no mesmo push, na descrição e, no comentário do diff, com resposta na thread dele.
+**O PR acompanha o código:** a cada push (correção, commit novo, merge da base), releia o PR publicado inteiro; número, `arquivo:linha` ou afirmação que o push tornou falsa se corrige no mesmo push, na descrição.
 
-### Comentários no diff
+### Comentários nas linhas do diff: só achado de revisão
 
-Nas linhas do diff, publicados juntos numa **única revisão do tipo `COMMENT`**: **um por bloco de lógica relevante** (regra ou condição de fluxo; função ou componente novo; integração; transformação de dados; erro ou exceção; persistência; acesso; evento de websocket ou ferramenta MCP; refatoração que muda responsabilidade; trecho que afeta outra área), dispensando linhas mecânicas. Cada um diz, específico ao trecho, o que mudou, por que, como funciona, o impacto e as regras envolvidas; frase vaga ("adicionada validação", "ajuste no fluxo", "melhorada a lógica") não serve.
+O autor explica a mudança **só na descrição**, nunca em comentário nas linhas do diff: o GitHub conta cada comentário de linha como conversa não resolvida, e a explicação do autor ali vira pendência falsa misturada aos achados. Comentário de linha é do **revisor**, um por **achado**: o problema numa frase, o cenário que falha e, na linha onde ele está, o `arquivo:linha` da prova (§14, "Como revisar um PR"). Cada um pede resposta (o commit e o teste que o resolvem, ou o motivo de ter virado pendência) e se resolve antes do merge.
 
 ### Como publicar
 
-Num card do vibehub, a entrega é o `vibehub_deliver` (`.claude/CLAUDE.md`, "Entrega"). Fora do runner, com o `gh` autenticado, grave `pr-body.md` e `review.json` em **UTF-8** e **fora do repositório** e:
+Num card do vibehub, a entrega é o `vibehub_deliver` (`.claude/CLAUDE.md`, "Entrega"). Fora do runner, com o `gh` autenticado, grave `pr-body.md` em **UTF-8** e **fora do repositório** e abra o PR com título e corpo explícitos (`--fill` poria a lista de commits como descrição):
 
-1. Abra o PR com título e corpo explícitos (`--fill` poria a lista de commits como descrição):
-   `gh pr create --base <base> --title "<tipo(area): ...>" --body-file pr-body.md`
-2. Publique os comentários do diff numa revisão: `gh api repos/<owner>/<repo>/pulls/<numero>/reviews --method POST --input review.json`, com
-
-   ```json
-   { "commit_id": "<sha do último commit enviado>", "event": "COMMENT",
-     "body": "O que cada bloco desta mudança faz, por que mudou e o impacto.",
-     "comments": [{ "path": "back/src/caminho/arquivo.ts", "line": 42, "side": "RIGHT", "body": "O que mudou, por que, como funciona, impacto e regras." }] }
-   ```
-
-   `line` é a linha no arquivo, dentro do diff; `side` `"RIGHT"` é a versão nova, `"LEFT"` a linha removida; bloco de várias linhas leva também `start_line` e `start_side`.
-3. **Confira:** a revisão `COMMENTED` e com o número de comentários enviado (`gh api .../pulls/<numero>/reviews --jq '.[] | {id, state}'` e `gh api .../reviews/<id>/comments --jq 'length'`). Falha no meio pode deixar um rascunho `PENDING` que bloqueia a próxima publicação: apague-o (`gh api .../reviews/<id> --method DELETE`) e publique de novo.
+`gh pr create --base <base> --title "<tipo(area): ...>" --body-file pr-body.md`
 
 ### Commits
 
@@ -507,7 +496,7 @@ Quem revisa (pessoa ou agente) é o **portão do merge**. Recebe o diff, este ar
 
 - **Tente quebrar:** para cada bloco relevante, a entrada, o estado, a ordem de eventos ou a corrida (dois cards, dois backends, reconexão no meio do turno) que produz resultado errado. Sem esse cenário concreto (entrada ou estado → resultado errado), é opinião, não achado.
 - **Prove cada achado** com o `arquivo:linha`: em comportamento, de preferência um teste que falha hoje, senão o cenário concreto; em regra, a regra escrita deste arquivo e o trecho que a viola. Separe fato de hipótese e diga o que não verificou.
-- **Confira o que o PR afirma:** cada causa, número, linha, resultado de teste, medição, pendência e justificativa, da descrição e dos comentários no diff, contra o código. Afirmação falsa ou sem sustentação é achado, mesmo com o código certo.
+- **Confira o que o PR afirma:** cada causa, número, linha, resultado de teste, medição, pendência e justificativa da descrição, contra o código. Afirmação falsa ou sem sustentação é achado, mesmo com o código certo.
 - **Leia além do diff:** quem chama e quem é chamado; quem consome o que mudou (o front, as ferramentas MCP, os scripts plantados nos containers, os pontos compartilhados: store, host executor, broadcast do websocket); o contrato com terceiro pela docs ou pela versão instalada (§6); os dados já gravados nas instalações que o código novo lê (§6, §7); o deploy: cards e turnos em andamento, retomada após o reinício, runner reaproveitado, limites de terceiros (rate limit do GitHub, cota da conta Claude).
 - **Confronte cada linha `+` com este arquivo**, seção por seção (§2 a §11 e §14). Trecho tocado = trecho auditado: o que o PR acrescentou ou alterou responde como código novo; o que ficou fora do diff não entra.
 - **O teste tem de provar:** falha sem a correção, pelo motivo certo; cobre o fluxo real, sem mockar a lógica interna (§11); depende do código, não do relógio, da carga ou da ordem de execução. Teste que não afirma nada, ou cujo nome promete mais do que verifica, é achado.
@@ -519,7 +508,7 @@ Quem revisa (pessoa ou agente) é o **portão do merge**. Recebe o diff, este ar
   - **menor**: preferência ou troca (a repetição pequena que a §3 permite, um nome igualmente claro, uma refatoração maior) e o fora do escopo (problema antigo fora do diff). Não se aplica: fica no PR como sugestão.
 - **O formato da entrega segue o fluxo onde a revisão roda.** Os cards de análise (`[vibehub · análise de PR]`) e de revisão em rodadas (`[vibehub · revisão de PR]`) seguem o contrato do prompt deles (`back/src/services/review/prompts.ts`): o JSON que o servidor lê, os vereditos por rodada e quem corrige (na análise, o próprio card; nas rodadas, a IA do autor). As classes correspondem: **bloqueia** = `blocking` com prova (`failing_test`, `rule` ou `scenario`), **deveria corrigir** = `improvement`, **decisão** = `question`, **menor** = `suggestion`; achado derrubado na verificação é `refuted` (na análise sai da lista; nas rodadas fica no JSON, para o histórico). Fora desses cards (o fechamento da §12, a revisão de uma pessoa), vale o item abaixo.
 - **Entregue** a lista do mais grave ao menos grave, cada achado com severidade, `arquivo:linha`, o defeito numa frase com o cenário de falha, a evidência e se é regressão em relação à `main`; feche com o veredito, **apto** ou **não apto**, e o motivo, no formato de "Como relatar" (§12).
-- Cada achado tem resposta na thread dele: o commit e o teste que o resolvem, ou o motivo de ter virado pendência.
+- Achado publicado no PR vai como comentário na linha onde está o problema ("Comentários nas linhas do diff", acima) e tem resposta na thread dele: o commit e o teste que o resolvem, ou o motivo de ter virado pendência.
 
 ## 15. Onde cada coisa vive
 
