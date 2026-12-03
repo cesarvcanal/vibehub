@@ -3281,19 +3281,30 @@ describe("ferramentas MCP", () => {
     expect(impasseNews).not.toMatch(/push/);
   });
 
-  it.each([
-    ["para o revisor, no impasse por rodadas", "reviewer", "rodadas", "impasse: 3 rodadas com bloqueante aberto ou contestado; o revisor humano decide cada item travado"],
-    ["para o autor, no impasse por envio que falhou", "author", "envio ao autor falhou", "impasse: envio ao autor falhou"],
-    ["para o autor, no impasse por IA sem resposta", "author", "IA não respondeu", "impasse: IA não respondeu"],
-    ["para o autor, no impasse por limite de uso", "author", "conta Claude sem limite de uso, sem horário de volta", "impasse: conta Claude sem limite de uso, sem horário de volta"],
-    ["para o autor, no impasse por push depois do pronto", "author", "push depois do pronto", "impasse: push depois do pronto"],
-  ] as const)("o next não promete que o push reabre a revisão %s", async (_case, side, impasseReason, expectedNext) => {
+  it("o next do revisor no impasse por rodadas não promete que o push reabre a revisão", async () => {
     const o = await load();
     const { review } = await stuckOnRounds(o);
     const stuck = await o.store.getReview(review.id);
     if (!stuck) throw new Error("a revisão sumiu do store");
 
-    expect(o.orch.reviewToolAnswer({ ...stuck, impasseReason }, side, 3).next).toBe(expectedNext);
+    expect(o.orch.reviewToolAnswer(stuck, "reviewer", 3).next).toBe(
+      "impasse: 3 rodadas com bloqueante aberto ou contestado; o revisor humano decide cada item travado",
+    );
+  });
+
+  it.each([
+    ["envio ao autor que falhou (a mensagem de erro da entrega)", () => "no agent running"],
+    ["IA sem resposta", (orch: Loaded["orch"]) => orch.NO_ANSWER],
+    ["limite de uso", (orch: Loaded["orch"]) => orch.USAGE_LIMIT],
+    ["push depois do pronto", (orch: Loaded["orch"]) => orch.HEAD_MOVED],
+  ] as const)("o next do autor no impasse por %s não promete que o push reabre a revisão", async (_case, readImpasseReason) => {
+    const o = await load();
+    const { review } = await stuckOnRounds(o);
+    const stuck = await o.store.getReview(review.id);
+    if (!stuck) throw new Error("a revisão sumiu do store");
+    const impasseReason = readImpasseReason(o.orch);
+
+    expect(o.orch.reviewToolAnswer({ ...stuck, impasseReason }, "author", 3).next).toBe(`impasse: ${impasseReason}`);
   });
 
   it("a mesma resposta de novo, fora da rodada, volta em unchanged: nem gravada, nem ignorada", async () => {
