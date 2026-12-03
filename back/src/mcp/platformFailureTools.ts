@@ -75,6 +75,10 @@ export function registerPlatformFailureTools(server: McpServer): void {
         cause: z.string().min(1).max(800).describe("why it happened, proven; what is not proven is said as likely"),
         resolution: z.string().min(1).max(800).describe("what fixes it: the PR opened here, or what the owner or the project must change"),
         pendingDecision: z.string().min(1).max(600).optional().describe("a decision only the owner can make, as a question; absent when there is none"),
+        fixedByPr: z.number().int().positive().optional().describe(
+          "vibehub_bug ALREADY fixed by a merged PR of another card, in this card's repository: its number. vibehub checks on " +
+          "GitHub that it is merged (refused otherwise), and concluding the card then takes the failure off the owner's list as resolved",
+        ),
       },
     },
     async ({ card, ...report }) => {

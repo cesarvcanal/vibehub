@@ -3,6 +3,8 @@ import { creatorAccountSlug } from "../../auth/userGit.js";
 import * as registry from "../board/registry.js";
 import { recordCardActor } from "../board/actor.js";
 import { SEND_READY_WAIT_MS, sendToTerminal } from "../maestro/maestro.js";
+import { cardConnectionId } from "../maestro/deliver.js";
+import { readPull, splitRepo } from "../github/client.js";
 import type { MessageOrigin } from "../chat/provenance.js";
 import { getSettings } from "../settings/settings.js";
 import { redactSecrets } from "../../utils/redactSecrets.js";
@@ -11,7 +13,7 @@ import {
   releasePlatformFailureInvestigation, saveFailureInvestigationReport,
   setPlatformFailureInvestigationCard, settlePlatformFailureInvestigation,
 } from "./platformFailures.js";
-import type { FailureInvestigationReportInput, PlatformFailure, PlatformFailureStatus } from "./types.js";
+import type { FailureInvestigationReportInput, FixingPullRequest, InvestigationVerdict, PlatformFailure, PlatformFailureStatus } from "./types.js";
 
 interface PlatformFailureInvestigation {
   failure: PlatformFailure;
@@ -90,7 +92,10 @@ export async function listPlatformFailuresAwaitingOwner(): Promise<PlatformFailu
   return activeFailures.filter((failure) => !isInvestigatedInOpenCard(failure));
 }
 
-export async function reportFailureInvestigation(cardId: string, report: FailureInvestigationReportInput): Promise<PlatformFailure> {
+type InvestigationConclusion = Omit<FailureInvestigationReportInput, "fixedByPr"> & { fixedByPr?: number };
+
+export async function reportFailureInvestigation(cardId: string, report: InvestigationConclusion): Promise<PlatformFailure> {
+  const fixedByPr = report.fixedByPr === undefined ? undefined : await readFixingPullRequest(cardId, report.verdict, report.fixedByPr);
   return await saveFailureInvestigationReport(cardId, {
     verdict: report.verdict,
     conclusion: redactSecrets(report.conclusion),
@@ -98,7 +103,21 @@ export async function reportFailureInvestigation(cardId: string, report: Failure
     cause: redactSecrets(report.cause),
     resolution: redactSecrets(report.resolution),
     ...(report.pendingDecision ? { pendingDecision: redactSecrets(report.pendingDecision) } : {}),
+    ...(fixedByPr ? { fixedByPr } : {}),
   });
+}
+
+async function readFixingPullRequest(cardId: string, verdict: InvestigationVerdict, prNumber: number): Promise<FixingPullRequest> {
+  if (verdict !== "vibehub_bug") throw new Error(`a fixing PR only goes with the verdict vibehub_bug, not ${verdict}`);
+  const card = await registry.getCard(cardId);
+  if (!card) throw new Error(`card ${cardId} not found`);
+  const project = await registry.getProject(card.projectId);
+  if (!project?.repoFullName) throw new Error("this card's project has no GitHub repository to read the fixing PR from");
+  const { owner, repo } = splitRepo(project.repoFullName);
+  const pull = await readPull(await cardConnectionId(card, project), owner, repo, prNumber);
+  if (!pull) throw new Error(`PR #${prNumber} not found in ${project.repoFullName}`);
+  if (pull.mergedAt === undefined) throw new Error(`PR #${prNumber} is not merged: only a merged PR fixes the failure`);
+  return { number: pull.number, url: pull.url, mergedAt: pull.mergedAt };
 }
 
 export async function settleInvestigationOfCard(cardId: string): Promise<PlatformFailure | null> {
