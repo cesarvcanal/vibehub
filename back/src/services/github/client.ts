@@ -412,7 +412,7 @@ export interface OpenPull {
 
 /** The fields of a GitHub pull request read here (REST `pulls` endpoints). */
 interface GithubPullRow {
-  number: number; title: string; html_url: string; draft: boolean; updated_at: string; state: string;
+  number: number; title: string; html_url: string; draft: boolean; updated_at: string; state: string; merged_at: string | null;
   user: { login: string } | null;
   head: { ref: string; repo: { full_name: string } | null };
   base: { ref: string };
@@ -486,7 +486,7 @@ async function isRateLimited(res: Response): Promise<boolean> {
  */
 export async function readPull(
   connectionId: string | null | undefined, owner: string, repo: string, number: number,
-): Promise<(OpenPull & { open: boolean }) | null> {
+): Promise<(OpenPull & { open: boolean; mergedAt?: number }) | null> {
   assertRepoPart(owner, "owner");
   assertRepoPart(repo, "repository");
   if (!Number.isInteger(number) || number <= 0) throw new Error(`invalid pull request number: '${number}'`);
@@ -501,7 +501,11 @@ export async function readPull(
     throw new Error(`GitHub returned ${res.status} while reading the pull request`);
   }
   const row = (await res.json()) as GithubPullRow;
-  return { ...openPullOf(row, `${owner}/${repo}`.toLowerCase()), open: row.state === "open" };
+  return {
+    ...openPullOf(row, `${owner}/${repo}`.toLowerCase()),
+    open: row.state === "open",
+    ...(row.merged_at ? { mergedAt: Date.parse(row.merged_at) } : {}),
+  };
 }
 
 /** The number of the `rel="last"` page of GitHub's `Link` header; without it, there is only one page. */
