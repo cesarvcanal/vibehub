@@ -77,8 +77,8 @@ const REVIEWER_VERDICTS: ReadonlySet<FindingStatus> = new Set(["fixed", "open", 
 /** Full sha (SHA-1, or SHA-256 in a repo that uses it): the merge compares it with the PR head, an abbreviated one does not do. */
 export const HEAD_SHA_RE = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i;
 
-const NO_ANSWER = "IA não respondeu";
-const USAGE_LIMIT = "conta Claude sem limite de uso, sem horário de volta";
+export const NO_ANSWER = "IA não respondeu";
+export const USAGE_LIMIT = "conta Claude sem limite de uso, sem horário de volta";
 const USAGE_LIMIT_STUCK = "conta Claude sem limite de uso depois de várias retomadas";
 const USAGE_RESUME_MARGIN_MS = 60_000;
 const MAX_USAGE_LIMIT_RESUMES = 3;
@@ -86,7 +86,7 @@ const MAX_TIMER_DELAY_MS = 2 ** 31 - 1;
 const BOOT_READ_ATTEMPTS = 5;
 const BOOT_READ_RETRY_MS = 30_000;
 /** Impasse reason when the PR moved after `ready` and no round is left to check what came in. */
-const HEAD_MOVED = "push depois do pronto";
+export const HEAD_MOVED = "push depois do pronto";
 
 type Side = "reviewer" | "author";
 type Decision = "block" | "drop" | "keep" | "accept_risk";
@@ -2005,7 +2005,10 @@ export function readAuthorAnswerOutcome(review: Review, since: number, answeredI
  */
 export function reviewToolAnswer(r: Review, side: Side, askedRound: number): Record<string, unknown> {
   const registered = side === "reviewer" ? r.lastSubmitRound === askedRound : r.lastRespondRound === askedRound;
-  const next = describeNextStep(r, side);
+  const authorPushReopens = side === "author" && r.phase === "impasse" && reopensOnNewHead(r);
+  const next = authorPushReopens
+    ? `${describeNextStep(r, side)}; um push seu que mude o diff do PR volta ao revisor numa conferência extra quando o seu turno terminar`
+    : describeNextStep(r, side);
   const sinceAnswer = side === "author" ? readReviewNewsSince(r, readLastAuthorAnswerAt(r)) : undefined;
   return {
     review: r.id, registered, phase: r.phase, round: r.round,
