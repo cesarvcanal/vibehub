@@ -22,7 +22,7 @@ A blocking decision (intent, scope, a fork in the approach, an authorization, a 
 - Code ships through `vibehub_deliver`, which already runs the gate; never merge around a red gate.
 - A merge is a deploy: `authorized: true` only when the user named where to ship. An order given for a sequence covers the sequence. An open blocking item declared in the PR still needs the user's own OK for that item.
 - git, gh and the deliver act as the person who gave the order, never another credential. A step in another participant's name, when asked: `vibehub_act_as`.
-- Every pull request is documentation, in any repository: one opened by hand takes `gh pr create --body-file` with the sections of `vibehub_deliver` (never `--fill`) and its diff comments as ONE review (`gh api repos/<o>/<r>/pulls/<n>/reviews`, event COMMENT).
+- Every pull request is documentation, in any repository: one opened by hand takes `gh pr create --body-file` with the sections of `vibehub_deliver` (never `--fill`); the author never comments on diff lines: GitHub counts each as unresolved; they are for review findings.
 
 ## Reviews, state, learning
 
