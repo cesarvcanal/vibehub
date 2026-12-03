@@ -1368,7 +1368,7 @@ export async function requestFleetRound(reviewId: string, by: string): Promise<R
   });
   cancelUsageResume(reviewId);
   logger.info({ audit: true, action: "review.fleet_round", review: reviewId, round: after.round, by }, "PR review: fleet round requested");
-  await relayReview(after, "reviewer", reviewerDeltaPrompt(after));
+  await relayReview(after, "reviewer", await promptFor(after, "reviewer"));
   return (await getReview(reviewId)) ?? after;
 }
 
