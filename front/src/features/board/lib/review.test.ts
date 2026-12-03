@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  nextFleetRound,
   mergeGateStatus,
   IMPASSE_HEAD_MOVED,
   MERGE_CONFIRM_MS,
@@ -112,6 +113,16 @@ describe("reviewPill", () => {
     expect(reviewPill(review({ phase: "reviewing", pendingQuestions: 0 }))).toMatchObject({ key: "review.pill.round" });
     // While the author fixes the rest, the AIs are working: the round still reads.
     expect(reviewPill(review({ phase: "fixing", pendingQuestions: 2 }))).toMatchObject({ key: "review.pill.round", tone: "warn" });
+  });
+});
+
+describe("nextFleetRound", () => {
+  it.each([
+    { case: "rodada entregue pelo revisor abre a seguinte", round: 2, lastSubmitRound: 2, expected: 3 },
+    { case: "rodada que o revisor não entregou roda de novo", round: 2, lastSubmitRound: 1, expected: 2 },
+    { case: "primeira rodada nunca entregue roda de novo", round: 1, lastSubmitRound: undefined, expected: 1 },
+  ])("$case", ({ round, lastSubmitRound, expected }) => {
+    expect(nextFleetRound({ round, lastSubmitRound })).toBe(expected);
   });
 });
 

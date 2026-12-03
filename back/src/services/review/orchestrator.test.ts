@@ -4236,6 +4236,39 @@ describe("Rodar os agentes de novo: rodada pedida no painel", () => {
     expect(lastText()).not.toContain("pedida no painel");
   });
 
+  it("num impasse por falha antes de o revisor entregar a rodada, roda de novo a mesma rodada em vez de pulá-la", async () => {
+    const o = await load();
+    const { review } = await started(o);
+    await o.store.mutateReview(review.id, (r) => {
+      r.phase = "impasse";
+      r.impasseReason = "relay_failed";
+      r.round = 2;
+      r.lastSubmitRound = 1;
+      r.reviewedSha = SHA1;
+    });
+    send.mockClear();
+    const after = await o.orch.requestFleetRound(review.id, "merger");
+    expect(after).toMatchObject({ phase: "reviewing", round: 2, fullFleetRound: 2, lastSubmitRound: 1 });
+    expect(readOrdersSentTo(review.reviewerCardId)).toHaveLength(1);
+    expect(lastText()).toContain("a frota lê o PR inteiro");
+    expect(lastText()).not.toContain("sinceSha");
+  });
+
+  it("na rodada 1 que o revisor nunca entregou, o pedido é o da primeira rodada, não o de revisar outra vez", async () => {
+    const o = await load();
+    const { review } = await started(o);
+    await o.store.mutateReview(review.id, (r) => {
+      r.phase = "impasse";
+      r.impasseReason = "relay_failed";
+    });
+    send.mockClear();
+    const after = await o.orch.requestFleetRound(review.id, "merger");
+    expect(after).toMatchObject({ phase: "reviewing", round: 1, fullFleetRound: 1 });
+    expect(after.lastSubmitRound).toBeUndefined();
+    expect(lastText()).not.toContain("outra vez");
+    expect(lastText()).not.toContain("Lista da revisão");
+  });
+
   it("com o merge saindo, é recusado e nada muda", async () => {
     const o = await load();
     const { review } = await readyAtRound(o, 1);
