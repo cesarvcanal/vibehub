@@ -98,12 +98,26 @@ async function assertFixingPrMerged(cardId: string, prUrl: string): Promise<void
   const isVibehubPr = selfRepo !== undefined && parsePrUrl(prUrl)?.repo.toLowerCase() === selfRepo.toLowerCase();
   if (!isVibehubPr) throw new PlatformFailureStateError(`${prUrl} is not a pull request of the vibehub repository (${selfRepo ?? "not configured"})`);
   const githubPr = await readPrState(cardId, prUrl);
-  if (!githubPr) throw new PlatformFailureStateError(`could not read ${prUrl} on GitHub — try again`);
+  if (!githubPr) {
+    throw new PlatformFailureStateError(
+      `could not read ${prUrl} on GitHub: GitHub did not answer, or this card's GitHub connection cannot reach the repository`,
+    );
+  }
   if (githubPr.state !== "MERGED") throw new PlatformFailureStateError(`${prUrl} is not merged (GitHub says ${githubPr.state})`);
 }
 
+function assertFixedByPrConsistent(report: FailureInvestigationReportInput): void {
+  if (report.verdict !== "vibehub_bug") throw new PlatformFailureStateError(`fixedByPrUrl needs the verdict vibehub_bug, not ${report.verdict}`);
+  if (report.pendingDecision) {
+    throw new PlatformFailureStateError("fixedByPrUrl takes the failure off the owner's list, so it cannot carry a pendingDecision for the owner");
+  }
+}
+
 export async function reportFailureInvestigation(cardId: string, report: FailureInvestigationReportInput): Promise<PlatformFailure> {
-  if (report.fixedByPrUrl) await assertFixingPrMerged(cardId, report.fixedByPrUrl);
+  if (report.fixedByPrUrl) {
+    assertFixedByPrConsistent(report);
+    await assertFixingPrMerged(cardId, report.fixedByPrUrl);
+  }
   return await saveFailureInvestigationReport(cardId, {
     verdict: report.verdict,
     conclusion: redactSecrets(report.conclusion),

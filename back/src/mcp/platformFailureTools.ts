@@ -76,8 +76,9 @@ export function registerPlatformFailureTools(server: McpServer): void {
         resolution: z.string().min(1).max(800).describe("what fixes it: the PR opened here, or what the owner or the project must change"),
         pendingDecision: z.string().min(1).max(600).optional().describe("a decision only the owner can make, as a question; absent when there is none"),
         fixedByPrUrl: z.string().url().optional().describe(
-          "the URL of a vibehub pull request, delivered by ANOTHER card, that already fixes this failure in production; " +
-          "refused unless GitHub shows it merged. With it, concluding this card resolves the failure, without a PR of its own",
+          "the URL of a vibehub pull request, delivered by ANOTHER card, that already fixes this failure; only with the " +
+          "verdict vibehub_bug and no pendingDecision, and refused unless GitHub shows it merged (vibehub checks the merge, " +
+          "you check it reached production). With it, concluding this card resolves the failure, without a PR of its own",
         ),
       },
     },
