@@ -5,10 +5,9 @@ import { join } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import type { PrState } from "../services/maestro/deliver.js";
 
-type GithubPrState = "OPEN" | "MERGED" | "CLOSED";
-
-async function connect({ configured = true, githubPrState = "MERGED" as GithubPrState | null } = {}) {
+async function connect({ configured = true, githubPrState = "MERGED" as PrState | null } = {}) {
   vi.resetModules();
   const dataDir = await mkdtemp(join(tmpdir(), "vibehub-platform-tools-"));
   onTestFinished(() => rm(dataDir, { recursive: true, force: true }));
