@@ -142,6 +142,16 @@ describe("registro de falhas da plataforma", () => {
     expect(back!.id).not.toBe(failureId);
   });
 
+  it("investigação que achou o PR mergeado que já corrigiu a falha a resolve na hora do merge desse PR, e ela sai da lista", async () => {
+    const failures = await fresh();
+    const failureId = await startInvestigation(failures, "fix-card");
+    const fixedByPr = { number: 452, url: "https://github.com/acme/vibehub/pull/452", mergedAt: 4_000 };
+    await failures.saveFailureInvestigationReport("fix-card", { ...INVESTIGATION_REPORT, verdict: "vibehub_bug", fixedByPr }, 5_000);
+    expect(await failures.settlePlatformFailureInvestigation("fix-card", { merged: false }, 6_000))
+      .toMatchObject({ id: failureId, status: "resolved", resolvedAt: 4_000, investigationReport: { fixedByPr } });
+    expect(await failures.listActivePlatformFailures()).toEqual([]);
+  });
+
   it("'não é bug' do dono continua valendo depois dos 7 dias mesmo com investigação anterior que concluiu 'não é bug'", async () => {
     const failures = await fresh();
     const failureId = await startInvestigation(failures, "fix-card");

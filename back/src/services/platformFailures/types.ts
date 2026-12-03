@@ -23,6 +23,13 @@ export interface FailureInvestigationReportInput {
   cause: string;
   resolution: string;
   pendingDecision?: string;
+  fixedByPr?: FixingPullRequest;
+}
+
+export interface FixingPullRequest {
+  number: number;
+  url: string;
+  mergedAt: number;
 }
 
 export interface FailureInvestigationReport extends FailureInvestigationReportInput {
