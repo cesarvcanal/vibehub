@@ -34,7 +34,7 @@ const MAX_BODY_CHARS = 65_536;
 function normalizeHeading(text: string): string {
   return text
     .normalize("NFD")
-    .replace(/[̀-ͯ]/g, "")
+    .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase()
     .replace(/[*_`:]/g, "")
     .replace(/^[\s\d.)-]+/, "")

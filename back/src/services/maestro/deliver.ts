@@ -29,7 +29,7 @@ import { logger } from "../../utils/logger.js";
  * Steps:
  *   a. push the card branch (`--force-with-lease` — the card owns its branch; a branch the last merge
  *      deleted on GitHub goes up again, see forgetDeletedRemoteBranch).
- *   b. open a PR to the target branch, or reuse the open one. A NEW PR opens only DOCUMENTED (prDocs.ts):
+ *   b. open a PR to the target branch, or reuse the open one. A NEW PR opens only DOCUMENTED (prDocs.ts).
  *   d. MERGE only when the caller passed `authorized: true` AND the gate is green. A merge commit,
  *      NEVER a squash, pinned to the commit the gate passed on: a PR that moved meanwhile is
  *      `head_moved`, never merged unchecked.
