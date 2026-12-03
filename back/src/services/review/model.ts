@@ -133,6 +133,8 @@ export interface MergeGate {
  */
 export const MERGE_GATE_AUTO_RETRIES = 3;
 
+export const MERGE_GATE_NOT_RUN_RETRIES = 3;
+
 export type MergeGateRetry = { retriesOver: true } | { retriesOver: false; rerunMinutes: number };
 
 export function mergeGateFailedOnReviewedSha(review: Review): review is Review & { mergeGate: MergeGate } {

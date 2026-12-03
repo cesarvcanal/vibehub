@@ -17,7 +17,7 @@ import { eventsAfter, onCardEvent, recordMessage, type CardEvent, type Severity 
 import { logger } from "../../utils/logger.js";
 import { clipLine } from "../../utils/clipLine.js";
 import {
-  actionableForAuthor, MAX_ROUNDS, MERGE_GATE_AUTO_RETRIES, mergeGateFailedOnReviewedSha, mergeGateSelfHealing, applyAuthorResponses, applyReviewerVerdicts, autoMergeEligible, cardsToConclude, waivedText, type ReviewOrders, blockingOpen, normalizeSubmittedFindings, pendingImprovements, pendingQuestions, roundOfMaxText,
+  actionableForAuthor, MAX_ROUNDS, MERGE_GATE_AUTO_RETRIES, MERGE_GATE_NOT_RUN_RETRIES, mergeGateFailedOnReviewedSha, mergeGateSelfHealing, applyAuthorResponses, applyReviewerVerdicts, autoMergeEligible, cardsToConclude, waivedText, type ReviewOrders, blockingOpen, normalizeSubmittedFindings, pendingImprovements, pendingQuestions, roundOfMaxText,
   isOpen, isReviewClosed, phaseAfterReviewerRound, reopensOnNewHead, IMPASSE_ROUNDS, type HeadMovedCause, type HeadMovedFrom,
   type AuthorAnswerStatus, type Finding, type FindingStatus, type IgnoredAnswer, type IgnoredAnswerReason, type Review, type ReviewEvent, type ReviewEventItem,
   fleetRunForReaders, type ReviewFleetRun, type SubmittedFinding, readDistinctHubCardId, readReviewNewsSince, type ReviewNews,
@@ -492,26 +492,26 @@ export const MERGE_GATE_REREAD_MS = 5 * 60_000;
 
 const mergeGateNotRuns = new Map<string, { sha: string; at: number; attempts: number }>();
 
-const mergeGateChecks = new Map<string, ReturnType<typeof setTimeout>>();
+const mergeGateCheckTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
 function scheduleMergeGateCheck(reviewId: string, sha: string): void {
   cancelMergeGateCheck(reviewId);
   const timer = setTimeout(() => {
-    mergeGateChecks.delete(reviewId);
+    mergeGateCheckTimers.delete(reviewId);
     void checkMergeGate(reviewId, { scheduledFor: sha });
   }, MERGE_GATE_REREAD_MS);
   timer.unref?.();
-  mergeGateChecks.set(reviewId, timer);
+  mergeGateCheckTimers.set(reviewId, timer);
 }
 
 function cancelMergeGateCheck(reviewId: string): void {
-  clearTimeout(mergeGateChecks.get(reviewId));
-  mergeGateChecks.delete(reviewId);
+  clearTimeout(mergeGateCheckTimers.get(reviewId));
+  mergeGateCheckTimers.delete(reviewId);
 }
 
 export function cancelMergeGateChecks(): void {
-  for (const timer of mergeGateChecks.values()) clearTimeout(timer);
-  mergeGateChecks.clear();
+  for (const timer of mergeGateCheckTimers.values()) clearTimeout(timer);
+  mergeGateCheckTimers.clear();
 }
 
 async function runReadyMergeGates(): Promise<void> {
@@ -519,15 +519,17 @@ async function runReadyMergeGates(): Promise<void> {
   await Promise.all(ready.map((review) => checkMergeGate(review.id)));
 }
 
-function recordMergeGateNotRun(reviewId: string, sha: string): number {
+function countMergeGateNotRun(reviewId: string, sha: string): number {
   const previous = mergeGateNotRuns.get(reviewId);
-  const attempts = previous?.sha === sha ? previous.attempts + 1 : 1;
+  return previous?.sha === sha ? previous.attempts + 1 : 1;
+}
+
+function recordMergeGateNotRun(reviewId: string, sha: string, attempts = countMergeGateNotRun(reviewId, sha)): void {
   mergeGateNotRuns.set(reviewId, { sha, at: Date.now(), attempts });
-  return attempts;
 }
 
 function nextMergeGateRetry(attempts: number): MergeGateRetry {
-  return attempts > MERGE_GATE_AUTO_RETRIES ? { retriesOver: true } : { retriesOver: false, rerunMinutes: MERGE_GATE_REREAD_MS / 60_000 };
+  return attempts > MERGE_GATE_NOT_RUN_RETRIES ? { retriesOver: true } : { retriesOver: false, rerunMinutes: MERGE_GATE_REREAD_MS / 60_000 };
 }
 
 function scheduleMergeGateRetryIfDue(reviewId: string, sha: string): void {
@@ -556,13 +558,13 @@ export function mergeGateRunning(reviewId: string): boolean {
  * `running` orphaned (the process running it died in a deploy). `again` = run even after a failure on that
  * commit (the panel's "rodar de novo", or the end of the author's turn that fixed the worktree).
  */
-function needsMergeGate(r: Review, opts: MergeGateCheckOptions): boolean {
-  if (r.phase !== "ready" || !r.reviewedSha || mergeGatesRunning.has(r.id)) return false;
-  const gate = r.mergeGate?.sha === r.reviewedSha ? r.mergeGate : undefined;
+function needsMergeGate(review: Review, opts: MergeGateCheckOptions): boolean {
+  if (review.phase !== "ready" || !review.reviewedSha || mergeGatesRunning.has(review.id)) return false;
+  const gate = review.mergeGate?.sha === review.reviewedSha ? review.mergeGate : undefined;
   if (!gate) {
-    const notRun = mergeGateNotRuns.get(r.id);
-    if (notRun?.sha !== r.reviewedSha) return true;
-    return opts.scheduledFor === r.reviewedSha || Date.now() - notRun.at >= MERGE_GATE_REREAD_MS;
+    const notRun = mergeGateNotRuns.get(review.id);
+    if (notRun?.sha !== review.reviewedSha) return true;
+    return opts.scheduledFor === review.reviewedSha || Date.now() - notRun.at >= MERGE_GATE_REREAD_MS;
   }
   if (gate.state === "running") return true;
   return opts.again === true && gate.state === "failed";
@@ -630,41 +632,41 @@ async function checkMergeGate(reviewId: string, opts: MergeGateCheckOptions = {}
   }
 }
 
-async function runMergeGate(r: Review, sha: string, opts: MergeGateCheckOptions): Promise<void> {
-  const previous = r.mergeGate?.sha === sha ? r.mergeGate : undefined;
+async function runMergeGate(review: Review, sha: string, opts: MergeGateCheckOptions): Promise<void> {
+  const previous = review.mergeGate?.sha === sha ? review.mergeGate : undefined;
   const failuresBefore = previous?.failures ?? (previous?.state === "failed" ? 1 : 0);
-  await mutateReview(r.id, (x) => {
-    x.mergeGate = {
+  await mutateReview(review.id, (stored) => {
+    stored.mergeGate = {
       sha, state: "running", at: Date.now(), owner: INFLIGHT_OWNER,
       ...(failuresBefore ? { failures: failuresBefore } : {}), ...(previous?.conflict ? { conflict: true as const } : {}),
     };
   });
-  const verdict = await readMergeVerdict(r, sha);
+  const verdict = await readMergeVerdict(review, sha);
   if (verdict.notRun) {
-    await clearMergeGateAfterNotRun(r.id, sha, verdict, opts.by);
+    await clearMergeGateAfterNotRun(review.id, sha, verdict, opts.by);
     return;
   }
-  mergeGateNotRuns.delete(r.id);
-  cancelMergeGateCheck(r.id);
+  mergeGateNotRuns.delete(review.id);
+  cancelMergeGateCheck(review.id);
   const outcome = { landed: false };
   const sameFailureKind = previous?.conflict === verdict.conflict;
   const failures = sameFailureKind ? failuresBefore + 1 : 1;
   const exhausted = failures > MERGE_GATE_AUTO_RETRIES || verdict.noVerifyScript === true;
-  const after = await mutateReview(r.id, (x) => {
-    if (x.phase !== "ready" || x.reviewedSha !== sha) return;
-    x.mergeGate = verdict.passed
+  const after = await mutateReview(review.id, (stored) => {
+    if (stored.phase !== "ready" || stored.reviewedSha !== sha) return;
+    stored.mergeGate = verdict.passed
       ? { sha, state: "passed", at: Date.now() }
       : {
         sha, state: "failed", output: verdict.output, at: Date.now(), failures,
         ...(exhausted ? { exhausted: true as const } : {}), ...(verdict.conflict ? { conflict: true as const } : {}),
         ...(verdict.noVerifyScript ? { noVerifyScript: true as const } : {}),
       };
-    note(x, "system", mergeVerdictNote(x, sha, verdict, exhausted), opts.by ? { by: opts.by } : {});
+    note(stored, "system", mergeVerdictNote(stored, sha, verdict, exhausted), opts.by ? { by: opts.by } : {});
     outcome.landed = true;
   });
   logger.info(
     {
-      audit: true, action: "review.merge_gate", review: r.id, sha, passed: verdict.passed, landed: outcome.landed,
+      audit: true, action: "review.merge_gate", review: review.id, sha, passed: verdict.passed, landed: outcome.landed,
       again: opts.again === true, by: opts.by,
     },
     verdict.passed ? "PR review merge gate passed" : "PR review merge gate failed",
@@ -678,7 +680,7 @@ async function runMergeGate(r: Review, sha: string, opts: MergeGateCheckOptions)
 }
 
 async function clearMergeGateAfterNotRun(reviewId: string, sha: string, verdict: MergeVerdict, by: string | undefined): Promise<void> {
-  const attempts = recordMergeGateNotRun(reviewId, sha);
+  const attempts = countMergeGateNotRun(reviewId, sha);
   const notRunText = mergeGateNotRunText(sha, verdict.output, nextMergeGateRetry(attempts));
   const outcome = { landed: false };
   const after = await mutateReview(reviewId, (stored) => {
@@ -687,12 +689,13 @@ async function clearMergeGateAfterNotRun(reviewId: string, sha: string, verdict:
     note(stored, "system", notRunText, by ? { by } : {});
     outcome.landed = true;
   });
+  recordMergeGateNotRun(reviewId, sha, attempts);
   logger.info(
     { audit: true, action: "review.merge_gate", review: reviewId, sha, passed: false, notRun: true, landed: outcome.landed, by },
     "PR review merge gate did not run",
   );
   if (!outcome.landed) return;
-  const retriesJustEnded = attempts === MERGE_GATE_AUTO_RETRIES + 1;
+  const retriesJustEnded = nextMergeGateRetry(attempts).retriesOver && !nextMergeGateRetry(attempts - 1).retriesOver;
   if (attempts !== 1 && !retriesJustEnded) return;
   const noticeKey = `review:${reviewId}:merge_gate_not_run:${sha}${retriesJustEnded ? ":retries_over" : ""}`;
   await notifyBoth(after, noticeKey, `PR #${after.prNumber}: ${notRunText}`, "warning");
@@ -2023,7 +2026,7 @@ function describeNextStep(r: Review, side: Side): string {
     if (r.autoMergeFailedRound === r.round) return "pronto; o merge automático falhou nesta rodada: fica para o merge humano, pelo botão do responsável";
     if (mergeGateFailedOnReviewedSha(r)) return `pronto, mas o merge está parado: ${mergeGateFailedReason(r)}`;
     const notRunRetry = readMergeGateNotRunRetry(r);
-    if (notRunRetry) return `pronto, mas a verificação do merge não chegou a rodar no commit aprovado: ${mergeGateNotRunNextStep(notRunRetry)}`;
+    if (notRunRetry && autoMergeEligible(r)) return `pronto, mas a verificação do merge não chegou a rodar no commit aprovado: ${mergeGateNotRunNextStep(notRunRetry)}`;
     if (autoMergeEligible(r)) {
       const waived = waivedText(r);
       return `pronto${waived ? ` (${waived})` : " e sem nada em pé"}: o painel mergeia sozinho; nenhuma IA mergeia daqui`;
