@@ -1032,7 +1032,7 @@ describe("merge", () => {
   it("o responsável pelo merge mergeia; quem não tem papel na revisão, não", async () => {
     const w = await world();
     const review = await readyReview(w);
-    for (const who of [w.owner, w.leitor, w.outro]) {
+    for (const who of [w.owner, w.leitor]) {
       const res = await merge(review.id, who);
       expect({ who: who.id, status: res.statusCode }).toEqual({ who: who.id, status: 403 });
     }
@@ -1138,7 +1138,7 @@ describe("merge", () => {
     expect(res.json().error).toContain("audit.test.ts");
     expect(deliver).not.toHaveBeenCalled();
     // whoever has no role still gets 403, not the gate's failure
-    expect((await merge(review.id, w.outro)).statusCode).toBe(403);
+    expect((await merge(review.id, w.leitor)).statusCode).toBe(403);
   });
 
   it("gate ainda rodando: o clique é recusado na hora (gate_running), sem deliver", async () => {
@@ -1306,10 +1306,23 @@ describe("decidir, tentar de novo e cancelar", () => {
   const decide = async (id: string, as: Person, body: Record<string, unknown>) =>
     await app.inject({ method: "POST", url: `/api/reviews/${id}/decide`, headers: { cookie: as.cookie }, payload: body });
 
+  it.each(["decide", "retry", "rounds", "suggestions", "cancel", "merge"])(
+    "POST /api/reviews/:id/%s: quem não vê a revisão recebe 404, como se ela não existisse; quem vê sem papel recebe 403",
+    async (path) => {
+      const w = await world();
+      const review = await withQuestion(w);
+      const post = async (as: Person) =>
+        await app.inject({ method: "POST", url: `/api/reviews/${review.id}/${path}`, headers: { cookie: as.cookie }, payload: {} });
+      const hidden = await post(w.outro);
+      expect({ status: hidden.statusCode, body: hidden.json() }).toEqual({ status: 404, body: { error: "review not found" } });
+      expect((await post(w.leitor)).statusCode).toBe(403);
+    },
+  );
+
   it("só o revisor (ou um owner) decide; decisão fora da lista é 400", async () => {
     const w = await world();
     const review = await withQuestion(w);
-    for (const who of [w.autor, w.merger, w.leitor, w.outro]) {
+    for (const who of [w.autor, w.merger, w.leitor]) {
       expect((await decide(review.id, who, { findingId: "f1", decision: "drop" })).statusCode).toBe(403);
     }
     expect((await decide(review.id, w.revisor, { findingId: "f1", decision: "talvez" })).statusCode).toBe(400);
@@ -1366,7 +1379,7 @@ describe("decidir, tentar de novo e cancelar", () => {
     const review = await withQuestion(w);
     const retry = async (as: Person) =>
       await app.inject({ method: "POST", url: `/api/reviews/${review.id}/retry`, headers: { cookie: as.cookie } });
-    for (const who of [w.autor, w.leitor, w.outro]) expect((await retry(who)).statusCode).toBe(403);
+    for (const who of [w.autor, w.leitor]) expect((await retry(who)).statusCode).toBe(403);
     for (const who of [w.revisor, w.merger, w.owner]) {
       const res = await retry(who);
       expect(res.statusCode).toBe(409);
@@ -1399,7 +1412,7 @@ describe("decidir, tentar de novo e cancelar", () => {
     const review = await withQuestion(w);
     const rerun = async (id: string, as: Person) =>
       await app.inject({ method: "POST", url: `/api/reviews/${id}/rounds`, headers: { cookie: as.cookie } });
-    for (const who of [w.autor, w.leitor, w.outro]) expect((await rerun(review.id, who)).statusCode).toBe(403);
+    for (const who of [w.autor, w.leitor]) expect((await rerun(review.id, who)).statusCode).toBe(403);
     expect((await rerun("nao-existe", w.owner)).statusCode).toBe(404);
     send.mockClear();
     const opened = await rerun(review.id, w.revisor);
@@ -1422,7 +1435,7 @@ describe("decidir, tentar de novo e cancelar", () => {
     const cancel = async (id: string, as: Person) =>
       await app.inject({ method: "POST", url: `/api/reviews/${id}/cancel`, headers: { cookie: as.cookie } });
     const first = (await startReview(w)).json().review as { id: string };
-    for (const who of [w.leitor, w.outro]) expect((await cancel(first.id, who)).statusCode).toBe(403);
+    expect((await cancel(first.id, w.leitor)).statusCode).toBe(403);
     const res = await cancel(first.id, w.autor);
     expect(res.statusCode).toBe(200);
     expect(res.json().review.phase).toBe("cancelled");

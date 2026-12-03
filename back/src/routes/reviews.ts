@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { requireSession, requestUser } from "../auth/session.js";
-import { requireCardAccess, requireCardWork, requestCardLevel } from "../auth/access.js";
+import { cardLevel, requireCardAccess, requireCardWork, requestCardLevel } from "../auth/access.js";
 import { getUserGit, linkedAccountSlug } from "../auth/userGit.js";
 import type { PublicUser } from "../auth/users.js";
 import * as registry from "../services/board/registry.js";
@@ -280,12 +280,20 @@ export async function reviewRoutes(app: FastifyInstance): Promise<void> {
 
   /* ------------------------------------------------------------- per review */
 
-  /** The review and the caller, or the error response already sent (404 without a review, 403 outside the roles). */
+  async function canSeeReview(review: Review, user: PublicUser | null): Promise<boolean> {
+    if (!user) return false;
+    const roleIds = [review.authorUserId, review.reviewerUserId, review.mergerUserId, review.coauthorUserId];
+    if (roleIds.includes(user.id)) return true;
+    const reviewCardIds = [review.cardId, review.hubCardId, review.reviewerCardId].filter((cardId): cardId is string => cardId !== undefined);
+    const levels = await Promise.all(reviewCardIds.map((cardId) => cardLevel(user, cardId)));
+    return levels.some((level) => level !== null);
+  }
+
   async function reviewFor(
     id: string, user: PublicUser | null, allowed: (r: Review, u: PublicUser) => boolean, reply: FastifyReply,
   ): Promise<{ review: Review; user: PublicUser } | null> {
     const review = await getReview(id);
-    if (!review) {
+    if (!review || !(await canSeeReview(review, user))) {
       await reply.code(404).send({ error: "review not found" });
       return null;
     }
