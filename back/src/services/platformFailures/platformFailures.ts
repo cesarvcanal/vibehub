@@ -253,6 +253,10 @@ export async function saveFailureInvestigationReport(
   const reportedFailure = await store.mutate((doc) => {
     const failure = findFailureInvestigatedBy(doc, cardId);
     if (!failure) throw new PlatformFailureStateError(`card ${cardId} is not investigating any platform failure`);
+    const seenAgainAfterFix = report.fixedByPrMergedAt !== undefined && failure.lastSeenAt > report.fixedByPrMergedAt + RESOLVED_GRACE_MS;
+    if (seenAgainAfterFix) {
+      throw new PlatformFailureStateError("the failure happened again after the PR was merged and deployed: that PR did not fix it");
+    }
     failure.investigationReport = { ...report, reportedAt: now };
     return { ...failure };
   });

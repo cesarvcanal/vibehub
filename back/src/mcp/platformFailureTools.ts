@@ -77,7 +77,8 @@ export function registerPlatformFailureTools(server: McpServer): void {
         pendingDecision: z.string().min(1).max(600).optional().describe("a decision only the owner can make, as a question; absent when there is none"),
         fixedByPrNumber: z.number().int().positive().optional().describe(
           "vibehub_bug ALREADY fixed by a merged PR of another card, in this card's repository: its number. vibehub checks on " +
-          "GitHub that it is merged (refused otherwise). Without pendingDecision, concluding the card then takes the failure off the owner's list as resolved",
+          "GitHub that it is merged, and refuses it when the failure happened again over an hour after that merge. Without " +
+          "pendingDecision, concluding the card then takes the failure off the owner's list as resolved",
         ),
       },
     },
