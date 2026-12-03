@@ -264,6 +264,7 @@ export interface FailureInvestigationReport {
   resolution: string;
   pendingDecision?: string;
   fixedByPrUrl?: string;
+  fixedByPrMergedAt?: number;
   reportedAt: number;
 }
 
