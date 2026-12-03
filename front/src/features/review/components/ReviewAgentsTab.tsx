@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { FleetChatSkeleton, FleetGathering } from "@/features/board/components/FleetChat";
 import { JumpToLatest, useStickToBottom } from "@/features/board/components/JumpToLatest";
 import { ReviewFleet, type RunAgentDetail } from "@/features/board/components/ReviewFleet";
-import type { RerunAvailability } from "@/features/board/lib/review";
+import { nextFleetRound, type RerunAvailability } from "@/features/board/lib/review";
 import { fleetsByRound } from "@/features/board/lib/reviewFleet";
 import { chatClockText } from "@/features/board/lib/fleetChat";
 import type { RunConversationRead } from "@/features/board/types/reviewConversation";
@@ -28,7 +28,6 @@ export function ReviewAgentsTab({
   const rounds = [...runsByRound.keys()].sort((first, second) => first - second);
   const agentsAnswered = [...runsByRound.values()].flat().reduce((total, run) => total + run.done, 0);
   const stick = useStickToBottom(`${rounds.length}:${agentsAnswered}`);
-  const nextFleetRound = review.lastSubmitRound === review.round ? review.round + 1 : review.round;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2">
@@ -72,7 +71,7 @@ export function ReviewAgentsTab({
       </div>
       {rerun === "hidden" ? null : (
         <RerunBar
-          nextRound={nextFleetRound}
+          nextRound={nextFleetRound(review)}
           rerun={authorOnReadyPr ? "waiting" : rerun}
           authorWorking={review.phase === "fixing" || authorOnReadyPr}
           busy={busy}
