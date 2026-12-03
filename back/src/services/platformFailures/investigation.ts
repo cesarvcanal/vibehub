@@ -92,9 +92,9 @@ export async function listPlatformFailuresAwaitingOwner(): Promise<PlatformFailu
   return activeFailures.filter((failure) => !isInvestigatedInOpenCard(failure));
 }
 
-type InvestigationConclusion = Omit<FailureInvestigationReportInput, "fixedByPrMergedAt"> & { fixedByPrNumber?: number };
+type FailureInvestigationReportRequest = Omit<FailureInvestigationReportInput, "fixedByPrMergedAt"> & { fixedByPrNumber?: number };
 
-export async function reportFailureInvestigation(cardId: string, report: InvestigationConclusion): Promise<PlatformFailure> {
+export async function reportFailureInvestigation(cardId: string, report: FailureInvestigationReportRequest): Promise<PlatformFailure> {
   const fixedByPrMergedAt = report.fixedByPrNumber === undefined
     ? undefined
     : await readFixingPullRequestMergedAt(cardId, report.verdict, report.fixedByPrNumber);
