@@ -120,8 +120,8 @@ function answerText(answer: AuthorAnswer, t: Translate): string {
     answer.contested > 0 ? t("review.report.answer.contested", { n: answer.contested }) : null,
     answer.wontfix > 0 ? t("review.report.answer.wontfix", { n: answer.wontfix }) : null,
   ].filter((part): part is string => part !== null);
-  const commit = answer.commit ? ` ${t("review.report.answer.commit", { sha: answer.commit.slice(0, 7) })}` : "";
-  return `${parts.join(", ")}${commit}`;
+  const listed = parts.join(t("review.report.listSeparator"));
+  return answer.commit ? t("review.report.answer.withCommit", { answer: listed, sha: answer.commit.slice(0, 7) }) : listed;
 }
 
 function RoundStoryCard({ story, review, nameOf }: { story: RoundStory; review: Review; nameOf: (userId: string | undefined) => string }) {
@@ -132,7 +132,7 @@ function RoundStoryCard({ story, review, nameOf }: { story: RoundStory; review: 
       <div className="flex items-center gap-2">
         <span className="text-[13px] font-semibold">{t("review.report.round", { round: story.round })}</span>
         {story.startedAt !== undefined && story.endedAt !== undefined ? (
-          <span className="ml-auto text-[10px] text-muted-foreground">{`${chatClockText(story.startedAt)} – ${chatClockText(story.endedAt)}`}</span>
+          <span className="ml-auto text-[10px] text-muted-foreground">{t("review.report.timeRange", { start: chatClockText(story.startedAt), end: chatClockText(story.endedAt) })}</span>
         ) : null}
       </div>
       {story.reviewerSummaries.map((summary, index) => (
@@ -152,7 +152,7 @@ function RoundStoryCard({ story, review, nameOf }: { story: RoundStory; review: 
       </div>
       {story.decisions.map((decision, index) => (
         <p key={index} className="text-[11px] text-amber-200">
-          {t("review.report.decided", { name: decision.by, n: decision.findingIds.length, ids: decision.findingIds.join(", ") })}
+          {t("review.report.decided", { name: decision.by, n: decision.findingIds.length, ids: decision.findingIds.join(t("review.report.listSeparator")) })}
         </p>
       ))}
       {story.authorAnswers.map((answer, index) => (
