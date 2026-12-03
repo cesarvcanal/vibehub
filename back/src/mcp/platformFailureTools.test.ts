@@ -16,10 +16,6 @@ async function connect({ configured = true, githubPull = MERGED_INTO_MAIN as Git
   vi.resetModules();
   const dataDir = await mkdtemp(join(tmpdir(), "vibehub-platform-tools-"));
   onTestFinished(() => rm(dataDir, { recursive: true, force: true }));
-  vi.doMock("../services/board/registry.js", async (importOriginal) => {
-    const registry = await importOriginal<typeof import("../services/board/registry.js")>();
-    return { ...registry, getCard: vi.fn(async (id: string) => (id === "card-1" ? { id, projectId: "p-erp" } : await registry.getCard(id))) };
-  });
   const readPull = vi.fn(async (_connectionId: string | null | undefined, _owner: string, _repo: string, number: number) => (githubPull ? {
     number, title: `PR ${number}`, url: `https://github.com/acme/vibehub/pull/${number}`, author: "alice", branch: `fix-${number}`,
     fromFork: false, draft: false, updatedAt: "2026-12-03T04:00:00Z", ...githubPull,
@@ -33,6 +29,8 @@ async function connect({ configured = true, githubPull = MERGED_INTO_MAIN as Git
   const registry = await import("../services/board/registry.js");
   const selfProject = await registry.createProject({ name: "vibehub", ...(selfRepo ? { repoFullName: selfRepo } : {}), baseBranch: "main" });
   if (configured) await (await import("../services/settings/settings.js")).updateSettings({ selfProjectId: selfProject.id });
+  const erpProject = await registry.createProject({ name: "erp-aux" });
+  const affectedCard = await registry.createCard({ projectId: erpProject.id, title: "Entregar a tela de estoque" });
   const failures = await import("../services/platformFailures/platformFailures.js");
   const { registerPlatformFailureTools } = await import("./platformFailureTools.js");
   const server = new McpServer({ name: "t", version: "1" });
@@ -52,27 +50,26 @@ async function connect({ configured = true, githubPull = MERGED_INTO_MAIN as Git
     })();
     return { isError: response.isError === true, json: parsed };
   };
-  const call = (args: Record<string, unknown>) => callTool("vibehub_report_platform_failure", args);
-  return { client, call, callTool, failures, readPull, selfProject };
+  const call = (args: Record<string, unknown>) => callTool("vibehub_report_platform_failure", { card: affectedCard.id, ...args });
+  return { client, call, callTool, failures, readPull, selfProject, affectedCardId: affectedCard.id };
 }
 
 const REPORT = {
-  card: "card-1", kind: "tool_error", component: "vibehub_deliver",
+  kind: "tool_error", component: "vibehub_deliver",
   symptom: "deliver respondeu merged sem PR", evidence: "resposta: { merged: true, prUrl: null }",
   explanation: "A entrega disse que tinha publicado a mudança, mas nenhum pedido de revisão foi aberto.",
 };
 
 afterEach(() => {
-  vi.doUnmock("../services/board/registry.js");
   vi.doUnmock("../services/github/client.js");
 });
 
 describe("vibehub_report_platform_failure", () => {
   it("registra o relato do agente com o card afetado", async () => {
-    const { call, failures } = await connect();
+    const { call, failures, affectedCardId } = await connect();
     expect((await call(REPORT)).json).toMatchObject({ recorded: true, occurrences: 1 });
     expect(await failures.listActivePlatformFailures()).toEqual([
-      expect.objectContaining({ source: "agent_report", component: "vibehub_deliver", affectedCardIds: ["card-1"] }),
+      expect.objectContaining({ source: "agent_report", component: "vibehub_deliver", affectedCardIds: [affectedCardId] }),
     ]);
   });
 
@@ -116,7 +113,7 @@ describe("vibehub_report_platform_failure", () => {
   });
 
   it("registra a queixa do usuário com a explicação leiga e o card de origem", async () => {
-    const { call, failures } = await connect();
+    const { call, failures, affectedCardId } = await connect();
     const complaint = {
       ...REPORT,
       kind: "user_report",
@@ -130,7 +127,7 @@ describe("vibehub_report_platform_failure", () => {
     expect(await failures.listActivePlatformFailures()).toEqual([expect.objectContaining({
       symptom: "user_report: medidor semanal mostra a conta Claude anterior",
       explanation: complaint.explanation,
-      originCardId: "card-1",
+      originCardId: affectedCardId,
     })]);
   });
 
@@ -194,8 +191,8 @@ describe("vibehub_failure_investigation_report", () => {
   });
 
   it("card que não investiga falha nenhuma é recusado dizendo o motivo", async () => {
-    const { reportInvestigation } = await connectInvestigating();
-    expect((await reportInvestigation({ card: "card-1" })).json.error).toMatch(/not investigating/);
+    const { reportInvestigation, affectedCardId } = await connectInvestigating();
+    expect((await reportInvestigation({ card: affectedCardId })).json.error).toMatch(/not investigating/);
   });
 
   it("veredito desconhecido é recusado no schema", async () => {
