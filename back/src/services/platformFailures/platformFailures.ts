@@ -49,6 +49,10 @@ function findFailureInvestigatedBy(doc: PlatformFailuresDoc, cardId: string): Pl
   return doc.failures.find((candidate) => candidate.status === "investigating" && candidate.investigationCardId === cardId);
 }
 
+function isSeenAgainAfterFix(failure: PlatformFailure, fixedByPrMergedAt: number): boolean {
+  return failure.lastSeenAt > fixedByPrMergedAt + RESOLVED_GRACE_MS;
+}
+
 function noteAffectedCard(failure: PlatformFailure, cardId: string | undefined): void {
   if (!cardId) return;
   const otherCardIds = failure.affectedCardIds.filter((affectedCardId) => affectedCardId !== cardId);
@@ -259,8 +263,7 @@ export async function saveFailureInvestigationReport(
   const reportedFailure = await store.mutate((doc) => {
     const failure = findFailureInvestigatedBy(doc, cardId);
     if (!failure) throw new PlatformFailureStateError(`card ${cardId} is not investigating any platform failure`);
-    const seenAgainAfterFix = report.fixedByPrMergedAt !== undefined && failure.lastSeenAt > report.fixedByPrMergedAt + RESOLVED_GRACE_MS;
-    if (seenAgainAfterFix) {
+    if (report.fixedByPrMergedAt !== undefined && isSeenAgainAfterFix(failure, report.fixedByPrMergedAt)) {
       throw new PlatformFailureStateError("the failure happened again after the PR was merged and deployed: that PR did not fix it");
     }
     failure.investigationReport = { ...report, reportedAt: now };
@@ -276,10 +279,12 @@ export async function settlePlatformFailureInvestigation(cardId: string, outcome
     if (!failure) return null;
     const report = failure.investigationReport;
     const isNotABugWithoutPendingDecision = report?.verdict === "not_a_bug" && report.pendingDecision === undefined;
+    const isFixedByOtherPrWithoutPendingDecision = report?.fixedByPrMergedAt !== undefined && report.pendingDecision === undefined
+      && !isSeenAgainAfterFix(failure, report.fixedByPrMergedAt);
     if (outcome.merged) {
       failure.status = "resolved";
       failure.resolvedAt = now;
-    } else if (report?.fixedByPrMergedAt !== undefined && report.pendingDecision === undefined) {
+    } else if (isFixedByOtherPrWithoutPendingDecision) {
       failure.status = "resolved";
       failure.resolvedAt = report.fixedByPrMergedAt;
     } else if (isNotABugWithoutPendingDecision) {

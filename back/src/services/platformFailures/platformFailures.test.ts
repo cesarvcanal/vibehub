@@ -180,6 +180,16 @@ describe("registro de falhas da plataforma", () => {
       .toMatchObject({ id: failureId, status: "concluded_without_fix" });
   });
 
+  it("falha que volta depois da carência do deploy, entre a conclusão e o fim do card, mostra que o PR não a corrigiu e continua na lista", async () => {
+    const failures = await fresh();
+    const failureId = await startInvestigation(failures, "fix-card", 3_000);
+    await failures.saveFailureInvestigationReport("fix-card", { ...INVESTIGATION_REPORT, verdict: "vibehub_bug", fixedByPrMergedAt: 4_000 }, 5_000);
+    await failures.recordPlatformFailure(backendReport("driver gone"), 4_000 + failures.RESOLVED_GRACE_MS + 1);
+    expect(await failures.settlePlatformFailureInvestigation("fix-card", { merged: false }))
+      .toMatchObject({ id: failureId, status: "concluded_without_fix" });
+    expect((await failures.listActivePlatformFailures()).map((failure) => failure.id)).toEqual([failureId]);
+  });
+
   it("'não é bug' do dono continua valendo depois dos 7 dias mesmo com investigação anterior que concluiu 'não é bug'", async () => {
     const failures = await fresh();
     const failureId = await startInvestigation(failures, "fix-card");
