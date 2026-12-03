@@ -3738,6 +3738,25 @@ describe("gate do merge rodado quando a revisão fica pronta", () => {
     }
   });
 
+  it("deploy no meio do gate: ao subir, o painel roda de novo o gate da revisão pronta sozinho, e o merge automático sai", async () => {
+    const o = await load();
+    const { review } = await started(o);
+    await o.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [], headSha: SHA1, summary: "limpo" });
+    await vi.waitFor(async () => expect((await o.store.getReview(review.id))?.mergeGate?.state).toBe("passed"));
+    await o.registry.reportCardState(review.reviewerCardId, "ready", "PR #7 aprovado no GitHub");
+    await o.store.mutateReview(review.id, (r) => { r.mergeGate = { sha: SHA1, state: "running", at: 1 }; });
+    gateSpy.mockClear();
+    mergeSpy.mockClear();
+    const off = o.orch.startReviewOrchestrator({ graceMs: 0 });
+    try {
+      await vi.waitFor(() => expect(mergeSpy).toHaveBeenCalledWith(review.id, "u-merger", { auto: true }));
+      expect(gateSpy).toHaveBeenCalledTimes(1);
+      expect((await o.store.getReview(review.id))?.mergeGate?.state).toBe("passed");
+    } finally {
+      off();
+    }
+  });
+
   it("o autor termina um turno com o gate vermelho: roda de novo sozinho, e o verde que a correção trouxe mergeia sem clique", async () => {
     const o = await load();
     const { author, review } = await started(o);

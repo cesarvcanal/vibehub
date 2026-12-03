@@ -507,6 +507,11 @@ export function cancelMergeGateRetries(): void {
   mergeGateRetries.timers.clear();
 }
 
+async function runReadyMergeGates(): Promise<void> {
+  const ready = (await listOpenReviews()).filter((review) => review.phase === "ready");
+  await Promise.all(ready.map((review) => checkMergeGate(review.id)));
+}
+
 function readMergeGateRetry(attempts: number): MergeGateRetry {
   return attempts > MERGE_GATE_AUTO_RETRIES ? { retriesOver: true } : { retriesOver: false, rerunMinutes: mergeGateRetries.delayMs / 60_000 };
 }
@@ -1910,6 +1915,9 @@ export function startReviewOrchestrator(
   rescheduleUsageWaits(USAGE_WAITS_READ_ATTEMPTS);
   void scheduleUnsentHumanDecisions().catch((err: unknown) => {
     logger.warn({ detail: (err as Error).message }, "PR review could not schedule the human decisions the authors were not told");
+  });
+  void runReadyMergeGates().catch((err: unknown) => {
+    logger.warn({ detail: (err as Error).message }, "PR review could not list the ready reviews to run their merge gate");
   });
   const off = onCardEvent((event: CardEvent) => {
     if (stopped || event.kind !== "turn_finished") return;
