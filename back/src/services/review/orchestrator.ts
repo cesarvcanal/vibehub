@@ -1954,7 +1954,7 @@ function describeNextStep(r: Review, side: Side): string {
   if (r.phase === "impasse") {
     const impasse = `impasse: ${impasseText(r.impasseReason)}`;
     if (side === "author" && reopensOnNewHead(r)) {
-      return `${impasse}; um push seu no PR volta ao revisor numa conferência extra quando o seu turno terminar`;
+      return `${impasse}; um push seu que mude o diff do PR volta ao revisor numa conferência extra quando o seu turno terminar`;
     }
     return impasse;
   }
