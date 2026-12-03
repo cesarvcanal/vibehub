@@ -23,6 +23,7 @@ export interface FailureInvestigationReportInput {
   cause: string;
   resolution: string;
   pendingDecision?: string;
+  fixedByPrUrl?: string;
 }
 
 export interface FailureInvestigationReport extends FailureInvestigationReportInput {

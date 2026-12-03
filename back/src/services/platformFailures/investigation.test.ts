@@ -27,6 +27,13 @@ describe("brief do card de investigação", () => {
     ]) expect(brief).toContain(expectedPart);
   });
 
+  it("falha já corrigida por PR mergeado de outro card se conclui apontando esse PR, sem PR novo, para sair da lista do dono", () => {
+    const alreadyFixedStep = buildInvestigationBrief(FAILURE).split("\n").find((line) => line.includes("fixedByPrUrl")) ?? "";
+    expect(alreadyFixedStep).toContain("mergeado");
+    expect(alreadyFixedStep).toContain("vibehub_failure_investigation_report");
+    expect(alreadyFixedStep).toContain("sem PR");
+  });
+
   it("leva o que a pessoa viu, em linguagem leiga, quando o relato traz", () => {
     const brief = buildInvestigationBrief({ ...FAILURE, explanation: "A entrega disse que publicou, mas não abriu PR." });
     expect(brief).toContain("O que a pessoa viu: A entrega disse que publicou, mas não abriu PR.");
