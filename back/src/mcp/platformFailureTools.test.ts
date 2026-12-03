@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+
 const FIXING_PR_MERGED_AT = Date.parse("2026-12-03T04:00:00Z");
 
 interface GithubPullStub { open: boolean; mergedAt?: number; base: string }

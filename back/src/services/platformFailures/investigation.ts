@@ -99,7 +99,7 @@ async function readFixingPrMergedAt(cardId: string, prUrl: string): Promise<numb
   const selfRepo = selfProject?.repoFullName;
   const fixingPr = parsePrUrl(prUrl);
   const isVibehubPr = selfRepo !== undefined && fixingPr?.repo.toLowerCase() === selfRepo.toLowerCase();
-  if (!selfProject || !selfRepo || !fixingPr || !isVibehubPr) {
+  if (!selfProject || !isVibehubPr) {
     throw new PlatformFailureStateError(`${prUrl} is not a pull request of the vibehub repository (${selfRepo ?? "not configured"})`);
   }
   const card = await registry.getCard(cardId);
