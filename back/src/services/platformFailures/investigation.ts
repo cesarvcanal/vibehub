@@ -3,6 +3,7 @@ import { creatorAccountSlug } from "../../auth/userGit.js";
 import * as registry from "../board/registry.js";
 import { recordCardActor } from "../board/actor.js";
 import { SEND_READY_WAIT_MS, sendToTerminal } from "../maestro/maestro.js";
+import { parsePrUrl, readPrState } from "../maestro/deliver.js";
 import type { MessageOrigin } from "../chat/provenance.js";
 import { getSettings } from "../settings/settings.js";
 import { redactSecrets } from "../../utils/redactSecrets.js";
@@ -90,7 +91,18 @@ export async function listPlatformFailuresAwaitingOwner(): Promise<PlatformFailu
   return activeFailures.filter((failure) => !isInvestigatedInOpenCard(failure));
 }
 
+async function assertFixingPrMerged(cardId: string, prUrl: string): Promise<void> {
+  const { selfProjectId } = await getSettings();
+  const selfRepo = selfProjectId ? (await registry.getProject(selfProjectId))?.repoFullName : undefined;
+  const isVibehubPr = selfRepo !== undefined && parsePrUrl(prUrl)?.repo.toLowerCase() === selfRepo.toLowerCase();
+  if (!isVibehubPr) throw new PlatformFailureStateError(`${prUrl} is not a pull request of the vibehub repository (${selfRepo ?? "not configured"})`);
+  const githubPr = await readPrState(cardId, prUrl);
+  if (!githubPr) throw new PlatformFailureStateError(`could not read ${prUrl} on GitHub — try again`);
+  if (githubPr.state !== "MERGED") throw new PlatformFailureStateError(`${prUrl} is not merged (GitHub says ${githubPr.state})`);
+}
+
 export async function reportFailureInvestigation(cardId: string, report: FailureInvestigationReportInput): Promise<PlatformFailure> {
+  if (report.fixedByPrUrl) await assertFixingPrMerged(cardId, report.fixedByPrUrl);
   return await saveFailureInvestigationReport(cardId, {
     verdict: report.verdict,
     conclusion: redactSecrets(report.conclusion),
@@ -98,6 +110,7 @@ export async function reportFailureInvestigation(cardId: string, report: Failure
     cause: redactSecrets(report.cause),
     resolution: redactSecrets(report.resolution),
     ...(report.pendingDecision ? { pendingDecision: redactSecrets(report.pendingDecision) } : {}),
+    ...(report.fixedByPrUrl ? { fixedByPrUrl: report.fixedByPrUrl } : {}),
   });
 }
 
