@@ -268,12 +268,15 @@ export function watchCardWorkflows(cardId: string, deps: WatchDeps): void {
       runs = parseWorkflowProbe(stdout, (runId) => watch.runs.get(runId)?.last);
       watch.failingSince = null;
     } catch (err) {
-      // One line per streak, not per tick: the give-up is logged by closeWatch.
+      const failure = { card: deps.label, detail: (err as Error).message };
       if (watch.failingSince === null) {
         watch.failingSince = now();
-        logger.warn({ card: deps.label, detail: (err as Error).message }, "workflow probe failing");
+        logger.info(failure, "workflow probe failing, retrying");
       }
-      if (now() - watch.failingSince > WATCH_FAILURE_GRACE_MS) closeWatch(cardId, "probe failures", deps.label);
+      if (now() - watch.failingSince > WATCH_FAILURE_GRACE_MS) {
+        logger.warn(failure, "workflow probe gave up");
+        closeWatch(cardId, "probe failures", deps.label);
+      }
       return;
     } finally {
       watch.busy = false;

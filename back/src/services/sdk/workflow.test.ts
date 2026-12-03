@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, onTestFinished, vi } from "vitest";
 
 const runScript = vi.fn(async () => ({ stdout: "[]", stderr: "" }));
 
@@ -208,7 +208,7 @@ describe("watchCardWorkflows — a sondagem e suas travas", () => {
     vi.useFakeTimers();
     const wf = await load();
     const { logger } = await import("../../utils/logger.js");
-    const warn = vi.spyOn(logger, "warn");
+    const info = vi.spyOn(logger, "info");
     const published: Array<{ finished: boolean }> = [];
     const running = { stdout: probe([{ runId: "wf_a", at: 1, agents: [AGENT()] }]), stderr: "" };
     runScript.mockResolvedValueOnce(running);
@@ -220,7 +220,7 @@ describe("watchCardWorkflows — a sondagem e suas travas", () => {
     const failedCalls = runScript.mock.calls.length;
     expect(failedCalls).toBeGreaterThan(10);
     // One line for the whole streak, not one per tick.
-    expect(warn.mock.calls.filter(([, msg]) => msg === "workflow probe failing")).toHaveLength(1);
+    expect(info.mock.calls.filter(([, msg]) => msg === "workflow probe failing, retrying")).toHaveLength(1);
     runScript.mockResolvedValue(running);
     await vi.advanceTimersByTimeAsync(wf.WATCH_INTERVAL_MS);
     expect(published.every((r) => !r.finished)).toBe(true);
@@ -231,8 +231,46 @@ describe("watchCardWorkflows — a sondagem e suas travas", () => {
     const calls = runScript.mock.calls.length;
     await vi.advanceTimersByTimeAsync(wf.WATCH_INTERVAL_MS);
     expect(runScript.mock.calls.length).toBe(calls + 1); // still watching
-    expect(warn.mock.calls.filter(([, msg]) => msg === "workflow probe failing")).toHaveLength(2);
+    expect(info.mock.calls.filter(([, msg]) => msg === "workflow probe failing, retrying")).toHaveLength(2);
     wf.resetWorkflowWatchesForTesting();
+  });
+
+  describe("falha da sondagem e o aviso de falha do vibehub", () => {
+    async function watchFailingProbe(cardId: string) {
+      vi.useFakeTimers();
+      const wf = await load();
+      const { onLogLine } = await import("../../utils/logger.js");
+      const { isPlatformFailureLogLine } = await import("../platformFailures/backendError.js");
+      const loggedLines: import("../../utils/logger.js").LogLine[] = [];
+      onTestFinished(onLogLine("info", (line) => loggedLines.push(line)));
+      onTestFinished(() => wf.resetWorkflowWatchesForTesting());
+      const running = { stdout: probe([{ runId: "wf_a", at: 1, agents: [AGENT()] }]), stderr: "" };
+      runScript.mockResolvedValueOnce(running);
+      wf.watchCardWorkflows(cardId, { label: "card", dirs, watchers: () => 1, publish: () => {} });
+      await vi.advanceTimersByTimeAsync(10);
+      const capturedFailures = () => loggedLines.filter((line) => isPlatformFailureLogLine(line, undefined, Date.now()));
+      return { wf, running, loggedLines, capturedFailures };
+    }
+
+    it("um tempo esgotado que volta na sondagem seguinte não vira falha da plataforma e fica no log de info", async () => {
+      const { wf, running, loggedLines, capturedFailures } = await watchFailingProbe("c14");
+      runScript.mockRejectedValueOnce(new Error("host command timed out"));
+      runScript.mockResolvedValue(running);
+      await vi.advanceTimersByTimeAsync(wf.WATCH_INTERVAL_MS * 2);
+      expect(capturedFailures()).toEqual([]);
+      expect(loggedLines).toContainEqual(expect.objectContaining({
+        message: "workflow probe failing, retrying", fields: expect.objectContaining({ detail: "host command timed out" }),
+      }));
+    });
+
+    it("sondagem que falha além da tolerância vira uma falha da plataforma, com o último erro", async () => {
+      const { wf, capturedFailures } = await watchFailingProbe("c15");
+      runScript.mockRejectedValue(new Error("host command timed out"));
+      await vi.advanceTimersByTimeAsync(wf.WATCH_FAILURE_GRACE_MS + wf.WATCH_INTERVAL_MS * 3);
+      expect(capturedFailures()).toEqual([expect.objectContaining({
+        message: "workflow probe gave up", fields: expect.objectContaining({ detail: "host command timed out" }),
+      })]);
+    });
   });
 
   it("time with nobody watching does not count toward the failure grace", async () => {
