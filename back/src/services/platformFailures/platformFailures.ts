@@ -6,7 +6,7 @@ import { getSettings } from "../settings/settings.js";
 import { PLATFORM_FAILURE_LOG_MARK } from "./backendError.js";
 import { buildFailureSignature } from "./signature.js";
 import type {
-  FailureInvestigationReportInput, FailureNarrative, FailureNarrativeUnavailableReason, PlatformFailure, PlatformFailureReport, PlatformFailureSource, PlatformFailureStatus,
+  FailureInvestigationReport, FailureNarrative, FailureNarrativeUnavailableReason, PlatformFailure, PlatformFailureReport, PlatformFailureSource, PlatformFailureStatus,
 } from "./types.js";
 
 export const ACTIVE_FAILURES_CAP = 50;
@@ -47,6 +47,10 @@ function findFailureIn(doc: PlatformFailuresDoc, id: string): PlatformFailure {
 
 function findFailureInvestigatedBy(doc: PlatformFailuresDoc, cardId: string): PlatformFailure | undefined {
   return doc.failures.find((candidate) => candidate.status === "investigating" && candidate.investigationCardId === cardId);
+}
+
+function isSeenAgainAfterFix(failure: PlatformFailure, fixedByPrMergedAt: number): boolean {
+  return failure.lastSeenAt > fixedByPrMergedAt + RESOLVED_GRACE_MS;
 }
 
 function noteAffectedCard(failure: PlatformFailure, cardId: string | undefined): void {
@@ -248,11 +252,14 @@ export async function setPlatformFailureInvestigationCard(id: string, cardId: st
 }
 
 export async function saveFailureInvestigationReport(
-  cardId: string, report: FailureInvestigationReportInput, now: number = Date.now(),
+  cardId: string, report: Omit<FailureInvestigationReport, "reportedAt">, now: number = Date.now(),
 ): Promise<PlatformFailure> {
   const reportedFailure = await store.mutate((doc) => {
     const failure = findFailureInvestigatedBy(doc, cardId);
     if (!failure) throw new PlatformFailureStateError(`card ${cardId} is not investigating any platform failure`);
+    if (report.fixedByPrMergedAt !== undefined && isSeenAgainAfterFix(failure, report.fixedByPrMergedAt)) {
+      throw new PlatformFailureStateError("the failure happened again after the PR was merged and deployed: that PR did not fix it");
+    }
     failure.investigationReport = { ...report, reportedAt: now };
     return { ...failure };
   });
@@ -266,10 +273,15 @@ export async function settlePlatformFailureInvestigation(cardId: string, outcome
     if (!failure) return null;
     const report = failure.investigationReport;
     const isNotABugWithoutPendingDecision = report?.verdict === "not_a_bug" && report.pendingDecision === undefined;
-    const isFixedByMergedPr = outcome.merged || report?.fixedByPrUrl !== undefined;
-    if (isFixedByMergedPr) {
+    const fixedByPrMergedAt = report?.fixedByPrMergedAt;
+    const isFixedByOtherPr = report?.fixedByPrUrl !== undefined
+      && (fixedByPrMergedAt === undefined || !isSeenAgainAfterFix(failure, fixedByPrMergedAt));
+    if (outcome.merged) {
       failure.status = "resolved";
       failure.resolvedAt = now;
+    } else if (isFixedByOtherPr) {
+      failure.status = "resolved";
+      failure.resolvedAt = fixedByPrMergedAt ?? now;
     } else if (isNotABugWithoutPendingDecision) {
       failure.status = "dismissed";
       failure.dismissedAt = now;

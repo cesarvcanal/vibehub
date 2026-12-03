@@ -5,26 +5,32 @@ import { join } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import type { PrState } from "../services/maestro/deliver.js";
 
-async function connect({ configured = true, githubPrState = "MERGED" as PrState | null, selfRepo = "acme/vibehub" as string | null } = {}) {
+const FIXING_PR_MERGED_AT = Date.parse("2026-12-03T04:00:00Z");
+
+interface GithubPullStub { open: boolean; mergedAt?: number; base: string }
+
+const MERGED_INTO_MAIN: GithubPullStub = { open: false, mergedAt: FIXING_PR_MERGED_AT, base: "main" };
+
+async function connect({ configured = true, githubPull = MERGED_INTO_MAIN as GithubPullStub | null, selfRepo = "acme/vibehub" as string | null } = {}) {
   vi.resetModules();
   const dataDir = await mkdtemp(join(tmpdir(), "vibehub-platform-tools-"));
   onTestFinished(() => rm(dataDir, { recursive: true, force: true }));
-  vi.doMock("../services/board/registry.js", async (importOriginal) => ({
-    ...(await importOriginal<typeof import("../services/board/registry.js")>()),
-    getCard: vi.fn(async (id: string) => (id === "card-1" ? { id, projectId: "p-erp" } : undefined)),
-    getProject: vi.fn(async (id: string) => (id === "p-vibehub" ? { id, name: "vibehub", ...(selfRepo ? { repoFullName: selfRepo } : {}) } : undefined)),
-  }));
-  const readPrState = vi.fn(async () =>
-    (githubPrState ? { state: githubPrState, headSha: "e".repeat(40), mergeable: "UNKNOWN" as const } : null));
-  vi.doMock("../services/maestro/deliver.js", async (importOriginal) => ({
-    ...(await importOriginal<typeof import("../services/maestro/deliver.js")>()),
-    readPrState,
+  const readPull = vi.fn(async (_connectionId: string | null | undefined, _owner: string, _repo: string, number: number) => (githubPull ? {
+    number, title: `PR ${number}`, url: `https://github.com/acme/vibehub/pull/${number}`, author: "alice", branch: `fix-${number}`,
+    fromFork: false, draft: false, updatedAt: "2026-12-03T04:00:00Z", ...githubPull,
+  } : null));
+  vi.doMock("../services/github/client.js", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("../services/github/client.js")>()),
+    readPull,
   }));
   const env = await import("../config/env.js");
   env.config.dataDir = dataDir;
-  if (configured) await (await import("../services/settings/settings.js")).updateSettings({ selfProjectId: "p-vibehub" });
+  const registry = await import("../services/board/registry.js");
+  const selfProject = await registry.createProject({ name: "vibehub", ...(selfRepo ? { repoFullName: selfRepo } : {}), baseBranch: "main" });
+  if (configured) await (await import("../services/settings/settings.js")).updateSettings({ selfProjectId: selfProject.id });
+  const erpProject = await registry.createProject({ name: "erp-aux" });
+  const affectedCard = await registry.createCard({ projectId: erpProject.id, title: "Entregar a tela de estoque" });
   const failures = await import("../services/platformFailures/platformFailures.js");
   const { registerPlatformFailureTools } = await import("./platformFailureTools.js");
   const server = new McpServer({ name: "t", version: "1" });
@@ -44,27 +50,26 @@ async function connect({ configured = true, githubPrState = "MERGED" as PrState 
     })();
     return { isError: response.isError === true, json: parsed };
   };
-  const call = (args: Record<string, unknown>) => callTool("vibehub_report_platform_failure", args);
-  return { client, call, callTool, failures, readPrState };
+  const call = (args: Record<string, unknown>) => callTool("vibehub_report_platform_failure", { card: affectedCard.id, ...args });
+  return { client, call, callTool, failures, readPull, selfProject, affectedCardId: affectedCard.id };
 }
 
 const REPORT = {
-  card: "card-1", kind: "tool_error", component: "vibehub_deliver",
+  kind: "tool_error", component: "vibehub_deliver",
   symptom: "deliver respondeu merged sem PR", evidence: "resposta: { merged: true, prUrl: null }",
   explanation: "A entrega disse que tinha publicado a mudança, mas nenhum pedido de revisão foi aberto.",
 };
 
 afterEach(() => {
-  vi.doUnmock("../services/board/registry.js");
-  vi.doUnmock("../services/maestro/deliver.js");
+  vi.doUnmock("../services/github/client.js");
 });
 
 describe("vibehub_report_platform_failure", () => {
   it("registra o relato do agente com o card afetado", async () => {
-    const { call, failures } = await connect();
+    const { call, failures, affectedCardId } = await connect();
     expect((await call(REPORT)).json).toMatchObject({ recorded: true, occurrences: 1 });
     expect(await failures.listActivePlatformFailures()).toEqual([
-      expect.objectContaining({ source: "agent_report", component: "vibehub_deliver", affectedCardIds: ["card-1"] }),
+      expect.objectContaining({ source: "agent_report", component: "vibehub_deliver", affectedCardIds: [affectedCardId] }),
     ]);
   });
 
@@ -108,7 +113,7 @@ describe("vibehub_report_platform_failure", () => {
   });
 
   it("registra a queixa do usuário com a explicação leiga e o card de origem", async () => {
-    const { call, failures } = await connect();
+    const { call, failures, affectedCardId } = await connect();
     const complaint = {
       ...REPORT,
       kind: "user_report",
@@ -122,7 +127,7 @@ describe("vibehub_report_platform_failure", () => {
     expect(await failures.listActivePlatformFailures()).toEqual([expect.objectContaining({
       symptom: "user_report: medidor semanal mostra a conta Claude anterior",
       explanation: complaint.explanation,
-      originCardId: "card-1",
+      originCardId: affectedCardId,
     })]);
   });
 
@@ -154,7 +159,7 @@ describe("vibehub_report_platform_failure", () => {
 });
 
 const INVESTIGATION_REPORT = {
-  card: "investigation-card", verdict: "not_a_bug",
+  verdict: "not_a_bug",
   conclusion: "O gate parou a suíte no prazo, como deve.",
   howItHappened: "O projeto não tem gate próprio e o npm test inteiro passou de 10 min.",
   cause: "Suíte lenta do projeto.",
@@ -164,57 +169,86 @@ const INVESTIGATION_REPORT = {
 describe("vibehub_failure_investigation_report", () => {
   async function connectInvestigating(options: Parameters<typeof connect>[0] = {}) {
     const connection = await connect(options);
+    const registry = await import("../services/board/registry.js");
+    const investigationCard = await registry.createCard({ projectId: connection.selfProject.id, title: "Investigar a falha" });
     const recorded = await connection.failures.recordPlatformFailure({
       source: "backend_error", component: "backend", symptom: "gate timed out", evidence: "mensagem: gate timed out",
-    });
+    }, FIXING_PR_MERGED_AT - 60_000);
     await connection.failures.claimPlatformFailureInvestigation(recorded!.id);
-    await connection.failures.setPlatformFailureInvestigationCard(recorded!.id, "investigation-card");
-    return { ...connection, failureId: recorded!.id };
+    await connection.failures.setPlatformFailureInvestigationCard(recorded!.id, investigationCard.id);
+    const reportInvestigation = (fields: Record<string, unknown> = {}) =>
+      connection.callTool("vibehub_failure_investigation_report", { ...INVESTIGATION_REPORT, card: investigationCard.id, ...fields });
+    return { ...connection, failureId: recorded!.id, investigationCardId: investigationCard.id, reportInvestigation };
   }
 
   it("grava a conclusão na falha que o card investiga", async () => {
-    const { callTool, failures, failureId } = await connectInvestigating();
-    const answer = await callTool("vibehub_failure_investigation_report", { ...INVESTIGATION_REPORT, pendingDecision: "Tratar como vermelho do projeto?" });
+    const { reportInvestigation, failures, failureId } = await connectInvestigating();
+    const answer = await reportInvestigation({ pendingDecision: "Tratar como vermelho do projeto?" });
     expect(answer.json).toMatchObject({ id: failureId, investigationReport: { verdict: "not_a_bug" } });
-    const { card: _card, ...reportFields } = INVESTIGATION_REPORT;
     expect((await failures.getPlatformFailure(failureId)).investigationReport).toMatchObject({
-      ...reportFields, pendingDecision: "Tratar como vermelho do projeto?",
+      ...INVESTIGATION_REPORT, pendingDecision: "Tratar como vermelho do projeto?",
     });
   });
 
   it("card que não investiga falha nenhuma é recusado dizendo o motivo", async () => {
-    const { callTool } = await connectInvestigating();
-    expect((await callTool("vibehub_failure_investigation_report", { ...INVESTIGATION_REPORT, card: "card-1" })).json.error)
-      .toMatch(/not investigating/);
+    const { reportInvestigation, affectedCardId } = await connectInvestigating();
+    expect((await reportInvestigation({ card: affectedCardId })).json.error).toMatch(/not investigating/);
   });
 
   it("veredito desconhecido é recusado no schema", async () => {
-    const { callTool } = await connectInvestigating();
-    expect((await callTool("vibehub_failure_investigation_report", { ...INVESTIGATION_REPORT, verdict: "talvez" })).isError).toBe(true);
+    const { reportInvestigation } = await connectInvestigating();
+    expect((await reportInvestigation({ verdict: "talvez" })).isError).toBe(true);
   });
 
   const FIXING_PR_URL = "https://github.com/acme/vibehub/pull/459";
-  const FIXED_BY_PR_REPORT = { ...INVESTIGATION_REPORT, verdict: "vibehub_bug", fixedByPrUrl: FIXING_PR_URL };
+  const FIXED_BY_PR = { verdict: "vibehub_bug", fixedByPrUrl: FIXING_PR_URL };
 
   it.each([
     FIXING_PR_URL,
     "https://github.com/Acme/VibeHub/pull/459",
-  ])("PR do vibehub já mergeado no GitHub (%s) fica na conclusão como a correção da falha", async (prUrl) => {
-    const { callTool, failures, failureId, readPrState } = await connectInvestigating();
-    const answer = await callTool("vibehub_failure_investigation_report", { ...FIXED_BY_PR_REPORT, fixedByPrUrl: prUrl });
-    expect(answer.isError).toBe(false);
-    expect(readPrState).toHaveBeenCalledWith("investigation-card", prUrl);
-    expect((await failures.getPlatformFailure(failureId)).investigationReport?.fixedByPrUrl).toBe(prUrl);
+  ])("PR do vibehub já mergeado no GitHub (%s) fica na conclusão como a correção da falha, com a hora do merge", async (prUrl) => {
+    const { reportInvestigation, failures, failureId, readPull } = await connectInvestigating();
+    expect((await reportInvestigation({ ...FIXED_BY_PR, fixedByPrUrl: prUrl })).isError).toBe(false);
+    expect(readPull.mock.calls.map(([, owner, repo, number]) => [owner, repo, number])).toEqual([["acme", "vibehub", 459]]);
+    expect((await failures.getPlatformFailure(failureId)).investigationReport)
+      .toMatchObject({ fixedByPrUrl: prUrl, fixedByPrMergedAt: FIXING_PR_MERGED_AT });
+  });
+
+  it("lê o PR no GitHub com a conexão GitHub do card de investigação", async () => {
+    const { reportInvestigation, readPull } = await connectInvestigating();
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ login: "octocat", name: null, email: null }))));
+    onTestFinished(() => { vi.unstubAllGlobals(); });
+    const { connection } = await (await import("../services/github/client.js")).connect("personal", "ghp_token");
+    await reportInvestigation(FIXED_BY_PR);
+    expect(readPull).toHaveBeenCalledWith(connection.id, "acme", "vibehub", 459);
   });
 
   it.each([
-    { githubPrState: "OPEN" as const, error: /not merged/ },
-    { githubPrState: "CLOSED" as const, error: /not merged/ },
-    { githubPrState: null, error: /could not read .* GitHub connection/ },
-  ])("PR que o GitHub não mostra mergeado ($githubPrState) é recusado e a conclusão não é gravada", async ({ githubPrState, error }) => {
-    const { callTool, failures, failureId } = await connectInvestigating({ githubPrState });
-    expect((await callTool("vibehub_failure_investigation_report", FIXED_BY_PR_REPORT)).json.error).toMatch(error);
+    { githubState: "aberto", githubPull: { open: true, base: "main" }, error: /not merged/ },
+    { githubState: "fechado sem merge", githubPull: { open: false, base: "main" }, error: /not merged/ },
+    { githubState: "que o GitHub não acha", githubPull: null, error: /could not read .* GitHub connection/ },
+    { githubState: "mergeado em outro ramo", githubPull: { ...MERGED_INTO_MAIN, base: "feat/x" }, error: /merged into feat\/x, not into main/ },
+  ])("PR $githubState é recusado e a conclusão não é gravada", async ({ githubPull, error }) => {
+    const { reportInvestigation, failures, failureId } = await connectInvestigating({ githubPull });
+    expect((await reportInvestigation(FIXED_BY_PR)).json.error).toMatch(error);
     expect((await failures.getPlatformFailure(failureId)).investigationReport).toBeUndefined();
+  });
+
+  it("PR mergeado antes de a falha voltar, passada a carência do deploy, é recusado: ele não a corrigiu", async () => {
+    const { reportInvestigation, failures, failureId } = await connectInvestigating();
+    await failures.recordPlatformFailure({
+      source: "backend_error", component: "backend", symptom: "gate timed out", evidence: "mensagem: gate timed out",
+    }, FIXING_PR_MERGED_AT + failures.RESOLVED_GRACE_MS + 1);
+    expect((await reportInvestigation(FIXED_BY_PR)).json.error).toMatch(/after the PR was merged/);
+    expect((await failures.getPlatformFailure(failureId)).investigationReport).toBeUndefined();
+  });
+
+  it("bug já corrigido por PR de outro card: concluir o card de investigação, sem PR próprio, resolve a falha na hora daquele merge", async () => {
+    const { reportInvestigation, failures, failureId, investigationCardId } = await connectInvestigating();
+    await reportInvestigation(FIXED_BY_PR);
+    const { settleInvestigationOfCard } = await import("../services/platformFailures/investigation.js");
+    expect(await settleInvestigationOfCard(investigationCardId)).toMatchObject({ id: failureId, status: "resolved", resolvedAt: FIXING_PR_MERGED_AT });
+    expect(await failures.listActivePlatformFailures()).toEqual([]);
   });
 
   it.each([
@@ -222,27 +256,26 @@ describe("vibehub_failure_investigation_report", () => {
     { prUrl: "https://example.com/acme/vibehub/pull/459", selfRepo: "acme/vibehub" },
     { prUrl: FIXING_PR_URL, selfRepo: null },
   ])("PR fora do repositório do vibehub ($prUrl, projeto com $selfRepo) é recusado sem consultar o GitHub", async ({ prUrl, selfRepo }) => {
-    const { callTool, failures, failureId, readPrState } = await connectInvestigating({ selfRepo });
-    expect((await callTool("vibehub_failure_investigation_report", { ...FIXED_BY_PR_REPORT, fixedByPrUrl: prUrl })).json.error)
-      .toMatch(/vibehub repository/);
-    expect(readPrState).not.toHaveBeenCalled();
+    const { reportInvestigation, failures, failureId, readPull } = await connectInvestigating({ selfRepo });
+    expect((await reportInvestigation({ ...FIXED_BY_PR, fixedByPrUrl: prUrl })).json.error).toMatch(/vibehub repository/);
+    expect(readPull).not.toHaveBeenCalled();
     expect((await failures.getPlatformFailure(failureId)).investigationReport).toBeUndefined();
   });
 
   it.each([
-    { contradiction: "veredito não é bug", report: { ...FIXED_BY_PR_REPORT, verdict: "not_a_bug" } },
-    { contradiction: "veredito inconclusivo", report: { ...FIXED_BY_PR_REPORT, verdict: "inconclusive" } },
-    { contradiction: "pergunta ao dono", report: { ...FIXED_BY_PR_REPORT, pendingDecision: "Aumentar o prazo da entrega?" } },
-  ])("PR que corrigiu a falha junto com $contradiction é recusado, para nada sumir da lista do dono", async ({ report }) => {
-    const { callTool, failures, failureId, readPrState } = await connectInvestigating();
-    expect((await callTool("vibehub_failure_investigation_report", report)).json.error).toMatch(/fixedByPrUrl/);
-    expect(readPrState).not.toHaveBeenCalled();
+    { contradiction: "veredito não é bug", fields: { ...FIXED_BY_PR, verdict: "not_a_bug" } },
+    { contradiction: "veredito inconclusivo", fields: { ...FIXED_BY_PR, verdict: "inconclusive" } },
+    { contradiction: "pergunta ao dono", fields: { ...FIXED_BY_PR, pendingDecision: "Aumentar o prazo da entrega?" } },
+  ])("PR que corrigiu a falha junto com $contradiction é recusado, para nada sumir da lista do dono", async ({ fields }) => {
+    const { reportInvestigation, failures, failureId, readPull } = await connectInvestigating();
+    expect((await reportInvestigation(fields)).json.error).toMatch(/fixedByPrUrl/);
+    expect(readPull).not.toHaveBeenCalled();
     expect((await failures.getPlatformFailure(failureId)).investigationReport).toBeUndefined();
   });
 
   it("mascara token que o agente pôs no texto da conclusão", async () => {
-    const { callTool, failures, failureId } = await connectInvestigating();
-    await callTool("vibehub_failure_investigation_report", { ...INVESTIGATION_REPORT, cause: `token ghp_${"C".repeat(36)} vazou` });
+    const { reportInvestigation, failures, failureId } = await connectInvestigating();
+    await reportInvestigation({ cause: `token ghp_${"C".repeat(36)} vazou` });
     expect((await failures.getPlatformFailure(failureId)).investigationReport?.cause).not.toContain("C".repeat(36));
   });
 });

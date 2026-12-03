@@ -21,8 +21,8 @@ function backendReport(symptom: string, cardId?: string): PlatformFailureReport 
 
 const INVESTIGATION_REPORT = { verdict: "inconclusive" as const, conclusion: "c", howItHappened: "h", cause: "x", resolution: "r" };
 
-async function startInvestigation(failures: Awaited<ReturnType<typeof fresh>>, investigationCardId: string): Promise<string> {
-  const recorded = await failures.recordPlatformFailure(backendReport("driver gone"));
+async function startInvestigation(failures: Awaited<ReturnType<typeof fresh>>, investigationCardId: string, seenAt?: number): Promise<string> {
+  const recorded = await failures.recordPlatformFailure(backendReport("driver gone"), seenAt);
   await failures.claimPlatformFailureInvestigation(recorded!.id);
   await failures.setPlatformFailureInvestigationCard(recorded!.id, investigationCardId);
   return recorded!.id;
@@ -129,7 +129,7 @@ describe("registro de falhas da plataforma", () => {
       .toMatchObject({ status: "concluded_without_fix", investigationReport: { ...report, reportedAt: 5_000 } });
   });
 
-  it("investigação que aponta o PR já mergeado de outro card tira a falha da lista como resolvida, mesmo sem merge próprio", async () => {
+  it("conclusão gravada sem a hora do merge, como as anteriores a ela, ainda tira a falha da lista como resolvida na hora em que o card termina", async () => {
     const failures = await fresh();
     const failureId = await startInvestigation(failures, "fix-card");
     await failures.saveFailureInvestigationReport(
@@ -138,6 +138,40 @@ describe("registro de falhas da plataforma", () => {
     expect(await failures.settlePlatformFailureInvestigation("fix-card", { merged: false }, 6_000))
       .toMatchObject({ id: failureId, status: "resolved", resolvedAt: 6_000 });
     expect(await failures.listActivePlatformFailures()).toEqual([]);
+  });
+
+  const FIXED_BY_PR_REPORT = {
+    ...INVESTIGATION_REPORT, verdict: "vibehub_bug" as const, fixedByPrUrl: "https://github.com/acme/vibehub/pull/459", fixedByPrMergedAt: 4_000,
+  };
+
+  it("PR de outro card com a hora do merge conhecida resolve a falha na hora daquele merge", async () => {
+    const failures = await fresh();
+    const failureId = await startInvestigation(failures, "fix-card", 3_000);
+    await failures.saveFailureInvestigationReport("fix-card", FIXED_BY_PR_REPORT, 5_000);
+    expect(await failures.settlePlatformFailureInvestigation("fix-card", { merged: false }, 6_000))
+      .toMatchObject({ id: failureId, status: "resolved", resolvedAt: 4_000 });
+  });
+
+  it.each([
+    ["dentro da carência do deploy ainda era o código antigo no ar: o PR é aceito", 0, true],
+    ["passada a carência do deploy mostra que o PR não a corrigiu: ele é recusado", 1, false],
+  ])("falha vista depois do merge %s", async (_case, msAfterGrace, isAccepted) => {
+    const failures = await fresh();
+    const failureId = await startInvestigation(failures, "fix-card", 4_000 + failures.RESOLVED_GRACE_MS + msAfterGrace);
+    const saving = failures.saveFailureInvestigationReport("fix-card", FIXED_BY_PR_REPORT);
+    if (isAccepted) await saving;
+    else await expect(saving).rejects.toThrow(/after the PR was merged/);
+    expect((await failures.getPlatformFailure(failureId)).investigationReport?.fixedByPrMergedAt).toBe(isAccepted ? 4_000 : undefined);
+  });
+
+  it("falha que volta depois da carência do deploy, entre a conclusão e o fim do card, mostra que o PR não a corrigiu e continua na lista", async () => {
+    const failures = await fresh();
+    const failureId = await startInvestigation(failures, "fix-card", 3_000);
+    await failures.saveFailureInvestigationReport("fix-card", FIXED_BY_PR_REPORT, 5_000);
+    await failures.recordPlatformFailure(backendReport("driver gone"), 4_000 + failures.RESOLVED_GRACE_MS + 1);
+    expect(await failures.settlePlatformFailureInvestigation("fix-card", { merged: false }))
+      .toMatchObject({ id: failureId, status: "concluded_without_fix" });
+    expect((await failures.listActivePlatformFailures()).map((failure) => failure.id)).toEqual([failureId]);
   });
 
   it("investigação que conclui 'não é bug' sem decisão pendente tira o aviso da lista, que só volta se a falha se repetir depois de 7 dias", async () => {

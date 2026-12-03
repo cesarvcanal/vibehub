@@ -561,6 +561,20 @@ describe("readPull", () => {
     expect(url).toMatch(/\/repos\/octocat\/hello\/pulls\/7$/);
   });
 
+  it.each([
+    { state: "closed", merged_at: "2026-12-01T19:13:20Z", mergedAt: Date.parse("2026-12-01T19:13:20Z") },
+    { state: "closed", merged_at: null, mergedAt: undefined },
+    { state: "open", merged_at: null, mergedAt: undefined },
+  ])("PR $state com merged_at $merged_at diz quando foi mergeada", async ({ state, merged_at, mergedAt }) => {
+    const { gh } = await fresh();
+    stubIdentity("octocat");
+    await gh.connect("personal", "ghp_token");
+    vi.stubGlobal("fetch", vi.fn(async () => jsonResponse(row({ state, merged_at }))));
+    const pull = await gh.readPull("", "octocat", "hello", 7);
+    expect(pull?.mergedAt).toBe(mergedAt);
+    expect(pull && "mergedAt" in pull).toBe(mergedAt !== undefined);
+  });
+
   it("PR inexistente é null; outro erro do GitHub falha à vista", async () => {
     const { gh } = await fresh();
     stubIdentity("octocat");
