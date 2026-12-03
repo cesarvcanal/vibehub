@@ -167,6 +167,12 @@ export async function listActivePlatformFailuresOfCard(cardId: string): Promise<
   return (await listActivePlatformFailures()).filter((failure) => failure.affectedCardIds.includes(cardId));
 }
 
+export async function assertCardInvestigatesFailure(cardId: string): Promise<void> {
+  if (!findFailureInvestigatedBy(await store.load(), cardId)) {
+    throw new PlatformFailureStateError(`card ${cardId} is not investigating any platform failure`);
+  }
+}
+
 export async function getPlatformFailure(id: string): Promise<PlatformFailure> {
   return { ...findFailureIn(await store.load(), id) };
 }

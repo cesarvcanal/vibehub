@@ -219,6 +219,12 @@ describe("vibehub_failure_investigation_report", () => {
     expect((await failures.getPlatformFailure(failureId)).investigationReport?.fixedByPrMergedAt).toBe(MERGE_OF_452);
   });
 
+  it("card que não investiga falha nenhuma é recusado por isso, sem ler o PR no GitHub", async () => {
+    const { callTool, readPull } = await connectInvestigating({ pulls: MERGED_PR_452 });
+    expect((await callTool("vibehub_failure_investigation_report", { ...FIXED_BY_PR_REPORT, card: "card-1" })).json.error)
+      .toMatch(/not investigating/);
+    expect(readPull).not.toHaveBeenCalled();
+  });
 
   it.each([
     ["ainda aberto", { 452: { url: "https://github.com/acme/vibehub/pull/452" } }, /452.*not merged/],

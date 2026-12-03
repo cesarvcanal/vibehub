@@ -9,7 +9,7 @@ import type { MessageOrigin } from "../chat/provenance.js";
 import { getSettings } from "../settings/settings.js";
 import { redactSecrets } from "../../utils/redactSecrets.js";
 import {
-  PlatformFailureStateError, claimPlatformFailureInvestigation, getPlatformFailure, listActivePlatformFailures,
+  PlatformFailureStateError, assertCardInvestigatesFailure, claimPlatformFailureInvestigation, getPlatformFailure, listActivePlatformFailures,
   releasePlatformFailureInvestigation, saveFailureInvestigationReport,
   setPlatformFailureInvestigationCard, settlePlatformFailureInvestigation,
 } from "./platformFailures.js";
@@ -111,6 +111,7 @@ export async function reportFailureInvestigation(cardId: string, report: Investi
 
 async function readFixingPullRequestMergedAt(cardId: string, verdict: InvestigationVerdict, prNumber: number): Promise<number> {
   if (verdict !== "vibehub_bug") throw new Error(`a fixing PR only goes with the verdict vibehub_bug, not ${verdict}`);
+  await assertCardInvestigatesFailure(cardId);
   const card = await registry.getCard(cardId);
   if (!card) throw new Error(`card ${cardId} not found`);
   const project = await registry.getProject(card.projectId);
