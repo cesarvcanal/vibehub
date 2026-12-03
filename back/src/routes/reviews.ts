@@ -282,8 +282,7 @@ export async function reviewRoutes(app: FastifyInstance): Promise<void> {
 
   async function canSeeReview(review: Review, user: PublicUser | null): Promise<boolean> {
     if (!user) return false;
-    const roleIds = [review.authorUserId, review.reviewerUserId, review.mergerUserId, review.coauthorUserId];
-    if (roleIds.includes(user.id)) return true;
+    if (canMergeReview(review, user.id)) return true;
     const reviewCardIds = [review.cardId, review.hubCardId, review.reviewerCardId].filter((cardId): cardId is string => cardId !== undefined);
     const levels = await Promise.all(reviewCardIds.map((cardId) => cardLevel(user, cardId)));
     return levels.some((level) => level !== null);

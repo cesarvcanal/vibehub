@@ -1319,6 +1319,18 @@ describe("decidir, tentar de novo e cancelar", () => {
     },
   );
 
+  it("quem só vê o card do revisor enxerga a revisão: sem papel, recebe 403, e não 404", async () => {
+    const w = await world();
+    const review = await withQuestion(w);
+    const shared = await app.inject({
+      method: "POST", url: `/api/cards/${review.reviewerCardId}/shares`, headers: { cookie: w.owner.cookie },
+      payload: { userId: w.outro.id, level: "view" },
+    });
+    expect(shared.statusCode).toBe(200);
+    const res = await app.inject({ method: "POST", url: `/api/reviews/${review.id}/retry`, headers: { cookie: w.outro.cookie } });
+    expect(res.statusCode).toBe(403);
+  });
+
   it("só o revisor (ou um owner) decide; decisão fora da lista é 400", async () => {
     const w = await world();
     const review = await withQuestion(w);
