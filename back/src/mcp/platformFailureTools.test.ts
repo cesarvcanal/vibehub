@@ -11,7 +11,9 @@ const CARDS: Record<string, { id: string; projectId: string }> = {
   "investigation-card": { id: "investigation-card", projectId: "p-vibehub" },
 };
 
-async function connect({ configured = true, pulls = {} as Record<number, { url: string; mergedAt?: number }> } = {}) {
+interface PullStub { url: string; mergedAt?: number }
+
+async function connect({ configured = true, pulls = {} }: { configured?: boolean; pulls?: Record<number, PullStub> } = {}) {
   vi.resetModules();
   const dataDir = await mkdtemp(join(tmpdir(), "vibehub-platform-tools-"));
   onTestFinished(() => rm(dataDir, { recursive: true, force: true }));
@@ -22,7 +24,7 @@ async function connect({ configured = true, pulls = {} as Record<number, { url: 
   }));
   const readPull = vi.fn(async (_connectionId: unknown, _owner: string, _repo: string, number: number) => {
     const pull = pulls[number];
-    return pull ? { number, url: pull.url, open: pull.mergedAt === undefined, ...(pull.mergedAt === undefined ? {} : { mergedAt: pull.mergedAt }) } : null;
+    return pull ? { number, open: pull.mergedAt === undefined, ...pull } : null;
   });
   vi.doMock("../services/github/client.js", async (importOriginal) => ({
     ...(await importOriginal<typeof import("../services/github/client.js")>()),
