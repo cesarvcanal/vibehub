@@ -469,6 +469,12 @@ describe("ReviewPanel — o que mostra", () => {
       expect(post).toHaveBeenCalledWith("/reviews/r1/rounds");
     });
 
+    it("num impasse por falha antes de o revisor entregar a rodada, a dica diz que a mesma rodada roda de novo", async () => {
+      open("rev", review({ phase: "impasse", impasseReason: "relay_failed", round: 2, lastSubmitRound: 1 }));
+      await loaded();
+      expect(screen.getByText("Abre a rodada 2: os agentes leem o PR inteiro de novo, sem cancelar a revisão.")).toBeInTheDocument();
+    });
+
     it("com o autor corrigindo, o botão espera e diz por quê", async () => {
       open("rev", review({ phase: "fixing" }));
       await loaded();

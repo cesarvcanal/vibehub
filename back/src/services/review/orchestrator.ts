@@ -1351,12 +1351,12 @@ export async function requestFleetRound(reviewId: string, by: string): Promise<R
       throw new Error(`revisao_encerrada: a revisão está em ${review.phase}`);
     }
     if (merging.has(review.id)) throw new Error("merge_em_andamento: o PR está sendo mergeado");
-    const reviewerRoundSubmitted = review.phase === "reviewing" && review.lastSubmitRound === review.round;
-    if (review.phase !== "ready" && review.phase !== "impasse" && !reviewerRoundSubmitted) {
+    const reviewerDeliveredRound = review.lastSubmitRound === review.round;
+    const waitingForPeople = review.phase === "reviewing" && reviewerDeliveredRound;
+    if (review.phase !== "ready" && review.phase !== "impasse" && !waitingForPeople) {
       throw new Error(`rodada_em_andamento: a vez está com ${review.phase === "fixing" ? "o autor" : "o revisor"} na rodada ${review.round}`);
     }
-    review.lastSubmitRound = review.round;
-    review.round += 1;
+    if (reviewerDeliveredRound) review.round += 1;
     review.fullFleetRound = review.round;
     review.phase = "reviewing";
     review.approvePending = undefined;
@@ -1368,7 +1368,7 @@ export async function requestFleetRound(reviewId: string, by: string): Promise<R
   });
   cancelUsageResume(reviewId);
   logger.info({ audit: true, action: "review.fleet_round", review: reviewId, round: after.round, by }, "PR review: fleet round requested");
-  await relayReview(after, "reviewer", reviewerDeltaPrompt(after));
+  await relayReview(after, "reviewer", await promptFor(after, "reviewer"));
   return (await getReview(reviewId)) ?? after;
 }
 

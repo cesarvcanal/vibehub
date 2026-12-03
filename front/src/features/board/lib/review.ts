@@ -342,6 +342,10 @@ export interface ReviewActions {
 
 export type RerunAvailability = "open" | "waiting" | "hidden";
 
+export function nextFleetRound(review: Pick<Review, "round" | "lastSubmitRound">): number {
+  return review.lastSubmitRound === review.round ? review.round + 1 : review.round;
+}
+
 function rerunAvailabilityOf(canRerun: boolean, turnOpen: boolean): RerunAvailability {
   if (!canRerun) return "hidden";
   return turnOpen ? "waiting" : "open";
