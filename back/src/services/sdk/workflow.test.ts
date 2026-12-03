@@ -266,6 +266,7 @@ describe("watchCardWorkflows — a sondagem e suas travas", () => {
 
     it("sondagem que falha além da tolerância vira uma falha da plataforma, com o último erro", async () => {
       const { wf, capturedFailures } = await watchFailingProbe("c15");
+      runScript.mockRejectedValueOnce(new Error("container is restarting"));
       runScript.mockRejectedValue(new Error("host command timed out"));
       await vi.advanceTimersByTimeAsync(wf.WATCH_FAILURE_GRACE_MS + wf.WATCH_INTERVAL_MS * 3);
       expect(capturedFailures()).toEqual([expect.objectContaining({
