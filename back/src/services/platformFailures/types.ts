@@ -27,6 +27,7 @@ export interface FailureInvestigationReportInput {
 }
 
 export interface FailureInvestigationReport extends FailureInvestigationReportInput {
+  fixedByPrMergedAt?: number;
   reportedAt: number;
 }
 
