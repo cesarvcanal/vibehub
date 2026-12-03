@@ -24,7 +24,11 @@ async function connect({ configured = true, pulls = {} }: { configured?: boolean
   }));
   const readPull = vi.fn(async (_connectionId: unknown, _owner: string, _repo: string, number: number) => {
     const pull = pulls[number];
-    return pull ? { number, open: pull.mergedAt === undefined, ...pull } : null;
+    if (!pull) return null;
+    return {
+      number, title: `PR ${number}`, author: "alice", branch: `fix-${number}`, base: "main", fromFork: false, draft: false,
+      updatedAt: "2026-12-01T19:13:20Z", open: pull.mergedAt === undefined, ...pull,
+    };
   });
   vi.doMock("../services/github/client.js", async (importOriginal) => ({
     ...(await importOriginal<typeof import("../services/github/client.js")>()),
@@ -201,16 +205,20 @@ describe("vibehub_failure_investigation_report", () => {
     expect((await callTool("vibehub_failure_investigation_report", { ...INVESTIGATION_REPORT, verdict: "talvez" })).isError).toBe(true);
   });
 
-  const FIXED_BY_PR_REPORT = { ...INVESTIGATION_REPORT, verdict: "vibehub_bug", fixedByPr: 452 };
-  const MERGED_PR_452 = { 452: { url: "https://github.com/acme/vibehub/pull/452", mergedAt: 4_000 } };
+  const FIXED_BY_PR_REPORT = { ...INVESTIGATION_REPORT, verdict: "vibehub_bug", fixedByPrNumber: 452 };
+  const MERGE_OF_452 = Date.now();
+  const MERGED_PR_452 = { 452: { url: "https://github.com/acme/vibehub/pull/452", mergedAt: MERGE_OF_452 } };
 
-  it("bug já corrigido por um PR mergeado grava o PR conferido no GitHub do repositório do card", async () => {
+  it("bug já corrigido por um PR mergeado grava a hora do merge lida no GitHub do repositório do card, com a conexão GitHub do card", async () => {
     const { callTool, failures, failureId, readPull } = await connectInvestigating({ pulls: MERGED_PR_452 });
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ login: "octocat", name: null, email: null }))));
+    onTestFinished(() => { vi.unstubAllGlobals(); });
+    const { connection } = await (await import("../services/github/client.js")).connect("personal", "ghp_token");
     expect((await callTool("vibehub_failure_investigation_report", FIXED_BY_PR_REPORT)).isError).toBe(false);
-    expect(readPull).toHaveBeenCalledWith(undefined, "acme", "vibehub", 452);
-    expect((await failures.getPlatformFailure(failureId)).investigationReport?.fixedByPr)
-      .toEqual({ number: 452, url: "https://github.com/acme/vibehub/pull/452", mergedAt: 4_000 });
+    expect(readPull).toHaveBeenCalledWith(connection.id, "acme", "vibehub", 452);
+    expect((await failures.getPlatformFailure(failureId)).investigationReport?.fixedByPrMergedAt).toBe(MERGE_OF_452);
   });
+
 
   it.each([
     ["ainda aberto", { 452: { url: "https://github.com/acme/vibehub/pull/452" } }, /452.*not merged/],

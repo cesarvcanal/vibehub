@@ -52,8 +52,8 @@ describe("brief do card de investigação", () => {
     expect(mergeStep).toContain("vibehub_failure_investigation_report");
   });
 
-  it("bug já corrigido por um PR mergeado de outro card: grava o PR com fixedByPr e conclui sem PR novo", () => {
-    const alreadyFixedStep = buildInvestigationBrief(FAILURE).split("\n").find((line) => line.includes("fixedByPr")) ?? "";
+  it("bug já corrigido por um PR mergeado de outro card: grava o PR com fixedByPrNumber e conclui sem PR novo", () => {
+    const alreadyFixedStep = buildInvestigationBrief(FAILURE).split("\n").find((line) => line.includes("fixedByPrNumber")) ?? "";
     for (const expectedPart of ["já foi corrigido", "vibehub_bug", "vibehub_failure_investigation_report", "conclua o card sem PR"]) {
       expect(alreadyFixedStep).toContain(expectedPart);
     }

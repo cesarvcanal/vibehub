@@ -269,9 +269,9 @@ export async function settlePlatformFailureInvestigation(cardId: string, outcome
     if (outcome.merged) {
       failure.status = "resolved";
       failure.resolvedAt = now;
-    } else if (report?.fixedByPr) {
+    } else if (report?.fixedByPrMergedAt !== undefined && report.pendingDecision === undefined) {
       failure.status = "resolved";
-      failure.resolvedAt = report.fixedByPr.mergedAt;
+      failure.resolvedAt = report.fixedByPrMergedAt;
     } else if (isNotABugWithoutPendingDecision) {
       failure.status = "dismissed";
       failure.dismissedAt = now;

@@ -13,7 +13,7 @@ import {
   releasePlatformFailureInvestigation, saveFailureInvestigationReport,
   setPlatformFailureInvestigationCard, settlePlatformFailureInvestigation,
 } from "./platformFailures.js";
-import type { FailureInvestigationReportInput, FixingPullRequest, InvestigationVerdict, PlatformFailure, PlatformFailureStatus } from "./types.js";
+import type { FailureInvestigationReportInput, InvestigationVerdict, PlatformFailure, PlatformFailureStatus } from "./types.js";
 
 interface PlatformFailureInvestigation {
   failure: PlatformFailure;
@@ -68,7 +68,7 @@ export function buildInvestigationBrief(failure: PlatformFailure): string {
     ] : []),
     "",
     "## Ordem de trabalho",
-    "1. Confirme se é bug, reproduzindo com um teste que falha. Se NÃO for (comportamento esperado, erro do usuário, problema do provedor), explique o porquê aqui no chat, grave a conclusão com vibehub_failure_investigation_report, avise o dono com vibehub_notify e conclua o card sem PR. Com o veredito not_a_bug e sem decisão pendente, concluir o card tira a falha da lista do dono até ela se repetir depois de 7 dias. Se é bug do vibehub que já foi corrigido por um PR mergeado de outro card, grave a conclusão com vibehub_failure_investigation_report, veredito vibehub_bug e fixedByPr = o número desse PR, avise o dono e conclua o card sem PR: a falha sai da lista como resolvida.",
+    "1. Confirme se é bug, reproduzindo com um teste que falha. Se NÃO for (comportamento esperado, erro do usuário, problema do provedor), explique o porquê aqui no chat, grave a conclusão com vibehub_failure_investigation_report, avise o dono com vibehub_notify e conclua o card sem PR. Com o veredito not_a_bug e sem decisão pendente, concluir o card tira a falha da lista do dono até ela se repetir depois de 7 dias. Se é bug do vibehub que já foi corrigido por um PR mergeado de outro card, grave a conclusão com vibehub_failure_investigation_report, veredito vibehub_bug e fixedByPrNumber = o número desse PR, avise o dono e conclua o card sem PR: a falha sai da lista como resolvida.",
     "2. Sendo bug, corrija em TDD seguindo o AGENTS.md, inclusive o fechamento com simplificação e code review independentes.",
     "3. Abra o PR com vibehub_deliver sem `authorized`.",
     "4. Grave a conclusão com vibehub_failure_investigation_report e avise o dono quando o PR estiver pronto, com a review apta, e espere a ordem dele (a verificação verify:changed roda na hora do merge). Nunca mergeie por conta própria. Com a ordem, use vibehub_deliver com `authorized: true` e from = o id deste card e, mergeado, conclua este card com vibehub_move_cards (column `done`, from = o id deste card).",
@@ -92,10 +92,12 @@ export async function listPlatformFailuresAwaitingOwner(): Promise<PlatformFailu
   return activeFailures.filter((failure) => !isInvestigatedInOpenCard(failure));
 }
 
-type InvestigationConclusion = Omit<FailureInvestigationReportInput, "fixedByPr"> & { fixedByPr?: number };
+type InvestigationConclusion = Omit<FailureInvestigationReportInput, "fixedByPrMergedAt"> & { fixedByPrNumber?: number };
 
 export async function reportFailureInvestigation(cardId: string, report: InvestigationConclusion): Promise<PlatformFailure> {
-  const fixedByPr = report.fixedByPr === undefined ? undefined : await readFixingPullRequest(cardId, report.verdict, report.fixedByPr);
+  const fixedByPrMergedAt = report.fixedByPrNumber === undefined
+    ? undefined
+    : await readFixingPullRequestMergedAt(cardId, report.verdict, report.fixedByPrNumber);
   return await saveFailureInvestigationReport(cardId, {
     verdict: report.verdict,
     conclusion: redactSecrets(report.conclusion),
@@ -103,11 +105,11 @@ export async function reportFailureInvestigation(cardId: string, report: Investi
     cause: redactSecrets(report.cause),
     resolution: redactSecrets(report.resolution),
     ...(report.pendingDecision ? { pendingDecision: redactSecrets(report.pendingDecision) } : {}),
-    ...(fixedByPr ? { fixedByPr } : {}),
+    ...(fixedByPrMergedAt === undefined ? {} : { fixedByPrMergedAt }),
   });
 }
 
-async function readFixingPullRequest(cardId: string, verdict: InvestigationVerdict, prNumber: number): Promise<FixingPullRequest> {
+async function readFixingPullRequestMergedAt(cardId: string, verdict: InvestigationVerdict, prNumber: number): Promise<number> {
   if (verdict !== "vibehub_bug") throw new Error(`a fixing PR only goes with the verdict vibehub_bug, not ${verdict}`);
   const card = await registry.getCard(cardId);
   if (!card) throw new Error(`card ${cardId} not found`);
@@ -117,7 +119,7 @@ async function readFixingPullRequest(cardId: string, verdict: InvestigationVerdi
   const pull = await readPull(await cardConnectionId(card, project), owner, repo, prNumber);
   if (!pull) throw new Error(`PR #${prNumber} not found in ${project.repoFullName}`);
   if (pull.mergedAt === undefined) throw new Error(`PR #${prNumber} is not merged: only a merged PR fixes the failure`);
-  return { number: pull.number, url: pull.url, mergedAt: pull.mergedAt };
+  return pull.mergedAt;
 }
 
 export async function settleInvestigationOfCard(cardId: string): Promise<PlatformFailure | null> {
