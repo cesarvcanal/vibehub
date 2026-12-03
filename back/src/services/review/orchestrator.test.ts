@@ -8,6 +8,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { SendOpts, SendResult } from "../maestro/maestro.js";
 import type { PublicUser } from "../../auth/users.js";
 import type { MergeGate, SubmittedFinding } from "./model.js";
+import { MERGE_GATE_AUTO_RETRIES } from "./model.js";
 import type { PrReview } from "../maestro/deliver.js";
 
 /**
@@ -225,6 +226,7 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   loadedOrchestrator.module?.cancelHumanDecisionsNotices();
+  loadedOrchestrator.module?.cancelMergeGateRetries();
   loadedOrchestrator.module = null;
   for (const m of [
     "../maestro/maestro.js", "../board/actor.js", "../board/workspace.js", "../maestro/deliver.js",
@@ -3665,6 +3667,72 @@ describe("gate do merge rodado quando a revisão fica pronta", () => {
       expect(mergeSpy).not.toHaveBeenCalled();
       release();
       await vi.waitFor(() => expect(mergeSpy).toHaveBeenCalledWith(review.id, "u-merger", { auto: true }));
+    } finally {
+      off();
+    }
+  });
+
+  it("verificação que não rodou depois do Approve roda de novo sozinha, sem ninguém abrir o painel, e o merge automático sai", async () => {
+    const o = await load();
+    const { review } = await started(o);
+    const gateHeld = Promise.withResolvers<void>();
+    gateGate = gateHeld.promise;
+    const off = o.orch.startReviewOrchestrator({ graceMs: 0, mergeGateRetryMs: 20 });
+    try {
+      await o.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [], headSha: SHA1, summary: "limpo" });
+      await vi.waitFor(async () => expect((await o.store.getReview(review.id))?.mergeGate?.state).toBe("running"));
+      await o.registry.applyCardStatus(review.reviewerCardId, "working");
+      await o.events.observeCardStatus(review.reviewerCardId, "waiting", "working");
+      await o.registry.reportCardState(review.reviewerCardId, "ready", "PR #7 aprovado no GitHub");
+      await o.registry.applyCardStatus(review.reviewerCardId, "waiting");
+      await o.events.observeCardStatus(review.reviewerCardId, "working", "waiting", { state: "ready" });
+      await new Promise((r) => setTimeout(r, 40));
+      expect(mergeSpy).not.toHaveBeenCalled();
+      mergeGateVerdict.answer = { passed: false, output: NOT_RUN.output, notRun: true };
+      gateGate = null;
+      gateHeld.resolve();
+      await vi.waitFor(async () => expect((await o.store.getReview(review.id))?.log.some((event) => /não chegou a rodar/.test(event.text))).toBe(true));
+      mergeGateVerdict.answer = { passed: true, output: "`npm run verify:changed -- origin/dev` verde" };
+      await vi.waitFor(() => expect(mergeSpy).toHaveBeenCalledWith(review.id, "u-merger", { auto: true }));
+      expect((await o.store.getReview(review.id))?.mergeGate?.state).toBe("passed");
+    } finally {
+      off();
+    }
+  });
+
+  it("verificação que não rodou: enquanto espera a próxima tentativa, a situação diz que o painel tenta de novo sozinho, sem prometer o merge", async () => {
+    const o = await load();
+    const { review } = await started(o);
+    mergeGateVerdict.answer = { passed: false, output: NOT_RUN.output, notRun: true };
+    const off = o.orch.startReviewOrchestrator({ graceMs: 0, mergeGateRetryMs: 60_000 });
+    try {
+      await o.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [], headSha: SHA1, summary: "limpo" });
+      await vi.waitFor(() => expect(gateSpy).toHaveBeenCalledTimes(1));
+      await vi.waitFor(() => expect(o.orch.mergeGateRunning(review.id)).toBe(false));
+      const situation = o.orch.reviewToolAnswer((await o.store.getReview(review.id))!, "author", 1).next;
+      expect(situation).not.toMatch(/mergeia sozinho/);
+      expect(situation).toMatch(/^pronto, mas a verificação do merge não chegou a rodar no commit aprovado: o painel tenta de novo sozinho/);
+    } finally {
+      off();
+    }
+  });
+
+  it("verificação que não roda nas tentativas que o painel faz sozinho: para de tentar, e a situação diz que o merge espera alguém clicar em Mergear", async () => {
+    const o = await load();
+    const { author, review } = await started(o);
+    mergeGateVerdict.answer = { passed: false, output: NOT_RUN.output, notRun: true };
+    const off = o.orch.startReviewOrchestrator({ graceMs: 0, mergeGateRetryMs: 20 });
+    try {
+      await o.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [], headSha: SHA1, summary: "limpo" });
+      await vi.waitFor(() => expect(gateSpy).toHaveBeenCalledTimes(1 + MERGE_GATE_AUTO_RETRIES));
+      await vi.waitFor(() => expect(o.orch.mergeGateRunning(review.id)).toBe(false));
+      await new Promise((r) => setTimeout(r, 100));
+      expect(gateSpy).toHaveBeenCalledTimes(1 + MERGE_GATE_AUTO_RETRIES);
+      const situation = o.orch.reviewToolAnswer((await o.store.getReview(review.id))!, "author", 1).next;
+      expect(situation).not.toMatch(/mergeia sozinho|tenta de novo sozinho/);
+      expect(situation).toMatch(/o merge espera alguém clicar em Mergear/);
+      const lastNotice = (await messagesOn(o, author.id)).filter((notice) => /não chegou a rodar/.test(notice.text)).at(-1);
+      expect(lastNotice?.text).toMatch(/clicar em Mergear/);
     } finally {
       off();
     }

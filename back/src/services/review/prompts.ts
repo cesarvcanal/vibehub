@@ -635,9 +635,18 @@ export function mergeGateFailedReason(r: Review): string {
   return "os testes do merge falharam no commit aprovado — a IA do autor está corrigindo, e eles rodam de novo sozinhos";
 }
 
-export function mergeGateNotRunText(sha: string, output: string, opts: { rerunMinutes: number }): string {
+export function mergeGateNotRunText(sha: string, output: string, retry: MergeGateRetry): string {
   return `A verificação do merge não chegou a rodar no commit aprovado (${sha.slice(0, 7)}): ${clipLine(output, 300)}. ` +
-    `Não é teste vermelho; o painel da revisão aberto tenta de novo a cada ${opts.rerunMinutes} min, e o Mergear roda na hora.`;
+    `Não é teste vermelho; ${mergeGateNotRunNextStep(retry)}.`;
+}
+
+export type MergeGateRetry = { retriesOver: true } | { retriesOver: false; rerunMinutes: number };
+
+export function mergeGateNotRunNextStep(retry: MergeGateRetry): string {
+  if (retry.retriesOver) {
+    return `o painel já tentou de novo sozinho ${MERGE_GATE_AUTO_RETRIES} vezes e parou: o merge espera alguém clicar em Mergear, que roda a verificação na hora`;
+  }
+  return `o painel tenta de novo sozinho em ${retry.rerunMinutes} min, e o merge sai quando ela passar`;
 }
 
 export function authorMergeGatePrompt(r: Review): string {
