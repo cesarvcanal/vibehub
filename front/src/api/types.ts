@@ -1126,6 +1126,7 @@ export interface MergeGate {
   /** Past the automatic reruns: nothing runs it again without a person. */
   exhausted?: true;
   noVerifyScript?: true;
+  owner?: string;
 }
 
 export interface ReviewFleetAgent {

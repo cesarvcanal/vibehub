@@ -4,7 +4,7 @@ import { defuseUltraWords } from "../../utils/ultraWords.js";
 import { PR_ANALYSIS_WORKFLOW_PATH } from "./analysisWorkflow.js";
 import {
   actionableForAuthor, autoMergeEligible, waivedText, IMPASSE_ROUNDS, MAX_ROUNDS, MERGE_GATE_AUTO_RETRIES, pendingImprovements, pendingQuestions, roundOfMaxText, type Finding,
-  type FindingStatus, type HeadMovedCause, type HeadMovedFrom, type Review, type ReviewNews,
+  type FindingStatus, type HeadMovedCause, type HeadMovedFrom, type MergeGateRetry, type Review, type ReviewNews,
 } from "./model.js";
 import type { AnalysisFinding } from "./analysisModel.js";
 
@@ -640,11 +640,9 @@ export function mergeGateNotRunText(sha: string, output: string, retry: MergeGat
     `Não é teste vermelho; ${mergeGateNotRunNextStep(retry)}.`;
 }
 
-export type MergeGateRetry = { retriesOver: true } | { retriesOver: false; rerunMinutes: number };
-
 export function mergeGateNotRunNextStep(retry: MergeGateRetry): string {
   if (retry.retriesOver) {
-    return `o painel já tentou de novo sozinho ${MERGE_GATE_AUTO_RETRIES} vezes e parou: o merge espera alguém clicar em Mergear, que roda a verificação na hora`;
+    return `o painel já tentou de novo sozinho ${MERGE_GATE_AUTO_RETRIES} vezes: o merge espera alguém clicar em Mergear, que roda a verificação na hora`;
   }
   return `o painel tenta de novo sozinho em ${retry.rerunMinutes} min, e o merge sai quando ela passar`;
 }

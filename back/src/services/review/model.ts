@@ -124,6 +124,7 @@ export interface MergeGate {
   exhausted?: true;
   conflict?: true;
   noVerifyScript?: true;
+  owner?: string;
 }
 
 /**
@@ -131,6 +132,8 @@ export interface MergeGate {
  * failure. A cap so a test the AI cannot fix does not trap the runner in a loop.
  */
 export const MERGE_GATE_AUTO_RETRIES = 3;
+
+export type MergeGateRetry = { retriesOver: true } | { retriesOver: false; rerunMinutes: number };
 
 export function mergeGateFailedOnReviewedSha(review: Review): review is Review & { mergeGate: MergeGate } {
   return review.mergeGate?.sha === review.reviewedSha && review.mergeGate?.state === "failed";
