@@ -6,7 +6,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 
-interface PullStub { url: string; mergedAt?: number }
+interface PullStub { url: string; mergedAt?: number; base?: string }
 
 async function connect({ configured = true, pulls = {} }: { configured?: boolean; pulls?: Record<number, PullStub> } = {}) {
   vi.resetModules();
@@ -225,6 +225,7 @@ describe("vibehub_failure_investigation_report", () => {
   it.each([
     ["ainda aberto", { 452: { url: "https://github.com/acme/vibehub/pull/452" } }, /452.*not merged/],
     ["que o GitHub não conhece", {}, /452.*not found/],
+    ["mergeado num ramo que não é o do projeto", { 452: { ...MERGED_PR_452[452], base: "feat/x" } }, /452.*merged into feat\/x, not into main/],
   ])("PR %s é recusado dizendo o motivo, sem gravar a conclusão", async (_case, pulls, reason) => {
     const { reportInvestigation, failures, failureId } = await connectInvestigating({ pulls });
     expect((await reportInvestigation(FIXED_BY_PR)).json.error).toMatch(reason);

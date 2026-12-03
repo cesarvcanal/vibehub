@@ -120,6 +120,9 @@ async function readFixingPullRequestMergedAt(cardId: string, verdict: Investigat
   const pull = await readPull(await cardConnectionId(card, project), owner, repo, prNumber);
   if (!pull) throw new Error(`PR #${prNumber} not found in ${project.repoFullName}`);
   if (pull.mergedAt === undefined) throw new Error(`PR #${prNumber} is not merged: only a merged PR fixes the failure`);
+  if (pull.base !== project.baseBranch) {
+    throw new Error(`PR #${prNumber} was merged into ${pull.base}, not into ${project.baseBranch}: the fix is not live`);
+  }
   return pull.mergedAt;
 }
 
