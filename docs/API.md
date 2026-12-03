@@ -188,16 +188,13 @@ commits). The AI that did the work sends the documentation with the delivery:
 - `title`, and `body` — markdown with the headings Contexto, Problema identificado, Objetivo, Solução
   implementada, Detalhamento técnico, Comportamento esperado, Impactos, Testes e validações, Pontos de
   atenção, Conformidade com as regras do repositório (English equivalents are accepted, such as
-  Compliance);
-- `comments` — `[{ path, line, body, side?, startLine? }]`, one per relevant block of the diff, each
-  120 to 8 000 characters (what changed, why, how, responsibility, impact, rules).
+  Compliance).
 
-A NEW PR needs all three. Invalid documentation is refused before anything runs; missing documentation
+A NEW PR needs both. Invalid documentation is refused before anything runs; missing documentation
 with no open PR pushes the branch and stops at `{ reason: "undocumented" }`. An open PR is reused, and
-rewritten (`gh pr edit`) when a title or body comes along. The comments go up before the gate as ONE
-`COMMENT` review pinned to the pushed commit, skipping those already on the PR (same file and text);
-GitHub refusing them (a line outside the diff) answers `{ reason: "comments_failed", prUrl }` and
-nothing is merged. The answer carries `comments: { posted, skipped }`.
+rewritten (`gh pr edit`) when a title or body comes along. The author explains the change only in the
+body: the deliver posts nothing on the diff lines, which GitHub counts as unresolved conversations and
+which are left to the review's findings.
 
 ### The card's base is where its PR goes
 

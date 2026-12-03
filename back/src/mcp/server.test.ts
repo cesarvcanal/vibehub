@@ -97,21 +97,23 @@ describe("MCP server instructions (the maestro persona)", () => {
     expect(INSTRUCTIONS).toMatch(/vibehub_deliver[^.]*already runs the gate/i);
   });
 
-  it("toda entrega de PR é documentação: o vibehub_deliver pede título, corpo e comentários", () => {
+  it("toda entrega de PR é documentação: o vibehub_deliver pede título e corpo, sem comentários no diff", () => {
     // Guideline of 2026-11-09: "isso precisa ser em qualquer PR de qualquer repositório, pois a tool de
     // abrir PR não tá boa a explicação e contexto nela" — the deliver opened with --fill (the list of commits).
     const server = createMcpServer("test") as unknown as {
       _registeredTools?: Record<string, { description?: string; inputSchema?: { shape?: Record<string, unknown> } }>;
     };
     const deliver = server._registeredTools?.["vibehub_deliver"];
-    expect(Object.keys(deliver?.inputSchema?.shape ?? {})).toEqual(expect.arrayContaining(["title", "body", "comments"]));
+    expect(Object.keys(deliver?.inputSchema?.shape ?? {})).toEqual(expect.arrayContaining(["title", "body"]));
+    expect(Object.keys(deliver?.inputSchema?.shape ?? {})).not.toContain("comments");
     expect(deliver?.description).toContain("EVERY PR IS DOCUMENTATION");
+    expect(deliver?.description).toContain("never comments on the diff lines");
   });
 
   it("a persona leva o padrão a PR aberto à mão, em qualquer repositório", () => {
     expect(INSTRUCTIONS).toContain("Every pull request is documentation");
     expect(INSTRUCTIONS).toContain("--body-file");
-    expect(INSTRUCTIONS).toMatch(/pulls\/<n>\/reviews/);
+    expect(INSTRUCTIONS).toContain("the author never comments on diff lines");
     expect(INSTRUCTIONS).toContain("never `--fill`");
   });
 
