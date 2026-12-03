@@ -7,8 +7,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { SendOpts, SendResult } from "../maestro/maestro.js";
 import type { PublicUser } from "../../auth/users.js";
-import type { MergeGate, SubmittedFinding } from "./model.js";
-import { MERGE_GATE_AUTO_RETRIES } from "./model.js";
+import { MERGE_GATE_AUTO_RETRIES, type MergeGate, type SubmittedFinding } from "./model.js";
 import type { PrReview } from "../maestro/deliver.js";
 
 /**
@@ -3686,7 +3685,7 @@ describe("gate do merge rodado quando a revisão fica pronta", () => {
       await o.registry.reportCardState(review.reviewerCardId, "ready", "PR #7 aprovado no GitHub");
       await o.registry.applyCardStatus(review.reviewerCardId, "waiting");
       await o.events.observeCardStatus(review.reviewerCardId, "working", "waiting", { state: "ready" });
-      await new Promise((r) => setTimeout(r, 40));
+      await new Promise((resolve) => setTimeout(resolve, 40));
       expect(mergeSpy).not.toHaveBeenCalled();
       mergeGateVerdict.answer = { passed: false, output: NOT_RUN.output, notRun: true };
       gateGate = null;
@@ -3726,7 +3725,7 @@ describe("gate do merge rodado quando a revisão fica pronta", () => {
       await o.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [], headSha: SHA1, summary: "limpo" });
       await vi.waitFor(() => expect(gateSpy).toHaveBeenCalledTimes(1 + MERGE_GATE_AUTO_RETRIES));
       await vi.waitFor(() => expect(o.orch.mergeGateRunning(review.id)).toBe(false));
-      await new Promise((r) => setTimeout(r, 100));
+      await new Promise((resolve) => setTimeout(resolve, 100));
       expect(gateSpy).toHaveBeenCalledTimes(1 + MERGE_GATE_AUTO_RETRIES);
       const situation = o.orch.reviewToolAnswer((await o.store.getReview(review.id))!, "author", 1).next;
       expect(situation).not.toMatch(/mergeia sozinho|tenta de novo sozinho/);
@@ -3744,7 +3743,7 @@ describe("gate do merge rodado quando a revisão fica pronta", () => {
     await o.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [], headSha: SHA1, summary: "limpo" });
     await vi.waitFor(async () => expect((await o.store.getReview(review.id))?.mergeGate?.state).toBe("passed"));
     await o.registry.reportCardState(review.reviewerCardId, "ready", "PR #7 aprovado no GitHub");
-    await o.store.mutateReview(review.id, (r) => { r.mergeGate = { sha: SHA1, state: "running", at: 1 }; });
+    await o.store.mutateReview(review.id, (stored) => { stored.mergeGate = { sha: SHA1, state: "running", at: 1 }; });
     gateSpy.mockClear();
     mergeSpy.mockClear();
     const off = o.orch.startReviewOrchestrator({ graceMs: 0 });

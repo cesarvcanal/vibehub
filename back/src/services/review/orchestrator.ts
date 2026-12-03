@@ -516,9 +516,9 @@ function readMergeGateRetry(attempts: number): MergeGateRetry {
   return attempts > MERGE_GATE_AUTO_RETRIES ? { retriesOver: true } : { retriesOver: false, rerunMinutes: mergeGateRetries.delayMs / 60_000 };
 }
 
-function readMergeGateNotRunRetry(r: Review): MergeGateRetry | undefined {
-  const notRun = mergeGateNotRunAt.get(r.id);
-  if (!notRun || notRun.sha !== r.reviewedSha || r.mergeGate?.sha === r.reviewedSha) return undefined;
+function readMergeGateNotRunRetry(review: Review): MergeGateRetry | undefined {
+  const notRun = mergeGateNotRunAt.get(review.id);
+  if (!notRun || notRun.sha !== review.reviewedSha || review.mergeGate?.sha === review.reviewedSha) return undefined;
   return readMergeGateRetry(notRun.attempts);
 }
 
@@ -605,7 +605,7 @@ async function runMergeGate(r: Review, sha: string, opts: { again?: boolean; by?
     };
   });
   const verdict = await readMergeVerdict(r, sha);
-  if (verdict.notRun) return await clearMergeGateAfterNotRun(r.id, sha, verdict, opts.by);
+  if (verdict.notRun) return clearMergeGateAfterNotRun(r.id, sha, verdict, opts.by);
   mergeGateNotRunAt.delete(r.id);
   const outcome = { landed: false };
   const sameFailureKind = previous?.conflict === verdict.conflict;
