@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, onTestFinished, vi } from "vitest";
+import type { LogLine } from "../../utils/logger.js";
 
 const runScript = vi.fn(async () => ({ stdout: "[]", stderr: "" }));
 
@@ -241,7 +242,7 @@ describe("watchCardWorkflows — a sondagem e suas travas", () => {
       const wf = await load();
       const { onLogLine } = await import("../../utils/logger.js");
       const { isPlatformFailureLogLine } = await import("../platformFailures/backendError.js");
-      const loggedLines: import("../../utils/logger.js").LogLine[] = [];
+      const loggedLines: LogLine[] = [];
       onTestFinished(onLogLine("info", (line) => loggedLines.push(line)));
       onTestFinished(() => wf.resetWorkflowWatchesForTesting());
       const running = { stdout: probe([{ runId: "wf_a", at: 1, agents: [AGENT()] }]), stderr: "" };
