@@ -3265,7 +3265,20 @@ describe("ferramentas MCP", () => {
     })).text);
 
     expect(answer.ignored).toEqual([{ id: "f1", title: "token vaza no log", reason: "outside_fixing_round" }]);
-    expect(answer.next).toMatch(/push seu que mude o diff do PR volta ao revisor numa conferência extra quando o seu turno terminar/);
+    expect(answer.next).toBe(
+      "impasse: 3 rodadas com bloqueante aberto ou contestado; o revisor humano decide cada item travado; " +
+        "um push seu que mude o diff do PR volta ao revisor numa conferência extra quando o seu turno terminar",
+    );
+  });
+
+  it("o aviso automático do impasse por rodadas não convida a IA do autor a empurrar: sem teto de conferências extras, as duas IAs ficariam num vai e vem", async () => {
+    const o = await load();
+    const { author } = await stuckOnRounds(o);
+
+    const impasseNews = readTextsSentTo(author.id).at(-1);
+
+    expect(impasseNews).toContain("Situação: impasse: 3 rodadas com bloqueante aberto ou contestado; o revisor humano decide cada item travado");
+    expect(impasseNews).not.toMatch(/push/);
   });
 
   it.each([

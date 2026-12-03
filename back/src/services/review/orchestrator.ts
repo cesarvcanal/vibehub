@@ -1924,7 +1924,10 @@ export function readAuthorAnswerOutcome(review: Review, since: number, answeredI
  */
 export function reviewToolAnswer(r: Review, side: Side, askedRound: number): Record<string, unknown> {
   const registered = side === "reviewer" ? r.lastSubmitRound === askedRound : r.lastRespondRound === askedRound;
-  const next = describeNextStep(r, side);
+  const authorPushReopens = side === "author" && r.phase === "impasse" && reopensOnNewHead(r);
+  const next = authorPushReopens
+    ? `${describeNextStep(r, side)}; um push seu que mude o diff do PR volta ao revisor numa conferência extra quando o seu turno terminar`
+    : describeNextStep(r, side);
   const sinceAnswer = side === "author" ? readReviewNewsSince(r, readLastAuthorAnswerAt(r)) : undefined;
   return {
     review: r.id, registered, phase: r.phase, round: r.round,
@@ -1951,13 +1954,7 @@ function describeNextStep(r: Review, side: Side): string {
     if (r.mergeAuthorized) return "pronto para o merge humano (sugestão pedida ao autor ainda em pé); ninguém mergeia daqui";
     return "pronto para o merge humano (há sugestão em aberto); ninguém mergeia daqui";
   }
-  if (r.phase === "impasse") {
-    const impasse = `impasse: ${impasseText(r.impasseReason)}`;
-    if (side === "author" && reopensOnNewHead(r)) {
-      return `${impasse}; um push seu que mude o diff do PR volta ao revisor numa conferência extra quando o seu turno terminar`;
-    }
-    return impasse;
-  }
+  if (r.phase === "impasse") return `impasse: ${impasseText(r.impasseReason)}`;
   return `revisão encerrada (${r.phase})`;
 }
 
