@@ -205,7 +205,7 @@ const analysisReportFields = z.object({
   sinceSha: z.string().regex(HEAD_SHA_RE, "the full sha the fleet started from").optional()
     .describe("round 2+: the sinceSha the fleet actually used; omit when it read the whole PR"),
   deliveredSha: z.string().regex(HEAD_SHA_RE, "the full sha of the head you delivered").optional()
-    .describe("required on `done`: git rev-parse HEAD after your last vibehub_deliver (the analysed sha when nothing was fixed)"),
+    .describe("required on `done`: git rev-parse HEAD after your last vibehub_deliver (the analysed sha when no commit was delivered)"),
 });
 
 export const analysisReportInput = analysisReportFields.superRefine((report, ctx) => {

@@ -426,6 +426,18 @@ describe("prompt da análise de PR", () => {
     expect(text).toMatch(/stage: "done"[^\n]*"fixed" e o commit, "fixed" e prDescriptionChange/);
   });
 
+  it("a entrega não contradiz a correção na descrição: o deliver vai sem body para não reescrever a descrição inteira", async () => {
+    const { analysisPrompt } = await import("./prompts.js");
+    const text = analysisPrompt(input);
+    expect(text).not.toContain("a descrição do PR é do autor");
+    expect(text).toMatch(/sem title nem body \(o deliver reescreveria a descrição inteira do autor; o achado da descrição se corrige como no passo 5\)/);
+  });
+
+  it("só a descrição corrigida, sem commit novo, entrega como deliveredSha o sha do passo 1", async () => {
+    const { analysisPrompt } = await import("./prompts.js");
+    expect(analysisPrompt(input)).toContain("o sha do passo 1 se nenhum commit foi entregue");
+  });
+
   it("dúvida respondida sem mudança de código fecha como decided, com a decisão da pessoa, num novo relatório done", async () => {
     const { analysisPrompt } = await import("./prompts.js");
     const text = analysisPrompt(input);
