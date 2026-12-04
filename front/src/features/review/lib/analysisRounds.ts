@@ -1,4 +1,4 @@
-import type { AnalysisReport, AnalysisTimelineEntry } from "@/api/types";
+import type { AnalysisConversation, AnalysisReport, AnalysisRoundRequest, AnalysisTimelineEntry } from "@/api/types";
 import { apiErrorMessage } from "@/lib/apiError";
 import type { Translate } from "@/i18n";
 
@@ -25,6 +25,40 @@ export function roundTally(report: Pick<AnalysisReport, "findings">): { fixed: n
 export function roundCommits(report: Pick<AnalysisReport, "analysedSha" | "sinceSha">): string {
   const analysed = report.analysedSha.slice(0, SHORT_SHA_LENGTH);
   return report.sinceSha ? `${report.sinceSha.slice(0, SHORT_SHA_LENGTH)}..${analysed}` : analysed;
+}
+
+export interface AnalysisConversationRounds {
+  gatheringRound: number | undefined;
+  conversationRound: number;
+  conversationOfAskedRound: boolean;
+}
+
+export function conversationPredatesAskedRound(
+  conversation: Pick<AnalysisConversation, "finished" | "items">, askedRound: Pick<AnalysisRoundRequest, "at"> | undefined,
+): boolean {
+  if (!askedRound) return false;
+  const spokeAfterAsk = conversation.items.some((item) => item.at >= askedRound.at);
+  if (spokeAfterAsk) return false;
+  const newFleetNotTalkingYet = !conversation.finished && conversation.items.length === 0;
+  return !newFleetNotTalkingYet;
+}
+
+export function analysisConversationRounds(
+  analysis: Pick<AnalysisReport, "round" | "nextRound"> | undefined,
+  fleetMayRun: boolean,
+  conversation: Pick<AnalysisConversation, "finished" | "items"> | null | undefined,
+): AnalysisConversationRounds {
+  const reportedRound = analysis ? reportRound(analysis) : 1;
+  const askedRound = analysis?.nextRound;
+  const shownPredatesAskedRound = conversation ? conversationPredatesAskedRound(conversation, askedRound) : false;
+  const fleetMayStillCome = (analysis === undefined || askedRound !== undefined) && fleetMayRun;
+  const awaitsFleet = conversation !== undefined && fleetMayStillCome && (conversation === null || shownPredatesAskedRound);
+  const conversationOfAskedRound = askedRound !== undefined && Boolean(conversation) && !shownPredatesAskedRound;
+  return {
+    gatheringRound: awaitsFleet ? askedRound?.round ?? reportedRound : undefined,
+    conversationRound: conversationOfAskedRound && askedRound ? askedRound.round : reportedRound,
+    conversationOfAskedRound,
+  };
 }
 
 export function currentRoundSteps(timeline: AnalysisTimelineEntry[], report: Pick<AnalysisReport, "analysedSha">): AnalysisTimelineEntry[] {
