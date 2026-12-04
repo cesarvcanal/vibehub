@@ -174,14 +174,11 @@ export const analysisFinding = z.discriminatedUnion("status", [
   if (finding.severity === "blocking" && !finding.proof?.ref.trim()) {
     ctx.addIssue({ code: "custom", path: ["proof"], message: "a blocking finding needs proof: failing_test, rule or scenario with ref" });
   }
-}).transform((finding, ctx): AnalysisFinding => {
+}).transform((finding): AnalysisFinding => {
   if (finding.status !== "fixed") return finding;
   const { commit: _commit, prDescriptionChange: _change, ...fixedFinding } = finding;
   const fixedBy = readFixedBy(finding);
-  if (!fixedBy) {
-    ctx.addIssue({ code: "custom", path: ["commit"], message: FIXED_WITHOUT_ONE_FIX });
-    return z.NEVER;
-  }
+  if (!fixedBy) throw new Error(`invariant broken: the refinement refuses this finding before the transform (${FIXED_WITHOUT_ONE_FIX})`);
   return { ...fixedFinding, ...fixedBy };
 });
 
