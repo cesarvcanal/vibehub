@@ -52,13 +52,33 @@ describe("entrada da vibehub_analysis_report", () => {
   it("achado corrigido sem o commit que o corrige é recusado, com a mensagem que diz o que falta", () => {
     const withoutCommit = analysisReportInput.safeParse({ ...base, stage: "done", findings: [{ ...blocking, status: "fixed" }] });
     expect(withoutCommit.success).toBe(false);
-    expect(withoutCommit.error?.issues.map((issue) => issue.message)).toContain("a fixed finding needs the sha of the commit that fixes it");
+    expect(withoutCommit.error?.issues.map((issue) => issue.message)).toContain(
+      "a fixed finding needs the sha of the commit that fixes it, or prDescriptionChange when the fix is only in the PR description: one of the two",
+    );
     expect(analysisReportInput.safeParse({ ...base, stage: "done", findings: [{ ...blocking, status: "fixed", commit: "abc1234" }] }).success).toBe(true);
+  });
+  it("bloqueante corrigido só na descrição do PR fecha como corrigido, com o que mudou no texto e sem commit", () => {
+    const fixedInDescription = { ...blocking, status: "fixed", prDescriptionChange: "a seção Testes passou a citar o comando rodado" };
+    const parsed = analysisReportInput.parse({ ...base, stage: "done", findings: [fixedInDescription] });
+    expect(parsed.findings[0]).toMatchObject({ status: "fixed", prDescriptionChange: "a seção Testes passou a citar o comando rodado" });
+    expect(parsed.findings[0]).not.toHaveProperty("commit");
+  });
+  it.each([
+    ["sem commit nem mudança na descrição", {}],
+    ["com mudança na descrição em branco", { prDescriptionChange: "  " }],
+    ["com commit e mudança na descrição ao mesmo tempo", { commit: "abc1234", prDescriptionChange: "o texto" }],
+  ])("achado corrigido %s é recusado", (_case, fixedBy) => {
+    const parsed = analysisReportInput.safeParse({ ...base, stage: "done", findings: [{ ...blocking, status: "fixed", ...fixedBy }] });
+    expect(parsed.success).toBe(false);
+    expect(parsed.error?.issues.map((issue) => issue.message)).toContain(
+      "a fixed finding needs the sha of the commit that fixes it, or prDescriptionChange when the fix is only in the PR description: one of the two",
+    );
   });
   it("a recusa do achado decidido fora de dúvida diz o que fazer com cada classe", () => {
     const decidedBlocking = analysisReportInput.safeParse({ ...base, stage: "done", findings: [{ ...blocking, status: "decided", decision: "deixa" }] });
     expect(decidedBlocking.error?.issues.map((issue) => issue.message)).toContain(
-      "only a question is decided: a blocking or an improvement is fixed with its commit or stays open, a suggestion stays open",
+      "only a question is decided: a blocking or an improvement is fixed (with its commit, or prDescriptionChange " +
+        "when the fix is only in the PR description) or stays open, a suggestion stays open",
     );
   });
   it("dúvida decidida sem a decisão é recusada com a mensagem que diz o que falta", () => {

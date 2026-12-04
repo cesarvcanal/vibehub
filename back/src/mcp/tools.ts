@@ -24,7 +24,7 @@ import { recordAnalysisReport } from "../services/review/analysisReport.js";
 import { requestAnalysisRound } from "../services/review/analysis.js";
 import {
   ANALYSIS_DIMENSIONS, ANALYSIS_SEVERITIES, ANALYSIS_STAGES, ANALYSIS_STEP_KINDS, DIMENSION_RUN_STATUSES, RECHECK_OUTCOMES,
-  type AnalysisStepInput,
+  type AnalysisFinding, type AnalysisStepInput,
 } from "../services/review/analysisModel.js";
 import { recordAnalysisStep } from "../services/review/analysisTimeline.js";
 import { ok, fail } from "./toolResult.js";
@@ -136,14 +136,17 @@ export const analysisFindingFields = z.object({
     .describe("an inherited finding's round of origin: send it back exactly as the stored report has it"),
 });
 
-const FIXED_WITHOUT_COMMIT = "a fixed finding needs the sha of the commit that fixes it";
+const FIXED_WITHOUT_ONE_FIX =
+  "a fixed finding needs the sha of the commit that fixes it, or prDescriptionChange when the fix is only in the PR description: one of the two";
 const DECIDED_WITHOUT_DECISION = "a decided question needs the person's decision, in one sentence";
 
 export const analysisFinding = z.discriminatedUnion("status", [
   analysisFindingFields.extend({ status: z.literal("open") }),
   analysisFindingFields.extend({
     status: z.literal("fixed"),
-    commit: z.string({ required_error: FIXED_WITHOUT_COMMIT }).trim().min(1, FIXED_WITHOUT_COMMIT).max(80),
+    commit: z.string().trim().max(80).optional(),
+    prDescriptionChange: z.string().trim().max(500).optional()
+      .describe("instead of commit, when the fix is only in the PR description: what changed in its text, in one sentence"),
   }),
   analysisFindingFields.extend({
     status: z.literal("decided"),
@@ -155,12 +158,20 @@ export const analysisFinding = z.discriminatedUnion("status", [
   if (finding.status === "decided" && finding.severity !== "question") {
     ctx.addIssue({
       code: "custom", path: ["status"],
-      message: "only a question is decided: a blocking or an improvement is fixed with its commit or stays open, a suggestion stays open",
+      message: "only a question is decided: a blocking or an improvement is fixed (with its commit, or prDescriptionChange " +
+        "when the fix is only in the PR description) or stays open, a suggestion stays open",
     });
   }
   if (finding.severity === "blocking" && !finding.proof?.ref.trim()) {
     ctx.addIssue({ code: "custom", path: ["proof"], message: "a blocking finding needs proof: failing_test, rule or scenario with ref" });
   }
+}).transform((finding, ctx): AnalysisFinding => {
+  if (finding.status !== "fixed") return finding;
+  const { commit, prDescriptionChange, ...fixedFinding } = finding;
+  if (commit && !prDescriptionChange) return { ...fixedFinding, commit };
+  if (prDescriptionChange && !commit) return { ...fixedFinding, prDescriptionChange };
+  ctx.addIssue({ code: "custom", path: ["commit"], message: FIXED_WITHOUT_ONE_FIX });
+  return z.NEVER;
 });
 
 const analysisReportFields = z.object({
@@ -856,7 +867,8 @@ export function registerMaestroTools(server: McpServer, actor: string): void {
         "card may call it (`card` = YOUR OWN $VIBEHUB_CARD_ID). Order: `fleet_unavailable` (with `unavailableReason`) " +
         "only when the Workflow could not run and nothing was recorded yet; `analysed` ONCE, right after the fleet's " +
         "judgment; `done` at the end with the SAME headSha, dimensions and findings as `analysed` (same severity and " +
-        "dimension), changing only each finding's status (fixed + commit, decided + decision (a question the person " +
+        "dimension), changing only each finding's status (fixed + commit, fixed + prDescriptionChange when the fix was " +
+        "only in the PR description, decided + decision (a question the person " +
         "answered without asking for a change), or open), plus `deliveredSha` (git rev-parse HEAD after your last " +
         "vibehub_deliver); after the person answers, or after any fix delivered later, `done` is sent again. In a new " +
         "round (vibehub_analysis_round), `analysed` carries `round` and the `sinceSha` the fleet used. Out of " +
