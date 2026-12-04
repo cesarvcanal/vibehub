@@ -5,8 +5,8 @@ import { apiReject, renderApp, setupState } from "@/test/render";
 import { AnalysisPanel } from "./AnalysisPanel";
 import { LANGUAGE_KEY, setLanguage } from "@/i18n";
 import {
-  ANALYSIS_DIMENSIONS, type AnalysisConversation, type AnalysisConversationResponse, type AnalysisReadModel, type AnalysisReport, type AnalysisTimelineEntry,
-  type AnalysisTimelineEvent, type CardAnalysisResponse,
+  ANALYSIS_DIMENSIONS, type AnalysisConversation, type AnalysisConversationResponse, type AnalysisFinding, type AnalysisReadModel,
+  type AnalysisReport, type AnalysisTimelineEntry, type AnalysisTimelineEvent, type CardAnalysisResponse,
 } from "@/api/types";
 import type { CardState, CardStateKind } from "@/features/board/lib/board";
 
@@ -136,6 +136,18 @@ describe("painel da análise de PR", () => {
     const questions = screen.getByRole("region", { name: "Dúvidas" });
     expect(within(questions).getByText("esperando decisão")).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Sugestões" })).not.toBeInTheDocument();
+  });
+
+  it("bloqueante corrigido só na descrição do PR diz o que mudou no texto, no lugar do commit", async () => {
+    const descriptionFix: AnalysisFinding = {
+      id: "f2", severity: "blocking", dimension: "repoRules", status: "fixed",
+      prDescriptionChange: "a seção Testes passou a citar o comando rodado",
+      title: "A descrição do PR não diz como foi testado", problem: "Quem revisa não sabe o que foi verificado.",
+      proof: { kind: "rule", ref: "AGENTS.md §14" }, fix: "Citar o comando na seção Testes.",
+    };
+    await renderReportTab(readModel(doneReport({ findings: [descriptionFix] }), "apt"));
+    const blockers = await screen.findByRole("region", { name: "Bloqueantes" });
+    expect(within(blockers).getByText("corrigido na descrição do PR: a seção Testes passou a citar o comando rodado")).toBeInTheDocument();
   });
 
   it("dúvida que a pessoa decidiu mostra a decisão dela no lugar de \"esperando decisão\" e sai da contagem de dúvidas abertas", async () => {

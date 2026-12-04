@@ -807,6 +807,9 @@ export function analysisPrompt(a: AnalysisInput): string {
       "até a pessoa responder e os bloqueantes ficariam parados esperando. suggestion: só no resumo.",
     `   O painel mostra a correção ao vivo: antes de mexer em cada achado, chame vibehub_analysis_step com ${reportTarget}, ` +
       'kind: "fixing" e findingId; logo depois do commit dele, a mesma ferramenta com kind: "fixed", findingId e commit (o sha).',
+    "   Achado que se corrige só na descrição do PR (uma afirmação falsa ou uma seção que falta no texto): corrija só o " +
+      "trecho errado, lendo o corpo com gh pr view --json body e gravando com gh pr edit --body-file (arquivo fora do " +
+      "repositório), sem commit nem vibehub_analysis_step; no done ele vai como fixed com prDescriptionChange.",
     "   Durante a correção, rode só o teste do achado, filtrado pelo caso (-t \"<caso>\"); antes da entrega (passo 7), " +
       "uma rodada só dos testes dos arquivos que você mexeu e o typecheck do pacote tocado, nunca a suíte inteira (antes do merge o vibehub " +
       "roda o verify:changed do repositório). Corrija o que falhar e rode só o que falhou: não rode de novo o teste que já passou sem que o código dele mudasse.",
@@ -819,7 +822,7 @@ export function analysisPrompt(a: AnalysisInput): string {
       "procurando bug que a própria correção criou. Achado com prova: corrija do mesmo jeito (uma volta a mais, só uma). " +
       `Ao fim, chame vibehub_analysis_step com ${reportTarget}, kind: "recheck" e outcome: "clean", ou "found" com a note do que achou.`,
     `7. Entregue as correções: chame vibehub_deliver com card = "${a.cardId}" e branch = "${a.base}", sem title nem body ` +
-      "(a descrição do PR é do autor) e sem authorized (você não mergeia por conta própria). Os commits vão para a branch da PR. " +
+      "(o deliver reescreveria a descrição inteira do autor; o achado da descrição se corrige como no passo 5) e sem authorized (você não mergeia por conta própria). Os commits vão para a branch da PR. " +
       // Never the step-1 reset here: it would drop the fix commits that have not gone up yet.
       `Se o push for recusado porque a PR andou, traga o código novo sem perder as correções: git fetch origin && git rebase origin/${a.branch}, ` +
       "resolva os conflitos, rode de novo os testes do que mudou e entregue outra vez.",
@@ -827,9 +830,10 @@ export function analysisPrompt(a: AnalysisInput): string {
       `branch = "${a.base}" e authorized: true: o merge sai com o gate verde, em merge commit preso ao commit conferido, e a ` +
       "resposta diz o motivo quando recusa (PR em revisão, gate vermelho, PR que andou). Nunca mergeie pelo gh nem pela API.",
     `8. Chame vibehub_analysis_report de novo, com stage: "done": o mesmo headSha do passo 1 (não o das correções), ` +
-      "deliveredSha (git rev-parse HEAD depois do último vibehub_deliver; o sha do passo 1 se nada foi corrigido), " +
+      "deliveredSha (git rev-parse HEAD depois do último vibehub_deliver; o sha do passo 1 se nenhum commit foi entregue), " +
       "as mesmas dimensions do passo 3, inclusive o unverifiedCount, e os mesmos findings, cada um com status " +
-      "\"fixed\" e o commit, \"decided\" com a decision (question que a pessoa já respondeu sem pedir mudança) ou " +
+      "\"fixed\" e o commit, \"fixed\" e prDescriptionChange (o que mudou na descrição do PR, numa frase, quando a " +
+      "correção foi só nela), \"decided\" com a decision (question que a pessoa já respondeu sem pedir mudança) ou " +
       "\"open\" (question ainda sem resposta, suggestion e o que não corrigiu, com o motivo no summary). O selo do painel " +
       "sai do último done: toda correção entregue depois do done (verificação vermelha, reconferência) grava o done de novo, com os status novos.",
     "9. Publique tudo numa única revisão COMMENT da PR, na sua conta: grave fora do repositório um review.json com " +

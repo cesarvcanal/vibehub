@@ -292,7 +292,9 @@ function AnalysisBody({ read }: { read: AnalysisReadModel }) {
 function findingStatusText(finding: AnalysisFinding, t: Translate): string {
   switch (finding.status) {
     case "fixed":
-      return t("analysis.finding.fixedIn", { commit: finding.commit });
+      return "commit" in finding
+        ? t("analysis.finding.fixedIn", { commit: finding.commit })
+        : t("analysis.finding.fixedInDescription", { change: finding.prDescriptionChange });
     case "decided":
       return t("analysis.finding.decided", { decision: finding.decision });
     case "open":

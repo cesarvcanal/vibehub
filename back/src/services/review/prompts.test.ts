@@ -419,6 +419,25 @@ describe("prompt da análise de PR", () => {
     );
   });
 
+  it("achado que se corrige só na descrição do PR é corrigido nela e fecha como fixed com prDescriptionChange, sem commit", async () => {
+    const { analysisPrompt } = await import("./prompts.js");
+    const text = analysisPrompt(input);
+    expect(text).toMatch(/se corrige só na descrição do PR[^\n]*gh pr edit[^\n]*--body-file[^\n]*sem commit nem vibehub_analysis_step/);
+    expect(text).toMatch(/stage: "done"[^\n]*"fixed" e o commit, "fixed" e prDescriptionChange/);
+  });
+
+  it("a entrega não contradiz a correção na descrição: o deliver vai sem body para não reescrever a descrição inteira", async () => {
+    const { analysisPrompt } = await import("./prompts.js");
+    const text = analysisPrompt(input);
+    expect(text).not.toContain("a descrição do PR é do autor");
+    expect(text).toMatch(/sem title nem body \(o deliver reescreveria a descrição inteira do autor; o achado da descrição se corrige como no passo 5\)/);
+  });
+
+  it("só a descrição corrigida, sem commit novo, entrega como deliveredSha o sha do passo 1", async () => {
+    const { analysisPrompt } = await import("./prompts.js");
+    expect(analysisPrompt(input)).toContain("o sha do passo 1 se nenhum commit foi entregue");
+  });
+
   it("dúvida respondida sem mudança de código fecha como decided, com a decisão da pessoa, num novo relatório done", async () => {
     const { analysisPrompt } = await import("./prompts.js");
     const text = analysisPrompt(input);

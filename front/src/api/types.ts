@@ -929,7 +929,12 @@ export type AnalysisFinding = Pick<Finding, "id" | "title" | "problem" | "file" 
   severity: AnalysisSeverity;
   dimension: AnalysisDimension;
   fromRound?: number;
-} & ({ status: "open" } | { status: "fixed"; commit: string } | { status: "decided"; decision: string });
+} & (
+  | { status: "open" }
+  | { status: "fixed"; commit: string }
+  | { status: "fixed"; prDescriptionChange: string }
+  | { status: "decided"; decision: string }
+);
 
 export interface DimensionRun {
   key: AnalysisDimension;

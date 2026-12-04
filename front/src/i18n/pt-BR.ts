@@ -1683,6 +1683,7 @@ export const ptBR: Record<string, string> = {
   "analysis.finding.proof": "Prova",
   "analysis.finding.fix": "Como resolver",
   "analysis.finding.fixedIn": "corrigido em {commit}",
+  "analysis.finding.fixedInDescription": "corrigido na descrição do PR: {change}",
   "analysis.finding.decided": "decidido: {decision}",
   "analysis.finding.awaitingDecision": "esperando decisão",
   "analysis.finding.open": "aberto",
