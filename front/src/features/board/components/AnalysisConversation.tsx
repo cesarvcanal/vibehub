@@ -39,7 +39,8 @@ export function AnalysisConversation({ cardId, read, cardState }: {
   const fleetGathering = awaitsFleet(conversation);
   if (fleetGathering && !waitedForFleet) setWaitedForFleet(true);
   const entries = conversation ? analysisFleetChat(conversation) : [];
-  const conversationRound = shownConversationRound(read?.analysis, fleetGathering);
+  const shownPredatesAskedRound = conversation ? conversationPredatesAskedRound(conversation, askedRound) : false;
+  const conversationRound = shownConversationRound(read?.analysis, shownPredatesAskedRound);
   const gatheringRound = fleetGathering ? askedRound?.round ?? 1 : undefined;
   const bottomContent = `${entries.map((entry) => entry.id).join("|")}:${read?.timeline.length ?? 0}`;
   const stick = useStickToBottom(bottomContent, { smooth: true });

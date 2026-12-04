@@ -642,6 +642,15 @@ describe("aba Conversa: a frota conversando como um chat em grupo", () => {
     expect(screen.queryByRole("status", { name: "Reunindo a frota de agentes" })).not.toBeInTheDocument();
   });
 
+  it("rodada 2 pedida com o card parado antes de a frota nova começar: a conversa da rodada 1 não ganha a divisória da rodada 2", async () => {
+    const roundOneTalk: AnalysisConversationResponse = { conversation: { ...fleetTalk.conversation!, finished: true } };
+    const roundTwoAsked = doneReport({ nextRound: { round: 2, requestedBy: "albert", at: 1_000 } });
+    renderPanel(readModel(roundTwoAsked, "not_apt"), undefined, () => roundOneTalk, stateOf("your_turn"));
+    expect(await screen.findByText("O token vaza no log.")).toBeInTheDocument();
+    expect(screen.queryByRole("separator", { name: "Rodada 2" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("status", { name: "Reunindo a frota de agentes" })).not.toBeInTheDocument();
+  });
+
   it("sem rodada pedida, a conversa da frota terminada não ganha divisória de rodada nem fica relendo", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     onTestFinished(() => { vi.useRealTimers(); });

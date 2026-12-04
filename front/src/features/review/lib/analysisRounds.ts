@@ -35,10 +35,10 @@ export function conversationPredatesAskedRound(
 }
 
 export function shownConversationRound(
-  analysis: Pick<AnalysisReport, "round" | "nextRound"> | undefined, awaitingAskedRound: boolean,
+  analysis: Pick<AnalysisReport, "round" | "nextRound"> | undefined, shownPredatesAskedRound: boolean,
 ): number {
   if (!analysis) return 1;
-  if (analysis.nextRound && !awaitingAskedRound) return analysis.nextRound.round;
+  if (analysis.nextRound && !shownPredatesAskedRound) return analysis.nextRound.round;
   return reportRound(analysis);
 }
 
