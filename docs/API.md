@@ -439,7 +439,7 @@ those files is the full contract. "Own card" = the caller passes its `$VIBEHUB_C
 | `vibehub_report_platform_failure` | reports a failure or inconsistency of vibehub itself (see "Platform failures") |
 | `vibehub_failure_investigation_report` | own card — the investigation card records its conclusion on the failure it investigates (verdict, how it happened, cause, what fixes it, a decision left to the owner), shown in the failures panel; refused for a card investigating nothing |
 | **Shipping** | |
-| `vibehub_deliver` | push, PR (documented, see "Documented pull requests"), and, only with `authorized: true`, the repository's own `verify:changed` script as the gate (`npm run verify:changed -- origin/<base>`, run in the runner on the commit that goes in, one at a time, niced and with a deadline; a repository without the script is refused with `no_verify_script`, never merged; GitHub CI, when present, is only reported on the PR) and a merge commit → `{ prUrl, merged, reason }` |
+| `vibehub_deliver` | push, PR (documented, see "Documented pull requests"), and, only with `authorized: true`, the repository's own `verify:changed` script as the gate (`npm run verify:changed -- origin/<base>`, run in the runner on the commit that goes in, one at a time and with a deadline; a repository without the script is refused with `no_verify_script`, never merged; GitHub CI, when present, is only reported on the PR) and a merge commit → `{ prUrl, merged, reason }` |
 | `vibehub_act_as` | makes the card's git and gh act as another participant of the card, until the next person's message |
 | **PR review and analysis** | |
 | `vibehub_review_start` | own card — starts a review of the card's PR, as the "Pedir revisão" button does |
