@@ -23,23 +23,23 @@ export function AnalysisConversation({ cardId, read, cardState }: {
 }) {
   const askedRound = read?.analysis.nextRound;
   const fleetMayStillCome = (read === undefined || askedRound !== undefined) && cardMayRunFleet(cardState);
-  const awaitsFleet = (shown: Conversation | null) =>
-    fleetMayStillCome && (shown === null || conversationPredatesAskedRound(shown, askedRound));
+  const awaitsFleet = (shown: Conversation | null | undefined) =>
+    fleetMayStillCome && shown !== undefined && (shown === null || conversationPredatesAskedRound(shown, askedRound));
   const conversationQuery = useQuery({
     queryKey: cardAnalysisConversationKey(cardId),
     queryFn: () => boardApi.readAnalysisConversation(cardId),
     refetchInterval: (query) => {
       const conversation = query.state.data;
-      if (conversation === undefined) return false;
       const fleetTalking = conversation ? !conversation.finished : false;
       return awaitsFleet(conversation) || fleetTalking ? CONVERSATION_POLL_MS : false;
     },
   });
   const conversation = conversationQuery.data;
   const [waitedForFleet, setWaitedForFleet] = React.useState(false);
-  const fleetGathering = conversation !== undefined && awaitsFleet(conversation);
+  const fleetGathering = awaitsFleet(conversation);
   if (fleetGathering && !waitedForFleet) setWaitedForFleet(true);
   const entries = conversation ? analysisFleetChat(conversation) : [];
+  const conversationRound = shownConversationRound(read?.analysis, fleetGathering);
   const gatheringRound = fleetGathering ? askedRound?.round ?? 1 : undefined;
   const bottomContent = `${entries.map((entry) => entry.id).join("|")}:${read?.timeline.length ?? 0}`;
   const stick = useStickToBottom(bottomContent, { smooth: true });
@@ -55,7 +55,7 @@ export function AnalysisConversation({ cardId, read, cardState }: {
           isPending={conversationQuery.isPending}
           error={conversationQuery.error}
           conversation={conversation ?? null}
-          conversationRound={shownConversationRound(read?.analysis, fleetGathering)}
+          conversationRound={conversationRound}
           gatheringRound={gatheringRound}
           entries={entries}
           speechesArriveLive={waitedForFleet}

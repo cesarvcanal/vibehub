@@ -51,18 +51,18 @@ describe("rodadas da análise no painel", () => {
 
   describe("conversa da frota anterior à rodada pedida", () => {
     const askedAt = 1_000;
-    const conversation = (finished: boolean, ats: number[]): AnalysisConversation => ({
+    const conversation = (finished: boolean, speechTimes: number[]): AnalysisConversation => ({
       runId: "wf_1", finished, agents: [],
-      items: ats.map((at) => ({ agentId: "a1", at, kind: "text", text: "fala" })),
+      items: speechTimes.map((at) => ({ agentId: "a1", at, kind: "text", text: "fala" })),
     });
 
     it.each([
-      ["frota terminada que só falou antes do pedido é da rodada anterior", conversation(true, [10, 999]), askedAt, true],
-      ["frota com fala depois do pedido já é da rodada pedida", conversation(true, [10, 1_001]), askedAt, false],
-      ["frota ainda conversando já é da rodada pedida", conversation(false, [10]), askedAt, false],
+      ["frota terminada que só falou antes do pedido é da rodada anterior", conversation(true, [10, 999]), { at: askedAt }, true],
+      ["frota com fala depois do pedido já é da rodada pedida", conversation(true, [10, 1_001]), { at: askedAt }, false],
+      ["frota ainda conversando já é da rodada pedida", conversation(false, [10]), { at: askedAt }, false],
       ["sem rodada pedida a conversa é a da rodada atual", conversation(true, [10]), undefined, false],
-    ])("%s", (_case, read, asked, predates) => {
-      expect(conversationPredatesAskedRound(read, asked === undefined ? undefined : { at: asked })).toBe(predates);
+    ])("%s", (_case, shownConversation, askedRound, predates) => {
+      expect(conversationPredatesAskedRound(shownConversation, askedRound)).toBe(predates);
     });
   });
 

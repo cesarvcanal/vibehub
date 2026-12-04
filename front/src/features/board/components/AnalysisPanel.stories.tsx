@@ -343,7 +343,8 @@ export const RodadaPedida: Story = {
   parameters: { analysis: readModel(report({ nextRound: { round: 2, sinceSha: "d".repeat(40), requestedBy: "albert", at: 1 } }), "pending") },
 };
 
-const roundTwoAsked = report({ nextRound: { round: 2, sinceSha: "d".repeat(40), requestedBy: "albert", at: finishedFleet.items.length + 1 } });
+const roundTwoAskedAt = finishedFleet.items.length + 1;
+const roundTwoAsked = report({ nextRound: { round: 2, sinceSha: "d".repeat(40), requestedBy: "albert", at: roundTwoAskedAt } });
 
 export const Rodada2EsperandoAFrota: Story = {
   name: "Rodadas · rodada 2 pedida, frota da rodada 1 na tela",
@@ -356,7 +357,7 @@ export const Rodada2Conversando: Story = {
   args: { cardState: { kind: "working", label: "Trabalhando" } },
   parameters: {
     analysis: readModel(roundTwoAsked, "not_apt"),
-    conversation: { ...fleetConversation, items: fleetConversation.items.map((item) => ({ ...item, at: item.at + finishedFleet.items.length + 1 })) },
+    conversation: { ...fleetConversation, items: fleetConversation.items.map((item) => ({ ...item, at: roundTwoAskedAt + item.at })) },
   },
 };
 

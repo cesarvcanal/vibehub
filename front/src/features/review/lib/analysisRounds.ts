@@ -37,8 +37,9 @@ export function conversationPredatesAskedRound(
 export function shownConversationRound(
   analysis: Pick<AnalysisReport, "round" | "nextRound"> | undefined, awaitingAskedRound: boolean,
 ): number {
-  if (analysis?.nextRound && !awaitingAskedRound) return analysis.nextRound.round;
-  return analysis ? reportRound(analysis) : 1;
+  if (!analysis) return 1;
+  if (analysis.nextRound && !awaitingAskedRound) return analysis.nextRound.round;
+  return reportRound(analysis);
 }
 
 export function currentRoundSteps(timeline: AnalysisTimelineEntry[], report: Pick<AnalysisReport, "analysedSha">): AnalysisTimelineEntry[] {
