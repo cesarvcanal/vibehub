@@ -188,10 +188,12 @@ describe("buildVerifyScript executado de verdade (git e npm de verdade, gh falso
     expect(stdout).not.toContain(TOKEN);
   });
 
-  it("roda com prioridade baixa (nice 19) para não disputar CPU com os cards", async () => {
+  it("divide a CPU com os cards na mesma prioridade, sem ceder a vez a eles e passar do prazo com o runner cheio", async () => {
     const verify = await loadVerify();
     const worktree = await createWorktree({ "verify:changed": "nice; exit 1" });
-    expect((await runForReal(verify, worktree)).result.output).toMatch(/^19$/m);
+    const callerNiceness = execFileSync("nice", { encoding: "utf8" }).trim();
+    expect(callerNiceness).not.toBe("19");
+    expect((await runForReal(verify, worktree)).result.output).toMatch(new RegExp(`^${callerNiceness}$`, "m"));
   });
 
   it("passou do prazo: o processo é morto no runner e o resultado diz isso", async () => {

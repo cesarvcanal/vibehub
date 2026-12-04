@@ -85,7 +85,7 @@ export function buildVerifyScript(containerName: string, target: VerifyTarget, t
     CREATE_CARD_TMPDIR.trim(),
     `VERIFY_LOG=$(mktemp)`,
     `VERIFY_START=$(date +%s)`,
-    `env -u GH_TOKEN timeout -s KILL ${verifySeconds} nice -n 19 npm run ${shQuote(VERIFY_SCRIPT_NAME)} -- ${shQuote(`origin/${base}`)} ` +
+    `env -u GH_TOKEN timeout -s KILL ${verifySeconds} npm run ${shQuote(VERIFY_SCRIPT_NAME)} -- ${shQuote(`origin/${base}`)} ` +
       `>"$VERIFY_LOG" 2>&1 </dev/null`,
     `VERIFY_CODE=$?`,
     `VERIFY_SECONDS=$(( $(date +%s) - VERIFY_START ))`,
