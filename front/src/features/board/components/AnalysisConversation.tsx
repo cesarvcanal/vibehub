@@ -10,7 +10,7 @@ import type { CardStateKind } from "@/features/board/lib/board";
 import { analysisFleetChat, type FleetChatEntry } from "@/features/board/lib/fleetChat";
 import { AnalysisRoundDivider } from "@/features/review/components/AnalysisRoundDivider";
 import { AnalysisTimeline } from "@/features/review/components/AnalysisTimeline";
-import { conversationPredatesAskedRound, shownConversationRound } from "@/features/review/lib/analysisRounds";
+import { analysisConversationRounds } from "@/features/review/lib/analysisRounds";
 import { apiErrorMessage } from "@/lib/apiError";
 import { useT } from "@/i18n";
 
@@ -21,29 +21,36 @@ export function AnalysisConversation({ cardId, read, cardState }: {
   read?: AnalysisReadModel;
   cardState: CardStateKind | undefined;
 }) {
-  const askedRound = read?.analysis.nextRound;
-  const fleetMayStillCome = (read === undefined || askedRound !== undefined) && cardMayRunFleet(cardState);
-  const awaitsFleet = (shown: Conversation | null | undefined) =>
-    fleetMayStillCome && shown !== undefined && (shown === null || conversationPredatesAskedRound(shown, askedRound));
+  const analysis = read?.analysis;
+  const fleetMayRun = cardMayRunFleet(cardState);
   const conversationQuery = useQuery({
     queryKey: cardAnalysisConversationKey(cardId),
     queryFn: () => boardApi.readAnalysisConversation(cardId),
     refetchInterval: (query) => {
       const conversation = query.state.data;
       const fleetTalking = conversation ? !conversation.finished : false;
-      return awaitsFleet(conversation) || fleetTalking ? CONVERSATION_POLL_MS : false;
+      const awaitsFleet = analysisConversationRounds(analysis, fleetMayRun, conversation).gatheringRound !== undefined;
+      return awaitsFleet || fleetTalking ? CONVERSATION_POLL_MS : false;
     },
   });
   const conversation = conversationQuery.data;
-  const [waitedForFleet, setWaitedForFleet] = React.useState(false);
-  const fleetGathering = awaitsFleet(conversation);
-  if (fleetGathering && !waitedForFleet) setWaitedForFleet(true);
+  const rounds = analysisConversationRounds(analysis, fleetMayRun, conversation);
+  const [gatheredRound, setGatheredRound] = React.useState<number>();
+  if (rounds.gatheringRound !== undefined && rounds.gatheringRound !== gatheredRound) setGatheredRound(rounds.gatheringRound);
   const entries = conversation ? analysisFleetChat(conversation) : [];
-  const shownPredatesAskedRound = conversation ? conversationPredatesAskedRound(conversation, askedRound) : false;
-  const conversationRound = shownConversationRound(read?.analysis, shownPredatesAskedRound);
-  const gatheringRound = fleetGathering ? askedRound?.round ?? 1 : undefined;
   const bottomContent = `${entries.map((entry) => entry.id).join("|")}:${read?.timeline.length ?? 0}`;
   const stick = useStickToBottom(bottomContent, { smooth: true });
+  const fleet = (
+    <FleetSection
+      isPending={conversationQuery.isPending}
+      error={conversationQuery.error}
+      conversation={conversation ?? null}
+      conversationRound={rounds.conversationRound}
+      gathering={rounds.gatheringRound !== undefined}
+      entries={entries}
+      speechesArriveLive={gatheredRound === rounds.conversationRound}
+    />
+  );
   return (
     <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
       <div
@@ -52,51 +59,46 @@ export function AnalysisConversation({ cardId, read, cardState }: {
         data-testid="analysis-conversation-scroller"
         className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-y-auto overflow-x-hidden pr-1"
       >
-        <FleetSection
-          isPending={conversationQuery.isPending}
-          error={conversationQuery.error}
-          conversation={conversation ?? null}
-          conversationRound={conversationRound}
-          gatheringRound={gatheringRound}
-          entries={entries}
-          speechesArriveLive={waitedForFleet}
-        />
+        {rounds.conversationOfAskedRound ? null : fleet}
         {read ? <AnalysisTimeline timeline={read.timeline} analysis={read.analysis} cardState={cardState} /> : null}
+        {rounds.conversationOfAskedRound ? fleet : null}
+        {rounds.gatheringRound === undefined ? null : <FleetGatheringRound round={rounds.gatheringRound} />}
       </div>
       <JumpToLatest stick={stick} />
     </div>
   );
 }
 
-function FleetSection({ isPending, error, conversation, conversationRound, gatheringRound, entries, speechesArriveLive }: {
+function FleetSection({ isPending, error, conversation, conversationRound, gathering, entries, speechesArriveLive }: {
   isPending: boolean;
   error: Error | null;
   conversation: Conversation | null;
   conversationRound: number;
-  gatheringRound: number | undefined;
+  gathering: boolean;
   entries: FleetChatEntry[];
   speechesArriveLive: boolean;
 }) {
   const t = useT();
   if (isPending) return <FleetChatSkeleton />;
   if (error) return <p className="text-xs text-destructive">{apiErrorMessage(error)}</p>;
-  if (!conversation && gatheringRound === undefined) {
-    return <p className="text-xs text-muted-foreground">{t("analysis.conversation.empty")}</p>;
+  if (conversation) {
+    return (
+      <>
+        {conversationRound > 1 ? <AnalysisRoundDivider round={conversationRound} /> : null}
+        <FleetConversation key={conversation.runId} conversation={conversation} entries={entries} speechesArriveLive={speechesArriveLive} />
+      </>
+    );
   }
+  if (gathering) return null;
+  return <p className="text-xs text-muted-foreground">{t("analysis.conversation.empty")}</p>;
+}
+
+function FleetGatheringRound({ round }: { round: number }) {
+  const t = useT();
   return (
     <>
-      {conversation ? (
-        <>
-          {conversationRound > 1 ? <AnalysisRoundDivider round={conversationRound} /> : null}
-          <FleetConversation conversation={conversation} entries={entries} speechesArriveLive={speechesArriveLive} />
-        </>
-      ) : null}
-      {gatheringRound === undefined ? null : (
-        <>
-          {gatheringRound > 1 ? <AnalysisRoundDivider round={gatheringRound} /> : null}
-          <FleetGathering title={t("analysis.conversation.gathering.title")} body={t("analysis.conversation.gathering.body")} />
-        </>
-      )}
+      {round > 1 ? <AnalysisRoundDivider round={round} /> : null}
+      <FleetGathering title={t("analysis.conversation.gathering.title")} body={t("analysis.conversation.gathering.body")} />
     </>
   );
 }

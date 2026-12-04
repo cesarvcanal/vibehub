@@ -5,7 +5,7 @@ import { apiReject, renderApp, setupState } from "@/test/render";
 import { AnalysisPanel } from "./AnalysisPanel";
 import { LANGUAGE_KEY, setLanguage } from "@/i18n";
 import {
-  ANALYSIS_DIMENSIONS, type AnalysisConversationResponse, type AnalysisReadModel, type AnalysisReport, type AnalysisTimelineEntry,
+  ANALYSIS_DIMENSIONS, type AnalysisConversation, type AnalysisConversationResponse, type AnalysisReadModel, type AnalysisReport, type AnalysisTimelineEntry,
   type AnalysisTimelineEvent, type CardAnalysisResponse,
 } from "@/api/types";
 import type { CardState, CardStateKind } from "@/features/board/lib/board";
@@ -631,7 +631,7 @@ describe("aba Conversa: a frota conversando como um chat em grupo", () => {
     };
     const answers = [roundOneTalk];
     const roundTwoAsked = doneReport({ nextRound: { round: 2, requestedBy: "albert", at: roundTwoAskedAt } });
-    renderPanel(readModel(roundTwoAsked, "not_apt"), undefined, () => answers[answers.length - 1]!, stateOf("working"));
+    renderPanel(readModel(roundTwoAsked, "pending"), undefined, () => answers[answers.length - 1]!, stateOf("working"));
     expect(await screen.findByText("4 achados da rodada 1.")).toBeInTheDocument();
     expect(screen.getByRole("separator", { name: "Rodada 2" })).toBeInTheDocument();
     expect(screen.getByRole("status", { name: "Reunindo a frota de agentes" })).toBeInTheDocument();
@@ -642,10 +642,56 @@ describe("aba Conversa: a frota conversando como um chat em grupo", () => {
     expect(screen.queryByRole("status", { name: "Reunindo a frota de agentes" })).not.toBeInTheDocument();
   });
 
+  describe("rodada 2 pedida com o card trabalhando", () => {
+    const roundTwoAskedAt = 1_000;
+    const roundTwoAsked = doneReport({ nextRound: { round: 2, requestedBy: "albert", at: roundTwoAskedAt } });
+    const roundOneFix: AnalysisTimelineEntry = {
+      kind: "fixed", findingId: "f1", commit: "9f3e2c1".padEnd(40, "0"), cardId: "c1", analysedSha: roundTwoAsked.analysedSha, at: 500,
+    };
+    const roundOneTalk = (over: Partial<AnalysisConversation> = {}): AnalysisConversationResponse => ({
+      conversation: { ...fleetTalk.conversation!, finished: true, ...over },
+    });
+    const precedes = (first: Element, second: Element) => Boolean(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING);
+
+    it("a correção da rodada 1 fica acima da divisória da rodada 2, esperando a frota e com ela já falando", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      onTestFinished(() => { vi.useRealTimers(); });
+      const roundTwoTalk: AnalysisConversationResponse = {
+        conversation: {
+          runId: "wf_2", finished: false,
+          agents: [{ id: "b1", label: "revisão:correctness", phase: "Revisão", status: "running" }],
+          items: [{ agentId: "b1", at: roundTwoAskedAt + 1, kind: "text", text: "Lendo o que mudou." }],
+        },
+      };
+      const answers = [roundOneTalk()];
+      renderPanel({ ...readModel(roundTwoAsked, "pending"), timeline: [roundOneFix] }, undefined, () => answers[answers.length - 1]!, stateOf("working"));
+      expect(await screen.findByText("O token vaza no log.")).toBeInTheDocument();
+      expect(precedes(screen.getByRole("heading", { name: "Correção" }), screen.getByRole("separator", { name: "Rodada 2" }))).toBe(true);
+      answers.push(roundTwoTalk);
+      await vi.advanceTimersByTimeAsync(8_000);
+      expect(await screen.findByText("Lendo o que mudou.")).toBeInTheDocument();
+      expect(precedes(screen.getByRole("heading", { name: "Correção" }), screen.getByRole("separator", { name: "Rodada 2" }))).toBe(true);
+    });
+
+    it("frota da rodada 1 com agente que nunca respondeu continua sendo da rodada 1: a divisória da rodada 2 vem depois dela, com a frota se reunindo", async () => {
+      const stuckAgents = [fleetTalk.conversation!.agents[0]!, { ...fleetTalk.conversation!.agents[1]!, status: "running" as const }];
+      renderPanel(readModel(roundTwoAsked, "pending"), undefined, () => roundOneTalk({ finished: false, agents: stuckAgents }), stateOf("working"));
+      const roundOneSpeech = await screen.findByText("O token vaza no log.");
+      expect(precedes(roundOneSpeech, screen.getByRole("separator", { name: "Rodada 2" }))).toBe(true);
+      expect(screen.getByRole("status", { name: "Reunindo a frota de agentes" })).toBeInTheDocument();
+    });
+
+    it("abrir o painel esperando a frota nova não faz as falas da rodada 1 chegarem de novo", async () => {
+      renderPanel(readModel(roundTwoAsked, "pending"), undefined, () => roundOneTalk(), stateOf("working"));
+      const roundOneSpeech = await screen.findByText("O token vaza no log.");
+      expect(roundOneSpeech.closest("li")).toHaveAttribute("data-arrived", "false");
+    });
+  });
+
   it("rodada 2 pedida com o card parado antes de a frota nova começar: a conversa da rodada 1 não ganha a divisória da rodada 2", async () => {
     const roundOneTalk: AnalysisConversationResponse = { conversation: { ...fleetTalk.conversation!, finished: true } };
     const roundTwoAsked = doneReport({ nextRound: { round: 2, requestedBy: "albert", at: 1_000 } });
-    renderPanel(readModel(roundTwoAsked, "not_apt"), undefined, () => roundOneTalk, stateOf("your_turn"));
+    renderPanel(readModel(roundTwoAsked, "pending"), undefined, () => roundOneTalk, stateOf("your_turn"));
     expect(await screen.findByText("O token vaza no log.")).toBeInTheDocument();
     expect(screen.queryByRole("separator", { name: "Rodada 2" })).not.toBeInTheDocument();
     expect(screen.queryByRole("status", { name: "Reunindo a frota de agentes" })).not.toBeInTheDocument();
