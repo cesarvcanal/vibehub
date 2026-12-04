@@ -188,11 +188,12 @@ describe("buildVerifyScript executado de verdade (git e npm de verdade, gh falso
     expect(stdout).not.toContain(TOKEN);
   });
 
-  it("divide a CPU com os cards na mesma prioridade, sem ceder a vez a eles e passar do prazo com o runner cheio", async () => {
+  it("roda na mesma prioridade de CPU de quem a abre, sem nice", async () => {
     const verify = await loadVerify();
     const worktree = await createWorktree({ "verify:changed": "nice; exit 1" });
     const callerNiceness = execFileSync("nice", { encoding: "utf8" }).trim();
-    expect(callerNiceness).not.toBe("19");
+    const script = verify.buildVerifyScript("vibehub-runner", { cardId: CARD_ID, cwd: "/work/x", token: TOKEN, prUrl: PR, sha: "a".repeat(40), base: "dev" });
+    expect(script).not.toMatch(/\bnice\b/);
     expect((await runForReal(verify, worktree)).result.output).toMatch(new RegExp(`^${callerNiceness}$`, "m"));
   });
 
