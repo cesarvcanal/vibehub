@@ -5,7 +5,7 @@ import { apiReject, renderApp, setupState } from "@/test/render";
 import { AnalysisPanel } from "./AnalysisPanel";
 import { LANGUAGE_KEY, setLanguage } from "@/i18n";
 import {
-  ANALYSIS_DIMENSIONS, type AnalysisConversationResponse, type AnalysisReadModel, type AnalysisReport, type AnalysisTimelineEntry,
+  ANALYSIS_DIMENSIONS, type AnalysisConversationResponse, type AnalysisFinding, type AnalysisReadModel, type AnalysisReport, type AnalysisTimelineEntry,
   type AnalysisTimelineEvent, type CardAnalysisResponse,
 } from "@/api/types";
 import type { CardState, CardStateKind } from "@/features/board/lib/board";
@@ -139,11 +139,11 @@ describe("painel da análise de PR", () => {
   });
 
   it("bloqueante corrigido só na descrição do PR diz o que mudou no texto, no lugar do commit", async () => {
-    const descriptionFix = {
-      id: "f2", severity: "blocking" as const, dimension: "repoRules" as const, status: "fixed" as const,
+    const descriptionFix: AnalysisFinding = {
+      id: "f2", severity: "blocking", dimension: "repoRules", status: "fixed",
       prDescriptionChange: "a seção Testes passou a citar o comando rodado",
       title: "A descrição do PR não diz como foi testado", problem: "Quem revisa não sabe o que foi verificado.",
-      proof: { kind: "rule" as const, ref: "AGENTS.md §14" }, fix: "Citar o comando na seção Testes.",
+      proof: { kind: "rule", ref: "AGENTS.md §14" }, fix: "Citar o comando na seção Testes.",
     };
     await renderReportTab(readModel(doneReport({ findings: [descriptionFix] }), "apt"));
     const blockers = await screen.findByRole("region", { name: "Bloqueantes" });
