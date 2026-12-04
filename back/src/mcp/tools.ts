@@ -140,6 +140,12 @@ const FIXED_WITHOUT_ONE_FIX =
   "a fixed finding needs the sha of the commit that fixes it, or prDescriptionChange when the fix is only in the PR description: one of the two";
 const DECIDED_WITHOUT_DECISION = "a decided question needs the person's decision, in one sentence";
 
+function readFixedBy(finding: { commit?: string; prDescriptionChange?: string }): { commit: string } | { prDescriptionChange: string } | undefined {
+  if (finding.commit && !finding.prDescriptionChange) return { commit: finding.commit };
+  if (finding.prDescriptionChange && !finding.commit) return { prDescriptionChange: finding.prDescriptionChange };
+  return undefined;
+}
+
 export const analysisFinding = z.discriminatedUnion("status", [
   analysisFindingFields.extend({ status: z.literal("open") }),
   analysisFindingFields.extend({
@@ -155,6 +161,9 @@ export const analysisFinding = z.discriminatedUnion("status", [
   }),
 ]).superRefine((finding, ctx) => {
   requireExplainedFinding(finding, ctx);
+  if (finding.status === "fixed" && !readFixedBy(finding)) {
+    ctx.addIssue({ code: "custom", path: ["commit"], message: FIXED_WITHOUT_ONE_FIX });
+  }
   if (finding.status === "decided" && finding.severity !== "question") {
     ctx.addIssue({
       code: "custom", path: ["status"],
@@ -167,11 +176,13 @@ export const analysisFinding = z.discriminatedUnion("status", [
   }
 }).transform((finding, ctx): AnalysisFinding => {
   if (finding.status !== "fixed") return finding;
-  const { commit, prDescriptionChange, ...fixedFinding } = finding;
-  if (commit && !prDescriptionChange) return { ...fixedFinding, commit };
-  if (prDescriptionChange && !commit) return { ...fixedFinding, prDescriptionChange };
-  ctx.addIssue({ code: "custom", path: ["commit"], message: FIXED_WITHOUT_ONE_FIX });
-  return z.NEVER;
+  const { commit: _commit, prDescriptionChange: _change, ...fixedFinding } = finding;
+  const fixedBy = readFixedBy(finding);
+  if (!fixedBy) {
+    ctx.addIssue({ code: "custom", path: ["commit"], message: FIXED_WITHOUT_ONE_FIX });
+    return z.NEVER;
+  }
+  return { ...fixedFinding, ...fixedBy };
 });
 
 const analysisReportFields = z.object({

@@ -74,6 +74,13 @@ describe("entrada da vibehub_analysis_report", () => {
       "a fixed finding needs the sha of the commit that fixes it, or prDescriptionChange when the fix is only in the PR description: one of the two",
     );
   });
+  it("bloqueante corrigido sem prova e sem commit traz as duas recusas de uma vez", () => {
+    const parsed = analysisReportInput.safeParse({ ...base, stage: "done", findings: [{ ...blockingWithoutProof, status: "fixed" }] });
+    expect(parsed.error?.issues.map((issue) => issue.message)).toEqual(expect.arrayContaining([
+      "a blocking finding needs proof: failing_test, rule or scenario with ref",
+      "a fixed finding needs the sha of the commit that fixes it, or prDescriptionChange when the fix is only in the PR description: one of the two",
+    ]));
+  });
   it("a recusa do achado decidido fora de dúvida diz o que fazer com cada classe", () => {
     const decidedBlocking = analysisReportInput.safeParse({ ...base, stage: "done", findings: [{ ...blocking, status: "decided", decision: "deixa" }] });
     expect(decidedBlocking.error?.issues.map((issue) => issue.message)).toContain(
