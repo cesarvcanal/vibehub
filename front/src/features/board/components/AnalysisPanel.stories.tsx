@@ -343,20 +343,21 @@ export const RodadaPedida: Story = {
   parameters: { analysis: readModel(report({ nextRound: { round: 2, sinceSha: "d".repeat(40), requestedBy: "albert", at: 1 } }), "pending") },
 };
 
-const roundTwoAskedAt = finishedFleet.items.length + 1;
+const roundTwoAskedAt = Math.max(...finishedFleet.items.map((item) => item.at)) + 1;
 const roundTwoAsked = report({ nextRound: { round: 2, sinceSha: "d".repeat(40), requestedBy: "albert", at: roundTwoAskedAt } });
+const roundOneClosed = fixingTimeline.slice(0, -1);
 
-export const Rodada2EsperandoAFrota: Story = {
+export const RoundTwoWaitingForFleet: Story = {
   name: "Rodadas · rodada 2 pedida, frota da rodada 1 na tela",
   args: { cardState: { kind: "working", label: "Trabalhando" } },
-  parameters: { analysis: readModel(roundTwoAsked, "not_apt"), conversation: finishedFleet },
+  parameters: { analysis: { ...readModel(roundTwoAsked, "pending"), timeline: roundOneClosed }, conversation: finishedFleet },
 };
 
-export const Rodada2Conversando: Story = {
+export const RoundTwoFleetTalking: Story = {
   name: "Rodadas · frota da rodada 2 conversando",
   args: { cardState: { kind: "working", label: "Trabalhando" } },
   parameters: {
-    analysis: readModel(roundTwoAsked, "not_apt"),
+    analysis: { ...readModel(roundTwoAsked, "pending"), timeline: roundOneClosed },
     conversation: { ...fleetConversation, items: fleetConversation.items.map((item) => ({ ...item, at: roundTwoAskedAt + item.at })) },
   },
 };
