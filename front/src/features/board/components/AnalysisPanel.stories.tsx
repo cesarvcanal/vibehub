@@ -343,6 +343,23 @@ export const RodadaPedida: Story = {
   parameters: { analysis: readModel(report({ nextRound: { round: 2, sinceSha: "d".repeat(40), requestedBy: "albert", at: 1 } }), "pending") },
 };
 
+const roundTwoAsked = report({ nextRound: { round: 2, sinceSha: "d".repeat(40), requestedBy: "albert", at: finishedFleet.items.length + 1 } });
+
+export const Rodada2EsperandoAFrota: Story = {
+  name: "Rodadas · rodada 2 pedida, frota da rodada 1 na tela",
+  args: { cardState: { kind: "working", label: "Trabalhando" } },
+  parameters: { analysis: readModel(roundTwoAsked, "not_apt"), conversation: finishedFleet },
+};
+
+export const Rodada2Conversando: Story = {
+  name: "Rodadas · frota da rodada 2 conversando",
+  args: { cardState: { kind: "working", label: "Trabalhando" } },
+  parameters: {
+    analysis: readModel(roundTwoAsked, "not_apt"),
+    conversation: { ...fleetConversation, items: fleetConversation.items.map((item) => ({ ...item, at: item.at + finishedFleet.items.length + 1 })) },
+  },
+};
+
 export const Rodada2ComHistorico: Story = {
   name: "Rodadas · rodada 2 com a anterior no histórico",
   parameters: { analysis: { ...readModel(round2, "not_apt"), previousRounds: [{ ...round1, verdict: "not_apt" as const }] } },

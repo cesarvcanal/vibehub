@@ -34,6 +34,13 @@ export function conversationPredatesAskedRound(
   return conversation.finished && conversation.items.every((item) => item.at < askedRound.at);
 }
 
+export function shownConversationRound(
+  analysis: Pick<AnalysisReport, "round" | "nextRound"> | undefined, awaitingAskedRound: boolean,
+): number {
+  if (analysis?.nextRound && !awaitingAskedRound) return analysis.nextRound.round;
+  return analysis ? reportRound(analysis) : 1;
+}
+
 export function currentRoundSteps(timeline: AnalysisTimelineEntry[], report: Pick<AnalysisReport, "analysedSha">): AnalysisTimelineEntry[] {
   return timeline.filter((entry) => entry.analysedSha === report.analysedSha);
 }

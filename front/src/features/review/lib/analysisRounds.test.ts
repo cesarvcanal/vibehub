@@ -3,6 +3,7 @@ import type { AnalysisConversation, AnalysisReport, AnalysisTimelineEntry } from
 import { apiReject } from "@/test/render";
 import {
   analysisRoundRefusalCode, conversationPredatesAskedRound, currentRoundSteps, newestRoundFirst, reportRound, roundCommits, roundTally,
+  shownConversationRound,
 } from "@/features/review/lib/analysisRounds";
 
 const report = (over: Partial<AnalysisReport> = {}): AnalysisReport => ({
@@ -63,6 +64,15 @@ describe("rodadas da análise no painel", () => {
     ])("%s", (_case, read, asked, predates) => {
       expect(conversationPredatesAskedRound(read, asked === undefined ? undefined : { at: asked })).toBe(predates);
     });
+  });
+
+  it.each([
+    ["sem relatório a conversa é da rodada 1", undefined, false, 1],
+    ["sem rodada pedida a conversa é a da rodada do relatório", report({ round: 2 }), false, 2],
+    ["rodada pedida com a frota nova na tela é a rodada pedida", report({ nextRound: { round: 2, requestedBy: "albert", at: 1 } }), false, 2],
+    ["rodada pedida esperando a frota nova mostra a rodada do relatório", report({ nextRound: { round: 2, requestedBy: "albert", at: 1 } }), true, 1],
+  ])("%s", (_case, analysis, awaitingAskedRound, round) => {
+    expect(shownConversationRound(analysis, awaitingAskedRound)).toBe(round);
   });
 
   it.each([
