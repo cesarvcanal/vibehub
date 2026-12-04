@@ -1,4 +1,4 @@
-import type { AnalysisReport, AnalysisTimelineEntry } from "@/api/types";
+import type { AnalysisConversation, AnalysisReport, AnalysisRoundRequest, AnalysisTimelineEntry } from "@/api/types";
 import { apiErrorMessage } from "@/lib/apiError";
 import type { Translate } from "@/i18n";
 
@@ -25,6 +25,13 @@ export function roundTally(report: Pick<AnalysisReport, "findings">): { fixed: n
 export function roundCommits(report: Pick<AnalysisReport, "analysedSha" | "sinceSha">): string {
   const analysed = report.analysedSha.slice(0, SHORT_SHA_LENGTH);
   return report.sinceSha ? `${report.sinceSha.slice(0, SHORT_SHA_LENGTH)}..${analysed}` : analysed;
+}
+
+export function conversationPredatesAskedRound(
+  conversation: Pick<AnalysisConversation, "finished" | "items">, askedRound: Pick<AnalysisRoundRequest, "at"> | undefined,
+): boolean {
+  if (!askedRound) return false;
+  return conversation.finished && conversation.items.every((item) => item.at < askedRound.at);
 }
 
 export function currentRoundSteps(timeline: AnalysisTimelineEntry[], report: Pick<AnalysisReport, "analysedSha">): AnalysisTimelineEntry[] {

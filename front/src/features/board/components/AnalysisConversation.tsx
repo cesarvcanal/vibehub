@@ -9,6 +9,7 @@ import { cardAnalysisConversationKey, cardMayRunFleet } from "@/features/board/l
 import type { CardStateKind } from "@/features/board/lib/board";
 import { analysisFleetChat, type FleetChatEntry } from "@/features/board/lib/fleetChat";
 import { AnalysisTimeline } from "@/features/review/components/AnalysisTimeline";
+import { conversationPredatesAskedRound } from "@/features/review/lib/analysisRounds";
 import { apiErrorMessage } from "@/lib/apiError";
 import { useT } from "@/i18n";
 
@@ -19,20 +20,24 @@ export function AnalysisConversation({ cardId, read, cardState }: {
   read?: AnalysisReadModel;
   cardState: CardStateKind | undefined;
 }) {
-  const fleetMayStillCome = read === undefined && cardMayRunFleet(cardState);
+  const askedRound = read?.analysis.nextRound;
+  const fleetMayStillCome = (read === undefined || askedRound !== undefined) && cardMayRunFleet(cardState);
+  const awaitsFleet = (shown: Conversation | null) =>
+    fleetMayStillCome && (shown === null || conversationPredatesAskedRound(shown, askedRound));
   const conversationQuery = useQuery({
     queryKey: cardAnalysisConversationKey(cardId),
     queryFn: () => boardApi.readAnalysisConversation(cardId),
     refetchInterval: (query) => {
       const conversation = query.state.data;
-      const fleetStillComing = conversation === null && fleetMayStillCome;
+      if (conversation === undefined) return false;
       const fleetTalking = conversation ? !conversation.finished : false;
-      return fleetStillComing || fleetTalking ? CONVERSATION_POLL_MS : false;
+      return awaitsFleet(conversation) || fleetTalking ? CONVERSATION_POLL_MS : false;
     },
   });
   const conversation = conversationQuery.data;
   const [waitedForFleet, setWaitedForFleet] = React.useState(false);
-  if (conversation === null && fleetMayStillCome && !waitedForFleet) setWaitedForFleet(true);
+  const fleetGathering = conversation !== undefined && awaitsFleet(conversation);
+  if (fleetGathering && !waitedForFleet) setWaitedForFleet(true);
   const entries = conversation ? analysisFleetChat(conversation) : [];
   const bottomContent = `${entries.map((entry) => entry.id).join("|")}:${read?.timeline.length ?? 0}`;
   const stick = useStickToBottom(bottomContent, { smooth: true });

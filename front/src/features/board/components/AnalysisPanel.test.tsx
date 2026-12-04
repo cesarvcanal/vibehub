@@ -611,6 +611,43 @@ describe("aba Conversa: a frota conversando como um chat em grupo", () => {
     expect(get.mock.calls.filter(([url]) => url === "/cards/c1/analysis/conversation")).toHaveLength(readsBefore);
   });
 
+  it("caso real (PR #685): rodada 2 pedida com a conversa da rodada 1 terminada na tela, a frota nova entra sozinha, sem reabrir o painel", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    onTestFinished(() => { vi.useRealTimers(); });
+    const roundTwoAskedAt = Date.UTC(2026, 11, 3, 23, 43);
+    const roundOneTalk: AnalysisConversationResponse = {
+      conversation: {
+        runId: "wf_a054e500-7e6", finished: true,
+        agents: [{ id: "a1", label: "juiz", phase: "Juiz", status: "done" }],
+        items: [{ agentId: "a1", at: Date.UTC(2026, 11, 3, 19, 54), kind: "text", text: "4 achados da rodada 1." }],
+      },
+    };
+    const roundTwoTalk: AnalysisConversationResponse = {
+      conversation: {
+        runId: "wf_5a8f2268-5b4", finished: false,
+        agents: [{ id: "b1", label: "revisão:correctness", phase: "Revisão", status: "running" }],
+        items: [{ agentId: "b1", at: Date.UTC(2026, 11, 3, 23, 48), kind: "text", text: "Lendo o que mudou desde a rodada 1." }],
+      },
+    };
+    const answers = [roundOneTalk];
+    const roundTwoAsked = doneReport({ nextRound: { round: 2, requestedBy: "albert", at: roundTwoAskedAt } });
+    renderPanel(readModel(roundTwoAsked, "not_apt"), undefined, () => answers[answers.length - 1]!, stateOf("working"));
+    expect(await screen.findByText("4 achados da rodada 1.")).toBeInTheDocument();
+    answers.push(roundTwoTalk);
+    await vi.advanceTimersByTimeAsync(8_000);
+    expect(await screen.findByText("Lendo o que mudou desde a rodada 1.")).toBeInTheDocument();
+  });
+
+  it("sem rodada pedida, a conversa da frota terminada não fica relendo", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    onTestFinished(() => { vi.useRealTimers(); });
+    renderPanel(readModel(doneReport(), "not_apt"), undefined, () => ({ conversation: { ...fleetTalk.conversation!, finished: true } }), stateOf("working"));
+    expect(await screen.findByText("O token vaza no log.")).toBeInTheDocument();
+    const readsBefore = get.mock.calls.filter(([url]) => url === "/cards/c1/analysis/conversation").length;
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(get.mock.calls.filter(([url]) => url === "/cards/c1/analysis/conversation")).toHaveLength(readsBefore);
+  });
+
   it("a aba Conversa vem antes da aba Relatório", async () => {
     renderPanel(readModel(doneReport(), "not_apt"), undefined, () => fleetTalk);
     await screen.findByRole("tab", { name: "Relatório" });
