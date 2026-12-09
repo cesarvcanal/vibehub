@@ -6,6 +6,7 @@ import type { Card, CardPr, Finding, ReviewSummary } from "@/api/types";
 import { RequestReviewDialog } from "@/features/board/components/RequestReviewDialog";
 import { prStripCounts, readsPerPr, reviewPill, summaryForPr, visiblePrs } from "@/features/board/lib/review";
 import { useLiveReview } from "@/features/board/lib/useLiveReview";
+import { ReviewDecisionsCard } from "@/features/review/components/ReviewDecisionsCard";
 import { analysisPill } from "@/features/board/lib/analysis";
 import { useCardAnalysis } from "@/features/board/lib/useCardAnalysis";
 import { cn } from "@/lib/utils";
@@ -209,11 +210,12 @@ function PrList({ cardId, count, summaries, children }: {
  * lands, a cancelled review is no review, a closed one loses to a newer summary, and a merged one takes
  * the line away.
  */
-function LivePrLine({ card, pr, row, onOpenPanel }: {
+function LivePrLine({ card, pr, row, onOpenPanel, askDecisions }: {
   card: Pick<Card, "id" | "review" | "reviews" | "actorUserId" | "pushBranch" | "status">;
   pr: CardPr;
   row: boolean;
   onOpenPanel: (prNumber?: number) => void;
+  askDecisions: boolean;
 }) {
   const summary = summaryForPr(card, pr.number);
   const reviewed = summary !== undefined && summary.phase !== "cancelled";
@@ -222,19 +224,28 @@ function LivePrLine({ card, pr, row, onOpenPanel }: {
   if (current?.phase === "merged") return null;
   const authorWorking = live.query.data && !live.outdated ? live.working.author : summary?.authorWorking === true;
   return (
-    <PrReviewBlock
-      cardId={card.id}
-      pr={pr}
-      review={current?.prNumber === pr.number ? current : undefined}
-      authorWorking={authorWorking}
-      actorUserId={card.actorUserId}
-      onOpenPanel={() => onOpenPanel(pr.number)}
-      variant={row ? "row" : "block"}
-      analysis={card.pushBranch !== undefined}
-      cardWorking={card.status === "working"}
-      side={summary?.side}
-    />
+    <>
+      <PrReviewBlock
+        cardId={card.id}
+        pr={pr}
+        review={current?.prNumber === pr.number ? current : undefined}
+        authorWorking={authorWorking}
+        actorUserId={card.actorUserId}
+        onOpenPanel={() => onOpenPanel(pr.number)}
+        variant={row ? "row" : "block"}
+        analysis={card.pushBranch !== undefined}
+        cardWorking={card.status === "working"}
+        side={summary?.side}
+      />
+      {askDecisions ? <AuthorReviewDecisions cardId={card.id} live={live} /> : null}
+    </>
   );
+}
+
+function AuthorReviewDecisions({ cardId, live }: { cardId: string; live: ReturnType<typeof useLiveReview> }) {
+  const { review } = live;
+  if (!review || live.outdated || review.cardId !== cardId) return null;
+  return <ReviewDecisionsCard review={review} onReviewChanged={live.apply} onReread={() => void live.query.refetch()} />;
 }
 
 /**
@@ -251,33 +262,39 @@ function LivePrLine({ card, pr, row, onOpenPanel }: {
 export function PrReviewBlocks({
   card,
   onOpenPanel,
+  askDecisions = false,
 }: {
   card: Pick<Card, "id" | "prs" | "review" | "reviews" | "actorUserId" | "pushBranch" | "status">;
   /** Show the review's panel — of THIS PR, on a card that reads one review per PR. */
   onOpenPanel: (prNumber?: number) => void;
+  askDecisions?: boolean;
 }) {
-  return readsPerPr(card) ? <PerPrBlocks card={card} onOpenPanel={onOpenPanel} /> : <CardReviewBlocks card={card} onOpenPanel={onOpenPanel} />;
+  return readsPerPr(card)
+    ? <PerPrBlocks card={card} onOpenPanel={onOpenPanel} askDecisions={askDecisions} />
+    : <CardReviewBlocks card={card} onOpenPanel={onOpenPanel} askDecisions={askDecisions} />;
 }
 
 /** A card with several PRs under review, or attached ones: every line reads its own review. */
-function PerPrBlocks({ card, onOpenPanel }: {
+function PerPrBlocks({ card, onOpenPanel, askDecisions }: {
   card: Pick<Card, "id" | "prs" | "review" | "reviews" | "actorUserId" | "pushBranch" | "status">;
   onOpenPanel: (prNumber?: number) => void;
+  askDecisions: boolean;
 }) {
   const prs = visiblePrs(card);
   if (prs.length === 0) return null;
   const row = prs.length > 1;
   return (
     <PrList cardId={card.id} count={prs.length} summaries={prs.map((pr) => summaryForPr(card, pr.number))}>
-      {prs.map((pr) => <LivePrLine key={pr.number} card={card} pr={pr} row={row} onOpenPanel={onOpenPanel} />)}
+      {prs.map((pr) => <LivePrLine key={pr.number} card={card} pr={pr} row={row} onOpenPanel={onOpenPanel} askDecisions={askDecisions} />)}
     </PrList>
   );
 }
 
 /** The card's own PRs with (at most) one reviewed: the single live read of the card's review, as always. */
-function CardReviewBlocks({ card, onOpenPanel }: {
+function CardReviewBlocks({ card, onOpenPanel, askDecisions }: {
   card: Pick<Card, "id" | "prs" | "review" | "actorUserId" | "pushBranch" | "status">;
   onOpenPanel: () => void;
+  askDecisions: boolean;
 }) {
   const reviewed = card.review !== undefined && card.review.phase !== "cancelled";
   const live = useLiveReview(card.id, { enabled: reviewed, summaryId: card.review?.id });
@@ -292,7 +309,8 @@ function CardReviewBlocks({ card, onOpenPanel }: {
   const authorWorking = live.query.data && !live.outdated ? live.working.author : card.review?.authorWorking === true;
   const row = prs.length > 1;
   return (
-    <PrList cardId={card.id} count={prs.length} summaries={prs.map((pr) => (current?.prNumber === pr.number ? current : undefined))}>
+    <>
+      <PrList cardId={card.id} count={prs.length} summaries={prs.map((pr) => (current?.prNumber === pr.number ? current : undefined))}>
       {prs.map((pr) => (
         <PrReviewBlock
           key={pr.number}
@@ -309,6 +327,8 @@ function CardReviewBlocks({ card, onOpenPanel }: {
           side={card.review?.side}
         />
       ))}
-    </PrList>
+      </PrList>
+      {askDecisions ? <AuthorReviewDecisions cardId={card.id} live={live} /> : null}
+    </>
   );
 }

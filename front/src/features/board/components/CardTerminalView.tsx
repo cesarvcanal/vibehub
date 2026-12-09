@@ -1323,7 +1323,7 @@ export function CardTerminalView({
                 onUploadImage={uploadAttachment}
                 onStatus={setConnection}
                 terminalWorking={working}
-                footer={prBlocks}
+                footer={card ? <PrReviewBlocks card={card} onOpenPanel={openReview} askDecisions /> : null}
                 account={{ slug: inUseSlug, name: accountName }}
                 accountNotice={accountLoan ? (
                   <AccountLoanNotice
