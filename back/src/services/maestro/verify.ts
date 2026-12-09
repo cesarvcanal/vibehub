@@ -46,8 +46,8 @@ export function verifyCommandLine(base: string): string {
   return `npm run ${VERIFY_SCRIPT_NAME} -- origin/${base}`;
 }
 
-export function verifyLogPath(cardId: string, sha: string): string {
-  return `${cardTmpDir(cardId)}/verify-changed-${sha.toLowerCase()}.log`;
+export function verifyLogPath(cardId: string, sha: string, base: string): string {
+  return `${cardTmpDir(cardId)}/verify-changed-${encodeURIComponent(base)}-${sha.toLowerCase()}.log`;
 }
 
 function formatDuration(seconds: number): string {
@@ -87,7 +87,7 @@ export function buildVerifyScript(containerName: string, target: VerifyTarget, t
     `export VIBEHUB_CARD_ID=${shQuote(target.cardId)}`,
     ...cardTmpEnv(target.cardId).map(([name, value]) => `export ${name}=${shQuote(value)}`),
     CREATE_CARD_TMPDIR.trim(),
-    `VERIFY_LOG=${shQuote(verifyLogPath(target.cardId, sha))}`,
+    `VERIFY_LOG=${shQuote(verifyLogPath(target.cardId, sha, base))}`,
     `VERIFY_START=$(date +%s)`,
     `env -u GH_TOKEN timeout -s KILL ${verifySeconds} npm run ${shQuote(VERIFY_SCRIPT_NAME)} -- ${shQuote(`origin/${base}`)} ` +
       `>"$VERIFY_LOG" 2>&1 </dev/null`,
@@ -151,7 +151,7 @@ export function parseVerifyRun(stdout: string, target: VerifyTarget): GateResult
       output: `\`${command}\` verde no commit ${commit} em ${formatDuration(Number(passed[1]))}${commentNote}`,
     };
   }
-  const fullLogNote = `A saída inteira ficou em ${verifyLogPath(target.cardId, sha)}, no runner. Fim da saída:\n${log}`;
+  const fullLogNote = `A saída inteira ficou em ${verifyLogPath(target.cardId, sha, target.base)}, no runner. Fim da saída:\n${log}`;
   const timedOut = marker("timeout");
   if (timedOut) {
     return {

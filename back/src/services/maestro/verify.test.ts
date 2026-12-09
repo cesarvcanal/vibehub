@@ -52,7 +52,7 @@ async function createWorktree(scripts: Record<string, string> | null): Promise<{
 
 async function installFakeGh(root: string): Promise<string> {
   const bin = join(root, "bin");
-  await mkdir(bin);
+  await mkdir(bin, { recursive: true });
   await writeFile(join(bin, "gh"), [
     "#!/bin/bash",
     'echo "gh $*" >> "$GH_LOG"',
@@ -70,7 +70,7 @@ async function runForReal(
   opts: { timeoutMs?: number; checks?: string; base?: string } = {},
 ) {
   const target = { cardId: CARD_ID, cwd: worktree.repo, token: TOKEN, prUrl: PR, sha: worktree.sha, base: opts.base ?? "dev" };
-  onTestFinished(() => rm(verify.verifyLogPath(CARD_ID, worktree.sha), { force: true }));
+  onTestFinished(() => rm(verify.verifyLogPath(CARD_ID, worktree.sha, target.base), { force: true }));
   const path = await installFakeGh(worktree.root);
   const ghLog = join(worktree.root, "gh.log");
   await writeFile(ghLog, "");
@@ -128,7 +128,7 @@ describe("buildVerifyScript executado de verdade (git e npm de verdade, gh falso
     const worktree = await createWorktree({
       "verify:changed": "node -e \"console.log('FAIL front/x.test.ts'); for (let i = 0; i < 5000; i++) console.log('back verde ' + i); process.exit(1)\"",
     });
-    const logPath = verify.verifyLogPath(CARD_ID, worktree.sha);
+    const logPath = verify.verifyLogPath(CARD_ID, worktree.sha, "dev");
     const { result } = await runForReal(verify, worktree);
     expect(result.output).not.toContain("FAIL front/x.test.ts");
     expect(result.output).toContain(logPath);
@@ -138,12 +138,23 @@ describe("buildVerifyScript executado de verdade (git e npm de verdade, gh falso
   it("passou do prazo: a saída inteira fica num arquivo do card, citado no resultado", async () => {
     const verify = await loadVerify();
     const worktree = await createWorktree({ "verify:changed": "node -e \"console.log('preso aqui'); setTimeout(() => {}, 30000)\"" });
-    const logPath = verify.verifyLogPath(CARD_ID, worktree.sha);
+    const logPath = verify.verifyLogPath(CARD_ID, worktree.sha, "dev");
     const timeoutMs = CONTAINER_DEADLINE_MARGIN_MS + (verify.VERIFY_WRAP_UP_SECONDS + 2) * 1000;
     const { result } = await runForReal(verify, worktree, { timeoutMs });
     expect(result.output).toContain(logPath);
     expect(await readFile(logPath, "utf8")).toContain("preso aqui");
   }, 30_000);
+
+  it("o mesmo commit verificado contra outra base não apaga a saída que o aviso da primeira cita", async () => {
+    const verify = await loadVerify();
+    const worktree = await createWorktree({
+      "verify:changed": "node -e \"console.log('base ' + process.argv[1]); process.exit(process.argv[1] === 'origin/main' ? 1 : 0)\"",
+    });
+    const mainLogPath = verify.verifyLogPath(CARD_ID, worktree.sha, "main");
+    expect((await runForReal(verify, worktree, { base: "main" })).result.output).toContain(mainLogPath);
+    expect((await runForReal(verify, worktree, { base: "dev" })).result).toMatchObject({ passed: true });
+    expect(await readFile(mainLogPath, "utf8")).toContain("base origin/main");
+  });
 
   it.each([
     ["verde", "exit 0"],
@@ -151,7 +162,7 @@ describe("buildVerifyScript executado de verdade (git e npm de verdade, gh falso
   ])("%s: nenhum arquivo de saída fica para trás no card", async (_case, verifyScript) => {
     const verify = await loadVerify();
     const worktree = await createWorktree({ "verify:changed": verifyScript });
-    const logPath = verify.verifyLogPath(CARD_ID, worktree.sha);
+    const logPath = verify.verifyLogPath(CARD_ID, worktree.sha, "dev");
     const { result } = await runForReal(verify, worktree);
     expect(result.output).not.toContain(logPath);
     expect(existsSync(logPath)).toBe(false);
