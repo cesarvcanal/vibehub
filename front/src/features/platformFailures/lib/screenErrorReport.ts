@@ -3,6 +3,7 @@ import { platformFailuresApi } from "../api";
 
 const MESSAGE_MAX_CHARS = 2_000;
 const STACK_MAX_CHARS = 20_000;
+const COMPONENT_STACK_MAX_CHARS = 20_000;
 const REPORTED_MESSAGES_CAP = 50;
 const SEND_ATTEMPTS_PER_MESSAGE = 3;
 
@@ -22,12 +23,12 @@ export function reportScreenError(error: unknown, componentStack?: string): void
   messagesAwaitingRetry.delete(message);
   sendAttemptsByMessage.set(message, (sendAttemptsByMessage.get(message) ?? 0) + 1);
   const stack = error.stack?.slice(0, STACK_MAX_CHARS);
-  const componentStackSent = componentStack?.slice(0, STACK_MAX_CHARS);
+  const boundedComponentStack = componentStack?.slice(0, COMPONENT_STACK_MAX_CHARS);
   platformFailuresApi
     .recordScreenError({
       message,
       ...(stack ? { stack } : {}),
-      ...(componentStackSent ? { componentStack: componentStackSent } : {}),
+      ...(boundedComponentStack ? { componentStack: boundedComponentStack } : {}),
       screen: window.location.pathname,
     })
     .catch(() => {

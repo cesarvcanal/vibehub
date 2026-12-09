@@ -7,6 +7,7 @@ const MESSAGE_MAX_CHARS = 2_000;
 const SCREEN_MAX_CHARS = 500;
 const STACK_MAX_CHARS = 20_000;
 const STACK_LINES_KEPT = 6;
+const COMPONENT_STACK_MAX_CHARS = 20_000;
 const COMPONENT_STACK_LINES_KEPT = 20;
 
 export class InvalidScreenErrorReport extends Error {}
@@ -34,13 +35,14 @@ export function parseScreenErrorReport(body: unknown): ScreenErrorReport {
     message,
     screen,
     ...(fields.stack === undefined ? {} : { stack: readBoundedText(fields, "stack", STACK_MAX_CHARS) }),
-    ...(fields.componentStack === undefined ? {} : { componentStack: readBoundedText(fields, "componentStack", STACK_MAX_CHARS) }),
+    ...(fields.componentStack === undefined ? {} : { componentStack: readBoundedText(fields, "componentStack", COMPONENT_STACK_MAX_CHARS) }),
   };
 }
 
 export async function recordScreenError(screenError: ScreenErrorReport): Promise<boolean> {
   const stackLines = screenError.stack?.split("\n").slice(0, STACK_LINES_KEPT) ?? [];
-  const componentLines = screenError.componentStack?.split("\n").filter((line) => line.trim() !== "").slice(0, COMPONENT_STACK_LINES_KEPT) ?? [];
+  const filledComponentLines = screenError.componentStack?.split("\n").filter((line) => line.trim() !== "") ?? [];
+  const componentLines = filledComponentLines.slice(0, COMPONENT_STACK_LINES_KEPT);
   const componentSection = componentLines.length > 0 ? ["componentes:", ...componentLines] : [];
   const report: PlatformFailureReport = {
     source: "screen_error",
