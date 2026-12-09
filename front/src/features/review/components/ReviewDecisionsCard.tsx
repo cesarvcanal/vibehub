@@ -15,7 +15,7 @@ import { useT } from "@/i18n";
 import { apiErrorMessage } from "@/lib/apiError";
 import { useAuth } from "@/providers/auth";
 
-const isConflict = (error: unknown): boolean => (error as { response?: { status?: number } }).response?.status === 409;
+const isConflict = (error: unknown): boolean => (error as { response?: { status?: number } } | null)?.response?.status === 409;
 
 async function sendChatAnswers(reviewId: string, answers: ChatAnswers): Promise<{ review?: Review; stale: boolean }> {
   const requests = [
