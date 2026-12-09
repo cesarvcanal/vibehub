@@ -852,6 +852,11 @@ export type ReviewPhase = "reviewing" | "fixing" | "ready" | "impasse" | "merged
 export type FindingSeverity = "blocking" | "improvement" | "suggestion" | "question" | "refuted";
 /** What a person decided about a finding. */
 export type FindingDecision = "keep" | "accept_risk" | "block" | "drop";
+export interface DecideFindingRequest {
+  findingId: string;
+  decision: FindingDecision;
+  answer?: string;
+}
 /** `wontfix`: the author will not apply a suggestion or improvement, and said why (those two only). */
 export type FindingStatus = "open" | "fixed" | "contested" | "accepted_risk" | "dropped" | "wontfix";
 

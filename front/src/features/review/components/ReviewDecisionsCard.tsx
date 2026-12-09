@@ -21,7 +21,7 @@ async function sendChatAnswers(reviewId: string, answers: ChatAnswers): Promise<
   const requests = [
     ...answers.decisions.map((body) => () => reviewApi.decide(reviewId, body)),
     ...(answers.apply.length + answers.skip.length > 0
-      ? [() => reviewApi.chooseSuggestions(reviewId, answers.apply, answers.skip)]
+      ? [() => reviewApi.chooseSuggestions(reviewId, { apply: answers.apply, skip: answers.skip })]
       : []),
   ];
   const outcome: { review?: Review; stale: boolean } = { stale: false };

@@ -1,8 +1,6 @@
 import type { FindingDecision } from "@/api/types";
-import type { useT } from "@/i18n";
+import type { Translate } from "@/i18n";
 import type { DecisionChoice } from "@/features/review/types/decisionChoice";
-
-type Translate = ReturnType<typeof useT>;
 
 const DECISION_TEXT_KEYS: Record<FindingDecision, { title: string; desc: string }> = {
   block: { title: "review.choice.block.title", desc: "review.choice.block.desc" },
