@@ -26,8 +26,6 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode; 
   }
 
   override componentDidCatch(error: Error, info: React.ErrorInfo): void {
-    // The console is where the stack is actually readable, and it is the one place a report can be
-    // copied from. Never swallow it.
     console.error("[vibehub] render crashed", error, info.componentStack);
     this.props.onCrash(error, info.componentStack ?? undefined);
   }
