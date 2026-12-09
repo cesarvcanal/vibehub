@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, onTestFinished, vi } from "vitest";
 import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -119,6 +120,43 @@ describe("buildVerifyScript executado de verdade (git e npm de verdade, gh falso
     expect(result.output).toContain("ERRO NO FIM");
     expect(result.output).not.toContain("linha verde 0\n");
     expect(Buffer.byteLength(result.output)).toBeLessThan(5_000);
+  });
+
+  it("vermelho com o erro no começo de uma saída grande: a saída inteira fica num arquivo do card, citado no resultado", async () => {
+    const verify = await loadVerify();
+    const worktree = await createWorktree({
+      "verify:changed": "node -e \"console.log('FAIL front/x.test.ts'); for (let i = 0; i < 5000; i++) console.log('back verde ' + i); process.exit(1)\"",
+    });
+    const logPath = verify.verifyLogPath(CARD_ID, worktree.sha);
+    onTestFinished(() => rm(logPath, { force: true }));
+    const { result } = await runForReal(verify, worktree);
+    expect(result.output).not.toContain("FAIL front/x.test.ts");
+    expect(result.output).toContain(logPath);
+    expect(await readFile(logPath, "utf8")).toContain("FAIL front/x.test.ts");
+  });
+
+  it("passou do prazo: a saída inteira fica num arquivo do card, citado no resultado", async () => {
+    const verify = await loadVerify();
+    const worktree = await createWorktree({ "verify:changed": "node -e \"console.log('preso aqui'); setTimeout(() => {}, 30000)\"" });
+    const logPath = verify.verifyLogPath(CARD_ID, worktree.sha);
+    onTestFinished(() => rm(logPath, { force: true }));
+    const timeoutMs = CONTAINER_DEADLINE_MARGIN_MS + (verify.VERIFY_WRAP_UP_SECONDS + 2) * 1000;
+    const { result } = await runForReal(verify, worktree, { timeoutMs });
+    expect(result.output).toContain(logPath);
+    expect(await readFile(logPath, "utf8")).toContain("preso aqui");
+  }, 30_000);
+
+  it.each([
+    ["verde", "exit 0"],
+    ["worktree mudada no meio", "echo mexido > a.txt; exit 1"],
+  ])("%s: nenhum arquivo de saída fica para trás no card", async (_case, verifyScript) => {
+    const verify = await loadVerify();
+    const worktree = await createWorktree({ "verify:changed": verifyScript });
+    const logPath = verify.verifyLogPath(CARD_ID, worktree.sha);
+    onTestFinished(() => rm(logPath, { force: true }));
+    const { result } = await runForReal(verify, worktree);
+    expect(result.output).not.toContain(logPath);
+    expect(existsSync(logPath)).toBe(false);
   });
 
   it("repo sem o script verify:changed: recusa marcada, com a mensagem que manda adicionar o script, sem rodar nada", async () => {

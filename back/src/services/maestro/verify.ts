@@ -2,7 +2,7 @@ import { CONTAINER_DEADLINE_MARGIN_MS, assertSafeRemotePath, containerScriptComm
 import { config } from "../../config/env.js";
 import { testWorkerExports } from "../../runtime/testWorkers.js";
 import { assertBranchName } from "../board/registry.js";
-import { CREATE_CARD_TMPDIR, cardTmpEnv } from "../board/cardTmp.js";
+import { CREATE_CARD_TMPDIR, cardTmpDir, cardTmpEnv } from "../board/cardTmp.js";
 import { CARD_ID_RE } from "../board/cardId.js";
 import { logger } from "../../utils/logger.js";
 import { FULL_SHA_RE, OUTPUT_TAIL_BYTES, cleanOutput, buildDecodeCommand, ghTokenPreamble } from "./runnerScript.js";
@@ -46,6 +46,10 @@ export function verifyCommandLine(base: string): string {
   return `npm run ${VERIFY_SCRIPT_NAME} -- origin/${base}`;
 }
 
+export function verifyLogPath(cardId: string, sha: string): string {
+  return `${cardTmpDir(cardId)}/verify-changed-${sha.toLowerCase()}.log`;
+}
+
 function formatDuration(seconds: number): string {
   return `${Math.floor(seconds / 60)} min ${seconds % 60} s`;
 }
@@ -83,16 +87,17 @@ export function buildVerifyScript(containerName: string, target: VerifyTarget, t
     `export VIBEHUB_CARD_ID=${shQuote(target.cardId)}`,
     ...cardTmpEnv(target.cardId).map(([name, value]) => `export ${name}=${shQuote(value)}`),
     CREATE_CARD_TMPDIR.trim(),
-    `VERIFY_LOG=$(mktemp)`,
+    `VERIFY_LOG=${shQuote(verifyLogPath(target.cardId, sha))}`,
     `VERIFY_START=$(date +%s)`,
     `env -u GH_TOKEN timeout -s KILL ${verifySeconds} npm run ${shQuote(VERIFY_SCRIPT_NAME)} -- ${shQuote(`origin/${base}`)} ` +
       `>"$VERIFY_LOG" 2>&1 </dev/null`,
     `VERIFY_CODE=$?`,
     `VERIFY_SECONDS=$(( $(date +%s) - VERIFY_START ))`,
-    `tail -c ${OUTPUT_TAIL_BYTES} "$VERIFY_LOG"; echo; rm -f "$VERIFY_LOG"`,
-    `${onPinnedCommit} || { echo "${MARKER} moved"; exit 0; }`,
+    `tail -c ${OUTPUT_TAIL_BYTES} "$VERIFY_LOG"; echo`,
+    `${onPinnedCommit} || { rm -f "$VERIFY_LOG"; echo "${MARKER} moved"; exit 0; }`,
     `case "$VERIFY_CODE" in`,
     `  0)`,
+    `    rm -f "$VERIFY_LOG"`,
     `    CI_CHECKS=$(gh pr checks ${pr} --json name,bucket --jq ${shQuote(ciChecksJq)} 2>/dev/null </dev/null)`,
     `    if { ${buildDecodeCommand(commentHeader)}; printf -- '- Tempo: %d min %d s\\n- Resultado: verde (código de saída 0)\\n' $((VERIFY_SECONDS / 60)) $((VERIFY_SECONDS % 60));`,
     `      [ -z "$CI_CHECKS" ] || printf -- '- CI do GitHub (só informação, não barra o merge): %s\\n' "$CI_CHECKS"; } | gh pr comment ${pr} --body-file - >/dev/null; then`,
@@ -112,6 +117,7 @@ export function parseVerifyRun(stdout: string, target: VerifyTarget): GateResult
   const commit = sha.slice(0, 7);
   const command = verifyCommandLine(target.base);
   const log = cleanOutput(stdout.replace(new RegExp(`^${MARKER} .*$\\n?`, "gm"), "").trim());
+  const fullLogNote = `A saída inteira ficou em ${verifyLogPath(target.cardId, sha)}, no runner. Fim da saída:\n${log}`;
   const marker = (name: string) => new RegExp(`^${MARKER} ${name}(?: (.*))?$`, "m").exec(stdout);
   if (marker("missing")) return { passed: false, noVerifyScript: true, output: NO_VERIFY_SCRIPT_OUTPUT };
   if (marker("package_unreadable")) {
@@ -151,7 +157,7 @@ export function parseVerifyRun(stdout: string, target: VerifyTarget): GateResult
     return {
       passed: false,
       output: `\`${command}\` passou do prazo no commit ${commit} (${formatDuration(Number(timedOut[1]))}) e foi encerrado, com todos ` +
-        `os processos dele mortos no runner. Fim da saída:\n${log}`,
+        `os processos dele mortos no runner. ${fullLogNote}`,
     };
   }
   const failed = marker("fail");
@@ -159,7 +165,7 @@ export function parseVerifyRun(stdout: string, target: VerifyTarget): GateResult
     const [code, seconds] = String(failed[1]).split(" ");
     return {
       passed: false,
-      output: `\`${command}\` saiu com código ${code} no commit ${commit} em ${formatDuration(Number(seconds))}. Fim da saída:\n${log}`,
+      output: `\`${command}\` saiu com código ${code} no commit ${commit} em ${formatDuration(Number(seconds))}. ${fullLogNote}`,
     };
   }
   return {
