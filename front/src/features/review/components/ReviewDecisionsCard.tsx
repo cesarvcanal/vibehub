@@ -1,0 +1,168 @@
+import * as React from "react";
+import { useMutation } from "@tanstack/react-query";
+import { CircleHelp } from "lucide-react";
+import { toast } from "sonner";
+import type { Review } from "@/api/types";
+import { ChoiceOption } from "@/components/ChoiceOption";
+import { Button } from "@/components/ui/button";
+import { reviewActions } from "@/features/board/lib/review";
+import { SUGGESTION_APPLY, SUGGESTION_SKIP, listChatDecisions, readChatAnswers } from "@/features/review/lib/chatDecisions";
+import { DECISION_ANSWER_MAX_CHARS } from "@/features/review/lib/decisionChoices";
+import { decisionChoiceTitle } from "@/features/review/lib/decisionChoiceText";
+import type { ChatAnswers, ChatDecision } from "@/features/review/types/chatDecision";
+import { useT } from "@/i18n";
+import { apiErrorMessage } from "@/lib/apiError";
+import { post } from "@/lib/api";
+import { useAuth } from "@/providers/auth";
+
+const isConflict = (error: unknown): boolean => (error as { response?: { status?: number } }).response?.status === 409;
+
+async function sendChatAnswers(reviewId: string, answers: ChatAnswers): Promise<{ review?: Review; stale: boolean }> {
+  const base = `/reviews/${encodeURIComponent(reviewId)}`;
+  const requests = [
+    ...answers.decisions.map((body) => () => post<{ review: Review }>(`${base}/decide`, body)),
+    ...(answers.apply.length + answers.skip.length > 0
+      ? [() => post<{ review: Review }>(`${base}/suggestions`, { apply: answers.apply, skip: answers.skip })]
+      : []),
+  ];
+  const outcome = { review: undefined as Review | undefined, stale: false };
+  for (const send of requests) {
+    try {
+      outcome.review = (await send()).review;
+    } catch (error) {
+      if (!isConflict(error)) throw error;
+      outcome.stale = true;
+    }
+  }
+  return outcome;
+}
+
+export function ReviewDecisionsCard({ review, onReviewChanged, onReread }: {
+  review: Review;
+  onReviewChanged: (review: Review) => void;
+  onReread: () => void;
+}) {
+  const t = useT();
+  const { user, isOwner } = useAuth();
+  const actions = reviewActions(review, user ? { id: user.id, isOwner } : null);
+  const { batch, total } = listChatDecisions(review);
+  const [picks, setPicks] = React.useState<Record<string, string>>({});
+  const [comments, setComments] = React.useState<Record<string, string>>({});
+  const canAnswer = (item: ChatDecision): boolean => (item.kind === "decision" ? actions.decide : actions.request);
+  const answerable = batch.filter(canAnswer);
+  const answers = readChatAnswers(answerable, picks, comments);
+  const answerCount = answers.decisions.length + answers.apply.length + answers.skip.length;
+
+  const send = useMutation({
+    mutationFn: () => sendChatAnswers(review.id, answers),
+    onSuccess: (outcome) => {
+      if (outcome.review) onReviewChanged(outcome.review);
+      if (outcome.stale) onReread();
+    },
+    onError: (error) => {
+      toast.error(apiErrorMessage(error));
+      onReread();
+    },
+  });
+
+  if (batch.length === 0) return null;
+  const pick = (findingId: string, key: string) => setPicks((previous) => ({ ...previous, [findingId]: key }));
+
+  return (
+    <div
+      data-testid="review-decisions"
+      className="mt-1.5 flex max-h-[45vh] flex-col gap-2 overflow-y-auto rounded-md border border-sky-500/40 bg-sky-500/10 px-3 py-2 text-xs"
+    >
+      <div className="flex items-center gap-1.5 font-medium text-sky-500">
+        <CircleHelp className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+        <span className="min-w-0 flex-1">{t("review.chat.title", { n: review.prNumber })}</span>
+        {total > batch.length ? (
+          <span className="shrink-0 font-normal tabular-nums text-muted-foreground">{t("review.chat.progress", { shown: batch.length, total })}</span>
+        ) : null}
+      </div>
+      {batch.map((item) => (
+        <ChatDecisionQuestion
+          key={item.finding.id}
+          item={item}
+          canAnswer={canAnswer(item)}
+          picked={picks[item.finding.id]}
+          comment={comments[item.finding.id] ?? ""}
+          onPick={(key) => pick(item.finding.id, key)}
+          onComment={(text) => setComments((previous) => ({ ...previous, [item.finding.id]: text }))}
+        />
+      ))}
+      {answerable.length > 0 ? (
+        <div className="sticky -bottom-2 -mx-3 -mb-2 border-t border-sky-500/30 bg-background/95 px-3 py-2 backdrop-blur">
+          <Button
+            type="button"
+            size="sm"
+            className="h-7 text-xs"
+            disabled={answerCount === 0 || send.isPending}
+            onClick={() => send.mutate()}
+          >
+            {t("review.chat.send", { n: answerCount })}
+          </Button>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function ChatDecisionQuestion({ item, canAnswer, picked, comment, onPick, onComment }: {
+  item: ChatDecision;
+  canAnswer: boolean;
+  picked: string | undefined;
+  comment: string;
+  onPick: (key: string) => void;
+  onComment: (text: string) => void;
+}) {
+  const t = useT();
+  const { finding } = item;
+  const options = item.kind === "decision"
+    ? item.choices.map((choice) => ({ key: choice.key, label: decisionChoiceTitle(choice, t), isComment: choice.kind === "comment" }))
+    : [
+      { key: SUGGESTION_APPLY, label: `${t("review.suggestions.apply.title")} ${t("review.choice.recommended")}`, isComment: false },
+      { key: SUGGESTION_SKIP, label: t("review.suggestions.skip.title"), isComment: false },
+    ];
+  const hasLongAnswers = item.kind === "decision" && item.choices.some((choice) => choice.kind === "answer");
+  const commentPicked = options.some((option) => option.isComment && option.key === picked);
+
+  return (
+    <section role="group" aria-label={finding.title} className="flex flex-col gap-1.5 border-t border-sky-500/20 pt-2 first-of-type:border-t-0 first-of-type:pt-0">
+      <div className="text-[11px] text-sky-500/80">{t(`review.severity.${finding.severity}`)}</div>
+      <div className="break-words text-sm text-foreground">{finding.title}</div>
+      {finding.problem ? <p className="whitespace-pre-line break-words text-muted-foreground">{finding.problem}</p> : null}
+      {canAnswer ? (
+        <div className={hasLongAnswers ? "flex flex-col gap-1.5" : "flex flex-wrap gap-1.5"}>
+          {options.map((option) => (
+            <ChoiceOption
+              key={option.key}
+              type="button"
+              label={option.label}
+              stacked={hasLongAnswers}
+              selected={picked === option.key}
+              onClick={() => onPick(option.key)}
+            />
+          ))}
+        </div>
+      ) : (
+        <>
+          <ul className="list-disc space-y-0.5 pl-4 text-muted-foreground">
+            {options.filter((option) => !option.isComment).map((option) => <li key={option.key} className="break-words">{option.label}</li>)}
+          </ul>
+          <p className="text-muted-foreground/80">{t(item.kind === "decision" ? "review.chat.reviewerDecides" : "review.chat.rolesDecide")}</p>
+        </>
+      )}
+      {canAnswer && commentPicked ? (
+        <textarea
+          aria-label={t("review.choice.comment.label")}
+          value={comment}
+          onChange={(event) => onComment(event.target.value)}
+          maxLength={DECISION_ANSWER_MAX_CHARS}
+          rows={2}
+          className="max-h-40 min-h-7 resize-none rounded-md border border-border/70 bg-background/80 px-2 py-1.5 text-xs leading-snug outline-none [field-sizing:content] placeholder:text-muted-foreground/60 focus:border-sky-500/60"
+        />
+      ) : null}
+    </section>
+  );
+}
