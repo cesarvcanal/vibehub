@@ -3044,7 +3044,6 @@ function hasDescriptions(options: ReadonlyArray<{ description?: string }>): bool
   return options.some((option) => Boolean(option.description));
 }
 
-
 /**
  * EACH PERSON'S COLOR on the question card — like a cursor in a shared document: fixed by name,
  * never the alert amber nor the card's own blue. Whole classes (Tailwind only generates what it reads).

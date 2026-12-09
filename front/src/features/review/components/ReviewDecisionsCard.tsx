@@ -6,26 +6,25 @@ import type { Review } from "@/api/types";
 import { ChoiceOption } from "@/components/ChoiceOption";
 import { Button } from "@/components/ui/button";
 import { reviewActions } from "@/features/board/lib/review";
+import { reviewApi } from "@/features/review/api";
 import { SUGGESTION_APPLY, SUGGESTION_SKIP, listChatDecisions, readChatAnswers } from "@/features/review/lib/chatDecisions";
 import { DECISION_ANSWER_MAX_CHARS } from "@/features/review/lib/decisionChoices";
 import { decisionChoiceTitle } from "@/features/review/lib/decisionChoiceText";
 import type { ChatAnswers, ChatDecision } from "@/features/review/types/chatDecision";
 import { useT } from "@/i18n";
 import { apiErrorMessage } from "@/lib/apiError";
-import { post } from "@/lib/api";
 import { useAuth } from "@/providers/auth";
 
 const isConflict = (error: unknown): boolean => (error as { response?: { status?: number } }).response?.status === 409;
 
 async function sendChatAnswers(reviewId: string, answers: ChatAnswers): Promise<{ review?: Review; stale: boolean }> {
-  const base = `/reviews/${encodeURIComponent(reviewId)}`;
   const requests = [
-    ...answers.decisions.map((body) => () => post<{ review: Review }>(`${base}/decide`, body)),
+    ...answers.decisions.map((body) => () => reviewApi.decide(reviewId, body)),
     ...(answers.apply.length + answers.skip.length > 0
-      ? [() => post<{ review: Review }>(`${base}/suggestions`, { apply: answers.apply, skip: answers.skip })]
+      ? [() => reviewApi.chooseSuggestions(reviewId, answers.apply, answers.skip)]
       : []),
   ];
-  const outcome = { review: undefined as Review | undefined, stale: false };
+  const outcome: { review?: Review; stale: boolean } = { stale: false };
   for (const send of requests) {
     try {
       outcome.review = (await send()).review;

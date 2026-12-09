@@ -393,7 +393,7 @@ export function TabButton({ active, onClick, children }: { active: boolean; onCl
  */
 const GROUPS: FindingSeverity[] = ["question", "blocking", "improvement", "suggestion", "refuted"];
 
-const findingAwaitsPeople = (f: Finding): boolean => findingIsOpen(f) && !findingAwaitsAuthor(f);
+const findingAwaitsPeople = (finding: Finding): boolean => findingIsOpen(finding) && !findingAwaitsAuthor(finding);
 
 function emptyFindingsTextKey(review: Review): string {
   if (review.lastSubmitRound !== undefined) return "review.list.empty.none";
@@ -436,7 +436,7 @@ function FindingsList({
   // What still needs someone is the list; what was settled (fixed, not to be done, dropped, risk
   // accepted, won't fix) leaves it for "Resolvidos", folded at the bottom: the list never reads stale.
   const pending = review.findings.filter(findingAwaitsPeople);
-  const withAuthor = review.findings.filter((f) => findingIsOpen(f) && findingAwaitsAuthor(f));
+  const withAuthor = review.findings.filter((finding) => findingIsOpen(finding) && findingAwaitsAuthor(finding));
   const resolved = review.findings.filter((f) => !findingIsOpen(f));
   const [showResolved, setShowResolved] = React.useState(false);
   const originById = readFindingOrigins(review);
@@ -531,15 +531,15 @@ function FindingsList({
             about={t("review.group.withAuthor.about")}
           />
           <ul className="space-y-1.5">
-            {withAuthor.map((f) => (
+            {withAuthor.map((finding) => (
               <FindingCard
-                key={f.id}
-                finding={f}
-                origin={originById.get(f.id)!}
-                progress={progressById.get(f.id)!}
+                key={finding.id}
+                finding={finding}
+                origin={originById.get(finding.id)!}
+                progress={progressById.get(finding.id)!}
                 busy={busy}
-                standing={decisionStandingOf(f)}
-                onDecide={(decision, answer) => onDecide(f, decision, answer)}
+                standing={decisionStandingOf(finding)}
+                onDecide={(decision, answer) => onDecide(finding, decision, answer)}
               />
             ))}
           </ul>
@@ -592,7 +592,6 @@ function FindingGroupHeader({ accent, title, count, about }: { accent: string; t
 /** What a person chose for a suggestion: the author applies it, or it leaves the list. */
 type SuggestionChoice = "apply" | "skip";
 const SUGGESTION_CHOICES: SuggestionChoice[] = ["apply", "skip"];
-
 
 /**
  * One finding, as a card that answers the questions a person has before deciding anything: WHAT it
