@@ -7,6 +7,7 @@ const MESSAGE_MAX_CHARS = 2_000;
 const SCREEN_MAX_CHARS = 500;
 const STACK_MAX_CHARS = 20_000;
 const STACK_LINES_KEPT = 6;
+const COMPONENT_STACK_LINES_KEPT = 20;
 
 export class InvalidScreenErrorReport extends Error {}
 
@@ -14,6 +15,7 @@ interface ScreenErrorReport {
   message: string;
   screen: string;
   stack?: string;
+  componentStack?: string;
 }
 
 function readBoundedText(fields: Record<string, unknown>, field: string, maxChars: number): string {
@@ -28,17 +30,23 @@ export function parseScreenErrorReport(body: unknown): ScreenErrorReport {
   const fields = body as Record<string, unknown>;
   const message = readBoundedText(fields, "message", MESSAGE_MAX_CHARS);
   const screen = readBoundedText(fields, "screen", SCREEN_MAX_CHARS);
-  if (fields.stack === undefined) return { message, screen };
-  return { message, screen, stack: readBoundedText(fields, "stack", STACK_MAX_CHARS) };
+  return {
+    message,
+    screen,
+    ...(fields.stack === undefined ? {} : { stack: readBoundedText(fields, "stack", STACK_MAX_CHARS) }),
+    ...(fields.componentStack === undefined ? {} : { componentStack: readBoundedText(fields, "componentStack", STACK_MAX_CHARS) }),
+  };
 }
 
 export async function recordScreenError(screenError: ScreenErrorReport): Promise<boolean> {
   const stackLines = screenError.stack?.split("\n").slice(0, STACK_LINES_KEPT) ?? [];
+  const componentLines = screenError.componentStack?.split("\n").filter((line) => line.trim() !== "").slice(0, COMPONENT_STACK_LINES_KEPT) ?? [];
+  const componentSection = componentLines.length > 0 ? ["componentes:", ...componentLines] : [];
   const report: PlatformFailureReport = {
     source: "screen_error",
     component: "front",
     symptom: redactSecrets(screenError.message).slice(0, SYMPTOM_MAX_CHARS),
-    evidence: redactSecrets([`tela: ${screenError.screen}`, `mensagem: ${screenError.message}`, ...stackLines].join("\n")),
+    evidence: redactSecrets([`tela: ${screenError.screen}`, `mensagem: ${screenError.message}`, ...stackLines, ...componentSection].join("\n")),
   };
   return (await recordPlatformFailure(report)) !== null;
 }
