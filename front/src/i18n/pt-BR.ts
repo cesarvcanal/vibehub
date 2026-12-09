@@ -1906,6 +1906,8 @@ export const ptBR: Record<string, string> = {
   "review.group.improvement.about": "A IA do autor aplica sozinha, só no que o PR já mexe e sem mudar regra nem comportamento. O revisor confere. Não segura o merge.",
   "review.group.suggestion.about": "Melhorias que não impedem o merge. Você escolhe, uma por uma, se o autor faz ou não.",
   "review.group.refuted.about": "Achados que o próprio revisor verificou e descartou. Ficam só como histórico.",
+  "review.group.withAuthor": "Com o autor",
+  "review.group.withAuthor.about": "Uma pessoa já decidiu e a IA do autor está aplicando. Saem daqui quando ele corrigir.",
   "review.summary.standing": "{n} em pé",
   "review.summary.standing.hint": "abertos ou contestados: ainda seguram a revisão e somam o número da aba",
   "review.summary.withHuman": "{n} com o revisor humano",

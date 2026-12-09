@@ -1894,6 +1894,8 @@ export const en: Record<string, string> = {
   "review.group.suggestion.about": "Improvements that do not hold the merge. You choose, one by one, whether the author does them.",
   "review.group.improvement.about": "The author's AI applies them on its own, only in what the PR already touches and without changing rules or behavior. The reviewer checks. They do not hold the merge.",
   "review.group.refuted.about": "Findings the reviewer checked and dropped. Kept as history only.",
+  "review.group.withAuthor": "With the author",
+  "review.group.withAuthor.about": "A person already decided and the author's AI is applying it. They leave here once it is fixed.",
   "review.summary.standing": "{n} standing",
   "review.summary.standing.hint": "open or contested: they still hold the review and add up to the tab's number",
   "review.summary.withHuman": "{n} with the human reviewer",

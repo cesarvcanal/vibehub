@@ -18,6 +18,7 @@ import { formatResetAt } from "@/features/board/lib/planUsage";
 import { t as translate, useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { listDecisionChoices } from "@/features/review/lib/decisionChoices";
+import { findingAwaitsAuthor } from "@/features/review/lib/findingAwaitsAuthor";
 import type { DecisionChoice, DecisionStanding } from "@/features/review/types/decisionChoice";
 import { FindingsSummary } from "@/features/review/components/FindingsSummary";
 import { FindingOriginLine } from "@/features/review/components/FindingOriginLine";
@@ -149,7 +150,7 @@ export function ReviewPanelView(props: ReviewPanelViewProps) {
         <TabButton active={tab === "findings"} onClick={() => setTab("findings")}>
           {t("review.tab.findings")}
           <span title={t("review.tab.findings.count")} className="rounded bg-muted px-1 text-[10px] tabular-nums text-muted-foreground">
-            {review.findings.filter(findingIsOpen).length}
+            {review.findings.filter(findingAwaitsPeople).length}
           </span>
           {decisionsHere > 0 ? <span aria-label={t("review.tab.decisions", { n: decisionsHere })} className="h-1.5 w-1.5 rounded-full bg-sky-400" /> : null}
         </TabButton>
@@ -391,6 +392,8 @@ export function TabButton({ active, onClick, children }: { active: boolean; onCl
  */
 const GROUPS: FindingSeverity[] = ["question", "blocking", "improvement", "suggestion", "refuted"];
 
+const findingAwaitsPeople = (f: Finding): boolean => findingIsOpen(f) && !findingAwaitsAuthor(f);
+
 function emptyFindingsTextKey(review: Review): string {
   if (review.lastSubmitRound !== undefined) return "review.list.empty.none";
   if (review.phase === "reviewing") return "review.list.empty.reviewing";
@@ -431,7 +434,8 @@ function FindingsList({
 
   // What still needs someone is the list; what was settled (fixed, not to be done, dropped, risk
   // accepted, won't fix) leaves it for "Resolvidos", folded at the bottom: the list never reads stale.
-  const pending = review.findings.filter(findingIsOpen);
+  const pending = review.findings.filter(findingAwaitsPeople);
+  const withAuthor = review.findings.filter((f) => findingIsOpen(f) && findingAwaitsAuthor(f));
   const resolved = review.findings.filter((f) => !findingIsOpen(f));
   const [showResolved, setShowResolved] = React.useState(false);
   const originById = readFindingOrigins(review);
@@ -449,7 +453,7 @@ function FindingsList({
   return (
     <div className="space-y-4 py-1 pr-1">
       <FindingsSummary summary={progressSummary} />
-      {pending.length === 0 ? (
+      {pending.length === 0 && withAuthor.length === 0 ? (
         <p className="py-4 text-center text-xs text-muted-foreground">{t("review.list.allResolved")}</p>
       ) : null}
       {GROUPS.map((severity) => {
@@ -458,13 +462,12 @@ function FindingsList({
         const choosing = severity === "suggestion" && canRequest && openSuggestions.length > 0;
         return (
           <section key={severity} data-testid="finding-group" data-severity={severity} className="space-y-2">
-            <header className={cn("space-y-0.5 border-l-2 pl-2 pr-1", BADGE_ACCENT[FINDING_SEVERITY_TONE[severity]])}>
-              <h4 className="flex items-baseline gap-1.5 text-[13px] font-semibold">
-                {t(`review.group.${severity}`)}{" "}
-                <span className="text-xs font-normal tabular-nums text-muted-foreground">({items.length})</span>
-              </h4>
-              <p className="text-[11px] leading-snug text-muted-foreground">{t(`review.group.${severity}.about`)}</p>
-            </header>
+            <FindingGroupHeader
+              accent={BADGE_ACCENT[FINDING_SEVERITY_TONE[severity]]}
+              title={t(`review.group.${severity}`)}
+              count={items.length}
+              about={t(`review.group.${severity}.about`)}
+            />
             {choosing ? (
               // Pinned while the list scrolls under it: with eight suggestions, the confirm must not
               // end up above the fold of the choices it confirms.
@@ -518,6 +521,29 @@ function FindingsList({
           </section>
         );
       })}
+      {withAuthor.length > 0 ? (
+        <section data-testid="finding-group" data-severity="withAuthor" className="space-y-2">
+          <FindingGroupHeader
+            accent={BADGE_ACCENT.info}
+            title={t("review.group.withAuthor")}
+            count={withAuthor.length}
+            about={t("review.group.withAuthor.about")}
+          />
+          <ul className="space-y-1.5">
+            {withAuthor.map((f) => (
+              <FindingCard
+                key={f.id}
+                finding={f}
+                origin={originById.get(f.id)!}
+                progress={progressById.get(f.id)!}
+                busy={busy}
+                standing={decisionStandingOf(f)}
+                onDecide={(decision, answer) => onDecide(f, decision, answer)}
+              />
+            ))}
+          </ul>
+        </section>
+      ) : null}
       {resolved.length > 0 ? (
         <section className="space-y-2 border-t border-border/50 pt-3">
           <button
@@ -547,6 +573,18 @@ function FindingsList({
         </section>
       ) : null}
     </div>
+  );
+}
+
+function FindingGroupHeader({ accent, title, count, about }: { accent: string; title: string; count: number; about: string }) {
+  return (
+    <header className={cn("space-y-0.5 border-l-2 pl-2 pr-1", accent)}>
+      <h4 className="flex items-baseline gap-1.5 text-[13px] font-semibold">
+        {title}{" "}
+        <span className="text-xs font-normal tabular-nums text-muted-foreground">({count})</span>
+      </h4>
+      <p className="text-[11px] leading-snug text-muted-foreground">{about}</p>
+    </header>
   );
 }
 
