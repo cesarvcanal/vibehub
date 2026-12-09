@@ -12,7 +12,7 @@ import { FOLDED_TEXT_MIN_CHARS, FoldedTextToggle } from "@/components/FoldedText
 import { cardHref } from "@/features/board/lib/board";
 import {
   FINDING_SEVERITY_TONE, FINDING_STATUS_TONE, IMPASSE_ROUNDS, REVIEW_MAX_ROUNDS, awaitingDecision, findingIsOpen,
-  MERGE_GATE_AUTO_RETRIES, mergeGateOf, mergeGateStatus, pendingQuestions, requestedAtText, reviewIsOpen, reviewPill, reviewTurn, stuckItems, type ReviewActions,
+  MERGE_GATE_AUTO_RETRIES, mergeGateOf, mergeGateStatus, requestedAtText, reviewIsOpen, reviewPill, reviewTurn, type ReviewActions,
 } from "@/features/board/lib/review";
 import { formatResetAt } from "@/features/board/lib/planUsage";
 import { t as translate, useT } from "@/i18n";
@@ -20,6 +20,7 @@ import { cn } from "@/lib/utils";
 import { DECISION_ANSWER_MAX_CHARS, listDecisionChoices } from "@/features/review/lib/decisionChoices";
 import { decisionChoiceDescription, decisionChoiceTitle } from "@/features/review/lib/decisionChoiceText";
 import { findingAwaitsAuthor, findingAwaitsPeople } from "@/features/review/lib/findingAwaitsAuthor";
+import { readDecisionStanding, suggestionAwaitsChoice } from "@/features/review/lib/decisionStanding";
 import type { DecisionChoice, DecisionStanding } from "@/features/review/types/decisionChoice";
 import { FindingsSummary } from "@/features/review/components/FindingsSummary";
 import { FindingOriginLine } from "@/features/review/components/FindingOriginLine";
@@ -79,9 +80,6 @@ export function ReviewPanelView(props: ReviewPanelViewProps) {
     initialTab, conversations, onAgentsTabShown, agentDetail,
   } = props;
   const t = useT();
-  const stuck = new Set(review.phase === "impasse" ? stuckItems(review.findings).map((f) => f.id) : []);
-  const pending = new Set(pendingQuestions(review.findings).map((f) => f.id));
-  const keptStuck = new Set(review.findings.filter((f) => stuck.has(f.id) && f.humanDecision === "keep").map((f) => f.id));
   // What the review waits on people for (anybody's), and how much of it this person can decide.
   const progressById = readFindingProgress(review);
   const progressSummary = summarizeFindingProgress(review, progressById);
@@ -94,12 +92,8 @@ export function ReviewPanelView(props: ReviewPanelViewProps) {
   // waits for it to finish instead of racing it.
   const authorOnReadyPr = review.phase === "ready" && working.author;
 
-  const decisionStandingOf = (finding: Finding): DecisionStanding | null => {
-    if (!actions.decide) return null;
-    if (pending.has(finding.id)) return "pending";
-    if (!stuck.has(finding.id)) return null;
-    return finding.severity === "blocking" && !keptStuck.has(finding.id) ? "stuck" : "held";
-  };
+  const decisionStandingOf = (finding: Finding): DecisionStanding | null =>
+    actions.decide ? readDecisionStanding(finding, review.phase) : null;
 
   return (
     <PanelFrame
@@ -418,8 +412,8 @@ function FindingsList({
   const [choices, setChoices] = React.useState<Map<string, SuggestionChoice>>(() => new Map());
   // An open suggestion already sent to the author is not a choice any more: it waits for the author.
   const openSuggestions = review.findings
-    .filter((f) => f.severity === "suggestion" && f.status === "open" && !f.requested)
-    .map((f) => f.id);
+    .filter(suggestionAwaitsChoice)
+    .map((finding) => finding.id);
   const chosen = (c: SuggestionChoice) => openSuggestions.filter((id) => choices.get(id) === c);
   const apply = chosen("apply");
   const skip = chosen("skip");

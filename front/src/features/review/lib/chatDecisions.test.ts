@@ -76,9 +76,15 @@ describe("listChatDecisions", () => {
     expect(listChatDecisions(review).total).toBe(0);
   });
 
-  it.each<ReviewPhase>(["ready", "merged", "cancelled"])("com a revisão em %s não pergunta nada", (phase) => {
+  it.each<ReviewPhase>(["merged", "cancelled"])("com a revisão em %s não pergunta nada", (phase) => {
     const review = createReview({ phase, findings: [question("q1"), suggestion("s1")] });
 
     expect(listChatDecisions(review)).toEqual({ batch: [], total: 0 });
+  });
+
+  it("com o PR pronto, pergunta as sugestões abertas e nenhuma dúvida: o servidor só aceita a sugestão", () => {
+    const review = createReview({ phase: "ready", findings: [question("q1"), suggestion("s1")] });
+
+    expect(listChatDecisions(review).batch.map((item) => [item.kind, item.finding.id])).toEqual([["suggestion", "s1"]]);
   });
 });
