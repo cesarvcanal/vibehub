@@ -70,6 +70,7 @@ async function runForReal(
   opts: { timeoutMs?: number; checks?: string; base?: string } = {},
 ) {
   const target = { cardId: CARD_ID, cwd: worktree.repo, token: TOKEN, prUrl: PR, sha: worktree.sha, base: opts.base ?? "dev" };
+  onTestFinished(() => rm(verify.verifyLogPath(CARD_ID, worktree.sha), { force: true }));
   const path = await installFakeGh(worktree.root);
   const ghLog = join(worktree.root, "gh.log");
   await writeFile(ghLog, "");
@@ -128,7 +129,6 @@ describe("buildVerifyScript executado de verdade (git e npm de verdade, gh falso
       "verify:changed": "node -e \"console.log('FAIL front/x.test.ts'); for (let i = 0; i < 5000; i++) console.log('back verde ' + i); process.exit(1)\"",
     });
     const logPath = verify.verifyLogPath(CARD_ID, worktree.sha);
-    onTestFinished(() => rm(logPath, { force: true }));
     const { result } = await runForReal(verify, worktree);
     expect(result.output).not.toContain("FAIL front/x.test.ts");
     expect(result.output).toContain(logPath);
@@ -139,7 +139,6 @@ describe("buildVerifyScript executado de verdade (git e npm de verdade, gh falso
     const verify = await loadVerify();
     const worktree = await createWorktree({ "verify:changed": "node -e \"console.log('preso aqui'); setTimeout(() => {}, 30000)\"" });
     const logPath = verify.verifyLogPath(CARD_ID, worktree.sha);
-    onTestFinished(() => rm(logPath, { force: true }));
     const timeoutMs = CONTAINER_DEADLINE_MARGIN_MS + (verify.VERIFY_WRAP_UP_SECONDS + 2) * 1000;
     const { result } = await runForReal(verify, worktree, { timeoutMs });
     expect(result.output).toContain(logPath);
@@ -153,7 +152,6 @@ describe("buildVerifyScript executado de verdade (git e npm de verdade, gh falso
     const verify = await loadVerify();
     const worktree = await createWorktree({ "verify:changed": verifyScript });
     const logPath = verify.verifyLogPath(CARD_ID, worktree.sha);
-    onTestFinished(() => rm(logPath, { force: true }));
     const { result } = await runForReal(verify, worktree);
     expect(result.output).not.toContain(logPath);
     expect(existsSync(logPath)).toBe(false);
