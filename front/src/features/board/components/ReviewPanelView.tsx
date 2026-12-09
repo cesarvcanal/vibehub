@@ -12,12 +12,15 @@ import { FOLDED_TEXT_MIN_CHARS, FoldedTextToggle } from "@/components/FoldedText
 import { cardHref } from "@/features/board/lib/board";
 import {
   FINDING_SEVERITY_TONE, FINDING_STATUS_TONE, IMPASSE_ROUNDS, REVIEW_MAX_ROUNDS, awaitingDecision, findingIsOpen,
-  MERGE_GATE_AUTO_RETRIES, mergeGateOf, mergeGateStatus, pendingQuestions, requestedAtText, reviewIsOpen, reviewPill, reviewTurn, stuckItems, type ReviewActions,
+  MERGE_GATE_AUTO_RETRIES, mergeGateOf, mergeGateStatus, requestedAtText, reviewIsOpen, reviewPill, reviewTurn, type ReviewActions,
 } from "@/features/board/lib/review";
 import { formatResetAt } from "@/features/board/lib/planUsage";
 import { t as translate, useT } from "@/i18n";
 import { cn } from "@/lib/utils";
-import { listDecisionChoices } from "@/features/review/lib/decisionChoices";
+import { DECISION_ANSWER_MAX_CHARS, listDecisionChoices } from "@/features/review/lib/decisionChoices";
+import { decisionChoiceDescription, decisionChoiceTitle } from "@/features/review/lib/decisionChoiceText";
+import { findingAwaitsAuthor, findingAwaitsPeople } from "@/features/review/lib/findingAwaitsAuthor";
+import { readDecisionStanding, suggestionAwaitsChoice } from "@/features/review/lib/decisionStanding";
 import type { DecisionChoice, DecisionStanding } from "@/features/review/types/decisionChoice";
 import { FindingsSummary } from "@/features/review/components/FindingsSummary";
 import { FindingOriginLine } from "@/features/review/components/FindingOriginLine";
@@ -77,9 +80,6 @@ export function ReviewPanelView(props: ReviewPanelViewProps) {
     initialTab, conversations, onAgentsTabShown, agentDetail,
   } = props;
   const t = useT();
-  const stuck = new Set(review.phase === "impasse" ? stuckItems(review.findings).map((f) => f.id) : []);
-  const pending = new Set(pendingQuestions(review.findings).map((f) => f.id));
-  const keptStuck = new Set(review.findings.filter((f) => stuck.has(f.id) && f.humanDecision === "keep").map((f) => f.id));
   // What the review waits on people for (anybody's), and how much of it this person can decide.
   const progressById = readFindingProgress(review);
   const progressSummary = summarizeFindingProgress(review, progressById);
@@ -92,12 +92,8 @@ export function ReviewPanelView(props: ReviewPanelViewProps) {
   // waits for it to finish instead of racing it.
   const authorOnReadyPr = review.phase === "ready" && working.author;
 
-  const decisionStandingOf = (finding: Finding): DecisionStanding | null => {
-    if (!actions.decide) return null;
-    if (pending.has(finding.id)) return "pending";
-    if (!stuck.has(finding.id)) return null;
-    return finding.severity === "blocking" && !keptStuck.has(finding.id) ? "stuck" : "held";
-  };
+  const decisionStandingOf = (finding: Finding): DecisionStanding | null =>
+    actions.decide ? readDecisionStanding(finding, review.phase) : null;
 
   return (
     <PanelFrame
@@ -149,7 +145,7 @@ export function ReviewPanelView(props: ReviewPanelViewProps) {
         <TabButton active={tab === "findings"} onClick={() => setTab("findings")}>
           {t("review.tab.findings")}
           <span title={t("review.tab.findings.count")} className="rounded bg-muted px-1 text-[10px] tabular-nums text-muted-foreground">
-            {review.findings.filter(findingIsOpen).length}
+            {progressSummary.standing}
           </span>
           {decisionsHere > 0 ? <span aria-label={t("review.tab.decisions", { n: decisionsHere })} className="h-1.5 w-1.5 rounded-full bg-sky-400" /> : null}
         </TabButton>
@@ -416,8 +412,8 @@ function FindingsList({
   const [choices, setChoices] = React.useState<Map<string, SuggestionChoice>>(() => new Map());
   // An open suggestion already sent to the author is not a choice any more: it waits for the author.
   const openSuggestions = review.findings
-    .filter((f) => f.severity === "suggestion" && f.status === "open" && !f.requested)
-    .map((f) => f.id);
+    .filter(suggestionAwaitsChoice)
+    .map((finding) => finding.id);
   const chosen = (c: SuggestionChoice) => openSuggestions.filter((id) => choices.get(id) === c);
   const apply = chosen("apply");
   const skip = chosen("skip");
@@ -431,7 +427,8 @@ function FindingsList({
 
   // What still needs someone is the list; what was settled (fixed, not to be done, dropped, risk
   // accepted, won't fix) leaves it for "Resolvidos", folded at the bottom: the list never reads stale.
-  const pending = review.findings.filter(findingIsOpen);
+  const pending = review.findings.filter((finding) => findingAwaitsPeople(finding, review.phase));
+  const withAuthor = review.findings.filter((finding) => findingAwaitsAuthor(finding, review.phase));
   const resolved = review.findings.filter((f) => !findingIsOpen(f));
   const [showResolved, setShowResolved] = React.useState(false);
   const originById = readFindingOrigins(review);
@@ -449,7 +446,7 @@ function FindingsList({
   return (
     <div className="space-y-4 py-1 pr-1">
       <FindingsSummary summary={progressSummary} />
-      {pending.length === 0 ? (
+      {pending.length === 0 && withAuthor.length === 0 ? (
         <p className="py-4 text-center text-xs text-muted-foreground">{t("review.list.allResolved")}</p>
       ) : null}
       {GROUPS.map((severity) => {
@@ -458,13 +455,12 @@ function FindingsList({
         const choosing = severity === "suggestion" && canRequest && openSuggestions.length > 0;
         return (
           <section key={severity} data-testid="finding-group" data-severity={severity} className="space-y-2">
-            <header className={cn("space-y-0.5 border-l-2 pl-2 pr-1", BADGE_ACCENT[FINDING_SEVERITY_TONE[severity]])}>
-              <h4 className="flex items-baseline gap-1.5 text-[13px] font-semibold">
-                {t(`review.group.${severity}`)}{" "}
-                <span className="text-xs font-normal tabular-nums text-muted-foreground">({items.length})</span>
-              </h4>
-              <p className="text-[11px] leading-snug text-muted-foreground">{t(`review.group.${severity}.about`)}</p>
-            </header>
+            <FindingGroupHeader
+              accent={BADGE_ACCENT[FINDING_SEVERITY_TONE[severity]]}
+              title={t(`review.group.${severity}`)}
+              count={items.length}
+              about={t(`review.group.${severity}.about`)}
+            />
             {choosing ? (
               // Pinned while the list scrolls under it: with eight suggestions, the confirm must not
               // end up above the fold of the choices it confirms.
@@ -518,6 +514,29 @@ function FindingsList({
           </section>
         );
       })}
+      {withAuthor.length > 0 ? (
+        <section data-testid="finding-group" data-severity="withAuthor" className="space-y-2">
+          <FindingGroupHeader
+            accent={BADGE_ACCENT.info}
+            title={t("review.group.withAuthor")}
+            count={withAuthor.length}
+            about={t("review.group.withAuthor.about")}
+          />
+          <ul className="space-y-1.5">
+            {withAuthor.map((finding) => (
+              <FindingCard
+                key={finding.id}
+                finding={finding}
+                origin={originById.get(finding.id)!}
+                progress={progressById.get(finding.id)!}
+                busy={busy}
+                standing={decisionStandingOf(finding)}
+                onDecide={(decision, answer) => onDecide(finding, decision, answer)}
+              />
+            ))}
+          </ul>
+        </section>
+      ) : null}
       {resolved.length > 0 ? (
         <section className="space-y-2 border-t border-border/50 pt-3">
           <button
@@ -550,19 +569,21 @@ function FindingsList({
   );
 }
 
+function FindingGroupHeader({ accent, title, count, about }: { accent: string; title: string; count: number; about: string }) {
+  return (
+    <header className={cn("space-y-0.5 border-l-2 pl-2 pr-1", accent)}>
+      <h4 className="flex items-baseline gap-1.5 text-[13px] font-semibold">
+        {title}{" "}
+        <span className="text-xs font-normal tabular-nums text-muted-foreground">({count})</span>
+      </h4>
+      <p className="text-[11px] leading-snug text-muted-foreground">{about}</p>
+    </header>
+  );
+}
+
 /** What a person chose for a suggestion: the author applies it, or it leaves the list. */
 type SuggestionChoice = "apply" | "skip";
 const SUGGESTION_CHOICES: SuggestionChoice[] = ["apply", "skip"];
-
-const DECISION_ANSWER_MAX_CHARS = 2000;
-
-/** What each decision means, said where it is chosen: the title, and the one line of what follows. */
-const CHOICES: Record<FindingDecision, { title: string; desc: string }> = {
-  block: { title: "review.choice.block.title", desc: "review.choice.block.desc" },
-  keep: { title: "review.choice.keep.title", desc: "review.choice.keep.desc" },
-  accept_risk: { title: "review.choice.accept_risk.title", desc: "review.choice.accept_risk.desc" },
-  drop: { title: "review.choice.drop.title", desc: "review.choice.drop.desc" },
-};
 
 /**
  * One finding, as a card that answers the questions a person has before deciding anything: WHAT it
@@ -713,18 +734,6 @@ function FindingCard({
   );
 }
 
-function choiceTitle(choice: DecisionChoice, t: ReturnType<typeof useT>): string {
-  if (choice.kind === "comment") return t("review.choice.comment.title");
-  const title = choice.kind === "answer" ? choice.answer : t(CHOICES[choice.decision].title);
-  return choice.recommended ? `${title} ${t("review.choice.recommended")}` : title;
-}
-
-function choiceDescription(choice: DecisionChoice, t: ReturnType<typeof useT>): string {
-  if (choice.kind === "comment") return t("review.choice.comment.desc");
-  if (choice.kind === "answer") return t("review.choice.answer.desc");
-  return t(CHOICES[choice.decision].desc);
-}
-
 function DecisionBox({
   findingId, choices, busy, onDecide,
 }: {
@@ -768,8 +777,8 @@ function DecisionBox({
               className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-sky-400"
             />
             <span className="min-w-0">
-              <span data-choice-title className="block break-words text-xs font-medium">{choiceTitle(choice, t)}</span>
-              <span className="block text-[11px] text-muted-foreground">{choiceDescription(choice, t)}</span>
+              <span data-choice-title className="block break-words text-xs font-medium">{decisionChoiceTitle(choice, t)}</span>
+              <span className="block text-[11px] text-muted-foreground">{decisionChoiceDescription(choice, t)}</span>
             </span>
           </label>
         ))}

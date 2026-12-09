@@ -277,6 +277,34 @@ describe("PrReviewBlocks", () => {
     expect(await screen.findByText("IA trabalhando")).toBeInTheDocument();
   });
 
+  describe("perguntas da revisão no chat do autor", () => {
+    const doubt = {
+      id: "q1", severity: "question" as const, status: "open" as const, introducedInRound: 1,
+      title: "A vaga reaberta devolve os reprovados?", answerOptions: ["Não devolve", "Devolve marcados"],
+    };
+
+    it.each<[string, Partial<Review>, boolean, boolean]>([
+      ["no chat do card do autor, com dúvida pendente, pergunta", {}, true, true],
+      ["sem o pedido do chat nativo, não pergunta", {}, false, false],
+      ["no card que só acompanha o PR, não pergunta", { cardId: "c-outro" }, true, false],
+      ["com a revisão pronta, não pergunta", { phase: "ready" }, true, false],
+    ])("%s", async (_case, overrides, askDecisions, asks) => {
+      live = { review: fullReview({ phase: "reviewing", findings: [doubt], ...overrides }), working: { author: false, reviewer: false } };
+      renderApp(
+        <PrReviewBlocks
+          card={{ id: "c1", prs: [PR], review: reviewOf({ phase: "reviewing" }) }}
+          onOpenPanel={() => {}}
+          askDecisions={askDecisions}
+        />,
+      );
+      await waitFor(() => expect(reviewGets).toBeGreaterThan(0));
+      await screen.findByText(/PR #553/);
+
+      if (asks) expect(await screen.findByRole("group", { name: doubt.title })).toBeInTheDocument();
+      else expect(screen.queryByRole("group", { name: doubt.title })).toBeNull();
+    });
+  });
+
   it("clicar no PR revisado abre o painel sem levar o evento do clique junto (o painel quebrava em JSON circular)", async () => {
     live = { review: fullReview({ phase: "ready", round: 1 }), working: { author: false, reviewer: false } };
     const onOpenPanel = vi.fn();

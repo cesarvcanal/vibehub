@@ -777,6 +777,39 @@ describe("ReviewPanel — o que mostra", () => {
     expect(screen.getByText("Bloqueio real")).not.toHaveClass("line-through");
   });
 
+  it("o que uma pessoa já decidiu sai de pendente e do contador e espera o autor no grupo 'Com o autor'", async () => {
+    open("rev", review({
+      findings: [
+        finding({ id: "q1", severity: "question", title: "Dúvida respondida", humanDecision: "block", humanAnswer: "Opção 2" }),
+        finding({ id: "s1", severity: "suggestion", title: "Sugestão pedida", requested: { by: "mussa", at: 1 } }),
+        finding({ id: "b1", title: "Bloqueio sem decisão" }),
+      ],
+    }));
+    await loaded();
+    const findingsTab = screen.getByRole("tab", { name: /Achados/ });
+    expect(within(findingsTab).getByTitle(/Em pé/)).toHaveTextContent("1");
+    await userEvent.click(findingsTab);
+
+    const withAuthor = screen.getAllByTestId("finding-group").find((group) => group.dataset.severity === "withAuthor")!;
+    expect(within(withAuthor).getByText("Com o autor")).toBeInTheDocument();
+    expect(within(withAuthor).getByText("Dúvida respondida")).toBeInTheDocument();
+    expect(within(withAuthor).getByText("Sugestão pedida")).toBeInTheDocument();
+    const severityGroups = screen.getAllByTestId("finding-group").filter((group) => group !== withAuthor);
+    expect(severityGroups.map((group) => group.dataset.severity)).toEqual(["blocking"]);
+    expect(screen.getByText("1 em pé")).toBeInTheDocument();
+  });
+
+  it("no impasse, o travado mantido sem ordem ao autor continua em pé: ninguém está aplicando", async () => {
+    open("rev", review({ phase: "impasse", lastSubmitRound: 2, findings: [finding({ id: "b1", title: "Travado mantido", humanDecision: "keep" })] }));
+    await loaded();
+    const findingsTab = screen.getByRole("tab", { name: /Achados/ });
+    expect(within(findingsTab).getByTitle(/Em pé/)).toHaveTextContent("1");
+    await userEvent.click(findingsTab);
+
+    const groups = screen.getAllByTestId("finding-group").map((group) => group.dataset.severity);
+    expect(groups).toEqual(["blocking"]);
+  });
+
   it("as respostas ficam recolhidas sob a linha e abrem ao clicar", async () => {
     open("aut", review({
       findings: [finding({ authorReply: "Contesto: já está no padrão.", reviewerReply: "Conferindo contra o guia." })],

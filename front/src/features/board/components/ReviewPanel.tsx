@@ -4,7 +4,7 @@ import { toast } from "sonner";
 import { Loader2 } from "lucide-react";
 import { post } from "@/lib/api";
 import { apiErrorMessage } from "@/lib/apiError";
-import type { FindingDecision, Person, Review, ReviewPhase } from "@/api/types";
+import type { DecideFindingRequest, Person, Review, ReviewPhase } from "@/api/types";
 import { boardApi } from "@/features/board/api";
 import { ReviewAgentFeed } from "@/features/board/components/ReviewAgentFeed";
 import { PanelFrame, ReviewPanelView, type PanelNotice } from "@/features/board/components/ReviewPanelView";
@@ -86,7 +86,7 @@ export function ReviewPanel({ cardId, prNumber: pr, onClose }: {
   const act = useMutation({
     mutationFn: ({ path, body }: {
       path: string;
-      body?: { findingId: string; decision: FindingDecision; answer?: string } | { apply: string[]; skip: string[] };
+      body?: DecideFindingRequest | { apply: string[]; skip: string[] };
     }) => {
       const url = `/reviews/${encodeURIComponent(review!.id)}/${path}`;
       return body === undefined ? post<{ review: Review }>(url) : post<{ review: Review }>(url, body);
