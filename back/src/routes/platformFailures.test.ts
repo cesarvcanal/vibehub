@@ -298,11 +298,24 @@ describe("rotas de falha da plataforma", () => {
     expect(failures[0].evidence).toContain("at CardView");
   });
 
+  it("a árvore de componentes onde o React quebrou entra na evidência, cortada nas primeiras linhas", async () => {
+    const { app, ...world } = await bootFailureWorld();
+    const componentLines = Array.from({ length: 40 }, (_unused, index) => `    at Component${index} (https://vh.example/assets/index-abc.js:739:${index})`);
+    const screenError = { message: "Minified React error #185", screen: "/", componentStack: `\n${componentLines.join("\n")}` };
+    const response = await app.inject({ method: "POST", url: "/api/platform-failures/screen-errors", headers: { cookie: world.ownerCookie }, payload: screenError });
+    expect(response.statusCode).toBe(200);
+    const [failure] = (await app.inject({ method: "GET", url: "/api/platform-failures", headers: { cookie: world.ownerCookie } })).json().failures;
+    expect(failure.evidence).toContain(`componentes:\n${componentLines.slice(0, 20).join("\n")}`);
+    expect(failure.evidence).not.toContain("Component20 ");
+  });
+
   it.each([
     ["sem mensagem", { screen: "/board" }],
     ["mensagem vazia", { message: "", screen: "/board" }],
     ["sem tela", { message: "x" }],
     ["pilha que não é texto", { message: "x", screen: "/board", stack: 7 }],
+    ["árvore de componentes que não é texto", { message: "x", screen: "/board", componentStack: 7 }],
+    ["árvore de componentes longa demais", { message: "x", screen: "/board", componentStack: "c".repeat(20_001) }],
     ["mensagem longa demais", { message: "x".repeat(2001), screen: "/board" }],
   ])("erro de tela malformado (%s) responde 400 e não grava nada", async (_case, payload) => {
     const { app, ...world } = await bootFailureWorld();
