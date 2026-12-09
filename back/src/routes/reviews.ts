@@ -373,7 +373,7 @@ export async function reviewRoutes(app: FastifyInstance): Promise<void> {
         return await reply.send({ review: await decideSuggestions(found.review.id, { apply, skip }, found.user.username) });
       } catch (err) {
         // ja_pedida: another person (or another tab) already sent the same suggestion to the author — a conflict, not an invalid request.
-        return await sendError(reply, err, { rules: [REVIEW_NOT_FOUND, [/revisao_encerrada|envio_falhou|ja_pedida/, 409]] });
+        return await sendError(reply, err, { rules: [REVIEW_NOT_FOUND, [/revisao_encerrada|envio_falhou|ja_pedida|sugestao_fechada/, 409]] });
       }
     },
   );

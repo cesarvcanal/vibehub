@@ -977,6 +977,22 @@ describe("pedir ao autor aplicar sugestões", () => {
     expect(again.json().error).toMatch(/^ja_pedida: f1/);
   });
 
+  it("escolher uma sugestão que outra pessoa já fechou é 409 (a revisão mudou sob o clique), com o motivo", async () => {
+    const w = await world();
+    const started = (await startReview(w)).json().review as { id: string; reviewerCardId: string };
+    await (await orchestrator()).submitReviewerRound(started.reviewerCardId, {
+      round: 1, findings: [{ severity: "suggestion", title: "renomear" }, { severity: "suggestion", title: "extrair" }], headSha: SHA1, summary: "duas",
+    });
+    const choose = async (payload: { apply?: string[]; skip?: string[] }) =>
+      await app.inject({ method: "POST", url: `/api/reviews/${started.id}/suggestions`, headers: { cookie: w.autor.cookie }, payload });
+    expect((await choose({ skip: ["f1"] })).statusCode).toBe(200);
+
+    const late = await choose({ apply: ["f1", "f2"] });
+
+    expect(late.statusCode).toBe(409);
+    expect(late.json().error).toMatch(/^sugestao_fechada: f1/);
+  });
+
   it("'não fazer' (skip) também é desta rota, com as mesmas permissões", async () => {
     const w = await world();
     const started = (await startReview(w)).json().review as { id: string; reviewerCardId: string };

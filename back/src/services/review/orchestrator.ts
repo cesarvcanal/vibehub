@@ -1244,10 +1244,16 @@ export async function decideSuggestions(
   if (isReviewClosed(review.phase)) throw new Error(`revisao_encerrada: a revisão já está em ${review.phase}`);
   const apply = [...new Set(choice.apply ?? [])];
   const skip = [...new Set(choice.skip ?? [])];
-  const open = new Set(review.findings.filter((f) => f.severity === "suggestion" && f.status === "open").map((f) => f.id));
+  const suggestions = review.findings.filter((finding) => finding.severity === "suggestion");
+  const open = new Set(suggestions.filter((finding) => finding.status === "open").map((finding) => finding.id));
+  const known = new Set(suggestions.map((finding) => finding.id));
   const all = [...apply, ...skip];
-  if (all.length === 0 || all.some((id) => !open.has(id)) || apply.some((id) => skip.includes(id))) {
+  if (all.length === 0 || all.some((id) => !known.has(id)) || apply.some((id) => skip.includes(id))) {
     throw new Error("sem_sugestao: escolha sugestões em aberto da revisão, cada uma para fazer ou para não fazer");
+  }
+  const closed = all.filter((id) => !open.has(id));
+  if (closed.length) {
+    throw new Error(`sugestao_fechada: ${closed.join(", ")} já ${closed.length === 1 ? "foi decidida" : "foram decididas"}; releia a revisão`);
   }
   // Already requested and the author has not answered yet: sending it again only duplicates their work.
   // "Não fazer" still applies (the person changed their mind).

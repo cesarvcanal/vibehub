@@ -119,7 +119,19 @@ describe("ReviewDecisionsCard — perguntas da revisão no chat do autor", () =>
     expect(within(questionGroup("Dúvida q2")).getByRole("button", { name: "Opção 2 de q2" })).toHaveAttribute("aria-pressed", "true");
   });
 
-  it("resposta a um item que outra pessoa acabou de decidir relê a revisão sem mostrar erro", async () => {
+  it("sugestão que outra pessoa fechou um instante antes relê a revisão sem mostrar erro e mantém as marcações", async () => {
+    post.mockRejectedValueOnce(apiReject(409, "sugestao_fechada: s1 já foi decidida; releia a revisão"));
+    const { onReread } = showCard("author", createReview({ findings: [suggestion("s1"), suggestion("s2")] }));
+
+    await userEvent.click(await within(await screen.findByRole("group", { name: "Sugestão s2" })).findByRole("button", { name: "Fazer (recomendado)" }));
+    await userEvent.click(screen.getByRole("button", { name: /Responder/ }));
+
+    await waitFor(() => expect(onReread).toHaveBeenCalled());
+    expect(toast.error).not.toHaveBeenCalled();
+    expect(within(questionGroup("Sugestão s2")).getByRole("button", { name: "Fazer (recomendado)" })).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("resposta recusada porque a revisão andou de fase relê a revisão sem mostrar erro", async () => {
     post.mockRejectedValueOnce(apiReject(409, "a revisão está em ready: não há decisão pendente"));
     const { onReread } = showCard("reviewer", createReview({ findings: [question("q1")] }));
 
