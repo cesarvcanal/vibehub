@@ -117,7 +117,6 @@ export function parseVerifyRun(stdout: string, target: VerifyTarget): GateResult
   const commit = sha.slice(0, 7);
   const command = verifyCommandLine(target.base);
   const log = cleanOutput(stdout.replace(new RegExp(`^${MARKER} .*$\\n?`, "gm"), "").trim());
-  const fullLogNote = `A saída inteira ficou em ${verifyLogPath(target.cardId, sha)}, no runner. Fim da saída:\n${log}`;
   const marker = (name: string) => new RegExp(`^${MARKER} ${name}(?: (.*))?$`, "m").exec(stdout);
   if (marker("missing")) return { passed: false, noVerifyScript: true, output: NO_VERIFY_SCRIPT_OUTPUT };
   if (marker("package_unreadable")) {
@@ -152,6 +151,7 @@ export function parseVerifyRun(stdout: string, target: VerifyTarget): GateResult
       output: `\`${command}\` verde no commit ${commit} em ${formatDuration(Number(passed[1]))}${commentNote}`,
     };
   }
+  const fullLogNote = `A saída inteira ficou em ${verifyLogPath(target.cardId, sha)}, no runner. Fim da saída:\n${log}`;
   const timedOut = marker("timeout");
   if (timedOut) {
     return {
