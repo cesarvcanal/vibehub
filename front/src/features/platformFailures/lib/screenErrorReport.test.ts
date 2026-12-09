@@ -30,6 +30,13 @@ describe("relato do erro que a tela mostrou", () => {
     expect(post).toHaveBeenCalledWith("/platform-failures/screen-errors", { message: crash.message, stack: crash.stack, screen: "/board" });
   });
 
+  it("a árvore de componentes onde o React quebrou vai junto, cortada no limite que a rota aceita", () => {
+    reportScreenError(new Error("Minified React error #185"), `\n    at Gp (https://vh.example/assets/index-abc.js:739:57385)${"c".repeat(30_000)}`);
+    const sentReport = post.mock.calls[0]![1] as { componentStack: string };
+    expect(sentReport.componentStack.startsWith("\n    at Gp (https://vh.example/assets/index-abc.js:739:57385)")).toBe(true);
+    expect(sentReport.componentStack).toHaveLength(20_000);
+  });
+
   it("o mesmo erro repetido na página é relatado uma vez só", () => {
     reportScreenError(new Error("render em laço"));
     reportScreenError(new Error("render em laço"));

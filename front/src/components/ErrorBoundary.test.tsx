@@ -13,6 +13,9 @@ describe("ErrorBoundary", () => {
     const onCrash = vi.fn();
     render(<ErrorBoundary onCrash={onCrash}><CrashingScreen /></ErrorBoundary>);
     expect(screen.getByRole("alert").textContent).toContain("reading 'title'");
-    expect(onCrash).toHaveBeenCalledWith(expect.objectContaining({ message: "Cannot read properties of undefined (reading 'title')" }));
+    expect(onCrash).toHaveBeenCalledWith(
+      expect.objectContaining({ message: "Cannot read properties of undefined (reading 'title')" }),
+      expect.stringContaining("at CrashingScreen"),
+    );
   });
 });

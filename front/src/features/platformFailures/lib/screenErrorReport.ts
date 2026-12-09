@@ -15,15 +15,21 @@ function canSendReport(message: string): boolean {
   return messagesAwaitingRetry.has(message) && sendAttempts < SEND_ATTEMPTS_PER_MESSAGE;
 }
 
-export function reportScreenError(error: unknown): void {
+export function reportScreenError(error: unknown, componentStack?: string): void {
   if (!(error instanceof Error) || isAxiosError(error)) return;
   const message = (error.message || error.name).slice(0, MESSAGE_MAX_CHARS);
   if (!canSendReport(message)) return;
   messagesAwaitingRetry.delete(message);
   sendAttemptsByMessage.set(message, (sendAttemptsByMessage.get(message) ?? 0) + 1);
   const stack = error.stack?.slice(0, STACK_MAX_CHARS);
+  const componentStackSent = componentStack?.slice(0, STACK_MAX_CHARS);
   platformFailuresApi
-    .recordScreenError({ message, ...(stack ? { stack } : {}), screen: window.location.pathname })
+    .recordScreenError({
+      message,
+      ...(stack ? { stack } : {}),
+      ...(componentStackSent ? { componentStack: componentStackSent } : {}),
+      screen: window.location.pathname,
+    })
     .catch(() => {
       messagesAwaitingRetry.add(message);
     });

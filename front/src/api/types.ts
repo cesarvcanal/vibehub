@@ -318,6 +318,7 @@ export interface ScreenErrorReport {
   message: string;
   screen: string;
   stack?: string;
+  componentStack?: string;
 }
 
 /** `GET /api/transcribe` — what voice input can do on THIS install. */
