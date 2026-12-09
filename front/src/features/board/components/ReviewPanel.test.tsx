@@ -796,6 +796,18 @@ describe("ReviewPanel — o que mostra", () => {
     expect(within(withAuthor).getByText("Sugestão pedida")).toBeInTheDocument();
     const severityGroups = screen.getAllByTestId("finding-group").filter((group) => group !== withAuthor);
     expect(severityGroups.map((group) => group.dataset.severity)).toEqual(["blocking"]);
+    expect(screen.getByText("1 em pé")).toBeInTheDocument();
+  });
+
+  it("no impasse, o travado mantido sem ordem ao autor continua em pé: ninguém está aplicando", async () => {
+    open("rev", review({ phase: "impasse", lastSubmitRound: 2, findings: [finding({ id: "b1", title: "Travado mantido", humanDecision: "keep" })] }));
+    await loaded();
+    const findingsTab = screen.getByRole("tab", { name: /Achados/ });
+    expect(within(findingsTab).getByTitle(/Em pé/)).toHaveTextContent("1");
+    await userEvent.click(findingsTab);
+
+    const groups = screen.getAllByTestId("finding-group").map((group) => group.dataset.severity);
+    expect(groups).toEqual(["blocking"]);
   });
 
   it("as respostas ficam recolhidas sob a linha e abrem ao clicar", async () => {

@@ -19,7 +19,7 @@ import { t as translate, useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { DECISION_ANSWER_MAX_CHARS, listDecisionChoices } from "@/features/review/lib/decisionChoices";
 import { decisionChoiceDescription, decisionChoiceTitle } from "@/features/review/lib/decisionChoiceText";
-import { findingAwaitsAuthor } from "@/features/review/lib/findingAwaitsAuthor";
+import { findingAwaitsAuthor, findingAwaitsPeople } from "@/features/review/lib/findingAwaitsAuthor";
 import type { DecisionChoice, DecisionStanding } from "@/features/review/types/decisionChoice";
 import { FindingsSummary } from "@/features/review/components/FindingsSummary";
 import { FindingOriginLine } from "@/features/review/components/FindingOriginLine";
@@ -151,7 +151,7 @@ export function ReviewPanelView(props: ReviewPanelViewProps) {
         <TabButton active={tab === "findings"} onClick={() => setTab("findings")}>
           {t("review.tab.findings")}
           <span title={t("review.tab.findings.count")} className="rounded bg-muted px-1 text-[10px] tabular-nums text-muted-foreground">
-            {review.findings.filter(findingAwaitsPeople).length}
+            {progressSummary.standing}
           </span>
           {decisionsHere > 0 ? <span aria-label={t("review.tab.decisions", { n: decisionsHere })} className="h-1.5 w-1.5 rounded-full bg-sky-400" /> : null}
         </TabButton>
@@ -393,8 +393,6 @@ export function TabButton({ active, onClick, children }: { active: boolean; onCl
  */
 const GROUPS: FindingSeverity[] = ["question", "blocking", "improvement", "suggestion", "refuted"];
 
-const findingAwaitsPeople = (finding: Finding): boolean => findingIsOpen(finding) && !findingAwaitsAuthor(finding);
-
 function emptyFindingsTextKey(review: Review): string {
   if (review.lastSubmitRound !== undefined) return "review.list.empty.none";
   if (review.phase === "reviewing") return "review.list.empty.reviewing";
@@ -435,8 +433,8 @@ function FindingsList({
 
   // What still needs someone is the list; what was settled (fixed, not to be done, dropped, risk
   // accepted, won't fix) leaves it for "Resolvidos", folded at the bottom: the list never reads stale.
-  const pending = review.findings.filter(findingAwaitsPeople);
-  const withAuthor = review.findings.filter((finding) => findingIsOpen(finding) && findingAwaitsAuthor(finding));
+  const pending = review.findings.filter((finding) => findingAwaitsPeople(finding, review.phase));
+  const withAuthor = review.findings.filter((finding) => findingAwaitsAuthor(finding, review.phase));
   const resolved = review.findings.filter((f) => !findingIsOpen(f));
   const [showResolved, setShowResolved] = React.useState(false);
   const originById = readFindingOrigins(review);

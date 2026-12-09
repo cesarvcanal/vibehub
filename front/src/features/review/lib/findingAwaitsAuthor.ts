@@ -1,7 +1,15 @@
-import type { Finding } from "@/api/types";
+import type { Finding, ReviewPhase } from "@/api/types";
+import { findingIsOpen } from "@/features/board/lib/review";
 
-export function findingAwaitsAuthor(finding: Pick<Finding, "status" | "humanDecision" | "requested">): boolean {
-  if (finding.status !== "open") return false;
+type FindingFacts = Pick<Finding, "severity" | "status" | "humanDecision" | "requested">;
+
+export function findingAwaitsAuthor(finding: FindingFacts, phase: ReviewPhase): boolean {
+  if (finding.severity === "refuted" || finding.status !== "open") return false;
+  if (finding.requested !== undefined) return true;
   const orderedByPerson = finding.humanDecision === "block" || finding.humanDecision === "keep";
-  return orderedByPerson || finding.requested !== undefined;
+  return orderedByPerson && phase !== "impasse";
+}
+
+export function findingAwaitsPeople(finding: FindingFacts, phase: ReviewPhase): boolean {
+  return findingIsOpen(finding) && !findingAwaitsAuthor(finding, phase);
 }

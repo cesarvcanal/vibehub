@@ -1,5 +1,6 @@
 import type { Finding, Review, ReviewEvent } from "@/api/types";
 import { findingIsOpen, pendingQuestions, stuckItems } from "@/features/board/lib/review";
+import { findingAwaitsPeople } from "@/features/review/lib/findingAwaitsAuthor";
 import type { FindingOrigin, FindingProgress, FindingProgressSummary } from "@/features/review/types/findingProgress";
 
 function readLastMentionBy(log: ReviewEvent[], who: ReviewEvent["who"]): Map<string, number> {
@@ -41,7 +42,7 @@ export function summarizeFindingProgress(review: Review, progressById: Map<strin
   const newInLastCheck = (lastReviewerEvent?.items ?? [])
     .filter((item) => item.isNew && progressById.has(item.id) && progressById.get(item.id) !== "refuted").length;
   return {
-    standing: review.findings.filter(findingIsOpen).length,
+    standing: review.findings.filter((finding) => findingAwaitsPeople(finding, review.phase)).length,
     withHuman: withHumanFindings.length,
     stuck: withHumanFindings.length - questions,
     questions,
