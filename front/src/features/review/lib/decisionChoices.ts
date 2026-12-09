@@ -1,6 +1,8 @@
 import type { Finding, FindingDecision } from "@/api/types";
 import type { DecisionChoice, DecisionStanding } from "@/features/review/types/decisionChoice";
 
+export const DECISION_ANSWER_MAX_CHARS = 2000;
+
 const DROP: DecisionChoice = { key: "drop", kind: "decision", decision: "drop", recommended: false };
 const ACCEPT_RISK: DecisionChoice = { key: "accept_risk", kind: "decision", decision: "accept_risk", recommended: false };
 

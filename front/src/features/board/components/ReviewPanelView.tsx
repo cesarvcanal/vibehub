@@ -17,7 +17,8 @@ import {
 import { formatResetAt } from "@/features/board/lib/planUsage";
 import { t as translate, useT } from "@/i18n";
 import { cn } from "@/lib/utils";
-import { listDecisionChoices } from "@/features/review/lib/decisionChoices";
+import { DECISION_ANSWER_MAX_CHARS, listDecisionChoices } from "@/features/review/lib/decisionChoices";
+import { decisionChoiceDescription, decisionChoiceTitle } from "@/features/review/lib/decisionChoiceText";
 import { findingAwaitsAuthor } from "@/features/review/lib/findingAwaitsAuthor";
 import type { DecisionChoice, DecisionStanding } from "@/features/review/types/decisionChoice";
 import { FindingsSummary } from "@/features/review/components/FindingsSummary";
@@ -592,15 +593,6 @@ function FindingGroupHeader({ accent, title, count, about }: { accent: string; t
 type SuggestionChoice = "apply" | "skip";
 const SUGGESTION_CHOICES: SuggestionChoice[] = ["apply", "skip"];
 
-const DECISION_ANSWER_MAX_CHARS = 2000;
-
-/** What each decision means, said where it is chosen: the title, and the one line of what follows. */
-const CHOICES: Record<FindingDecision, { title: string; desc: string }> = {
-  block: { title: "review.choice.block.title", desc: "review.choice.block.desc" },
-  keep: { title: "review.choice.keep.title", desc: "review.choice.keep.desc" },
-  accept_risk: { title: "review.choice.accept_risk.title", desc: "review.choice.accept_risk.desc" },
-  drop: { title: "review.choice.drop.title", desc: "review.choice.drop.desc" },
-};
 
 /**
  * One finding, as a card that answers the questions a person has before deciding anything: WHAT it
@@ -751,18 +743,6 @@ function FindingCard({
   );
 }
 
-function choiceTitle(choice: DecisionChoice, t: ReturnType<typeof useT>): string {
-  if (choice.kind === "comment") return t("review.choice.comment.title");
-  const title = choice.kind === "answer" ? choice.answer : t(CHOICES[choice.decision].title);
-  return choice.recommended ? `${title} ${t("review.choice.recommended")}` : title;
-}
-
-function choiceDescription(choice: DecisionChoice, t: ReturnType<typeof useT>): string {
-  if (choice.kind === "comment") return t("review.choice.comment.desc");
-  if (choice.kind === "answer") return t("review.choice.answer.desc");
-  return t(CHOICES[choice.decision].desc);
-}
-
 function DecisionBox({
   findingId, choices, busy, onDecide,
 }: {
@@ -806,8 +786,8 @@ function DecisionBox({
               className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-sky-400"
             />
             <span className="min-w-0">
-              <span data-choice-title className="block break-words text-xs font-medium">{choiceTitle(choice, t)}</span>
-              <span className="block text-[11px] text-muted-foreground">{choiceDescription(choice, t)}</span>
+              <span data-choice-title className="block break-words text-xs font-medium">{decisionChoiceTitle(choice, t)}</span>
+              <span className="block text-[11px] text-muted-foreground">{decisionChoiceDescription(choice, t)}</span>
             </span>
           </label>
         ))}
