@@ -40,6 +40,7 @@ import { testWorkerTmuxArgs } from "../../runtime/testWorkers.js";
 import { CARD_ID_RE } from "./cardId.js";
 import { CREATE_CARD_TMPDIR, cardTmpDir, cardTmpEnv } from "./cardTmp.js";
 import { applyLiveEffort, cardDriverActivity } from "./agentState.js";
+import { recordMessage } from "../events/cardEvents.js";
 
 export { CLAUDE_PROFILES_DIR, DEFAULT_CLAUDE_DIR, accountConfigDir };
 
@@ -335,6 +336,7 @@ export interface OpenScriptOpts {
     branch: string;
     /** Base branch (without the origin/ prefix). */
     base: string;
+    prTarget?: string;
     /** CLEAN clone URL (no token) — this is what stays persisted as the clone's remote. */
     cloneUrl: string;
     /**
@@ -366,6 +368,8 @@ function syncOwnedKeysLine(settingsPath: string): string {
   return `  node -e ${shQuote(SYNC_OWNED_KEYS_JS)} ${settingsPath} ${shQuote(JSON.stringify({ hooks, cleanupPeriodDays }))} >/dev/null 2>&1 || true`;
 }
 
+export const BASE_REPLACED_MARKER = "vibehub:base-replaced";
+
 /**
  * The card's OPEN script (runs on the HOST through the host executor over stdin; the body runs
  * INSIDE the runner via `docker exec -i … bash -s` with a heredoc, under an in-container deadline —
@@ -384,6 +388,14 @@ export function buildOpenScript(opts: OpenScriptOpts): string {
   if (opts.repo) {
     const branch = assertBranchName(opts.repo.branch);
     const base = assertBranchName(opts.repo.base);
+    const prTarget = opts.repo.prTarget === undefined ? undefined : assertBranchName(opts.repo.prTarget);
+    const fromPrTarget = prTarget
+      ? [
+          `  elif git -C "$REPO_DIR" show-ref --verify --quiet ${shQuote(`refs/remotes/origin/${prTarget}`)}; then`,
+          `    git -C "$REPO_DIR" worktree add "$WT" -b ${shQuote(branch)} ${shQuote(`origin/${prTarget}`)}`,
+          `    echo ${shQuote(`${BASE_REPLACED_MARKER} ${prTarget}`)}`,
+        ]
+      : [];
     // git with the ephemeral credential ONLY on the network commands (clone/fetch); no header = plain git.
     const gitAuthed = opts.repo.authHeader
       ? `GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader GIT_CONFIG_VALUE_0="$GIT_AUTH" git`
@@ -411,8 +423,12 @@ export function buildOpenScript(opts: OpenScriptOpts): string {
       // diverged from what was already published.
       `  elif git -C "$REPO_DIR" show-ref --verify --quiet ${shQuote(`refs/remotes/origin/${branch}`)}; then`,
       `    git -C "$REPO_DIR" worktree add "$WT" -b ${shQuote(branch)} ${shQuote(`origin/${branch}`)}`,
-      `  else`,
+      `  elif git -C "$REPO_DIR" show-ref --verify --quiet ${shQuote(`refs/remotes/origin/${base}`)}; then`,
       `    git -C "$REPO_DIR" worktree add "$WT" -b ${shQuote(branch)} ${shQuote(`origin/${base}`)}`,
+      ...fromPrTarget,
+      `  else`,
+      `    echo ${shQuote(`the card's base branch '${base}' no longer exists on origin`)} >&2`,
+      `    exit 1`,
       `  fi`,
       `fi`,
     );
@@ -733,7 +749,8 @@ async function provisionWorkspace(cardId: string): Promise<ProvisionResult> {
       } catch {
         /* no GitHub integration → public repository */
       }
-      repo = { dir: paths.repoDir, branch: cardBranch(card), base: card.base, cloneUrl, authHeader };
+      const prTarget = card.prs?.find((pr) => pr.branch === card.base)?.base;
+      repo = { dir: paths.repoDir, branch: cardBranch(card), base: card.base, cloneUrl, authHeader, ...(prTarget ? { prTarget } : {}) };
     }
 
     // The card's EFFECTIVE account (card → project default → runner default). The slug comes from
@@ -812,14 +829,18 @@ async function provisionWorkspace(cardId: string): Promise<ProvisionResult> {
       projectBrain,
       repo,
     });
-    try {
-      await hostExecutor().runScript(script, { timeoutMs: OPEN_TIMEOUT_MS });
-    } catch (err) {
+    const opened = await hostExecutor().runScript(script, { timeoutMs: OPEN_TIMEOUT_MS }).catch(async (err: unknown) => {
       // A script that failed or timed out may have created half of it before dying: same rule.
       await tearDownIfDeleted(card, project);
       throw runnerUnreachable(err);
-    }
+    });
     await tearDownIfDeleted(card, project);
+    if (repo?.prTarget && opened.stdout.split("\n").includes(`${BASE_REPLACED_MARKER} ${repo.prTarget}`)) {
+      await recordMessage({
+        cardId: card.id, type: "info", severity: "warning", idempotencyKey: `base-replaced:${card.base}`,
+        text: `A branch ${card.base} foi apagada no GitHub; a pasta do card foi recriada a partir de ${repo.prTarget}.`,
+      });
+    }
     // The worktree exists NOW, so the author and the credential helper can be written into it. Kept
     // out of the open script on purpose: the exact same call re-runs on every author switch, and one
     // code path for both is one behaviour for both. It RESOLVES AGAIN, inside the card's identity
