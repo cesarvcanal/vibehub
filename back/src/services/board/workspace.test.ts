@@ -213,28 +213,37 @@ describe("path derivation (pure)", () => {
   });
 });
 
+async function createGitSandbox(prefix: string) {
+  const root = await mkdtemp(join(tmpdir(), prefix));
+  onTestFinished(() => rm(root, { recursive: true, force: true }));
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
+  const sh = (script: string) => execFileSync("bash", ["-c", script], {
+    cwd: root, encoding: "utf8", env: { ...env, ...ISOLATED_GIT_CONFIG }, stdio: ["ignore", "pipe", "pipe"],
+  });
+  const commit = (message: string) => `git -c user.name=t -c user.email=t@t commit -q --allow-empty -m ${message}`;
+  return { root, sh, commit };
+}
+
+function openScriptRepoPart(script: string): string[] {
+  const lines = script.split("\n");
+  const from = lines.findIndex((line) => line.startsWith("CLONE_URL="));
+  const lastAdd = lines.findLastIndex((line) => line.includes("worktree add"));
+  const to = lines.findIndex((line, index) => index > lastAdd && line === "fi");
+  return lines.slice(from, to + 1);
+}
+
 describe("a branch do card nasce do origin/<origem> recém-buscado (git de verdade)", () => {
   it("clone antigo e prod andou no GitHub depois dele: o fetch roda logo antes do worktree add e o card nasce do tip novo, com upstream origin/prod", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vibehub-open-fetch-"));
-    onTestFinished(() => rm(root, { recursive: true, force: true }));
-    const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
-    const gitEnv = { ...env, ...ISOLATED_GIT_CONFIG };
-    const sh = (script: string) => execFileSync("bash", ["-c", script], { cwd: root, encoding: "utf8", env: gitEnv });
-    const commit = (message: string) => `git -c user.name=t -c user.email=t@t commit -q --allow-empty -m ${message}`;
+    const { root, sh, commit } = await createGitSandbox("vibehub-open-fetch-");
     sh(`git init -q --bare remote.git && git clone -q remote.git other 2>/dev/null && cd other && ${commit("base")} && git push -q origin HEAD:dev HEAD:prod`);
     sh("git clone -q remote.git repo");
     sh(`cd other && ${commit("hotfix-em-prod")} && git push -q origin HEAD:prod`);
     const tip = sh("git --git-dir=remote.git rev-parse refs/heads/prod").trim();
     const cwd = join(root, "wt");
-    const script = ws.buildOpenScript({
+    const repoPart = openScriptRepoPart(ws.buildOpenScript({
       containerName: CONTAINER, tmuxSession: "card-1", cardId: "id", statusUrl: STATUS_URL, cwd,
       repo: { dir: join(root, "repo"), branch: "card/x", base: "prod", cloneUrl: join(root, "remote.git") },
-    });
-    const lines = script.split("\n");
-    const from = lines.findIndex((line) => line.startsWith("CLONE_URL="));
-    const lastAdd = lines.findLastIndex((line) => line.includes("worktree add"));
-    const to = lines.findIndex((line, index) => index > lastAdd && line === "fi");
-    const repoPart = lines.slice(from, to + 1);
+    }));
     const iFetch = repoPart.findIndex((line) => line.includes("fetch --prune origin"));
     const iFirstAdd = repoPart.findIndex((line) => line.includes("worktree add"));
     expect(iFetch).toBeGreaterThanOrEqual(0);
@@ -246,31 +255,25 @@ describe("a branch do card nasce do origin/<origem> recém-buscado (git de verda
 });
 
 describe("a pasta do card volta mesmo com a branch de origem apagada no GitHub (git de verdade)", () => {
-  async function mergedPrRepo() {
-    const root = await mkdtemp(join(tmpdir(), "vibehub-open-base-gone-"));
-    onTestFinished(() => rm(root, { recursive: true, force: true }));
-    const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
-    const gitEnv = { ...env, ...ISOLATED_GIT_CONFIG };
-    const sh = (script: string) => execFileSync("bash", ["-c", script], { cwd: root, encoding: "utf8", env: gitEnv });
-    const commit = (message: string) => `git -c user.name=t -c user.email=t@t commit -q --allow-empty -m ${message}`;
+  async function mergedPrRepo({ deletePrBranch = true } = {}) {
+    const { root, sh, commit } = await createGitSandbox("vibehub-open-base-gone-");
     sh(`git init -q --bare remote.git && git clone -q remote.git other 2>/dev/null && cd other && ${commit("base")} && git push -q origin HEAD:prod HEAD:fix/mapas`);
     sh("git clone -q remote.git repo");
-    sh(`cd other && ${commit("merge-do-pr")} && git push -q origin HEAD:prod && git push -q origin --delete fix/mapas`);
-    const runRepoPart = (repo: { prTarget?: string }) => {
-      const script = ws.buildOpenScript({
-        containerName: CONTAINER, tmuxSession: "card-1", cardId: "id", statusUrl: STATUS_URL, cwd: join(root, "wt"),
-        repo: { dir: join(root, "repo"), branch: "card/analise", base: "fix/mapas", cloneUrl: join(root, "remote.git"), ...repo },
-      });
-      const lines = script.split("\n");
-      const from = lines.findIndex((line) => line.startsWith("CLONE_URL="));
-      const lastAdd = lines.findLastIndex((line) => line.includes("worktree add"));
-      const to = lines.findIndex((line, index) => index > lastAdd && line === "fi");
-      return execFileSync("bash", ["-c", `set -e\n${lines.slice(from, to + 1).join("\n")}`], {
-        cwd: root, encoding: "utf8", env: gitEnv, stdio: ["ignore", "pipe", "pipe"],
-      });
-    };
-    return { root, sh, runRepoPart, prodTip: sh("git --git-dir=remote.git rev-parse refs/heads/prod").trim() };
+    const prBranchTip = sh("git --git-dir=remote.git rev-parse refs/heads/fix/mapas").trim();
+    sh(`cd other && ${commit("merge-do-pr")} && git push -q origin HEAD:prod${deletePrBranch ? " && git push -q origin --delete fix/mapas" : ""}`);
+    const runRepoPart = (repo: { prTarget?: string }) => sh(`set -e\n${openScriptRepoPart(ws.buildOpenScript({
+      containerName: CONTAINER, tmuxSession: "card-1", cardId: "id", statusUrl: STATUS_URL, cwd: join(root, "wt"),
+      repo: { dir: join(root, "repo"), branch: "card/analise", base: "fix/mapas", cloneUrl: join(root, "remote.git"), ...repo },
+    })).join("\n")}`);
+    return { root, sh, runRepoPart, prBranchTip, prodTip: sh("git --git-dir=remote.git rev-parse refs/heads/prod").trim() };
   }
+
+  it("branch do PR ainda no GitHub: a pasta volta dela, não da branch que recebeu o PR, e nada é avisado", async () => {
+    const { root, sh, runRepoPart, prBranchTip } = await mergedPrRepo({ deletePrBranch: false });
+    const stdout = runRepoPart({ prTarget: "prod" });
+    expect(stdout).not.toContain(ws.BASE_REPLACED_MARKER);
+    expect(sh(`git -C ${shQuote(join(root, "wt"))} rev-parse HEAD`).trim()).toBe(prBranchTip);
+  });
 
   it("branch do PR apagada depois do merge: a pasta volta da branch que recebeu o PR e o script avisa a troca", async () => {
     const { root, sh, runRepoPart, prodTip } = await mergedPrRepo();
@@ -3172,20 +3175,38 @@ describe("restoreMissingWorkspace — a IA apagou a própria worktree", () => {
     expect(after?.openedAt).toBe(card.openedAt);
   });
 
-  it("card de análise com o PR mergeado e a branch dele apagada: recria da branch que recebeu o PR e avisa no card", async () => {
+  async function seedAnalysisCardWithPr() {
     const project = await reg.createProject({ name: "erp-aux", repoFullName: "acme/erp-aux", cloneUrl: "https://github.com/acme/erp-aux.git" });
     const card = await reg.createAnalysisCard({ projectId: project.id, accountSlug: undefined, prBranch: "fix/mapas", title: "Análise PR #7" });
     await reg.recordCardPr(card.id, { number: 7, url: "https://github.com/acme/erp-aux/pull/7", base: "prod", branch: "fix/mapas" });
+    return card;
+  }
+
+  async function readCardMessages(cardId: string): Promise<(string | undefined)[]> {
+    const events = await import("../events/cardEvents.js");
+    return (await events.eventsAfter(0)).events
+      .filter((event) => event.cardId === cardId && event.kind === "message")
+      .map((event) => event.text);
+  }
+
+  it("card de análise com o PR mergeado e a branch dele apagada: recria da branch que recebeu o PR e avisa no card", async () => {
+    const card = await seedAnalysisCardWithPr();
     runScript.mockResolvedValueOnce({ stdout: "missing\n", stderr: "" });
     runScript.mockResolvedValueOnce({ stdout: `Preparing worktree\n${ws.BASE_REPLACED_MARKER} prod\n`, stderr: "" });
     expect(await ws.restoreMissingWorkspace(card.id)).toBe(true);
     expect(scriptAt(1)).toContain("-b 'card/analise-pr-7-");
     expect(scriptAt(1)).toContain("'origin/prod'");
-    const events = await import("../events/cardEvents.js");
-    const notices = (await events.eventsAfter(0)).events.filter((event) => event.cardId === card.id && event.kind === "message");
-    expect(notices.map((event) => event.text)).toEqual([
+    expect(await readCardMessages(card.id)).toEqual([
       "A branch fix/mapas foi apagada no GitHub; a pasta do card foi recriada a partir de prod.",
     ]);
+  });
+
+  it("card de análise cuja branch do PR ainda existe: recria dela e não avisa troca nenhuma", async () => {
+    const card = await seedAnalysisCardWithPr();
+    runScript.mockResolvedValueOnce({ stdout: "missing\n", stderr: "" });
+    runScript.mockResolvedValueOnce({ stdout: "Preparing worktree\n", stderr: "" });
+    expect(await ws.restoreMissingWorkspace(card.id)).toBe(true);
+    expect(await readCardMessages(card.id)).toEqual([]);
   });
 
   it("runner fora do ar na sondagem: não lança — o chat segue e o driver explica o que houver", async () => {
