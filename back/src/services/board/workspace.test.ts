@@ -214,13 +214,26 @@ describe("path derivation (pure)", () => {
 });
 
 describe("a branch do card nasce do origin/<origem> recém-buscado (git de verdade)", () => {
-  it("clone antigo e prod andou no GitHub depois dele: o fetch roda logo antes do worktree add e o card nasce do tip novo, com upstream origin/prod", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vibehub-open-fetch-"));
+  async function createGitSandbox(prefix: string) {
+    const root = await mkdtemp(join(tmpdir(), prefix));
     onTestFinished(() => rm(root, { recursive: true, force: true }));
     const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
     const gitEnv = { ...env, ...ISOLATED_GIT_CONFIG };
     const sh = (script: string) => execFileSync("bash", ["-c", script], { cwd: root, encoding: "utf8", env: gitEnv });
     const commit = (message: string) => `git -c user.name=t -c user.email=t@t commit -q --allow-empty -m ${message}`;
+    return { root, sh, commit };
+  }
+
+  function sliceRepoPart(script: string): string[] {
+    const lines = script.split("\n");
+    const from = lines.findIndex((line) => line.startsWith("CLONE_URL="));
+    const lastAdd = lines.findLastIndex((line) => line.includes("worktree add"));
+    const to = lines.findIndex((line, index) => index > lastAdd && line === "fi");
+    return lines.slice(from, to + 1);
+  }
+
+  it("clone antigo e prod andou no GitHub depois dele: o fetch roda logo antes do worktree add e o card nasce do tip novo, com upstream origin/prod", async () => {
+    const { root, sh, commit } = await createGitSandbox("vibehub-open-fetch-");
     sh(`git init -q --bare remote.git && git clone -q remote.git other 2>/dev/null && cd other && ${commit("base")} && git push -q origin HEAD:dev HEAD:prod`);
     sh("git clone -q remote.git repo");
     sh(`cd other && ${commit("hotfix-em-prod")} && git push -q origin HEAD:prod`);
@@ -230,11 +243,7 @@ describe("a branch do card nasce do origin/<origem> recém-buscado (git de verda
       containerName: CONTAINER, tmuxSession: "card-1", cardId: "id", statusUrl: STATUS_URL, cwd,
       repo: { dir: join(root, "repo"), branch: "card/x", base: "prod", cloneUrl: join(root, "remote.git") },
     });
-    const lines = script.split("\n");
-    const from = lines.findIndex((line) => line.startsWith("CLONE_URL="));
-    const lastAdd = lines.findLastIndex((line) => line.includes("worktree add"));
-    const to = lines.findIndex((line, index) => index > lastAdd && line === "fi");
-    const repoPart = lines.slice(from, to + 1);
+    const repoPart = sliceRepoPart(script);
     const iFetch = repoPart.findIndex((line) => line.includes("fetch --prune origin"));
     const iFirstAdd = repoPart.findIndex((line) => line.includes("worktree add"));
     expect(iFetch).toBeGreaterThanOrEqual(0);
@@ -245,12 +254,7 @@ describe("a branch do card nasce do origin/<origem> recém-buscado (git de verda
   });
 
   it("origem apagada no GitHub (PR mergeado, branch removida) e sem a branch do card: a pasta volta da branch principal e o script avisa", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vibehub-open-gone-"));
-    onTestFinished(() => rm(root, { recursive: true, force: true }));
-    const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
-    const gitEnv = { ...env, ...ISOLATED_GIT_CONFIG };
-    const sh = (script: string) => execFileSync("bash", ["-c", script], { cwd: root, encoding: "utf8", env: gitEnv });
-    const commit = (message: string) => `git -c user.name=t -c user.email=t@t commit -q --allow-empty -m ${message}`;
+    const { root, sh, commit } = await createGitSandbox("vibehub-open-gone-");
     sh(`git init -q --bare -b dev remote.git && git clone -q remote.git other 2>/dev/null && cd other && ${commit("base")} && git push -q origin HEAD:dev HEAD:fix/pr`);
     sh("git clone -q remote.git repo");
     sh("git --git-dir=remote.git branch -D fix/pr");
@@ -260,11 +264,7 @@ describe("a branch do card nasce do origin/<origem> recém-buscado (git de verda
       containerName: CONTAINER, tmuxSession: "card-1", cardId: "id", statusUrl: STATUS_URL, cwd,
       repo: { dir: join(root, "repo"), branch: "card/analise", base: "fix/pr", cloneUrl: join(root, "remote.git") },
     });
-    const lines = script.split("\n");
-    const from = lines.findIndex((line) => line.startsWith("CLONE_URL="));
-    const lastAdd = lines.findLastIndex((line) => line.includes("worktree add"));
-    const to = lines.findIndex((line, index) => index > lastAdd && line === "fi");
-    const output = sh(`set -e\n${lines.slice(from, to + 1).join("\n")}`);
+    const output = sh(`set -e\n${sliceRepoPart(script).join("\n")}`);
     expect(sh(`git -C ${shQuote(cwd)} rev-parse HEAD`).trim()).toBe(devTip);
     expect(sh(`git -C ${shQuote(cwd)} rev-parse --abbrev-ref HEAD`).trim()).toBe("card/analise");
     expect(output).toContain("VIBEHUB_BASE_MISSING fix/pr");
