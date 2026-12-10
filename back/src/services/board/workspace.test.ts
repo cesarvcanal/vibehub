@@ -243,6 +243,32 @@ describe("a branch do card nasce do origin/<origem> recém-buscado (git de verda
     expect(sh(`git -C ${shQuote(cwd)} rev-parse HEAD`).trim()).toBe(tip);
     expect(sh(`git -C ${shQuote(cwd)} rev-parse --abbrev-ref '@{upstream}'`).trim()).toBe("origin/prod");
   });
+
+  it("origem apagada no GitHub (PR mergeado, branch removida) e sem a branch do card: a pasta volta da branch principal e o script avisa", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vibehub-open-gone-"));
+    onTestFinished(() => rm(root, { recursive: true, force: true }));
+    const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
+    const gitEnv = { ...env, ...ISOLATED_GIT_CONFIG };
+    const sh = (script: string) => execFileSync("bash", ["-c", script], { cwd: root, encoding: "utf8", env: gitEnv });
+    const commit = (message: string) => `git -c user.name=t -c user.email=t@t commit -q --allow-empty -m ${message}`;
+    sh(`git init -q --bare -b dev remote.git && git clone -q remote.git other 2>/dev/null && cd other && ${commit("base")} && git push -q origin HEAD:dev HEAD:fix/pr`);
+    sh("git clone -q remote.git repo");
+    sh("git --git-dir=remote.git branch -D fix/pr");
+    const devTip = sh("git --git-dir=remote.git rev-parse refs/heads/dev").trim();
+    const cwd = join(root, "wt");
+    const script = ws.buildOpenScript({
+      containerName: CONTAINER, tmuxSession: "card-1", cardId: "id", statusUrl: STATUS_URL, cwd,
+      repo: { dir: join(root, "repo"), branch: "card/analise", base: "fix/pr", cloneUrl: join(root, "remote.git") },
+    });
+    const lines = script.split("\n");
+    const from = lines.findIndex((line) => line.startsWith("CLONE_URL="));
+    const lastAdd = lines.findLastIndex((line) => line.includes("worktree add"));
+    const to = lines.findIndex((line, index) => index > lastAdd && line === "fi");
+    const output = sh(`set -e\n${lines.slice(from, to + 1).join("\n")}`);
+    expect(sh(`git -C ${shQuote(cwd)} rev-parse HEAD`).trim()).toBe(devTip);
+    expect(sh(`git -C ${shQuote(cwd)} rev-parse --abbrev-ref HEAD`).trim()).toBe("card/analise");
+    expect(output).toContain("VIBEHUB_BASE_MISSING fix/pr");
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -3130,6 +3156,20 @@ describe("restoreMissingWorkspace — a IA apagou a própria worktree", () => {
     const after = await reg.getCard(card.id);
     expect(after?.column).toBe(card.column);
     expect(after?.openedAt).toBe(card.openedAt);
+  });
+
+  it("origem do card apagada no GitHub: a pasta volta da branch principal e o log de auditoria diz qual origem sumiu", async () => {
+    const { card } = await seed();
+    const { logger } = await import("../../utils/logger.js");
+    const warnSpy = vi.spyOn(logger, "warn");
+    runScript
+      .mockResolvedValueOnce({ stdout: "missing\n", stderr: "" })
+      .mockResolvedValueOnce({ stdout: `VIBEHUB_BASE_MISSING ${card.base}\n`, stderr: "" });
+    expect(await ws.restoreMissingWorkspace(card.id)).toBe(true);
+    const baseMissing = warnSpy.mock.calls
+      .map(([fields]) => fields as unknown as { action?: string; card?: string; base?: string })
+      .filter((fields) => fields.action === "card.workspace.base_missing");
+    expect(baseMissing).toEqual([expect.objectContaining({ card: card.worktreeSlug, base: card.base })]);
   });
 
   it("runner fora do ar na sondagem: não lança — o chat segue e o driver explica o que houver", async () => {
