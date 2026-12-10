@@ -250,7 +250,8 @@ describe("a pasta do card volta mesmo com a branch de origem apagada no GitHub (
     const root = await mkdtemp(join(tmpdir(), "vibehub-open-base-gone-"));
     onTestFinished(() => rm(root, { recursive: true, force: true }));
     const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
-    const sh = (script: string) => execFileSync("bash", ["-c", script], { cwd: root, encoding: "utf8", env: { ...env, ...ISOLATED_GIT_CONFIG } });
+    const gitEnv = { ...env, ...ISOLATED_GIT_CONFIG };
+    const sh = (script: string) => execFileSync("bash", ["-c", script], { cwd: root, encoding: "utf8", env: gitEnv });
     const commit = (message: string) => `git -c user.name=t -c user.email=t@t commit -q --allow-empty -m ${message}`;
     sh(`git init -q --bare remote.git && git clone -q remote.git other 2>/dev/null && cd other && ${commit("base")} && git push -q origin HEAD:prod HEAD:fix/mapas`);
     sh("git clone -q remote.git repo");
@@ -265,7 +266,7 @@ describe("a pasta do card volta mesmo com a branch de origem apagada no GitHub (
       const lastAdd = lines.findLastIndex((line) => line.includes("worktree add"));
       const to = lines.findIndex((line, index) => index > lastAdd && line === "fi");
       return execFileSync("bash", ["-c", `set -e\n${lines.slice(from, to + 1).join("\n")}`], {
-        cwd: root, encoding: "utf8", env: { ...env, ...ISOLATED_GIT_CONFIG }, stdio: ["ignore", "pipe", "pipe"],
+        cwd: root, encoding: "utf8", env: gitEnv, stdio: ["ignore", "pipe", "pipe"],
       });
     };
     return { root, sh, runRepoPart, prodTip: sh("git --git-dir=remote.git rev-parse refs/heads/prod").trim() };
