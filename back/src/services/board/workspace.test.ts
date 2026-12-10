@@ -9,7 +9,7 @@ import { firstRunSeedCommand } from "../accounts/firstRun.js";
 import { carryTranscriptsCommand } from "../accounts/carryTranscripts.js";
 import { oauthTokenGuard } from "../accounts/profiles.js";
 import { shQuote } from "../../runtime/host.js";
-import { ISOLATED_GIT_CONFIG } from "../../testkit/isolatedGit.js";
+import { createGitSandbox } from "../../testkit/isolatedGit.js";
 import { runnerSettingsJson } from "../../runtime/runner.js";
 import type { DriverActivity } from "./agentState.js";
 
@@ -214,13 +214,16 @@ describe("path derivation (pure)", () => {
 });
 
 describe("a branch do card nasce do origin/<origem> recém-buscado (git de verdade)", () => {
+  function sliceRepoPart(script: string): string[] {
+    const lines = script.split("\n");
+    const from = lines.findIndex((line) => line.startsWith("CLONE_URL="));
+    const lastAdd = lines.findLastIndex((line) => line.includes("worktree add"));
+    const to = lines.findIndex((line, index) => index > lastAdd && line === "fi");
+    return lines.slice(from, to + 1);
+  }
+
   it("clone antigo e prod andou no GitHub depois dele: o fetch roda logo antes do worktree add e o card nasce do tip novo, com upstream origin/prod", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vibehub-open-fetch-"));
-    onTestFinished(() => rm(root, { recursive: true, force: true }));
-    const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
-    const gitEnv = { ...env, ...ISOLATED_GIT_CONFIG };
-    const sh = (script: string) => execFileSync("bash", ["-c", script], { cwd: root, encoding: "utf8", env: gitEnv });
-    const commit = (message: string) => `git -c user.name=t -c user.email=t@t commit -q --allow-empty -m ${message}`;
+    const { root, sh, commit } = await createGitSandbox("vibehub-open-fetch-");
     sh(`git init -q --bare remote.git && git clone -q remote.git other 2>/dev/null && cd other && ${commit("base")} && git push -q origin HEAD:dev HEAD:prod`);
     sh("git clone -q remote.git repo");
     sh(`cd other && ${commit("hotfix-em-prod")} && git push -q origin HEAD:prod`);
@@ -230,11 +233,7 @@ describe("a branch do card nasce do origin/<origem> recém-buscado (git de verda
       containerName: CONTAINER, tmuxSession: "card-1", cardId: "id", statusUrl: STATUS_URL, cwd,
       repo: { dir: join(root, "repo"), branch: "card/x", base: "prod", cloneUrl: join(root, "remote.git") },
     });
-    const lines = script.split("\n");
-    const from = lines.findIndex((line) => line.startsWith("CLONE_URL="));
-    const lastAdd = lines.findLastIndex((line) => line.includes("worktree add"));
-    const to = lines.findIndex((line, index) => index > lastAdd && line === "fi");
-    const repoPart = lines.slice(from, to + 1);
+    const repoPart = sliceRepoPart(script);
     const iFetch = repoPart.findIndex((line) => line.includes("fetch --prune origin"));
     const iFirstAdd = repoPart.findIndex((line) => line.includes("worktree add"));
     expect(iFetch).toBeGreaterThanOrEqual(0);
@@ -242,6 +241,44 @@ describe("a branch do card nasce do origin/<origem> recém-buscado (git de verda
     sh(`set -e\n${repoPart.join("\n")}`);
     expect(sh(`git -C ${shQuote(cwd)} rev-parse HEAD`).trim()).toBe(tip);
     expect(sh(`git -C ${shQuote(cwd)} rev-parse --abbrev-ref '@{upstream}'`).trim()).toBe("origin/prod");
+  });
+
+  async function createRepoWithDeletedBranch() {
+    const sandbox = await createGitSandbox("vibehub-open-gone-");
+    const { root, sh, commit } = sandbox;
+    sh(`git init -q --bare -b dev remote.git && git clone -q remote.git other 2>/dev/null && cd other && ${commit("base")} && git push -q origin HEAD:dev HEAD:fix/pr`);
+    sh("git clone -q remote.git repo");
+    sh("git --git-dir=remote.git branch -D fix/pr");
+    const cwd = join(root, "wt");
+    const openScript = (resume: boolean) => ws.buildOpenScript({
+      containerName: CONTAINER, tmuxSession: "card-1", cardId: "id", statusUrl: STATUS_URL, cwd, resume,
+      repo: { dir: join(root, "repo"), branch: "card/analise", base: "fix/pr", cloneUrl: join(root, "remote.git") },
+    });
+    return { ...sandbox, cwd, openScript };
+  }
+
+  it("card já aberto antes, origem apagada no GitHub (PR mergeado, branch removida) e sem a branch do card: a pasta volta da branch principal e o script avisa", async () => {
+    const { sh, cwd, openScript } = await createRepoWithDeletedBranch();
+    const devTip = sh("git --git-dir=remote.git rev-parse refs/heads/dev").trim();
+    const output = sh(`set -e\n${sliceRepoPart(openScript(true)).join("\n")}`);
+    expect(sh(`git -C ${shQuote(cwd)} rev-parse HEAD`).trim()).toBe(devTip);
+    expect(sh(`git -C ${shQuote(cwd)} rev-parse --abbrev-ref HEAD`).trim()).toBe("card/analise");
+    expect(output).toContain("VIBEHUB_BASE_MISSING");
+  });
+
+  it("branch principal trocada no GitHub depois do clone: a pasta do card já aberto volta da principal atual, não da antiga", async () => {
+    const { sh, commit, cwd, openScript } = await createRepoWithDeletedBranch();
+    sh(`cd other && ${commit("principal-nova")} && git push -q origin HEAD:main`);
+    sh("git --git-dir=remote.git symbolic-ref HEAD refs/heads/main");
+    const mainTip = sh("git --git-dir=remote.git rev-parse refs/heads/main").trim();
+    sh(`set -e\n${sliceRepoPart(openScript(true)).join("\n")}`);
+    expect(sh(`git -C ${shQuote(cwd)} rev-parse HEAD`).trim()).toBe(mainTip);
+  });
+
+  it("card que nunca abriu com uma origem que não existe no GitHub: a abertura falha à vista, sem trocar de origem", async () => {
+    const { sh, cwd, openScript } = await createRepoWithDeletedBranch();
+    expect(() => sh(`set -e\n${sliceRepoPart(openScript(false)).join("\n")}`)).toThrow(/not a valid object name: 'origin\/fix\/pr'/);
+    expect(() => sh(`git -C ${shQuote(cwd)} rev-parse HEAD`)).toThrow();
   });
 });
 
@@ -359,7 +396,15 @@ describe("openCard", () => {
     // idempotent: reopening produces the SAME script except for the Claude command — the second open
     // (openedAt) resumes the conversation with `claude -c || claude`
     await ws.openCard(card.id);
-    expect(scriptAt(1).replace(sq(CLAUDE_C), sq(CLAUDE))).toBe(script);
+    const reopenLines = scriptAt(1).replace(sq(CLAUDE_C), sq(CLAUDE)).split("\n");
+    const baseMissingLines = reopenLines.filter((line) => !script.split("\n").includes(line));
+    expect(baseMissingLines).toEqual([
+      expect.stringContaining(`elif ! git -C "$REPO_DIR" show-ref --verify --quiet 'refs/remotes/origin/${card.base}'`),
+      expect.stringContaining("remote set-head origin --auto"),
+      expect.stringContaining("echo VIBEHUB_BASE_MISSING"),
+      expect.stringContaining("worktree add \"$WT\" -b"),
+    ]);
+    expect(reopenLines.filter((line) => !baseMissingLines.includes(line)).join("\n")).toBe(script);
   });
 
   it("open is idempotent about columns: a card in done does NOT leave done", async () => {
@@ -3130,6 +3175,20 @@ describe("restoreMissingWorkspace — a IA apagou a própria worktree", () => {
     const after = await reg.getCard(card.id);
     expect(after?.column).toBe(card.column);
     expect(after?.openedAt).toBe(card.openedAt);
+  });
+
+  it("origem do card apagada no GitHub: a pasta volta da branch principal e o log de auditoria diz qual origem sumiu", async () => {
+    const { card } = await seed();
+    const { logger } = await import("../../utils/logger.js");
+    const warnSpy = vi.spyOn(logger, "warn");
+    runScript
+      .mockResolvedValueOnce({ stdout: "missing\n", stderr: "" })
+      .mockResolvedValueOnce({ stdout: `VIBEHUB_BASE_MISSING ${card.base}\n`, stderr: "" });
+    expect(await ws.restoreMissingWorkspace(card.id)).toBe(true);
+    const baseMissing = warnSpy.mock.calls
+      .map(([fields]) => fields as unknown as { action?: string; card?: string; base?: string })
+      .filter((fields) => fields.action === "card.workspace.base_missing");
+    expect(baseMissing).toEqual([expect.objectContaining({ card: card.worktreeSlug, base: card.base })]);
   });
 
   it("runner fora do ar na sondagem: não lança — o chat segue e o driver explica o que houver", async () => {
