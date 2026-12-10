@@ -213,15 +213,15 @@ describe("path derivation (pure)", () => {
   });
 });
 
-describe("a branch do card nasce do origin/<origem> recém-buscado (git de verdade)", () => {
-  function sliceRepoPart(script: string): string[] {
-    const lines = script.split("\n");
-    const from = lines.findIndex((line) => line.startsWith("CLONE_URL="));
-    const lastAdd = lines.findLastIndex((line) => line.includes("worktree add"));
-    const to = lines.findIndex((line, index) => index > lastAdd && line === "fi");
-    return lines.slice(from, to + 1);
-  }
+function sliceRepoPart(script: string): string[] {
+  const lines = script.split("\n");
+  const from = lines.findIndex((line) => line.startsWith("CLONE_URL="));
+  const lastAdd = lines.findLastIndex((line) => line.includes("worktree add"));
+  const to = lines.findIndex((line, index) => index > lastAdd && line === "fi");
+  return lines.slice(from, to + 1);
+}
 
+describe("a branch do card nasce do origin/<origem> recém-buscado (git de verdade)", () => {
   it("clone antigo e prod andou no GitHub depois dele: o fetch roda logo antes do worktree add e o card nasce do tip novo, com upstream origin/prod", async () => {
     const { root, sh, commit } = await createGitSandbox("vibehub-open-fetch-");
     sh(`git init -q --bare remote.git && git clone -q remote.git other 2>/dev/null && cd other && ${commit("base")} && git push -q origin HEAD:dev HEAD:prod`);
@@ -229,11 +229,10 @@ describe("a branch do card nasce do origin/<origem> recém-buscado (git de verda
     sh(`cd other && ${commit("hotfix-em-prod")} && git push -q origin HEAD:prod`);
     const tip = sh("git --git-dir=remote.git rev-parse refs/heads/prod").trim();
     const cwd = join(root, "wt");
-    const script = ws.buildOpenScript({
+    const repoPart = sliceRepoPart(ws.buildOpenScript({
       containerName: CONTAINER, tmuxSession: "card-1", cardId: "id", statusUrl: STATUS_URL, cwd,
       repo: { dir: join(root, "repo"), branch: "card/x", base: "prod", cloneUrl: join(root, "remote.git") },
-    });
-    const repoPart = sliceRepoPart(script);
+    }));
     const iFetch = repoPart.findIndex((line) => line.includes("fetch --prune origin"));
     const iFirstAdd = repoPart.findIndex((line) => line.includes("worktree add"));
     expect(iFetch).toBeGreaterThanOrEqual(0);
@@ -277,8 +276,46 @@ describe("a branch do card nasce do origin/<origem> recém-buscado (git de verda
 
   it("card que nunca abriu com uma origem que não existe no GitHub: a abertura falha à vista, sem trocar de origem", async () => {
     const { sh, cwd, openScript } = await createRepoWithDeletedBranch();
-    expect(() => sh(`set -e\n${sliceRepoPart(openScript(false)).join("\n")}`)).toThrow(/not a valid object name: 'origin\/fix\/pr'/);
+    expect(() => sh(`set -e\n${sliceRepoPart(openScript(false)).join("\n")}`)).toThrow(/base branch 'fix\/pr' no longer exists on origin/);
     expect(() => sh(`git -C ${shQuote(cwd)} rev-parse HEAD`)).toThrow();
+  });
+});
+
+describe("a pasta do card volta mesmo com a branch de origem apagada no GitHub (git de verdade)", () => {
+  async function mergedPrRepo({ deletePrBranch = true } = {}) {
+    const { root, sh, commit } = await createGitSandbox("vibehub-open-base-gone-");
+    sh(`git init -q --bare remote.git && git clone -q remote.git other 2>/dev/null && cd other && ${commit("base")} && git push -q origin HEAD:prod HEAD:fix/mapas`);
+    sh("git clone -q remote.git repo");
+    const prBranchTip = sh("git --git-dir=remote.git rev-parse refs/heads/fix/mapas").trim();
+    sh(`cd other && ${commit("merge-do-pr")} && git push -q origin HEAD:prod${deletePrBranch ? " && git push -q origin --delete fix/mapas" : ""}`);
+    const runRepoPart = (repo: { prTarget?: string }, resume = false) => sh(`set -e\n${sliceRepoPart(ws.buildOpenScript({
+      containerName: CONTAINER, tmuxSession: "card-1", cardId: "id", statusUrl: STATUS_URL, cwd: join(root, "wt"), resume,
+      repo: { dir: join(root, "repo"), branch: "card/analise", base: "fix/mapas", cloneUrl: join(root, "remote.git"), ...repo },
+    })).join("\n")}`);
+    return { root, sh, runRepoPart, prBranchTip, prodTip: sh("git --git-dir=remote.git rev-parse refs/heads/prod").trim() };
+  }
+
+  it("branch do PR ainda no GitHub: a pasta volta dela, não da branch que recebeu o PR, e nada é avisado", async () => {
+    const { root, sh, runRepoPart, prBranchTip } = await mergedPrRepo({ deletePrBranch: false });
+    const stdout = runRepoPart({ prTarget: "prod" });
+    expect(stdout).not.toContain(ws.BASE_REPLACED_MARKER);
+    expect(sh(`git -C ${shQuote(join(root, "wt"))} rev-parse HEAD`).trim()).toBe(prBranchTip);
+  });
+
+  it.each([
+    ["que nunca abriu", false],
+    ["já aberto antes", true],
+  ])("card %s, branch do PR apagada depois do merge: a pasta volta da branch que recebeu o PR, não da principal, e o script avisa a troca", async (_label, resume) => {
+    const { root, sh, runRepoPart, prodTip } = await mergedPrRepo();
+    const stdout = runRepoPart({ prTarget: "prod" }, resume);
+    expect(stdout.split("\n")).toContain(`${ws.BASE_REPLACED_MARKER} prod`);
+    expect(stdout).not.toContain("VIBEHUB_BASE_MISSING");
+    expect(sh(`git -C ${shQuote(join(root, "wt"))} rev-parse HEAD`).trim()).toBe(prodTip);
+  });
+
+  it("branch de origem apagada e nenhum PR registrado: falha dizendo qual branch sumiu do GitHub", async () => {
+    const { runRepoPart } = await mergedPrRepo();
+    expect(() => runRepoPart({})).toThrow(/branch 'fix\/mapas' no longer exists on origin/);
   });
 });
 
@@ -396,15 +433,21 @@ describe("openCard", () => {
     // idempotent: reopening produces the SAME script except for the Claude command — the second open
     // (openedAt) resumes the conversation with `claude -c || claude`
     await ws.openCard(card.id);
+    const openLines = script.split("\n");
     const reopenLines = scriptAt(1).replace(sq(CLAUDE_C), sq(CLAUDE)).split("\n");
-    const baseMissingLines = reopenLines.filter((line) => !script.split("\n").includes(line));
+    const baseMissingLines = reopenLines.filter((line) => !openLines.includes(line));
+    const neverOpenedLines = openLines.filter((line) => !reopenLines.includes(line));
     expect(baseMissingLines).toEqual([
-      expect.stringContaining(`elif ! git -C "$REPO_DIR" show-ref --verify --quiet 'refs/remotes/origin/${card.base}'`),
       expect.stringContaining("remote set-head origin --auto"),
       expect.stringContaining("echo VIBEHUB_BASE_MISSING"),
       expect.stringContaining("worktree add \"$WT\" -b"),
     ]);
-    expect(reopenLines.filter((line) => !baseMissingLines.includes(line)).join("\n")).toBe(script);
+    expect(neverOpenedLines).toEqual([
+      `    echo ${shQuote(`the card's base branch '${card.base}' no longer exists on origin`)} >&2`,
+      "    exit 1",
+    ]);
+    expect(reopenLines.filter((line) => !baseMissingLines.includes(line)))
+      .toEqual(openLines.filter((line) => !neverOpenedLines.includes(line)));
   });
 
   it("open is idempotent about columns: a card in done does NOT leave done", async () => {
@@ -3175,6 +3218,40 @@ describe("restoreMissingWorkspace — a IA apagou a própria worktree", () => {
     const after = await reg.getCard(card.id);
     expect(after?.column).toBe(card.column);
     expect(after?.openedAt).toBe(card.openedAt);
+  });
+
+  async function seedAnalysisCardWithPr() {
+    const project = await reg.createProject({ name: "erp-aux", repoFullName: "acme/erp-aux", cloneUrl: "https://github.com/acme/erp-aux.git" });
+    const card = await reg.createAnalysisCard({ projectId: project.id, accountSlug: undefined, prBranch: "fix/mapas", title: "Análise PR #7" });
+    await reg.recordCardPr(card.id, { number: 7, url: "https://github.com/acme/erp-aux/pull/7", base: "prod", branch: "fix/mapas" });
+    return card;
+  }
+
+  async function readCardMessages(cardId: string): Promise<(string | undefined)[]> {
+    const events = await import("../events/cardEvents.js");
+    return (await events.eventsAfter(0)).events
+      .filter((event) => event.cardId === cardId && event.kind === "message")
+      .map((event) => event.text);
+  }
+
+  it("card de análise com o PR mergeado e a branch dele apagada: recria da branch que recebeu o PR e avisa no card", async () => {
+    const card = await seedAnalysisCardWithPr();
+    runScript.mockResolvedValueOnce({ stdout: "missing\n", stderr: "" });
+    runScript.mockResolvedValueOnce({ stdout: `Preparing worktree\n${ws.BASE_REPLACED_MARKER} prod\n`, stderr: "" });
+    expect(await ws.restoreMissingWorkspace(card.id)).toBe(true);
+    expect(scriptAt(1)).toContain("-b 'card/analise-pr-7-");
+    expect(scriptAt(1)).toContain("'origin/prod'");
+    expect(await readCardMessages(card.id)).toEqual([
+      "A branch fix/mapas foi apagada no GitHub; a pasta do card foi recriada a partir de prod.",
+    ]);
+  });
+
+  it("card de análise cuja branch do PR ainda existe: recria dela e não avisa troca nenhuma", async () => {
+    const card = await seedAnalysisCardWithPr();
+    runScript.mockResolvedValueOnce({ stdout: "missing\n", stderr: "" });
+    runScript.mockResolvedValueOnce({ stdout: "Preparing worktree\n", stderr: "" });
+    expect(await ws.restoreMissingWorkspace(card.id)).toBe(true);
+    expect(await readCardMessages(card.id)).toEqual([]);
   });
 
   it("origem do card apagada no GitHub: a pasta volta da branch principal e o log de auditoria diz qual origem sumiu", async () => {
