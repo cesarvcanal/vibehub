@@ -396,7 +396,15 @@ describe("openCard", () => {
     // idempotent: reopening produces the SAME script except for the Claude command — the second open
     // (openedAt) resumes the conversation with `claude -c || claude`
     await ws.openCard(card.id);
-    expect(scriptAt(1).replace(sq(CLAUDE_C), sq(CLAUDE))).toBe(script);
+    const reopenLines = scriptAt(1).replace(sq(CLAUDE_C), sq(CLAUDE)).split("\n");
+    const baseMissingLines = reopenLines.filter((line) => !script.split("\n").includes(line));
+    expect(baseMissingLines).toEqual([
+      expect.stringContaining(`elif ! git -C "$REPO_DIR" show-ref --verify --quiet 'refs/remotes/origin/${card.base}'`),
+      expect.stringContaining("remote set-head origin --auto"),
+      expect.stringContaining("echo VIBEHUB_BASE_MISSING"),
+      expect.stringContaining("worktree add \"$WT\" -b"),
+    ]);
+    expect(reopenLines.filter((line) => !baseMissingLines.includes(line)).join("\n")).toBe(script);
   });
 
   it("open is idempotent about columns: a card in done does NOT leave done", async () => {
