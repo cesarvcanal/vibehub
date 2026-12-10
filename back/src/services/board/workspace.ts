@@ -413,12 +413,16 @@ export function buildOpenScript(opts: OpenScriptOpts): string {
       // diverged from what was already published.
       `  elif git -C "$REPO_DIR" show-ref --verify --quiet ${shQuote(`refs/remotes/origin/${branch}`)}; then`,
       `    git -C "$REPO_DIR" worktree add "$WT" -b ${shQuote(branch)} ${shQuote(`origin/${branch}`)}`,
-      `  elif git -C "$REPO_DIR" show-ref --verify --quiet ${shQuote(`refs/remotes/origin/${base}`)}; then`,
-      `    git -C "$REPO_DIR" worktree add "$WT" -b ${shQuote(branch)} ${shQuote(`origin/${base}`)}`,
+      ...(opts.resume
+        ? [
+          `  elif ! git -C "$REPO_DIR" show-ref --verify --quiet ${shQuote(`refs/remotes/origin/${base}`)}; then`,
+          `    ${gitAuthed} -C "$REPO_DIR" remote set-head origin --auto >/dev/null`,
+          `    echo ${BASE_MISSING_MARKER}`,
+          `    git -C "$REPO_DIR" worktree add "$WT" -b ${shQuote(branch)} origin/HEAD`,
+        ]
+        : []),
       `  else`,
-      `    ${gitAuthed} -C "$REPO_DIR" remote set-head origin --auto >/dev/null`,
-      `    echo ${BASE_MISSING_MARKER} ${shQuote(base)}`,
-      `    git -C "$REPO_DIR" worktree add "$WT" -b ${shQuote(branch)} origin/HEAD`,
+      `    git -C "$REPO_DIR" worktree add "$WT" -b ${shQuote(branch)} ${shQuote(`origin/${base}`)}`,
       `  fi`,
       `fi`,
     );
@@ -818,13 +822,13 @@ async function provisionWorkspace(cardId: string): Promise<ProvisionResult> {
       projectBrain,
       repo,
     });
-    const opened = await hostExecutor().runScript(script, { timeoutMs: OPEN_TIMEOUT_MS }).catch(async (err: unknown) => {
+    const openOutput = await hostExecutor().runScript(script, { timeoutMs: OPEN_TIMEOUT_MS }).catch(async (err: unknown) => {
       // A script that failed or timed out may have created half of it before dying: same rule.
       await tearDownIfDeleted(card, project);
       throw runnerUnreachable(err);
     });
     await tearDownIfDeleted(card, project);
-    if (opened.stdout.includes(BASE_MISSING_MARKER)) {
+    if (openOutput.stdout.includes(BASE_MISSING_MARKER)) {
       logger.warn(
         { audit: true, action: "card.workspace.base_missing", card: card.worktreeSlug, base: card.base },
         "the card's base branch no longer exists on origin — worktree created from origin's default branch",
