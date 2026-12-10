@@ -369,6 +369,7 @@ function syncOwnedKeysLine(settingsPath: string): string {
 }
 
 export const BASE_REPLACED_MARKER = "vibehub:base-replaced";
+const BASE_MISSING_MARKER = "VIBEHUB_BASE_MISSING";
 
 /**
  * The card's OPEN script (runs on the HOST through the host executor over stdin; the body runs
@@ -426,9 +427,18 @@ export function buildOpenScript(opts: OpenScriptOpts): string {
       `  elif git -C "$REPO_DIR" show-ref --verify --quiet ${shQuote(`refs/remotes/origin/${base}`)}; then`,
       `    git -C "$REPO_DIR" worktree add "$WT" -b ${shQuote(branch)} ${shQuote(`origin/${base}`)}`,
       ...fromPrTarget,
-      `  else`,
-      `    echo ${shQuote(`the card's base branch '${base}' no longer exists on origin`)} >&2`,
-      `    exit 1`,
+      ...(opts.resume
+        ? [
+          `  else`,
+          `    ${gitAuthed} -C "$REPO_DIR" remote set-head origin --auto >/dev/null`,
+          `    echo ${BASE_MISSING_MARKER}`,
+          `    git -C "$REPO_DIR" worktree add "$WT" -b ${shQuote(branch)} origin/HEAD`,
+        ]
+        : [
+          `  else`,
+          `    echo ${shQuote(`the card's base branch '${base}' no longer exists on origin`)} >&2`,
+          `    exit 1`,
+        ]),
       `  fi`,
       `fi`,
     );
@@ -829,17 +839,23 @@ async function provisionWorkspace(cardId: string): Promise<ProvisionResult> {
       projectBrain,
       repo,
     });
-    const opened = await hostExecutor().runScript(script, { timeoutMs: OPEN_TIMEOUT_MS }).catch(async (err: unknown) => {
+    const openOutput = await hostExecutor().runScript(script, { timeoutMs: OPEN_TIMEOUT_MS }).catch(async (err: unknown) => {
       // A script that failed or timed out may have created half of it before dying: same rule.
       await tearDownIfDeleted(card, project);
       throw runnerUnreachable(err);
     });
     await tearDownIfDeleted(card, project);
-    if (repo?.prTarget && opened.stdout.split("\n").includes(`${BASE_REPLACED_MARKER} ${repo.prTarget}`)) {
+    if (repo?.prTarget && openOutput.stdout.split("\n").includes(`${BASE_REPLACED_MARKER} ${repo.prTarget}`)) {
       await recordMessage({
         cardId: card.id, type: "info", severity: "warning", idempotencyKey: `base-replaced:${card.base}`,
         text: `A branch ${card.base} foi apagada no GitHub; a pasta do card foi recriada a partir de ${repo.prTarget}.`,
       });
+    }
+    if (openOutput.stdout.includes(BASE_MISSING_MARKER)) {
+      logger.warn(
+        { audit: true, action: "card.workspace.base_missing", card: card.worktreeSlug, base: card.base },
+        "the card's base branch no longer exists on origin — worktree created from origin's default branch",
+      );
     }
     // The worktree exists NOW, so the author and the credential helper can be written into it. Kept
     // out of the open script on purpose: the exact same call re-runs on every author switch, and one
