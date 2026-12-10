@@ -7,7 +7,7 @@ import type { PlatformFailure, PlatformFailureReport } from "./types.js";
 async function fresh() {
   vi.resetModules();
   const dataDir = await mkdtemp(join(tmpdir(), "vibehub-card-notice-"));
-  onTestFinished(() => rm(dataDir, { recursive: true, force: true }));
+  onTestFinished(() => rm(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 }));
   const env = await import("../../config/env.js");
   env.config.dataDir = dataDir;
   await (await import("../settings/settings.js")).updateSettings({ selfProjectId: "p-vibehub" });
