@@ -11,7 +11,7 @@ const sendToTerminal = vi.fn(async () => undefined);
 async function boot(): Promise<FastifyInstance> {
   vi.resetModules();
   const dataDir = await mkdtemp(join(tmpdir(), "vibehub-platform-failures-route-"));
-  onTestFinished(() => rm(dataDir, { recursive: true, force: true }));
+  onTestFinished(() => rm(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 }));
   const envModule = await import("../config/env.js");
   envModule.config.dataDir = dataDir;
   envModule.config.secretKey = "";
