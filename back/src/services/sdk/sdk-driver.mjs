@@ -806,7 +806,7 @@ function outputLines(r) {
 function toolResultFrames(msg) {
   const content = msg && msg.message && msg.message.content;
   if (!Array.isArray(content)) return [];
-  const parent = typeof msg.parent_tool_use_id === "string" && msg.parent_tool_use_id !== "" ? msg.parent_tool_use_id : null;
+  const parent = remapForkedParentToolUseId(msg);
   const blocks = content.filter((b) => b && b.type === "tool_result" && typeof b.tool_use_id === "string");
   return blocks.map((b) => {
     const text = resultText(b.content);
@@ -849,7 +849,7 @@ function recordCommandAgentFrame(msg) {
   return null;
 }
 
-function parentToolUseIdOf(msg) {
+function remapForkedParentToolUseId(msg) {
   const parent = typeof msg.parent_tool_use_id === "string" && msg.parent_tool_use_id !== "" ? msg.parent_tool_use_id : null;
   return parent === null ? null : commandAgentIdsByForkedParent.get(parent) ?? parent;
 }
@@ -1252,7 +1252,7 @@ async function runStream() {
         // point is always the tip of the last completed answer.
         // A SUBAGENT's message lives on a sidechain: rewinding to its uuid would take the main
         // session to a point that is not its own. Only the main agent moves the fork point.
-        const parent = parentToolUseIdOf(msg);
+        const parent = remapForkedParentToolUseId(msg);
         if (msg.uuid && parent === null) lastAssistantUuid = msg.uuid;
         if (msg.error === "authentication_failed") {
           // The CLI's own words still go to the conversation below; this is what tells the screen it is the ACCOUNT.
@@ -1294,7 +1294,7 @@ async function runStream() {
         if (parent === null) void emitContextUsage(myQuery, false);
       } else if (msg.type === "user") {
         // The RESULT of each tool (the main agent's and the subagents') — see `toolResultFrames`.
-        for (const frame of toolResultFrames({ ...msg, parent_tool_use_id: parentToolUseIdOf(msg) })) {
+        for (const frame of toolResultFrames(msg)) {
           if (!frame.parentToolUseId) toolsInFlight.delete(frame.id);
           emit(frame);
         }
