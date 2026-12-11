@@ -149,6 +149,17 @@ describe("linha do tempo de um subagente", () => {
   it("chamada sem subagente: não achou", () => {
     expect(parseAgentTimeline(probe(AGENT_TIMELINE_PROBE_JS, "toolu_bash1")).found).toBe(false);
   });
+
+  it("subagente de slash command, sem chamada nem toolUseId no meta: achado pelo id dele", async () => {
+    const sub = join(dir, SESSION, "subagents");
+    await writeFile(join(sub, "agent-a884f7406c90b251c.jsonl"), [
+      line({ type: "user", isSidechain: true, timestamp: "2026-12-11T13:04:56.000Z", message: { role: "user", content: "Review target: `30`" } }),
+      line({ type: "assistant", isSidechain: true, timestamp: "2026-12-11T13:05:01.000Z", message: { content: [{ type: "tool_use", id: "toolu_diff1", name: "Bash", input: { command: "git diff main...HEAD" } }] } }),
+    ].join("\n") + "\n");
+    await writeFile(join(sub, "agent-a884f7406c90b251c.meta.json"), JSON.stringify({ agentType: "general-purpose", requestShape: "foreground", requestNonInteractive: true }));
+    const tl = parseAgentTimeline(probe(AGENT_TIMELINE_PROBE_JS, "a884f7406c90b251c"));
+    expect(tl).toMatchObject({ found: true, agentId: "a884f7406c90b251c", agentType: "general-purpose", prompt: "Review target: `30`", toolCount: 1 });
+  });
 });
 
 describe("pedido de detalhe pelo socket", () => {
