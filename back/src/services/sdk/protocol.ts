@@ -267,7 +267,7 @@ export interface CommandAgentTool { name: string; input: Record<string, string> 
 export interface RunningCommandAgentEvent { type: "command_agent"; agentId: string; status: "running"; description: string; startedAt?: number; toolCount?: number; currentTool?: CommandAgentTool; updatesStopped?: true }
 export type CommandAgentEvent =
   | RunningCommandAgentEvent
-  | { type: "command_agent"; agentId: string; status: Exclude<AgentTaskEvent["status"], "running">; description: string; startedAt?: number; toolCount?: number };
+  | { type: "command_agent"; agentId: string; status: Exclude<AgentTaskEvent["status"], "running">; description: string };
 /**
  * The answer to a `/btw` — the SIDE question the person asked with the turn running. It comes from a
  * separate query (the forked session, no tools, recording nothing in it), so the main agent

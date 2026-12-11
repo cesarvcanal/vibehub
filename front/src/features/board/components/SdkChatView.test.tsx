@@ -4726,12 +4726,12 @@ describe("SdkChatView — tarefas em segundo plano", () => {
     const ws = await socket();
     ws.accept();
     ws.deliver({ type: "ready" });
-    const started = { type: "command_agent", agentId: "a884f7406c90b251c", status: "running", description: "/code-review high 30", startedAt: Date.now() };
+    const started = { type: "command_agent", agentId: "a884f7406c90b251c", status: "running", description: "/code-review", startedAt: Date.now() };
     ws.deliver(started as never);
 
     const tray = await screen.findByTestId("sdk-running-tasks");
     const helper = within(tray).getByTestId("sdk-command-agent");
-    expect(helper).toHaveTextContent("/code-review high 30");
+    expect(helper).toHaveTextContent("/code-review");
     expect(helper.tagName).toBe("BUTTON");
     ws.deliver({ ...started, toolCount: 2, currentTool: { name: "Read", input: { file_path: "/w/sdkChat.ts" } } } as never);
     await waitFor(() => expect(helper).toHaveTextContent("Read(sdkChat.ts)"));
@@ -4745,13 +4745,13 @@ describe("SdkChatView — tarefas em segundo plano", () => {
     fireEvent.click(helper);
     const dialog = await screen.findByTestId("sdk-detail");
     expect(dialog).toHaveAttribute("data-view", "agent");
-    expect(within(dialog).getByText("/code-review high 30")).toBeInTheDocument();
+    expect(within(dialog).getByText("/code-review")).toBeInTheDocument();
     expect(within(dialog).getByTestId("sdk-detail-status")).toHaveAttribute("data-status", "running");
     await waitFor(() => expect(timelineAsks().length).toBeGreaterThan(0));
 
-    ws.deliver({ type: "command_agent", agentId: "a884f7406c90b251c", status: "completed", description: "/code-review high 30" } as never);
+    ws.deliver({ type: "command_agent", agentId: "a884f7406c90b251c", status: "completed", description: "/code-review" } as never);
     await waitFor(() => expect(screen.queryByTestId("sdk-command-agent")).toBeNull());
-    expect(within(dialog).getByText("/code-review high 30")).toBeInTheDocument();
+    expect(within(dialog).getByText("/code-review")).toBeInTheDocument();
     expect(within(dialog).getByTestId("sdk-detail-status")).toHaveAttribute("data-status", "ok");
   });
 
@@ -4761,18 +4761,19 @@ describe("SdkChatView — tarefas em segundo plano", () => {
     ws.accept();
     ws.deliver({ type: "ready" });
     ws.deliver({ type: "user", text: "/code-review high 30" });
-    ws.deliver({ type: "command_agent", agentId: "a884f7406c90b251c", status: "running", description: "/code-review high 30", startedAt: Date.now() } as never);
-    ws.deliver({ type: "command_agent", agentId: "a884f7406c90b251c", status: "completed", description: "/code-review high 30", toolCount: 41 } as never);
+    ws.deliver({ type: "command_agent", agentId: "a884f7406c90b251c", status: "running", description: "/code-review", startedAt: Date.now() } as never);
+    ws.deliver({ type: "command_agent", agentId: "a884f7406c90b251c", status: "completed", description: "/code-review" } as never);
     ws.deliver({ type: "tool_use", id: "c1", name: "Bash", input: { command: "git diff", description: "Lê o diff" }, parentToolUseId: "a884f7406c90b251c" });
+    ws.deliver({ type: "tool_use", id: "c2", name: "Read", input: { file_path: "/w/a.ts" }, parentToolUseId: "a884f7406c90b251c" });
     ws.deliver({ type: "assistant_text", text: "10 achados" });
     ws.deliver({ type: "result", isError: false, sessionId: "s-1" });
 
     const helper = within(await screen.findByTestId("sdk-fleet")).getByTestId("sdk-fleet-agent");
     expect(helper).not.toHaveAttribute("data-status", "running");
-    expect(helper).toHaveTextContent("/code-review high 30");
-    expect(helper).toHaveTextContent("41 actions");
+    expect(helper).toHaveTextContent("/code-review");
+    expect(helper).toHaveTextContent("2 actions");
     expect(screen.queryByTestId("sdk-command-agent")).toBeNull();
-    expect(screen.queryAllByTestId("sdk-tool").filter((tool) => tool.getAttribute("data-tool") === "Bash")).toHaveLength(0);
+    expect(screen.queryAllByTestId("sdk-tool").filter((tool) => ["Bash", "Read"].includes(tool.getAttribute("data-tool") ?? ""))).toHaveLength(0);
   });
 
   it("com um subagente rodando, a frota inteira fica presa acima do campo, com o robô, os concluídos e a barra, e sai da conversa", async () => {
