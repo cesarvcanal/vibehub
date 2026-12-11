@@ -1720,6 +1720,30 @@ describe("subagentes (parentToolUseId)", () => {
     expect(state.rows.filter((r) => "parent" in r && r.parent === "t1")).toHaveLength(2);
   });
 
+  it("o subagente de um slash command vira o card de subagente logo depois do comando, e o que ele fez fica debaixo dele", () => {
+    const state = feed([
+      { type: "command_agent", id: "a884f7406c90b251c", description: "/code-review", subagentType: "general-purpose" },
+      { type: "tool_use", id: "c1", name: "Bash", input: { command: "git diff" }, parentToolUseId: "a884f7406c90b251c" },
+    ], appendUserRow(ready(), "/code-review high 30", undefined, { awaiting: true }));
+    expect(state.rows.map((r) => [r.kind, r.id, "parent" in r ? r.parent : undefined])).toEqual([
+      ["user", expect.any(String), undefined],
+      ["tool", "a884f7406c90b251c", undefined],
+      ["tool", "c1", "a884f7406c90b251c"],
+    ]);
+    expect(state.rows[1]).toMatchObject({ name: "Agent", input: { description: "/code-review", subagent_type: "general-purpose" }, live: true });
+    expect(state.awaiting).toBe(false);
+  });
+
+  it("no F5, o histórico redesenha o subagente do slash command debaixo do comando", () => {
+    const state = feed([
+      { type: "user", text: "/code-review high 30", at: 1 },
+      { type: "command_agent", id: "a884f7406c90b251c", description: "/code-review", subagentType: "general-purpose" },
+      { type: "agent_task", toolUseId: "a884f7406c90b251c", taskId: "a884f7406c90b251c", status: "completed", summary: "/code-review" },
+    ]);
+    expect(state.rows.map((r) => [r.kind, r.kind === "tool" ? r.name : undefined])).toEqual([["user", undefined], ["tool", "Agent"]]);
+    expect(state.agentTasks["a884f7406c90b251c"]).toMatchObject({ status: "completed" });
+  });
+
   it("um envio esperando o principal continua esperando quando o subagente em segundo plano fala", () => {
     let state = feed([agentCall, { type: "result", isError: false, sessionId: "s-1" }], ready());
     state = appendUserRow(state, "e agora?", undefined, { awaiting: true });
