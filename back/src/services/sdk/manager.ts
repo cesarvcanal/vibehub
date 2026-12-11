@@ -1086,7 +1086,8 @@ function startFollowingCommandAgent(session: DriverSession, agent: RunningComman
     agentId: agent.agentId,
     readProgress: async (offset) => {
       const sessionId = session.lastSessionId;
-      return sessionId ? await readAgentProgress(transcriptDir, sessionId, agent.agentId, offset) : { found: false };
+      if (!sessionId) throw new Error("command agent started before the session id");
+      return await readAgentProgress(transcriptDir, sessionId, agent.agentId, offset);
     },
     watchers: () => session.sockets.size,
     publish: (progress) => {

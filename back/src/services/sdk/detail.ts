@@ -208,9 +208,9 @@ function main(dir,sessionId,id,from){
   const buf=Buffer.alloc(Math.min(size-start,${PROGRESS_CHUNK_BYTES}));
   const fd=fs.openSync(f,'r');
   try{fs.readSync(fd,buf,0,buf.length,start)}finally{fs.closeSync(fd)}
-  const complete=buf.lastIndexOf(10)+1;
-  if(complete===0&&buf.length===${PROGRESS_CHUNK_BYTES})throw new Error('transcript line too long');
-  const tools=buf.subarray(0,complete).toString('utf8').split('\n')
+  const lineTooLong=buf.lastIndexOf(10)<0&&buf.length===${PROGRESS_CHUNK_BYTES};
+  const complete=lineTooLong?buf.length:buf.lastIndexOf(10)+1;
+  const tools=lineTooLong?[]:buf.subarray(0,complete).toString('utf8').split('\n')
     .filter(function(l){return l.indexOf('tool_use')>=0})
     .map(parse).filter(function(o){return o&&o.type==='assistant'})
     .flatMap(function(o){return blocks(o).filter(function(b){return b&&b.type==='tool_use'})});
@@ -229,7 +229,7 @@ export function buildDetailProbeScript(containerName: string, transcriptDir: str
 
 export function buildAgentProgressProbeScript(containerName: string, transcriptDir: string, sessionId: string, agentId: string, offset: number): string {
   if (!TOOL_ID_RE.test(sessionId) || !TOOL_ID_RE.test(agentId)) throw new InvalidDetailIdError(`invalid session or agent id: ${JSON.stringify(`${sessionId}/${agentId}`)}`);
-  if (!Number.isSafeInteger(offset) || offset < 0) throw new InvalidDetailIdError(`invalid transcript offset: ${offset}`);
+  if (!Number.isSafeInteger(offset) || offset < 0) throw new RangeError(`invalid transcript offset: ${offset}`);
   return `docker exec ${shQuote(containerName)} node -e ${shQuote(AGENT_PROGRESS_PROBE_JS)} ${shQuote(transcriptDir)} ${shQuote(sessionId)} ${shQuote(agentId)} ${shQuote(String(offset))}`;
 }
 
@@ -382,7 +382,10 @@ export type AgentProgress = { found: false } | { found: true; offset: number; to
 
 export function parseAgentProgress(stdout: string): AgentProgress {
   const o = asFields(lastJsonLine(stdout));
-  if (!o || o.found !== true || typeof o.offset !== "number" || typeof o.toolCount !== "number") return { found: false };
+  if (o?.found === false) return { found: false };
+  if (!o || o.found !== true || typeof o.offset !== "number" || typeof o.toolCount !== "number") {
+    throw new Error(`unexpected agent progress probe output: ${stdout.slice(0, 200)}`);
+  }
   const tool = asFields(o.currentTool);
   const toolName = asString(tool?.name);
   const textInput = Object.fromEntries(Object.entries(asFields(tool?.input) ?? {}).filter((field): field is [string, string] => typeof field[1] === "string"));

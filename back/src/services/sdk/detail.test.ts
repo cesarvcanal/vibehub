@@ -9,6 +9,7 @@ import {
   DETAIL_TEXT_MAX,
   InvalidDetailIdError,
   TOOL_DETAIL_PROBE_JS,
+  buildAgentProgressProbeScript,
   buildDetailProbeScript,
   parseAgentProgress,
   parseAgentTimeline,
@@ -191,14 +192,46 @@ describe("linha do tempo de um subagente", () => {
     expect(parseAgentProgress(progressProbe("acmdprogress02", size))).toEqual({ found: true, offset: size, toolCount: 0 });
   });
 
-  it("progresso de um ajudante cujo transcript ainda não existe: não achou; saída torta também", () => {
+  it("progresso de um ajudante cujo transcript ainda não existe: não achou", () => {
     expect(parseAgentProgress(progressProbe("anaoexiste000", 0))).toEqual({ found: false });
-    expect(parseAgentProgress("lixo")).toEqual({ found: false });
+  });
+
+  it.each([
+    ["lixo", "lixo"],
+    ["achou sem o ponto de leitura", JSON.stringify({ found: true, toolCount: 1 })],
+    ["id recusado pela sonda", JSON.stringify({ error: "invalid-id" })],
+  ])("saída da sonda de progresso fora do contrato é erro, não \"não achou\": %s", (_case, stdout) => {
+    expect(() => parseAgentProgress(stdout)).toThrow();
   });
 
   it("transcript do ajudante que não dá para ler é erro, não \"não achou\"", async () => {
     await mkdir(join(dir, SESSION, "subagents", "agent-acmdunreadable.jsonl"), { recursive: true });
     expect(() => progressProbe("acmdunreadable", 0)).toThrow();
+  });
+
+  it("transcript do ajudante que encolheu desde a última leitura é erro", async () => {
+    await writeFile(join(dir, SESSION, "subagents", "agent-acmdshrunk01.jsonl"), "{}\n");
+    expect(() => progressProbe("acmdshrunk01", 1_000)).toThrow();
+  });
+
+  it("linha maior que o bloco lido (um resultado enorme) é pulada, e as ações depois dela contam", async () => {
+    const file = join(dir, SESSION, "subagents", "agent-acmdhugeline1.jsonl");
+    const hugeResult = line({ type: "user", isSidechain: true, message: { content: [{ type: "tool_result", tool_use_id: "toolu_h1", content: "z".repeat(5 * 1024 * 1024) }] } });
+    const afterIt = line({ type: "assistant", isSidechain: true, message: { content: [{ type: "tool_use", id: "toolu_h2", name: "Grep", input: { pattern: "tool_use" } }] } });
+    await writeFile(file, `${hugeResult}\n${afterIt}\n`);
+    const first = parseAgentProgress(progressProbe("acmdhugeline1", 0));
+    expect(first).toMatchObject({ found: true, toolCount: 0 });
+    const second = parseAgentProgress(progressProbe("acmdhugeline1", first.found ? first.offset : 0));
+    expect(second).toEqual({ found: true, offset: Buffer.byteLength(`${hugeResult}\n${afterIt}\n`), toolCount: 1, currentTool: { name: "Grep", input: { pattern: "tool_use" } } });
+  });
+
+  it.each([
+    ["sessão com barra", "../outra", "acmdprogress01", 0],
+    ["ajudante com espaço", SESSION, "a b c d e f", 0],
+    ["ponto de leitura negativo", SESSION, "acmdprogress01", -1],
+    ["ponto de leitura fracionário", SESSION, "acmdprogress01", 1.5],
+  ])("comando da sonda de progresso recusa %s antes de existir", (_case, sessionId, agentId, offset) => {
+    expect(() => buildAgentProgressProbeScript("runner", "/t", sessionId, agentId, offset)).toThrow();
   });
 
   it("chamada sem subagente: não achou", () => {
