@@ -830,11 +830,11 @@ const commandAgentIdsByForkedParent = new Map();
 
 function recordCommandAgentFrame(msg) {
   if (!msg || typeof msg.task_id !== "string") return null;
-  // external: SDK 0.3.300 (captured 2026-12-11): a slash command's subagent starts as task_type local_agent with no tool_use_id and description "/<command> <args>"; its agentId is the task_id.
+  // external: SDK 0.3.300 (captured 2026-12-11): a slash command's subagent starts as task_type local_agent with no tool_use_id and description "/<command>", without the arguments; its agentId is the task_id.
   const startsCommand = msg.subtype === "task_started" && msg.task_type === "local_agent" && !msg.tool_use_id
     && typeof msg.description === "string" && msg.description.startsWith("/");
   if (startsCommand) {
-    const commandName = msg.description.slice(1).split(/\s/)[0];
+    const commandName = msg.description.slice(1);
     runningCommandAgentDescriptions.set(msg.task_id, msg.description);
     // external: CLI 2.1.300 (SDK 0.3.300), measured 2026-12-11: the subagent's messages arrive after its task_notification, with parent_tool_use_id "forked-command-<command>".
     commandAgentIdsByForkedParent.set(`forked-command-${commandName}`, msg.task_id);

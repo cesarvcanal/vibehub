@@ -228,7 +228,7 @@ export function query({ prompt, options }) {
       }
       if (text === "/forky 7") {
         // external: CLI 2.1.300 (SDK 0.3.300), measured 2026-12-11: a forked slash command's messages arrive after its task_notification, with parent_tool_use_id "forked-command-<name>".
-        yield { type: "system", subtype: "task_started", task_id: "a09fbdb6c48e2a951", description: "/forky 7", subagent_type: "general-purpose", task_type: "local_agent", skip_transcript: true, ambient: true, session_id: SESSION };
+        yield { type: "system", subtype: "task_started", task_id: "a09fbdb6c48e2a951", description: "/forky", subagent_type: "general-purpose", task_type: "local_agent", skip_transcript: true, ambient: true, session_id: SESSION };
         yield { type: "system", subtype: "task_notification", task_id: "a09fbdb6c48e2a951", status: "completed", summary: "/forky", skip_transcript: true, ambient: true, session_id: SESSION };
         yield { type: "assistant", uuid: "a-fork-child", parent_tool_use_id: "forked-command-forky", session_id: SESSION, message: { content: [
           { type: "tool_use", id: "toolu_fork1", name: "Bash", input: { command: "echo hi" } },

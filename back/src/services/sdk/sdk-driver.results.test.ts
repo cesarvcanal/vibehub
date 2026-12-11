@@ -66,20 +66,20 @@ describe("driver — o resultado de cada ferramenta sai para a tela", () => {
     expect(taskFrame({ subtype: "task_started", task_id: "k2", ambient: true })).toBeNull();
   });
 
-  // external: SDK 0.3.300, streaming input, "/code-review low": the frames as captured on 2026-12-11 (prompt left out).
-  const forkedCommandStarted = { type: "system", subtype: "task_started", task_id: "ab4408b6406d29c17", description: "/code-review low", subagent_type: "general-purpose", is_backgrounded: false, spawn_depth: 1, task_type: "local_agent", skip_transcript: true, ambient: true };
+  // external: SDK 0.3.300, streaming input, "/code-review low": the frames as captured on 2026-12-11 (prompt left out); the description carries only the command, without its arguments.
+  const forkedCommandStarted = { type: "system", subtype: "task_started", task_id: "ab4408b6406d29c17", description: "/code-review", subagent_type: "general-purpose", is_backgrounded: false, spawn_depth: 1, task_type: "local_agent", skip_transcript: true, ambient: true };
   const forkedCommandEnded = { type: "system", subtype: "task_notification", task_id: "ab4408b6406d29c17", status: "completed", summary: "/code-review", skip_transcript: true, ambient: true };
 
   it("ajudante de um comando de barra: o início e o fim saem com o agentId e o comando, o fim com o status", () => {
     const { recordCommandAgentFrame } = load();
-    expect(recordCommandAgentFrame(forkedCommandStarted)).toEqual({ type: "command_agent", agentId: "ab4408b6406d29c17", status: "running", description: "/code-review low" });
-    expect(recordCommandAgentFrame(forkedCommandEnded)).toEqual({ type: "command_agent", agentId: "ab4408b6406d29c17", status: "completed", description: "/code-review low" });
+    expect(recordCommandAgentFrame(forkedCommandStarted)).toEqual({ type: "command_agent", agentId: "ab4408b6406d29c17", status: "running", description: "/code-review" });
+    expect(recordCommandAgentFrame(forkedCommandEnded)).toEqual({ type: "command_agent", agentId: "ab4408b6406d29c17", status: "completed", description: "/code-review" });
   });
 
   it("ajudante de um comando interrompido: o fim sai como stopped", () => {
     const { recordCommandAgentFrame } = load();
     recordCommandAgentFrame(forkedCommandStarted);
-    expect(recordCommandAgentFrame({ ...forkedCommandEnded, status: "stopped" })).toEqual({ type: "command_agent", agentId: "ab4408b6406d29c17", status: "stopped", description: "/code-review low" });
+    expect(recordCommandAgentFrame({ ...forkedCommandEnded, status: "stopped" })).toEqual({ type: "command_agent", agentId: "ab4408b6406d29c17", status: "stopped", description: "/code-review" });
   });
 
   it.each([
