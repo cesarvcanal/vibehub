@@ -243,7 +243,12 @@ export function query({ prompt, options }) {
       if (text === "/forky stopped" || text === "/forky cut") {
         yield { type: "system", subtype: "task_started", task_id: "a5c0ffee5c0ffee51", description: "/forky", subagent_type: "general-purpose", task_type: "local_agent", skip_transcript: true, ambient: true, session_id: SESSION };
         yield { type: "system", subtype: "task_notification", task_id: "a5c0ffee5c0ffee51", status: "stopped", summary: "/forky", skip_transcript: true, ambient: true, session_id: SESSION };
-        if (text === "/forky cut") throw new Error("CLI process exited with code 1");
+        if (text === "/forky cut") {
+          yield { type: "assistant", uuid: "a-cut-child", parent_tool_use_id: "forked-command-forky", session_id: SESSION, message: { content: [
+            { type: "tool_use", id: "toolu_cut1", name: "Read", input: { file_path: "/w/a.ts" } },
+          ] } };
+          throw new Error("CLI process exited with code 1");
+        }
         yield { type: "result", subtype: "success", session_id: SESSION, result: "ok" };
         continue;
       }
@@ -940,11 +945,15 @@ describe("sdk-driver.mjs — subagentes", () => {
     ]);
   });
 
-  it("o ajudante de um turno que caiu antes do result não reaparece no turno seguinte", async () => {
+  it("o ajudante de um turno que caiu antes do result sai com o total no fim desse turno e não reaparece no seguinte", async () => {
     const driver = await driverAfterOneTurn();
     const cutFrom = driver.events.length;
     driver.send({ type: "user", text: "/forky cut" });
     await driver.waitFor((e) => e.type === "result" && e.subtype === "aborted", cutFrom);
+    const cutTurn = driver.events.slice(cutFrom);
+    const countedEnd = cutTurn.findIndex((e) => e.type === "command_agent" && "toolCount" in e);
+    expect(cutTurn[countedEnd]).toEqual({ type: "command_agent", agentId: "a5c0ffee5c0ffee51", status: "stopped", description: "/forky", toolCount: 1 });
+    expect(countedEnd).toBeLessThan(cutTurn.findIndex((e) => e.type === "result"));
     const nextFrom = driver.events.length;
     driver.send({ type: "user", text: "/forky 7" });
     await driver.waitFor((e) => e.type === "result", nextFrom);
