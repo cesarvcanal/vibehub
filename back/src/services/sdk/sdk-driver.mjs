@@ -802,7 +802,6 @@ function outputLines(r) {
   return lineTotal(r.stdout) + lineTotal(r.stderr);
 }
 
-/** The `tool_result` frames of a CLI `user` message (main agent or subagent). PURE. */
 function toolResultFrames(msg) {
   const content = msg && msg.message && msg.message.content;
   if (!Array.isArray(content)) return [];
