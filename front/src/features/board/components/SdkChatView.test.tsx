@@ -4782,8 +4782,8 @@ describe("SdkChatView — tarefas em segundo plano", () => {
     ws.accept();
     ws.deliver({ type: "ready" });
     ws.deliver({ type: "user", text: "/code-review high 30" });
-    ws.deliver({ type: "command_agent", agentId: "a884f7406c90b251c", status: "completed", description: "/code-review" } as never);
-    ws.deliver({ type: "command_agent", agentId: "a884f7406c90b251c", status: "completed", description: "/code-review", toolCount: 41 } as never);
+    ws.deliver({ type: "command_agent", agentId: "a884f7406c90b251c", status: "completed", description: "/code-review" });
+    ws.deliver({ type: "command_agent", agentId: "a884f7406c90b251c", status: "completed", description: "/code-review", toolCount: 41 });
     ws.deliver({ type: "assistant_text", text: "10 achados" });
     ws.deliver({ type: "result", isError: false, sessionId: "s-1" });
 
