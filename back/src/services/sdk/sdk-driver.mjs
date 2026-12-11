@@ -825,6 +825,22 @@ function toolResultFrames(msg) {
 /* ------------------------------------------------- subagents: start, progress, end */
 // task_id → tool_use_id of the call that spawned it: ties the background tray to its card.
 const taskTools = new Map();
+const commandAgentIds = new Set();
+
+function commandAgentFrame(msg) {
+  if (!msg || typeof msg.task_id !== "string") return null;
+  const description = String(msg.description ?? msg.summary ?? "");
+  // external: SDK 0.3.300 (captured 2026-12-11): a slash command's subagent starts as task_type local_agent with no tool_use_id and description "/<command> <args>"; its agentId is the task_id.
+  const startsCommand = msg.subtype === "task_started" && msg.task_type === "local_agent" && !msg.tool_use_id && description.startsWith("/");
+  if (startsCommand) {
+    commandAgentIds.add(msg.task_id);
+    return { type: "command_agent", agentId: msg.task_id, status: "running", description, ...(msg.subagent_type ? { subagentType: String(msg.subagent_type) } : {}) };
+  }
+  if (msg.subtype === "task_notification" && commandAgentIds.delete(msg.task_id)) {
+    return { type: "command_agent", agentId: msg.task_id, status: String(msg.status ?? "completed"), description };
+  }
+  return null;
+}
 
 /** The frame of a CLI `task_started`/`task_progress`/`task_notification`, or null. PURE (apart from the map). */
 function taskFrame(msg) {
@@ -1158,7 +1174,7 @@ async function runStream() {
             }));
           announceBackgroundTasks(tasks, myQuery);
         } else if (msg.subtype === "task_started" || msg.subtype === "task_progress" || msg.subtype === "task_notification") {
-          const frame = taskFrame(msg);
+          const frame = commandAgentFrame(msg) ?? taskFrame(msg);
           if (frame) emit(frame);
         } else if (msg.subtype === "status") {
           // THE COMPACTION (the /compact, or the automatic one when the window fills up): the CLI spends seconds

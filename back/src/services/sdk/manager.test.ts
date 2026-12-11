@@ -2759,6 +2759,57 @@ describe("background_tasks — o trabalho que segue depois do turno", () => {
     expect(sentTypes(late)).not.toContain("background_tasks");
   });
 
+  describe("ajudante de um comando de barra (/code-review): estado da sessão enquanto roda", () => {
+    const started = { type: "command_agent", agentId: "a884f7406c90b251c", status: "running", description: "/code-review high 30", subagentType: "general-purpose" };
+    const ended = { type: "command_agent", agentId: "a884f7406c90b251c", status: "completed", description: "/code-review" };
+    const commandAgentFrames = (socket: ReturnType<typeof fakeSocket>): unknown[] =>
+      socket.sent.map((raw) => JSON.parse(raw) as { type: string }).filter((frame) => frame.type === "command_agent");
+
+    it("chega às abas abertas e é reenviado, com o instante em que começou, a uma aba que conecta no meio", () => {
+      const session = ensure();
+      const open = fakeSocket();
+      attachSocket(session, open as never);
+      spawned[0]!.stdout.emit("data", line(started));
+      expect(commandAgentFrames(open)).toEqual([expect.objectContaining(started)]);
+
+      const late = fakeSocket();
+      attachSocket(session, late as never);
+      expect(commandAgentFrames(late)).toEqual(commandAgentFrames(open));
+      expect(commandAgentFrames(late)[0]).toMatchObject({ startedAt: expect.any(Number) });
+    });
+
+    it("terminado, o fim chega às abas e quem conecta depois não recebe ajudante nenhum", () => {
+      const session = ensure();
+      const open = fakeSocket();
+      attachSocket(session, open as never);
+      spawned[0]!.stdout.emit("data", line(started));
+      spawned[0]!.stdout.emit("data", line(ended));
+      expect(commandAgentFrames(open).at(-1)).toMatchObject(ended);
+      const late = fakeSocket();
+      attachSocket(session, late as never);
+      expect(commandAgentFrames(late)).toEqual([]);
+    });
+
+    it("um driver NOVO começa sem ajudante: o do processo antigo morreu com ele", () => {
+      const session = ensure();
+      attachSocket(session, fakeSocket() as never);
+      spawned[0]!.stdout.emit("data", line(started));
+      stopCardDriver(CARD);
+      const late = fakeSocket();
+      attachSocket(ensure(), late as never);
+      expect(commandAgentFrames(late)).toEqual([]);
+    });
+
+    it("nunca vai para a conversa gravada", async () => {
+      const session = ensure();
+      attachSocket(session, fakeSocket() as never);
+      spawned[0]!.stdout.emit("data", line(started));
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      const history = await readHistory(CARD);
+      expect(history.some((e) => e.type === "command_agent")).toBe(false);
+    });
+  });
+
   it("o idle stop NÃO mata um driver com tarefa em segundo plano viva — só quando ela termina", () => {
     vi.useFakeTimers();
     const session = ensure();

@@ -23,7 +23,7 @@ import { mergeTaskEvent, taskSnapshot, toolResultEvent, type AgentTaskEvent, typ
 import { isHarnessFiller } from "../chat/chat.js";
 import {
   NOTE_CONVERSATION_CLEARED, appendStoppedTasksNotice, buildLateAnswerText, buildOrphanAnswerText, mergePeerAnswers, buildSupersedeText, interruptNote, normalizeSlashCommands, withBtwCommand, parseDriverLine, parseSdkClientFrame, parseTypingFrame, parseVoiceCallFrame, parseQueuedNoteFrame, parseQuestionDraftFrame, isEmptyQuestionDraft, parseWorkflowFeedFrame, parseDetailFrame, encodeControl,
-  type AccountAccessLossEvent, type BackgroundTaskInfo, type CatalogEvent, type DriverControl, type DriverEvent, type EffortAckEvent, type QuestionAnswerControl, type QuestionDraft, type StopHow, type UserQuestionItem,
+  type AccountAccessLossEvent, type BackgroundTaskInfo, type CatalogEvent, type CommandAgentEvent, type DriverControl, type DriverEvent, type EffortAckEvent, type QuestionAnswerControl, type QuestionDraft, type StopHow, type UserQuestionItem,
   type WorkflowFeedEvent, type WorkflowFeedRequest, type DetailRequest, type ResultEvent,
 } from "./protocol.js";
 import type { MessageOrigin } from "../chat/provenance.js";
@@ -131,6 +131,7 @@ export interface DriverSession {
    * connects later, never recorded — and, while it is not empty, the driver is NOT idle.
    */
   backgroundTasks: BackgroundTaskInfo[];
+  runningCommandAgent?: CommandAgentEvent;
   /**
    * The state of each SUBAGENT (or task) spawned by a call, by that call's id — what
    * the fleet and the tray show (counters, the sentence of what it is doing now, the end). Session state:
@@ -793,6 +794,11 @@ function applyDriverEvent(session: DriverSession, event: DriverEvent): void {
       }
     }
     event = taskSnapshot(merged, Date.now()) as unknown as DriverEvent;
+  }
+  if (event.type === "command_agent") {
+    const commandAgent: CommandAgentEvent = event.status === "running" ? { ...event, startedAt: Date.now() } : event;
+    session.runningCommandAgent = commandAgent.status === "running" ? commandAgent : undefined;
+    event = commandAgent;
   }
   if (event.type === "background_tasks") {
     // Normalised HERE, on the side that talks to the browser (like the catalog): what goes out is only what the
@@ -2250,6 +2256,7 @@ export function attachSocket(
   if (session.backgroundTasks.length > 0) {
     sendFrame(socket, { type: "background_tasks", tasks: session.backgroundTasks });
   }
+  if (session.runningCommandAgent) sendFrame(socket, session.runningCommandAgent);
 
   // Each subagent's state too (counters, "o que ele faz agora"): the CLI only speaks on change.
   // The time goes up to now (taskSnapshot): the tab counts from what it receives.

@@ -263,6 +263,7 @@ export interface KeywordEffortReplacedEvent { type: "keyword_effort_replaced" }
  * turn. Without this the chat swallowed the answer and the command looked like it did nothing.
  */
 export interface LocalOutputEvent { type: "local_output"; text: string }
+export interface CommandAgentEvent { type: "command_agent"; agentId: string; status: string; description: string; subagentType?: string; startedAt?: number }
 /**
  * The answer to a `/btw` — the SIDE question the person asked with the turn running. It comes from a
  * separate query (the forked session, no tools, recording nothing in it), so the main agent
@@ -369,6 +370,7 @@ export type DriverEvent =
   | EffortAckEvent
   | KeywordEffortReplacedEvent
   | LocalOutputEvent
+  | CommandAgentEvent
   | BtwAnswerEvent
   | CompactionEvent
   | BackgroundTasksEvent
@@ -410,6 +412,7 @@ const DRIVER_EVENT_TYPES = new Set([
   "effort_ack",
   "keyword_effort_replaced",
   "local_output",
+  "command_agent",
   "btw_answer",
   "compaction",
   "background_tasks",
