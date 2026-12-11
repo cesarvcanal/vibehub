@@ -134,6 +134,7 @@ console.log(JSON.stringify(main(process.argv[1]||'',process.argv[2]||'')));
 export const AGENT_TIMELINE_PROBE_JS = PROBE_COMMON + String.raw`
 function findAgentFile(dir,id){
   const all=sessions(dir);
+  const own=all.find(function(f){return f.endsWith('/subagents/agent-'+id+'.jsonl')});if(own)return own;
   for(const f of all){if(f.indexOf('/subagents/')<0)continue;const m=metaOf(f);if(m.toolUseId===id)return f}
   for(const f of all){
     if(f.indexOf('/subagents/')>=0)continue;

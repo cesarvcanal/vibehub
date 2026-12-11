@@ -146,6 +146,17 @@ describe("linha do tempo de um subagente", () => {
     expect(tl.agentId).toBe("a0abc123");
   });
 
+  it("ajudante de um comando de barra (sem chamada e sem toolUseId no meta): achado pelo próprio agentId", async () => {
+    const sub = join(dir, SESSION, "subagents");
+    await writeFile(join(sub, "agent-a884f7406c90b251c.jsonl"), [
+      line({ type: "user", isSidechain: true, agentId: "a884f7406c90b251c", timestamp: "2026-12-11T13:24:10.152Z", message: { role: "user", content: "Review target: `30`" } }),
+      line({ type: "assistant", isSidechain: true, timestamp: "2026-12-11T13:24:12.000Z", message: { content: [{ type: "tool_use", id: "toolu_cmd_diff", name: "Bash", input: { command: "git diff" } }] } }),
+    ].join("\n") + "\n");
+    await writeFile(join(sub, "agent-a884f7406c90b251c.meta.json"), JSON.stringify({ agentType: "general-purpose", requestShape: "foreground", requestNonInteractive: true }));
+    const tl = parseAgentTimeline(probe(AGENT_TIMELINE_PROBE_JS, "a884f7406c90b251c"));
+    expect(tl).toMatchObject({ found: true, agentId: "a884f7406c90b251c", agentType: "general-purpose", prompt: "Review target: `30`", toolCount: 1 });
+  });
+
   it("chamada sem subagente: não achou", () => {
     expect(parseAgentTimeline(probe(AGENT_TIMELINE_PROBE_JS, "toolu_bash1")).found).toBe(false);
   });
