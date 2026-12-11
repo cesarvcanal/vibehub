@@ -118,7 +118,6 @@ export function replayableHistoryEvent(event: HistoryEvent): boolean {
     case "message_edited":
     // A spoken turn of a voice call held in this chat: the call ends, the conversation stays.
     case "voice_turn":
-    case "command_agent":
       return true;
     // The /btw: the answer carries the question — it is its ONLY line in the log (the question does not go in
     // as `user`, neither here nor in the model's context). Only the one that ANSWERED: a transient failure

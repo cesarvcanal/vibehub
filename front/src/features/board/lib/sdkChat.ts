@@ -1775,11 +1775,6 @@ export function applySdkEvent(state: SdkChatState, event: SdkEvent): SdkChatStat
         rows: [...settleStreaming(marked.rows), { kind: "assistant", id, text, streaming: false }],
       };
     }
-    case "command_agent": {
-      if (!event.id || !event.description) return state;
-      const input = { description: event.description, ...(event.subagentType ? { subagent_type: event.subagentType } : {}) };
-      return applySdkEvent(state, { type: "tool_use", id: event.id, name: "Agent", input, source: event.source });
-    }
     case "tool_use": {
       if (event.parentToolUseId) {
         const parent = event.parentToolUseId;

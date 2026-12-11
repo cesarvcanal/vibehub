@@ -63,10 +63,6 @@ describe("replayableHistoryEvent", () => {
     expect(replayableHistoryEvent({ type: "question_result", id: "q1", answers: [{ selected: ["A"] }] })).toBe(true);
   });
 
-  it("o subagente de um slash command volta no F5 debaixo do comando", () => {
-    expect(replayableHistoryEvent({ type: "command_agent", id: "a09fbdb6c48e2a951", description: "/code-review" })).toBe(true);
-  });
-
   /**
    * The REASONING is of the MOMENT, like `turn_absorbed`: it serves whoever is waiting right now.
    * Recording it would fill the log (replay limit: 500 events) with yesterday's thinking, pushing the

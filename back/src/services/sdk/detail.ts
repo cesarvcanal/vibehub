@@ -403,19 +403,3 @@ export async function readAgentTimeline(transcriptDir: string, toolUseId: string
   const { stdout } = await hostExecutor().runScript(buildDetailProbeScript(config.runner.container, transcriptDir, toolUseId, "agent"), { timeoutMs: DETAIL_PROBE_TIMEOUT_MS });
   return parseAgentTimeline(stdout);
 }
-
-export type AgentProgress = { found: false } | { found: true; readUpTo: number; toolUses: number; lastTool: string };
-
-export function parseAgentProgress(stdout: string): AgentProgress {
-  const probeOutput = asFields(lastJsonLine(stdout));
-  if (probeOutput?.found === false) return { found: false };
-  if (probeOutput?.found !== true || typeof probeOutput.readUpTo !== "number" || typeof probeOutput.toolUses !== "number") {
-    throw new Error(`unexpected agent progress probe output: ${stdout.slice(0, 200)}`);
-  }
-  return { found: true, readUpTo: probeOutput.readUpTo, toolUses: probeOutput.toolUses, lastTool: asString(probeOutput.lastTool) };
-}
-
-export async function readAgentProgress(subagentsDir: string, agentId: string, readFrom: number): Promise<AgentProgress> {
-  const { stdout } = await hostExecutor().runScript(buildAgentProgressProbeScript(config.runner.container, subagentsDir, agentId, readFrom), { timeoutMs: DETAIL_PROBE_TIMEOUT_MS });
-  return parseAgentProgress(stdout);
-}

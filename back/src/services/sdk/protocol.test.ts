@@ -43,11 +43,6 @@ describe("parseDriverLine", () => {
     expect(parseDriverLine(`{"type":"assistant_text","text":"hi"}`)).toEqual({ type: "assistant_text", text: "hi" });
   });
 
-  it("o subagente de um slash command passa do driver para o back", () => {
-    const line = `{"type":"command_agent","id":"a09fbdb6c48e2a951","description":"/code-review","subagentType":"general-purpose"}`;
-    expect(parseDriverLine(line)).toEqual({ type: "command_agent", id: "a09fbdb6c48e2a951", description: "/code-review", subagentType: "general-purpose" });
-  });
-
   it("maps a real tool_use line (the shape the PoC captured)", () => {
     const line = `{"type":"tool_use","id":"toolu_012","name":"Write","input":{"file_path":"/tmp/x","content":"H"}}`;
     expect(parseDriverLine(line)).toEqual({

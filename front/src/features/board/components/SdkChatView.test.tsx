@@ -3143,45 +3143,6 @@ describe("SdkChatView — subagentes", () => {
     expect(within(dialog).getByTestId("sdk-agent-now")).toHaveTextContent("Lendo o reducer");
   });
 
-  it("o subagente de um slash command aparece rodando com as ações e a última ferramenta, e o clique abre a linha do tempo pelo id dele", async () => {
-    renderSdkChat();
-    const ws = await socket();
-    ws.accept();
-    ws.deliver({ type: "ready" });
-    ws.deliver({ type: "user", text: "/code-review high 30" });
-    ws.deliver({ type: "command_agent", id: "a884f7406c90b251c", description: "/code-review", subagentType: "general-purpose" });
-    ws.deliver({ type: "agent_task", toolUseId: "a884f7406c90b251c", taskId: "a884f7406c90b251c", status: "running", toolUses: 3, lastTool: "Read" });
-
-    const agent = within(screen.getByTestId("sdk-running-tasks")).getByTestId("sdk-fleet-agent");
-    expect(agent).toHaveAttribute("data-status", "running");
-    expect(agent).toHaveTextContent("/code-review");
-    expect(agent).toHaveTextContent("Read");
-    expect(agent).toHaveTextContent("3 actions");
-
-    fireEvent.click(agent);
-    expect(await screen.findByTestId("sdk-detail")).toHaveAttribute("data-view", "agent");
-    await waitFor(() => expect(ws.sent.map((f) => JSON.parse(f) as { type: string; req?: string; id?: string }).some((f) => f.type === "detail" && f.req === "agent" && f.id === "a884f7406c90b251c")).toBe(true));
-  });
-
-  it("o slash command terminado deixa o card do subagente na conversa, com o que ele fez dentro", async () => {
-    renderSdkChat();
-    const ws = await socket();
-    ws.accept();
-    ws.deliver({ type: "ready" });
-    ws.deliver({ type: "user", text: "/code-review high 30" });
-    ws.deliver({ type: "command_agent", id: "a884f7406c90b251c", description: "/code-review", subagentType: "general-purpose" });
-    ws.deliver({ type: "agent_task", toolUseId: "a884f7406c90b251c", taskId: "a884f7406c90b251c", status: "completed", toolUses: 1 });
-    ws.deliver({ type: "tool_use", id: "c1", name: "Bash", input: { command: "git diff", description: "Lê o diff" }, parentToolUseId: "a884f7406c90b251c" });
-    ws.deliver({ type: "assistant_text", text: "10 achados" });
-    ws.deliver({ type: "result", isError: false, sessionId: "s-1" });
-
-    const agent = within(await screen.findByTestId("sdk-fleet")).getByTestId("sdk-fleet-agent");
-    expect(agent).not.toHaveAttribute("data-status", "running");
-    expect(agent).toHaveTextContent("/code-review");
-    expect(agent).toHaveTextContent("1 action");
-    expect(screen.queryAllByTestId("sdk-tool").filter((tool) => tool.getAttribute("data-tool") === "Bash")).toHaveLength(0);
-  });
-
   async function openFinishedSubagent(prompt: string, items: readonly TimelineItem[]): Promise<HTMLElement> {
     renderSdkChat();
     const ws = await socket();

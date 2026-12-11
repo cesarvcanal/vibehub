@@ -237,59 +237,6 @@ describe("linha do tempo de um subagente", () => {
   it("chamada sem subagente: não achou", () => {
     expect(parseAgentTimeline(probe(AGENT_TIMELINE_PROBE_JS, "toolu_bash1")).found).toBe(false);
   });
-
-  it("subagente de slash command, sem chamada nem toolUseId no meta: achado pelo id dele", async () => {
-    const sub = join(dir, SESSION, "subagents");
-    await writeFile(join(sub, "agent-a884f7406c90b251c.jsonl"), [
-      line({ type: "user", isSidechain: true, timestamp: "2026-12-11T13:04:56.000Z", message: { role: "user", content: "Review target: `30`" } }),
-      line({ type: "assistant", isSidechain: true, timestamp: "2026-12-11T13:05:01.000Z", message: { content: [{ type: "tool_use", id: "toolu_diff1", name: "Bash", input: { command: "git diff main...HEAD" } }] } }),
-    ].join("\n") + "\n");
-    await writeFile(join(sub, "agent-a884f7406c90b251c.meta.json"), JSON.stringify({ agentType: "general-purpose", requestShape: "foreground", requestNonInteractive: true }));
-    const tl = parseAgentTimeline(probe(AGENT_TIMELINE_PROBE_JS, "a884f7406c90b251c"));
-    expect(tl).toMatchObject({ found: true, agentId: "a884f7406c90b251c", agentType: "general-purpose", prompt: "Review target: `30`", toolCount: 1 });
-  });
-});
-
-describe("andamento de um subagente, lido do transcript dele", () => {
-  const subagentsDir = (): string => join(dir, SESSION, "subagents");
-  const readProgress = (agentId: string, readFrom: number) =>
-    parseAgentProgress(execFileSync("node", ["-e", AGENT_PROGRESS_PROBE_JS, subagentsDir(), agentId, String(readFrom)]).toString());
-  const toolCallLine = (name: string): string =>
-    line({ type: "assistant", isSidechain: true, message: { content: [{ type: "tool_use", id: `toolu_${name}`, name, input: {} }] } });
-
-  it("do começo: conta as ações, diz a última ferramenta e até onde leu", async () => {
-    const transcript = `${toolCallLine("Read")}\n${toolCallLine("Bash")}\n`;
-    await writeFile(join(subagentsDir(), "agent-a0c0de01.jsonl"), transcript);
-    expect(readProgress("a0c0de01", 0)).toEqual({ found: true, readUpTo: Buffer.byteLength(transcript), toolUses: 2, lastTool: "Bash" });
-  });
-
-  it("de onde parou: só o que o arquivo cresceu depois da última leitura", async () => {
-    const before = `${toolCallLine("Read")}\n`;
-    await writeFile(join(subagentsDir(), "agent-a0c0de02.jsonl"), before);
-    const first = readProgress("a0c0de02", 0);
-    await appendFile(join(subagentsDir(), "agent-a0c0de02.jsonl"), `${toolCallLine("Grep")}\n`);
-    expect(first).toMatchObject({ toolUses: 1, lastTool: "Read" });
-    expect(readProgress("a0c0de02", Buffer.byteLength(before))).toMatchObject({ toolUses: 1, lastTool: "Grep" });
-  });
-
-  it("linha ainda sendo escrita fica para a próxima leitura", async () => {
-    const complete = `${toolCallLine("Read")}\n`;
-    await writeFile(join(subagentsDir(), "agent-a0c0de03.jsonl"), complete + toolCallLine("Bash").slice(0, 40));
-    expect(readProgress("a0c0de03", 0)).toEqual({ found: true, readUpTo: Buffer.byteLength(complete), toolUses: 1, lastTool: "Read" });
-  });
-
-  it("subagente sem transcript ainda: não achou", () => {
-    expect(readProgress("a0ffff00", 0)).toEqual({ found: false });
-  });
-
-  it("saída torta é erro, não 'não achou'", () => {
-    expect(() => parseAgentProgress("Error: docker exec falhou")).toThrow();
-  });
-
-  it("id ou ponto de leitura tortos nunca viram comando", () => {
-    expect(() => buildAgentProgressProbeScript("vibehub-runner", subagentsDir(), "a0abc; rm -rf /", 0)).toThrow(InvalidDetailIdError);
-    expect(() => buildAgentProgressProbeScript("vibehub-runner", subagentsDir(), "a0c0de01", -1)).toThrow(InvalidDetailIdError);
-  });
 });
 
 describe("pedido de detalhe pelo socket", () => {
