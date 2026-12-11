@@ -14,6 +14,7 @@ import {
   agentElapsedMs,
   agentName,
   agentStatus,
+  agentTaskStatus,
   bashOutput,
   changedFiles,
   countAgentActions,
@@ -638,7 +639,7 @@ function ErrorBox({ text, label }: { text: string; label?: string }) {
 
 function agentViewStatus(row: ToolRow | undefined, task: AgentTask | undefined, commandAgent: CommandAgent | null): ToolStatus {
   if (row) return agentStatus(row, task);
-  if (task) return task.status === "running" ? "running" : task.status === "completed" ? "ok" : "error";
+  if (task) return agentTaskStatus(task);
   return commandAgent ? "running" : "unknown";
 }
 

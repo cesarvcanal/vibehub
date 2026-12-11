@@ -82,9 +82,15 @@ export function toolStatus(row: Extract<SdkRow, { kind: "tool" }>): ToolStatus {
 
 /* ------------------------------------------------------------------- subagents */
 
+export function agentTaskStatus(task: AgentTask): ToolStatus {
+  if (task.status === "running") return "running";
+  if (task.status === "completed") return "ok";
+  return "error";
+}
+
 /** Where a subagent stands: the task state rules; without it, the call's result. PURE. */
 export function agentStatus(row: Extract<SdkRow, { kind: "tool" }>, task: AgentTask | undefined): ToolStatus {
-  if (task) return task.status === "running" ? "running" : task.status === "completed" ? "ok" : "error";
+  if (task) return agentTaskStatus(task);
   if (row.result) {
     if (row.result.isError) return "error";
     return row.result.background ? (row.live ? "running" : "unknown") : "ok";

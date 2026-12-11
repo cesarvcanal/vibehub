@@ -11,7 +11,7 @@ export function CommandAgentRow({ agent }: { agent: CommandAgent }) {
   const { data } = useDetail<AgentTimelineData>("agent", { id: agent.agentId }, agent.agentId, visible ? AGENT_POLL_MS : undefined);
   const timeline = data?.found ? data : null;
   const lastTool = timeline?.items.findLast((item) => item.kind === "tool");
-  const currentStep = lastTool?.kind === "tool" ? toolHeadline(lastTool.name, lastTool.input).title : "";
+  const currentStep = lastTool ? toolHeadline(lastTool.name, lastTool.input).title : "";
   return (
     <FleetRow
       testId="sdk-command-agent"

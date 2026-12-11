@@ -796,9 +796,12 @@ function applyDriverEvent(session: DriverSession, event: DriverEvent): void {
     event = taskSnapshot(merged, Date.now()) as unknown as DriverEvent;
   }
   if (event.type === "command_agent") {
-    const commandAgent: CommandAgentEvent = event.status === "running" ? { ...event, startedAt: Date.now() } : event;
-    session.runningCommandAgent = commandAgent.status === "running" ? commandAgent : undefined;
-    event = commandAgent;
+    if (event.status === "running") {
+      event = { ...event, startedAt: Date.now() };
+      session.runningCommandAgent = event;
+    } else {
+      session.runningCommandAgent = undefined;
+    }
   }
   if (event.type === "background_tasks") {
     // Normalised HERE, on the side that talks to the browser (like the catalog): what goes out is only what the
