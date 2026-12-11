@@ -32,6 +32,8 @@ const THINKING_MAX = 6_000;
 const TIMELINE_ITEMS_MAX = 400;
 const TIMELINE_TAIL_BYTES = 4 * 1024 * 1024;
 const PROGRESS_INPUT_TEXT_MAX = 300;
+const PROGRESS_INPUT_FIELDS_MAX = 4;
+const PROGRESS_CHUNK_BYTES = 4 * 1024 * 1024;
 
 const PROBE_COMMON = String.raw`
 const fs=require('fs'),p=require('path');
@@ -191,33 +193,44 @@ console.log(JSON.stringify(main(process.argv[1]||'',process.argv[2]||'')));
 `.trim();
 
 export const AGENT_PROGRESS_PROBE_JS = PROBE_COMMON + String.raw`
-function main(dir,id){
-  if(!${TOOL_ID_RE}.test(id))return {error:'invalid-id'};
-  const f=sessions(dir).find(function(x){return x.endsWith('/subagents/agent-'+id+'.jsonl')});if(!f)return {found:false};
-  let raw;try{raw=fs.readFileSync(f,'utf8')}catch(e){return {found:false}}
-  let toolCount=0,last=null;
-  for(const l of raw.split('\n')){
-    if(l.indexOf('tool_use')<0)continue;
-    const o=parse(l);if(!o||o.type!=='assistant')continue;
-    for(const b of blocks(o))if(b&&b.type==='tool_use'){toolCount++;last=b}
-  }
-  const out={found:true,toolCount:toolCount};
-  if(last){
-    const src=last.input&&typeof last.input==='object'?last.input:{},input={};
-    for(const k in src)if(typeof src[k]==='string')input[k]=cap(src[k],${PROGRESS_INPUT_TEXT_MAX});
-    out.currentTool={name:cap(last.name,${PROGRESS_INPUT_TEXT_MAX}),input:input};
-  }
-  return out;
+function toolSummary(b){
+  const src=b.input&&typeof b.input==='object'&&!Array.isArray(b.input)?b.input:{};
+  const fields=Object.keys(src).filter(function(k){return typeof src[k]==='string'}).slice(0,${PROGRESS_INPUT_FIELDS_MAX});
+  return {name:cap(b.name,${PROGRESS_INPUT_TEXT_MAX}),input:Object.fromEntries(fields.map(function(k){return [k,cap(src[k],${PROGRESS_INPUT_TEXT_MAX})]}))};
 }
-console.log(JSON.stringify(main(process.argv[1]||'',process.argv[2]||'')));
+function main(dir,sessionId,id,from){
+  if(!${TOOL_ID_RE}.test(id)||!${TOOL_ID_RE}.test(sessionId)||!/^[0-9]{1,15}$/.test(from))return {error:'invalid-id'};
+  const f=p.join(dir,sessionId,'subagents','agent-'+id+'.jsonl');
+  if(!fs.existsSync(f))return {found:false};
+  const start=Number(from);
+  const size=fs.statSync(f).size;
+  if(size<start)throw new Error('transcript shrank');
+  const buf=Buffer.alloc(Math.min(size-start,${PROGRESS_CHUNK_BYTES}));
+  const fd=fs.openSync(f,'r');
+  try{fs.readSync(fd,buf,0,buf.length,start)}finally{fs.closeSync(fd)}
+  const complete=buf.lastIndexOf(10)+1;
+  if(complete===0&&buf.length===${PROGRESS_CHUNK_BYTES})throw new Error('transcript line too long');
+  const tools=buf.subarray(0,complete).toString('utf8').split('\n')
+    .filter(function(l){return l.indexOf('tool_use')>=0})
+    .map(parse).filter(function(o){return o&&o.type==='assistant'})
+    .flatMap(function(o){return blocks(o).filter(function(b){return b&&b.type==='tool_use'})});
+  const last=tools[tools.length-1];
+  return Object.assign({found:true,offset:start+complete,toolCount:tools.length},last?{currentTool:toolSummary(last)}:{});
+}
+console.log(JSON.stringify(main(process.argv[1]||'',process.argv[2]||'',process.argv[3]||'',process.argv[4]||'')));
 `.trim();
 
-const PROBES = { tool: TOOL_DETAIL_PROBE_JS, agent: AGENT_TIMELINE_PROBE_JS, progress: AGENT_PROGRESS_PROBE_JS } as const;
-
 /** A probe's command. The id is validated HERE, before a command exists. PURE. */
-export function buildDetailProbeScript(containerName: string, transcriptDir: string, id: string, which: keyof typeof PROBES): string {
+export function buildDetailProbeScript(containerName: string, transcriptDir: string, id: string, which: "tool" | "agent"): string {
   if (!TOOL_ID_RE.test(id)) throw new InvalidDetailIdError(`invalid tool use id: ${JSON.stringify(id)}`);
-  return `docker exec ${shQuote(containerName)} node -e ${shQuote(PROBES[which])} ${shQuote(transcriptDir)} ${shQuote(id)}`;
+  const js = which === "tool" ? TOOL_DETAIL_PROBE_JS : AGENT_TIMELINE_PROBE_JS;
+  return `docker exec ${shQuote(containerName)} node -e ${shQuote(js)} ${shQuote(transcriptDir)} ${shQuote(id)}`;
+}
+
+export function buildAgentProgressProbeScript(containerName: string, transcriptDir: string, sessionId: string, agentId: string, offset: number): string {
+  if (!TOOL_ID_RE.test(sessionId) || !TOOL_ID_RE.test(agentId)) throw new InvalidDetailIdError(`invalid session or agent id: ${JSON.stringify(`${sessionId}/${agentId}`)}`);
+  if (!Number.isSafeInteger(offset) || offset < 0) throw new InvalidDetailIdError(`invalid transcript offset: ${offset}`);
+  return `docker exec ${shQuote(containerName)} node -e ${shQuote(AGENT_PROGRESS_PROBE_JS)} ${shQuote(transcriptDir)} ${shQuote(sessionId)} ${shQuote(agentId)} ${shQuote(String(offset))}`;
 }
 
 /* ------------------------------------------------------------------ reading */
@@ -365,23 +378,20 @@ export async function readToolDetail(transcriptDir: string, id: string): Promise
   return parseToolDetail(stdout);
 }
 
-export interface AgentProgress { found: boolean; toolCount?: number; currentTool?: CommandAgentTool }
+export type AgentProgress = { found: false } | { found: true; offset: number; toolCount: number; currentTool?: CommandAgentTool };
 
 export function parseAgentProgress(stdout: string): AgentProgress {
   const o = asFields(lastJsonLine(stdout));
-  if (!o || o.found !== true) return { found: false };
+  if (!o || o.found !== true || typeof o.offset !== "number" || typeof o.toolCount !== "number") return { found: false };
   const tool = asFields(o.currentTool);
   const toolName = asString(tool?.name);
   const textInput = Object.fromEntries(Object.entries(asFields(tool?.input) ?? {}).filter((field): field is [string, string] => typeof field[1] === "string"));
-  return {
-    found: true,
-    ...(typeof o.toolCount === "number" ? { toolCount: o.toolCount } : {}),
-    ...(toolName ? { currentTool: { name: toolName, input: textInput } } : {}),
-  };
+  return { found: true, offset: o.offset, toolCount: o.toolCount, ...(toolName ? { currentTool: { name: toolName, input: textInput } } : {}) };
 }
 
-export async function readAgentProgress(transcriptDir: string, agentId: string): Promise<AgentProgress> {
-  const { stdout } = await hostExecutor().runScript(buildDetailProbeScript(config.runner.container, transcriptDir, agentId, "progress"), { timeoutMs: DETAIL_PROBE_TIMEOUT_MS });
+export async function readAgentProgress(transcriptDir: string, sessionId: string, agentId: string, offset: number): Promise<AgentProgress> {
+  const script = buildAgentProgressProbeScript(config.runner.container, transcriptDir, sessionId, agentId, offset);
+  const { stdout } = await hostExecutor().runScript(script, { timeoutMs: DETAIL_PROBE_TIMEOUT_MS });
   return parseAgentProgress(stdout);
 }
 

@@ -9,15 +9,16 @@ export interface CommandAgentProgress { toolCount?: number; currentTool?: Comman
 
 export interface CommandAgentWatchDeps {
   label: string;
-  readProgress: (agentId: string) => Promise<AgentProgress>;
+  agentId: string;
+  readProgress: (offset: number) => Promise<AgentProgress>;
   watchers: () => number;
   publish: (progress: CommandAgentProgress) => void;
 }
 
 export interface CommandAgentWatch { stop(): void }
 
-export function startCommandAgentWatch(agentId: string, deps: CommandAgentWatchDeps): CommandAgentWatch {
-  const state: { busy: boolean; failures: number; published: CommandAgentProgress } = { busy: false, failures: 0, published: {} };
+export function startCommandAgentWatch(deps: CommandAgentWatchDeps): CommandAgentWatch {
+  const state: { busy: boolean; failures: number; offset: number; published: CommandAgentProgress } = { busy: false, failures: 0, offset: 0, published: {} };
   const timer = setInterval(() => void followCommandAgent(), COMMAND_AGENT_POLL_MS);
   timer.unref?.();
   const stop = (): void => clearInterval(timer);
@@ -26,16 +27,19 @@ export function startCommandAgentWatch(agentId: string, deps: CommandAgentWatchD
     if (state.busy || deps.watchers() <= 0) return;
     state.busy = true;
     try {
-      const { found, ...progress } = await deps.readProgress(agentId);
+      const read = await deps.readProgress(state.offset);
       state.failures = 0;
-      if (!found) return;
-      if (JSON.stringify(progress) === JSON.stringify(state.published)) return;
+      if (!read.found) return;
+      state.offset = read.offset;
+      if (read.toolCount === 0) return;
+      const currentTool = read.currentTool ?? state.published.currentTool;
+      const progress: CommandAgentProgress = { toolCount: (state.published.toolCount ?? 0) + read.toolCount, ...(currentTool ? { currentTool } : {}) };
       state.published = progress;
       deps.publish(progress);
     } catch (err) {
       state.failures += 1;
       if (state.failures >= COMMAND_AGENT_PROBE_FAILURES_MAX) {
-        logger.warn({ card: deps.label, agentId, detail: (err as Error).message }, "command agent probe gave up");
+        logger.warn({ card: deps.label, agentId: deps.agentId, detail: err instanceof Error ? err.message : String(err) }, "command agent probe gave up");
         stop();
         deps.publish({ ...state.published, updatesStopped: true });
       }

@@ -64,14 +64,17 @@ vi.mock("../board/registry.js", async (importOriginal) => {
   };
 });
 
-const runner = vi.hoisted(() => ({ agentProgressReads: [] as string[] }));
+const runner = vi.hoisted(() => ({ agentProgressReads: [] as string[], failAgentProgress: false }));
 vi.mock("./detail.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./detail.js")>();
   return {
     ...actual,
-    readAgentProgress: (transcriptDir: string, agentId: string) => {
-      runner.agentProgressReads.push(`${transcriptDir}|${agentId}`);
-      return Promise.resolve({ found: true, toolCount: 1, currentTool: { name: "Read", input: { file_path: "/w/a.ts" } } });
+    readAgentProgress: (transcriptDir: string, sessionId: string, agentId: string, offset: number) => {
+      runner.agentProgressReads.push(`${transcriptDir}|${sessionId}|${agentId}|${offset}`);
+      if (runner.failAgentProgress) return Promise.reject(new Error("runner lento"));
+      return Promise.resolve(offset === 0
+        ? { found: true, offset: 120, toolCount: 1, currentTool: { name: "Read", input: { file_path: "/w/a.ts" } } }
+        : { found: true, offset, toolCount: 0 });
     },
   };
 });
@@ -2831,22 +2834,38 @@ describe("background_tasks — o trabalho que segue depois do turno", () => {
       vi.useFakeTimers();
       onTestFinished(() => { vi.useRealTimers(); });
       runner.agentProgressReads.length = 0;
-      return ensureDriverSession({ cardId: CARD, label: "t", command: { file: "docker", args: ["exec"] }, transcriptDir: "/runner/projects/card" });
+      runner.failAgentProgress = false;
+      onTestFinished(() => { runner.failAgentProgress = false; });
+      const session = ensureDriverSession({ cardId: CARD, label: "t", command: { file: "docker", args: ["exec"] }, transcriptDir: "/runner/projects/card" });
+      spawned[0]!.stdout.emit("data", line({ type: "session", sessionId: "s-1" }));
+      return session;
     };
 
-    it("enquanto roda, um vigia só lê o progresso do ajudante e manda às abas a ação atual; no fim, para", async () => {
+    it("enquanto roda, um vigia só lê o progresso do ajudante, a partir de onde parou, e manda às abas a ação atual; no fim, para", async () => {
       const session = followedSession();
       const open = fakeSocket();
       attachSocket(session, open as never);
       attachSocket(session, fakeSocket() as never);
       spawned[0]!.stdout.emit("data", line(started));
-      await vi.advanceTimersByTimeAsync(COMMAND_AGENT_POLL_MS);
-      expect(runner.agentProgressReads).toEqual(["/runner/projects/card|a884f7406c90b251c"]);
+      await vi.advanceTimersByTimeAsync(COMMAND_AGENT_POLL_MS * 2);
+      expect(runner.agentProgressReads).toEqual(["/runner/projects/card|s-1|a884f7406c90b251c|0", "/runner/projects/card|s-1|a884f7406c90b251c|120"]);
       expect(commandAgentFrames(open).at(-1)).toMatchObject({ ...started, toolCount: 1, currentTool: { name: "Read", input: { file_path: "/w/a.ts" } } });
 
       spawned[0]!.stdout.emit("data", line(ended));
       await vi.advanceTimersByTimeAsync(COMMAND_AGENT_POLL_MS * 3);
-      expect(runner.agentProgressReads).toHaveLength(1);
+      expect(runner.agentProgressReads).toHaveLength(2);
+    });
+
+    it("o vigia que desiste avisa as abas, e quem conecta depois também recebe o aviso", async () => {
+      const session = followedSession();
+      attachSocket(session, fakeSocket() as never);
+      spawned[0]!.stdout.emit("data", line(started));
+      await vi.advanceTimersByTimeAsync(COMMAND_AGENT_POLL_MS);
+      runner.failAgentProgress = true;
+      await vi.advanceTimersByTimeAsync(COMMAND_AGENT_POLL_MS * 3);
+      const late = fakeSocket();
+      attachSocket(session, late as never);
+      expect(commandAgentFrames(late)).toEqual([expect.objectContaining({ ...started, toolCount: 1, updatesStopped: true })]);
     });
 
     it("driver que morre com o ajudante rodando para o vigia: nenhuma leitura depois", async () => {

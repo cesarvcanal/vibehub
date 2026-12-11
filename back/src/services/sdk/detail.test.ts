@@ -159,22 +159,46 @@ describe("linha do tempo de um subagente", () => {
     expect(tl).toMatchObject({ found: true, agentId: "a884f7406c90b251c", agentType: "general-purpose", prompt: "Review target: `30`", toolCount: 1 });
   });
 
-  it("progresso do ajudante de um comando: só o número de ações e a ação atual, com o texto cortado no runner", async () => {
-    const sub = join(dir, SESSION, "subagents");
-    await writeFile(join(sub, "agent-acmdprogress01.jsonl"), [
+  const progressProbe = (agentId: string, offset: number): string =>
+    execFileSync("node", ["-e", AGENT_PROGRESS_PROBE_JS, dir, SESSION, agentId, String(offset)]).toString();
+
+  it("progresso do ajudante de um comando: lê só os bytes novos desde a última leitura, e a linha ainda pela metade fica para a próxima", async () => {
+    const file = join(dir, SESSION, "subagents", "agent-acmdprogress01.jsonl");
+    const firstLines = [
       line({ type: "user", isSidechain: true, message: { role: "user", content: "Review target: `30`" } }),
       line({ type: "assistant", isSidechain: true, message: { content: [{ type: "tool_use", id: "toolu_p1", name: "Bash", input: { command: "git diff" } }] } }),
       line({ type: "user", isSidechain: true, message: { content: [{ type: "tool_result", tool_use_id: "toolu_p1", content: "x".repeat(5_000) }] } }),
-      line({ type: "assistant", isSidechain: true, message: { content: [{ type: "text", text: "lendo" }, { type: "tool_use", id: "toolu_p2", name: "Write", input: { file_path: "/w/b.ts", content: "y".repeat(50_000), replace: true } }] } }),
-    ].join("\n") + "\n");
-    const stdout = probe(AGENT_PROGRESS_PROBE_JS, "acmdprogress01");
+    ].join("\n") + "\n";
+    const writeLine = line({ type: "assistant", isSidechain: true, message: { content: [{ type: "text", text: "lendo" }, { type: "tool_use", id: "toolu_p2", name: "Write", input: { file_path: "/w/b.ts", content: "y".repeat(50_000), replace: true } }] } });
+    await writeFile(file, firstLines + writeLine.slice(0, 40));
+
+    const first = parseAgentProgress(progressProbe("acmdprogress01", 0));
+    expect(first).toEqual({ found: true, offset: Buffer.byteLength(firstLines), toolCount: 1, currentTool: { name: "Bash", input: { command: "git diff" } } });
+
+    await appendFile(file, writeLine.slice(40) + "\n");
+    const stdout = progressProbe("acmdprogress01", first.offset!);
     expect(stdout.length).toBeLessThan(1_000);
-    expect(parseAgentProgress(stdout)).toEqual({ found: true, toolCount: 2, currentTool: { name: "Write", input: { file_path: "/w/b.ts", content: "y".repeat(300) } } });
+    expect(parseAgentProgress(stdout)).toEqual({
+      found: true, offset: Buffer.byteLength(firstLines + writeLine + "\n"), toolCount: 1,
+      currentTool: { name: "Write", input: { file_path: "/w/b.ts", content: "y".repeat(300) } },
+    });
   });
 
-  it("progresso de um ajudante que não existe: não achou", () => {
-    expect(parseAgentProgress(probe(AGENT_PROGRESS_PROBE_JS, "anaoexiste000"))).toEqual({ found: false });
+  it("progresso sem nada novo: nenhuma ação nova e o mesmo ponto de leitura", async () => {
+    const file = join(dir, SESSION, "subagents", "agent-acmdprogress02.jsonl");
+    await writeFile(file, line({ type: "user", isSidechain: true, message: { role: "user", content: "x" } }) + "\n");
+    const size = Buffer.byteLength(line({ type: "user", isSidechain: true, message: { role: "user", content: "x" } }) + "\n");
+    expect(parseAgentProgress(progressProbe("acmdprogress02", size))).toEqual({ found: true, offset: size, toolCount: 0 });
+  });
+
+  it("progresso de um ajudante cujo transcript ainda não existe: não achou; saída torta também", () => {
+    expect(parseAgentProgress(progressProbe("anaoexiste000", 0))).toEqual({ found: false });
     expect(parseAgentProgress("lixo")).toEqual({ found: false });
+  });
+
+  it("transcript do ajudante que não dá para ler é erro, não \"não achou\"", async () => {
+    await mkdir(join(dir, SESSION, "subagents", "agent-acmdunreadable.jsonl"), { recursive: true });
+    expect(() => progressProbe("acmdunreadable", 0)).toThrow();
   });
 
   it("chamada sem subagente: não achou", () => {

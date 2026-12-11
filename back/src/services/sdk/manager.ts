@@ -1081,9 +1081,13 @@ function startFollowingCommandAgent(session: DriverSession, agent: RunningComman
   session.commandAgentWatch?.stop();
   const transcriptDir = session.transcriptDir;
   if (!transcriptDir) return;
-  session.commandAgentWatch = startCommandAgentWatch(agent.agentId, {
+  session.commandAgentWatch = startCommandAgentWatch({
     label: session.label,
-    readProgress: (agentId) => readAgentProgress(transcriptDir, agentId),
+    agentId: agent.agentId,
+    readProgress: async (offset) => {
+      const sessionId = session.lastSessionId;
+      return sessionId ? await readAgentProgress(transcriptDir, sessionId, agent.agentId, offset) : { found: false };
+    },
     watchers: () => session.sockets.size,
     publish: (progress) => {
       if (session.runningCommandAgent?.agentId !== agent.agentId) return;
