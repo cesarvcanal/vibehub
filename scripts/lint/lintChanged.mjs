@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { basename, dirname, extname, join, relative } from "node:path";
 import { parseAddedLines } from "./addedLines.mjs";
 
@@ -21,6 +21,10 @@ const NAMED_SOURCE_DIRS = ["back/src/", "front/src/"];
 const CODE_EXTENSIONS = [...LINTED_EXTENSIONS, "js"];
 const COMPONENT_EXTENSIONS = ["tsx", "jsx"];
 const CODE_FILE_NAME = /^(?<stem>[A-Za-z][A-Za-z0-9]*)(?:\.[a-z][A-Za-z0-9]*)*\.(?<extension>[a-z]+)$/;
+const FILE_TYPE_TABLE_ROW = /^\| `\.(?<fileType>[a-z]+)` \| /gm;
+const ENTRY_POINT_STEMS = ["main", "index"];
+const COMPANION_FILE_TYPES = ["test", "stories"];
+const FEATURES_DIR = "front/src/features/";
 const SHADCN_UI_DIR = "front/src/components/ui/";
 const LOCALE_FILE = /^front\/src\/i18n\/[a-z]{2}(?:-[A-Z]{2})?\.ts$/;
 const GITMOJI_TABLE_ROW = /^\| (?<emoji>\S+) \| `:[a-z0-9_-]+:` \|/gm;
@@ -90,21 +94,57 @@ function isNameExempt(path) {
   return path.startsWith(SHADCN_UI_DIR) || path.endsWith(".d.ts") || LOCALE_FILE.test(path);
 }
 
-function followsNamingConvention(path) {
+function readFileTypes(repoDir) {
+  const agentsRules = readFileSync(join(repoDir, "AGENTS.md"), "utf8");
+  const fileTypes = [...agentsRules.matchAll(FILE_TYPE_TABLE_ROW)].map((row) => row.groups.fileType);
+  if (fileTypes.length === 0) throw new Error(`lint: a tabela de sufixos de arquivo (AGENTS.md §2, "Nome de arquivo") não foi encontrada no AGENTS.md`);
+  return fileTypes;
+}
+
+function parseFileName(path) {
+  const [stem, ...dottedParts] = basename(path).split(".");
+  const qualifiers = dottedParts.slice(0, -1);
+  const companionType = COMPANION_FILE_TYPES.find((fileType) => qualifiers.at(-1) === fileType);
+  const scenarios = qualifiers.slice(1, companionType ? -1 : undefined);
+  return { stem, fileType: qualifiers[0], scenarios, companionType };
+}
+
+function followsNamingConvention(path, fileTypes) {
   const nameParts = CODE_FILE_NAME.exec(basename(path));
   if (!nameParts) return false;
-  const { stem, extension } = nameParts.groups;
-  const isCamelCase = /^[a-z]/.test(stem);
-  const isComponentFile = COMPONENT_EXTENSIONS.includes(extension);
-  return isCamelCase || isComponentFile;
+  const isCamelCase = /^[a-z]/.test(nameParts.groups.stem);
+  const isComponentFile = COMPONENT_EXTENSIONS.includes(nameParts.groups.extension);
+  if (!isCamelCase && !isComponentFile) return false;
+  const { stem, fileType, scenarios, companionType } = parseFileName(path);
+  const isEntryPoint = ENTRY_POINT_STEMS.includes(stem) && fileType === undefined;
+  const hasScenarioOnlyOnCompanion = scenarios.length === 0 || companionType !== undefined;
+  return isEntryPoint || (fileTypes.includes(fileType) && hasScenarioOnlyOnCompanion);
+}
+
+function listAddedFilesToName(repoDir, baseRef, ...pathspecs) {
+  return listAddedFiles(repoDir, baseRef, ...pathspecs).filter(
+    (path) => CODE_EXTENSIONS.includes(extname(path).slice(1)) && !isNameExempt(path) && !isTestOfExistingFile(repoDir, path),
+  );
 }
 
 export function findMisnamedFiles({ repoDir, baseRef }) {
-  const addedCodeFiles = listAddedFiles(repoDir, baseRef, ...NAMED_SOURCE_DIRS).filter((path) =>
-    CODE_EXTENSIONS.includes(extname(path).slice(1)),
-  );
-  return addedCodeFiles.filter(
-    (path) => !isNameExempt(path) && !isTestOfExistingFile(repoDir, path) && !followsNamingConvention(path),
+  const addedFilesToName = listAddedFilesToName(repoDir, baseRef, ...NAMED_SOURCE_DIRS);
+  if (addedFilesToName.length === 0) return [];
+  const fileTypes = readFileTypes(repoDir);
+  return addedFilesToName.filter((path) => !followsNamingConvention(path, fileTypes));
+}
+
+function isInFolderOfItsType(featurePath) {
+  const [, typeFolder, ...rest] = featurePath.split("/");
+  const { fileType } = parseFileName(featurePath);
+  if (fileType === undefined) return true;
+  const expectedFolder = fileType.endsWith("s") ? fileType : `${fileType}s`;
+  return rest.length > 0 && typeFolder === expectedFolder;
+}
+
+export function findMisplacedFeatureFiles({ repoDir, baseRef }) {
+  return listAddedFilesToName(repoDir, baseRef, FEATURES_DIR).filter(
+    (path) => !isInFolderOfItsType(path.slice(FEATURES_DIR.length)),
   );
 }
 

@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { relative } from "node:path";
-import { lintChangedLines, findStrayMarkdown, findNewFilesOutsideBoardArea, findMisnamedFiles, findCommitsWithoutGitmoji } from "./lintChanged.mjs";
+import { lintChangedLines, findStrayMarkdown, findNewFilesOutsideBoardArea, findMisnamedFiles, findMisplacedFeatureFiles, findCommitsWithoutGitmoji } from "./lintChanged.mjs";
 import { git, writeRepoFile, createRepoWithBase } from "./testRepo.mjs";
 
 const LEGACY = "let legacy = 1;\nlegacy += 1;\nexport { legacy };\n";
@@ -201,39 +201,61 @@ describe("findNewFilesOutsideBoardArea", () => {
   });
 });
 
+const FILE_TYPE_TABLE = [
+  "| Sufixo | O arquivo é |",
+  "|---|---|",
+  "| `.page` | Tela |",
+  "| `.component` | Componente |",
+  "| `.hook` | Hook |",
+  "| `.rule` | Regra pura |",
+  "| `.service` | Regra da área |",
+  "| `.script` | Script do runner |",
+  "| `.util` | Operação técnica |",
+  "| `.fixture` | Infra de teste |",
+  "",
+].join("\n");
+
 describe("findMisnamedFiles", () => {
   it.each([
-    "back/src/services/sdk/cardSdk.ts",
-    "back/src/services/sdk/cardSdk.lifecycle.test.ts",
-    "back/src/runtime/sdkDriver.mjs",
-    "front/src/features/sdk/components/SdkChatView.tsx",
-    "front/src/features/sdk/components/SdkChatView.test.tsx",
-    "front/src/features/sdk/components/SdkChatView.stories.tsx",
-    "front/src/test/render.tsx",
+    "back/src/services/sdk/cardSdk.service.ts",
+    "back/src/services/sdk/cardSdk.service.lifecycle.test.ts",
+    "back/src/services/sdk/sdkDriver.script.mjs",
+    "back/src/index.ts",
+    "front/src/main.tsx",
+    "front/src/features/sdk/components/SdkChatView.component.tsx",
+    "front/src/features/sdk/components/SdkChatView.component.test.tsx",
+    "front/src/features/sdk/components/SdkChatView.component.stories.tsx",
+    "front/src/test/render.fixture.tsx",
     "front/src/components/ui/dropdown-menu.tsx",
     "front/src/types/vite-env.d.ts",
     "front/src/i18n/pt-PT.ts",
     "front/src/styles/app-theme.css",
     "scripts/lint-changed.mjs",
   ])("%s passa", (path) => {
-    const repoDir = createRepoWithBase({ "README.md": "base\n" });
+    const repoDir = createRepoWithBase({ "AGENTS.md": FILE_TYPE_TABLE });
     writeRepoFile(repoDir, path, "text\n");
 
     expect(findMisnamedFiles({ repoDir, baseRef: "main" })).toEqual([]);
   });
 
   it.each([
-    "back/src/services/sdk/sdk-driver.mjs",
-    "back/src/services/sdk/card_sdk.ts",
-    "back/src/services/sdk/CardSdk.ts",
-    "back/src/services/sdk/cardSdk.Lifecycle.test.ts",
-    "front/src/features/sdk/components/sdk-chat-view.tsx",
-    "front/src/features/sdk/lib/ContextUsage.mjs",
+    "back/src/services/sdk/cardSdk.ts",
+    "back/src/services/sdk/cardSdk.lifecycle.test.ts",
+    "back/src/services/sdk/cardSdk.helper.ts",
+    "back/src/services/sdk/sdk-driver.script.mjs",
+    "back/src/services/sdk/card_sdk.service.ts",
+    "back/src/services/sdk/CardSdk.service.ts",
+    "back/src/services/sdk/cardSdk.service.Lifecycle.test.ts",
+    "front/src/features/users/pages/UsersPage.tsx",
+    "front/src/features/users/utils/regex.utils.ts",
+    "front/src/features/sdk/components/sdk-chat-view.component.tsx",
+    "front/src/features/sdk/rules/ContextUsage.rule.mjs",
+    "front/src/test/render.tsx",
     "front/src/i18n/en_US.ts",
     "front/src/features/sdk/components/ui/drop-down.tsx",
-    "front/src/features/sdk/components/SdkChatView.test.ts",
+    "front/src/features/sdk/components/SdkChatView.component.test.ts",
   ])("%s reprova", (path) => {
-    const repoDir = createRepoWithBase({ "README.md": "base\n" });
+    const repoDir = createRepoWithBase({ "AGENTS.md": FILE_TYPE_TABLE });
     writeRepoFile(repoDir, path, "text\n");
     git(repoDir, "add", ".");
     git(repoDir, "commit", "-qm", "add");
@@ -257,6 +279,57 @@ describe("findMisnamedFiles", () => {
     writeRepoFile(repoDir, "back/src/runtime/sdk-driver.mjs", "legacy changed\n");
 
     expect(findMisnamedFiles({ repoDir, baseRef: "main" })).toEqual([]);
+  });
+
+  it("o sufixo que a branch acrescenta à tabela do AGENTS.md já vale para o arquivo novo dela", () => {
+    const repoDir = createRepoWithBase({ "AGENTS.md": FILE_TYPE_TABLE });
+    writeRepoFile(repoDir, "AGENTS.md", `${FILE_TYPE_TABLE}| \`.policy\` | Política |\n`);
+    writeRepoFile(repoDir, "back/src/services/review/merge.policy.ts", "text\n");
+
+    expect(findMisnamedFiles({ repoDir, baseRef: "main" })).toEqual([]);
+  });
+
+  it("AGENTS.md sem a tabela de sufixos falha à vista em vez de passar verde", () => {
+    const repoDir = createRepoWithBase({ "AGENTS.md": "# AGENTS.md\n" });
+    writeRepoFile(repoDir, "back/src/services/sdk/cardSdk.service.ts", "text\n");
+
+    expect(() => findMisnamedFiles({ repoDir, baseRef: "main" })).toThrow(/tabela de sufixos/);
+  });
+});
+
+describe("findMisplacedFeatureFiles", () => {
+  it.each([
+    "front/src/features/users/pages/Users.page.tsx",
+    "front/src/features/users/components/terminal/TerminalTab.component.tsx",
+    "front/src/features/users/rules/user.rule.test.ts",
+    "front/src/features/users/components/UserCard.component.stories.tsx",
+    "front/src/utils/regex.util.ts",
+    "back/src/services/review/review.service.ts",
+  ])("%s passa", (path) => {
+    const repoDir = createRepoWithBase({ "AGENTS.md": FILE_TYPE_TABLE });
+    writeRepoFile(repoDir, path, "text\n");
+
+    expect(findMisplacedFeatureFiles({ repoDir, baseRef: "main" })).toEqual([]);
+  });
+
+  it.each([
+    "front/src/features/users/Users.page.tsx",
+    "front/src/features/users/components/useUsers.hook.ts",
+    "front/src/features/users/components/hooks/useUsers.hook.ts",
+    "front/src/features/users/lib/user.rule.ts",
+    "front/src/features/users/lib/user.rule.test.ts",
+  ])("%s reprova", (path) => {
+    const repoDir = createRepoWithBase({ "AGENTS.md": FILE_TYPE_TABLE });
+    writeRepoFile(repoDir, path, "text\n");
+
+    expect(findMisplacedFeatureFiles({ repoDir, baseRef: "main" })).toEqual([path]);
+  });
+
+  it("teste novo ao lado de um arquivo antigo fora da pasta do tipo passa", () => {
+    const repoDir = createRepoWithBase({ "front/src/features/review/lib/findingProgress.ts": "legacy\n" });
+    writeRepoFile(repoDir, "front/src/features/review/lib/findingProgress.test.ts", "test\n");
+
+    expect(findMisplacedFeatureFiles({ repoDir, baseRef: "main" })).toEqual([]);
   });
 });
 
