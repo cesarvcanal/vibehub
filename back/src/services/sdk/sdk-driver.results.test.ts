@@ -70,16 +70,16 @@ describe("driver — o resultado de cada ferramenta sai para a tela", () => {
   const forkedCommandStarted = { type: "system", subtype: "task_started", task_id: "ab4408b6406d29c17", description: "/code-review low", subagent_type: "general-purpose", is_backgrounded: false, spawn_depth: 1, task_type: "local_agent", skip_transcript: true, ambient: true };
   const forkedCommandEnded = { type: "system", subtype: "task_notification", task_id: "ab4408b6406d29c17", status: "completed", summary: "/code-review", skip_transcript: true, ambient: true };
 
-  it("ajudante de um comando de barra: o início sai com o agentId e o comando, o fim só com o agentId e o status", () => {
+  it("ajudante de um comando de barra: o início e o fim saem com o agentId e o comando, o fim com o status", () => {
     const { recordCommandAgentFrame } = load();
     expect(recordCommandAgentFrame(forkedCommandStarted)).toEqual({ type: "command_agent", agentId: "ab4408b6406d29c17", status: "running", description: "/code-review low" });
-    expect(recordCommandAgentFrame(forkedCommandEnded)).toEqual({ type: "command_agent", agentId: "ab4408b6406d29c17", status: "completed" });
+    expect(recordCommandAgentFrame(forkedCommandEnded)).toEqual({ type: "command_agent", agentId: "ab4408b6406d29c17", status: "completed", description: "/code-review low" });
   });
 
   it("ajudante de um comando interrompido: o fim sai como stopped", () => {
     const { recordCommandAgentFrame } = load();
     recordCommandAgentFrame(forkedCommandStarted);
-    expect(recordCommandAgentFrame({ ...forkedCommandEnded, status: "stopped" })).toEqual({ type: "command_agent", agentId: "ab4408b6406d29c17", status: "stopped" });
+    expect(recordCommandAgentFrame({ ...forkedCommandEnded, status: "stopped" })).toEqual({ type: "command_agent", agentId: "ab4408b6406d29c17", status: "stopped", description: "/code-review low" });
   });
 
   it.each([

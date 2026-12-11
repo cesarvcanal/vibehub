@@ -226,6 +226,20 @@ export function query({ prompt, options }) {
         yield { type: "result", subtype: "success", session_id: SESSION, result: "ok" };
         continue;
       }
+      if (text === "/forky 7") {
+        // external: CLI 2.1.300 (SDK 0.3.300), measured 2026-12-11: a forked slash command's messages arrive after its task_notification, with parent_tool_use_id "forked-command-<name>".
+        yield { type: "system", subtype: "task_started", task_id: "a09fbdb6c48e2a951", description: "/forky 7", subagent_type: "general-purpose", task_type: "local_agent", skip_transcript: true, ambient: true, session_id: SESSION };
+        yield { type: "system", subtype: "task_notification", task_id: "a09fbdb6c48e2a951", status: "completed", summary: "/forky", skip_transcript: true, ambient: true, session_id: SESSION };
+        yield { type: "assistant", uuid: "a-fork-child", parent_tool_use_id: "forked-command-forky", session_id: SESSION, message: { content: [
+          { type: "tool_use", id: "toolu_fork1", name: "Bash", input: { command: "echo hi" } },
+        ] } };
+        yield { type: "user", parent_tool_use_id: "forked-command-forky", session_id: SESSION, message: { content: [
+          { type: "tool_result", tool_use_id: "toolu_fork1", content: "hi" },
+        ] } };
+        yield { type: "assistant", uuid: "a-fork-main", parent_tool_use_id: null, session_id: SESSION, message: { content: [{ type: "text", text: "done 7" }] } };
+        yield { type: "result", subtype: "success", session_id: SESSION, result: "ok" };
+        continue;
+      }
       if (text === "toolgen") {
         // UM WRITE GRANDE SENDO GERADO (formas do SDK 0.3.246, includePartialMessages): o bloco
         // tool_use abre, o input escorre em input_json_delta, e o turno PARA no gate — o tempo em
@@ -891,6 +905,20 @@ describe("sdk-driver.mjs — subagentes", () => {
     expect(after.filter((e) => e.type === "thinking_delta" || e.type === "thinking")).toEqual([]);
     // SESSION (system) messages keep passing, even coming from inside the subagent.
     expect(after.some((e) => e.type === "background_tasks")).toBe(true);
+  });
+
+  it("o que o ajudante de um comando de barra fez, e que só chega no fim, sai pendurado no id dele", async () => {
+    const driver = await driverAfterOneTurn();
+    const from = driver.events.length;
+    driver.send({ type: "user", text: "/forky 7" });
+    await driver.waitFor((e) => e.type === "result", from);
+    const after = driver.events.slice(from);
+
+    expect(after.filter((e) => e.type === "tool_use")).toEqual([
+      { type: "tool_use", id: "toolu_fork1", name: "Bash", input: { command: "echo hi" }, parentToolUseId: "a09fbdb6c48e2a951" },
+    ]);
+    expect(after.find((e) => e.type === "tool_result")).toMatchObject({ id: "toolu_fork1", parentToolUseId: "a09fbdb6c48e2a951" });
+    expect(after.filter((e) => e.type === "assistant_text")).toEqual([{ type: "assistant_text", text: "done 7" }]);
   });
 
   it("o ponto de volta de um rebobinar é a última mensagem do PRINCIPAL, nunca a de um subagente", async () => {
