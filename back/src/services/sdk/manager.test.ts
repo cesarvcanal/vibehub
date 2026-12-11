@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { config } from "../../config/env.js";
 import { readCardCatalog } from "./catalog.js";
-import { readHistory, rewindHistory } from "./history.js";
+import { readHistory, replayableHistoryEvent, rewindHistory } from "./history.js";
+import { COMMAND_AGENT_POLL_MS } from "./commandAgentWatch.js";
 import { logger, onLogLine, type LogLine } from "../../utils/logger.js";
 import { isPlatformFailureLogLine } from "../platformFailures/backendError.js";
 import {
@@ -60,6 +61,18 @@ vi.mock("../board/registry.js", async (importOriginal) => {
   return {
     ...actual,
     markCardHumanActive: (cardId: string) => { humanActiveCalls.push(cardId); return Promise.resolve(undefined); },
+  };
+});
+
+const runner = vi.hoisted(() => ({ agentTimelineReads: [] as string[] }));
+vi.mock("./detail.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./detail.js")>();
+  return {
+    ...actual,
+    readAgentTimeline: (transcriptDir: string, agentId: string) => {
+      runner.agentTimelineReads.push(`${transcriptDir}|${agentId}`);
+      return Promise.resolve({ found: true, agentId, toolCount: 1, items: [{ kind: "tool", at: 1, id: "c1", name: "Read", input: { file_path: "/w/a.ts" } }] });
+    },
   };
 });
 
@@ -2760,8 +2773,8 @@ describe("background_tasks — o trabalho que segue depois do turno", () => {
   });
 
   describe("ajudante de um comando de barra (/code-review): estado da sessão enquanto roda", () => {
-    const started = { type: "command_agent", agentId: "a884f7406c90b251c", status: "running", description: "/code-review high 30", subagentType: "general-purpose" };
-    const ended = { type: "command_agent", agentId: "a884f7406c90b251c", status: "completed", description: "/code-review" };
+    const started = { type: "command_agent", agentId: "a884f7406c90b251c", status: "running", description: "/code-review high 30" };
+    const ended = { type: "command_agent", agentId: "a884f7406c90b251c", status: "completed" };
     const commandAgentFrames = (socket: ReturnType<typeof fakeSocket>): unknown[] =>
       socket.sent.map((raw) => JSON.parse(raw) as { type: string }).filter((frame) => frame.type === "command_agent");
 
@@ -2800,13 +2813,36 @@ describe("background_tasks — o trabalho que segue depois do turno", () => {
       expect(commandAgentFrames(late)).toEqual([]);
     });
 
-    it("nunca vai para a conversa gravada", async () => {
+    it("nunca vai para a conversa gravada", () => {
+      expect(replayableHistoryEvent(started as never)).toBe(false);
+    });
+
+    it("o fim de outro ajudante não tira o que está rodando de quem conecta depois", () => {
       const session = ensure();
       attachSocket(session, fakeSocket() as never);
       spawned[0]!.stdout.emit("data", line(started));
-      await new Promise((resolve) => setTimeout(resolve, 10));
-      const history = await readHistory(CARD);
-      expect(history.some((e) => e.type === "command_agent")).toBe(false);
+      spawned[0]!.stdout.emit("data", line({ ...ended, agentId: "outro0000000" }));
+      const late = fakeSocket();
+      attachSocket(session, late as never);
+      expect(commandAgentFrames(late)).toEqual([expect.objectContaining(started)]);
+    });
+
+    it("enquanto roda, um vigia só lê a linha do tempo do ajudante e manda às abas a ação atual; no fim, para", async () => {
+      vi.useFakeTimers();
+      onTestFinished(() => { vi.useRealTimers(); });
+      runner.agentTimelineReads.length = 0;
+      const session = ensureDriverSession({ cardId: CARD, label: "t", command: { file: "docker", args: ["exec"] }, transcriptDir: "/runner/projects/card" });
+      const open = fakeSocket();
+      attachSocket(session, open as never);
+      attachSocket(session, fakeSocket() as never);
+      spawned[0]!.stdout.emit("data", line(started));
+      await vi.advanceTimersByTimeAsync(COMMAND_AGENT_POLL_MS);
+      expect(runner.agentTimelineReads).toEqual(["/runner/projects/card|a884f7406c90b251c"]);
+      expect(commandAgentFrames(open).at(-1)).toMatchObject({ ...started, toolCount: 1, currentTool: { name: "Read", input: { file_path: "/w/a.ts" } } });
+
+      spawned[0]!.stdout.emit("data", line(ended));
+      await vi.advanceTimersByTimeAsync(COMMAND_AGENT_POLL_MS * 3);
+      expect(runner.agentTimelineReads).toHaveLength(1);
     });
   });
 
