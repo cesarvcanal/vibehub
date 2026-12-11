@@ -10,6 +10,7 @@ import type { SendOpts, SendResult } from "../maestro/maestro.js";
 import type { PublicUser } from "../../auth/users.js";
 import type { MergeGate, SubmittedFinding } from "./model.js";
 import type { PrReview } from "../maestro/deliver.js";
+import type { LogLine } from "../../utils/logger.js";
 import { writeInflightOwnerHeartbeat } from "../../testkit/inflightOwner.js";
 
 /**
@@ -2599,7 +2600,7 @@ describe("falha de entrega e fim de turno sem ferramenta", () => {
   it("envio que falha vira impasse com o motivo, sem lançar", async () => {
     const o = await load();
     const { author, review } = await started(o);
-    sendFailure = new Error("done: card \"Login\" is finished and asleep");
+    await o.registry.updateCard(author.id, { column: "done" });
     const after = await o.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [BLOCKER], headSha: SHA1, summary: "x" });
     expect(after).toMatchObject({ phase: "impasse", impasseReason: expect.stringContaining("finished and asleep") });
     expect((await messagesOn(o, author.id)).map((e) => e.text)).toEqual([expect.stringMatching(/impasse/i)]);
@@ -2612,7 +2613,7 @@ describe("falha de entrega e fim de turno sem ferramenta", () => {
     const o = await load();
     const { onLogLine } = await import("../../utils/logger.js");
     const { isPlatformFailureLogLine } = await import("../platformFailures/backendError.js");
-    const loggedLines: import("../../utils/logger.js").LogLine[] = [];
+    const loggedLines: LogLine[] = [];
     onTestFinished(onLogLine("warn", (line) => loggedLines.push(line)));
     const { author, review } = await started(o);
     await o.registry.updateCard(author.id, { column: "done" });

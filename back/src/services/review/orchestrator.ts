@@ -377,7 +377,7 @@ async function relayReview(
   } catch (err) {
     const reason = (err as Error).message;
     if (err instanceof AsleepCardRefusal) {
-      logger.info({ review: r.id, card: cardId, side, refusal: err.code }, "PR review not relayed: the card was paused or concluded by a person");
+      logger.info({ review: r.id, card: cardId, side, refusal: err.code }, "PR review not relayed: the card is paused or done");
     } else {
       logger.warn({ review: r.id, card: cardId, side, detail: reason }, "PR review relay failed");
     }

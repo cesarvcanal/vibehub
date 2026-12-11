@@ -47,7 +47,7 @@ const TAIL_LINES = 800;
 export type TerminalSituation = "working" | "waiting" | "paused" | "done" | "stopped" | "no session";
 
 export class AsleepCardRefusal extends Error {
-  constructor(readonly code: "paused" | "done", detail: string) {
+  constructor(readonly code: Extract<TerminalSituation, "paused" | "done">, detail: string) {
     super(`${code}: ${detail}`);
   }
 }
