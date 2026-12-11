@@ -6,7 +6,7 @@ import { apiReject, renderApp, setupState } from "@/test/render";
 import { ProtectedRoute } from "@/components/ProtectedRoute";
 import { LANGUAGE_KEY, setLanguage } from "@/i18n";
 import type { Finding, Review } from "@/api/types";
-import { ReviewDecisionsCard } from "@/features/review/components/ReviewDecisionsCard";
+import { ReviewDecisionsCard } from "@/features/review/components/ReviewDecisionsCard.component";
 
 const get = vi.fn();
 const post = vi.fn();
@@ -165,7 +165,25 @@ describe("ReviewDecisionsCard — perguntas da revisão no chat do autor", () =>
     showCard("stranger", createReview({ findings: [question("q1"), suggestion("s1")] }));
 
     await screen.findByRole("group", { name: "Dúvida q1" });
-    expect(screen.queryByRole("button")).toBeNull();
+    expect(screen.getAllByRole("button")).toEqual([screen.getByRole("button", { name: /espera sua decisão/ })]);
+  });
+
+  it("o título recolhe as perguntas e o Responder, e reabre com a escolha feita antes", async () => {
+    showCard("reviewer", createReview({ findings: [question("q1")] }));
+    await userEvent.click(within(await screen.findByRole("group", { name: "Dúvida q1" })).getByRole("button", { name: "Opção 1 de q1 (recomendado)" }));
+    const header = screen.getByRole("button", { name: /espera sua decisão/ });
+    expect(header).toHaveAttribute("aria-expanded", "true");
+
+    await userEvent.click(header);
+
+    expect(header).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("group", { name: "Dúvida q1" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Responder/ })).toBeNull();
+
+    await userEvent.click(header);
+
+    expect(within(questionGroup("Dúvida q1")).getByRole("button", { name: "Opção 1 de q1 (recomendado)" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "Responder (1)" })).toBeEnabled();
   });
 
   it("mostra quantas faltam quando há mais que um lote", async () => {

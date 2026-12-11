@@ -1,6 +1,6 @@
 import * as React from "react";
 import { useMutation } from "@tanstack/react-query";
-import { CircleHelp } from "lucide-react";
+import { ChevronRight, CircleHelp } from "lucide-react";
 import { toast } from "sonner";
 import type { Review } from "@/api/types";
 import { ChoiceOption } from "@/components/ChoiceOption";
@@ -47,6 +47,7 @@ export function ReviewDecisionsCard({ review, onReviewChanged, onReread }: {
   const { batch, total } = listChatDecisions(review);
   const [picks, setPicks] = React.useState<Record<string, string>>({});
   const [comments, setComments] = React.useState<Record<string, string>>({});
+  const [expanded, setExpanded] = React.useState(true);
   const canAnswer = (item: ChatDecision): boolean => (item.kind === "decision" ? actions.decide : actions.request);
   const answerable = batch.filter(canAnswer);
   const answers = readChatAnswers(answerable, picks, comments);
@@ -72,14 +73,20 @@ export function ReviewDecisionsCard({ review, onReviewChanged, onReread }: {
       data-testid="review-decisions"
       className="mt-1.5 flex max-h-[45vh] flex-col gap-2 overflow-y-auto rounded-md border border-sky-500/40 bg-sky-500/10 px-3 py-2 text-xs"
     >
-      <div className="flex items-center gap-1.5 font-medium text-sky-500">
+      <button
+        type="button"
+        aria-expanded={expanded}
+        onClick={() => setExpanded((previous) => !previous)}
+        className="flex items-center gap-1.5 text-left font-medium text-sky-500 hover:text-sky-400"
+      >
+        <ChevronRight className={`h-3.5 w-3.5 shrink-0 transition-transform ${expanded ? "rotate-90" : ""}`} aria-hidden="true" />
         <CircleHelp className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
         <span className="min-w-0 flex-1">{t("review.chat.title", { n: review.prNumber })}</span>
         {total > batch.length ? (
           <span className="shrink-0 font-normal tabular-nums text-muted-foreground">{t("review.chat.progress", { shown: batch.length, total })}</span>
         ) : null}
-      </div>
-      {batch.map((item) => (
+      </button>
+      {expanded ? batch.map((item) => (
         <ChatDecisionQuestion
           key={item.finding.id}
           item={item}
@@ -89,8 +96,8 @@ export function ReviewDecisionsCard({ review, onReviewChanged, onReread }: {
           onPick={(key) => pick(item.finding.id, key)}
           onComment={(text) => setComments((previous) => ({ ...previous, [item.finding.id]: text }))}
         />
-      ))}
-      {answerable.length > 0 ? (
+      )) : null}
+      {expanded && answerable.length > 0 ? (
         <div className="sticky -bottom-2 -mx-3 -mb-2 border-t border-sky-500/30 bg-background/95 px-3 py-2 backdrop-blur">
           <Button
             type="button"
