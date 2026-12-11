@@ -835,7 +835,10 @@ const taskTools = new Map();
 
 /** The frame of a CLI `task_started`/`task_progress`/`task_notification`, or null. PURE (apart from the map). */
 function taskFrame(msg) {
-  if (!msg || typeof msg.task_id !== "string" || msg.ambient === true || msg.skip_transcript === true) return null;
+  if (!msg || typeof msg.task_id !== "string") return null;
+  // external: SDK 0.3.300 SDKTaskStartedMessage.ambient asks hosts to leave ambient tasks out of activity; CLI 2.1.300 marks a slash command's subagent ambient, and it is the command's whole work.
+  const isSlashCommandAgent = [...forkedCommandAgentIds.values()].includes(msg.task_id);
+  if (!isSlashCommandAgent && (msg.ambient === true || msg.skip_transcript === true)) return null;
   const toolUseId = typeof msg.tool_use_id === "string" && msg.tool_use_id !== "" ? msg.tool_use_id : taskTools.get(msg.task_id);
   if (toolUseId) taskTools.set(msg.task_id, toolUseId);
   const base = { taskId: msg.task_id, ...(toolUseId ? { toolUseId } : {}) };
