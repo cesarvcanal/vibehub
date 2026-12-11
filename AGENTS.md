@@ -23,6 +23,21 @@
 
 **Ordem de prioridade em conflitos:** segurança e integridade dos dados → correção e contratos → simplicidade e clareza → performance → estilo. Regra de estilo não justifica comportamento incorreto ou risco. Performance abaixo de clareza quer dizer: entre duas soluções igualmente rápidas, a mais clara; nunca trabalho desperdiçado aceito por ser "mais legível".
 
+### Trecho tocado, trecho auditado
+
+O que o PR acrescenta ou altera responde a este arquivo como código novo; o que ficou fora do toque fica como está, sem varredura atrás de legado. Cada regra que alcança o legado tem a sua **unidade de toque**:
+
+| Unidade tocada | Regra | O toque obriga, no mesmo PR |
+|---|---|---|
+| Linha acrescentada ou alterada | Comentários e `const` (§3) | Comentário fora das exceções sai e vira nome, teste ou texto do PR; a declaração vira `const` |
+| Nome no trecho alterado | Nomenclatura (§2) | O nome ruim é corrigido, salvo contrato persistido ou externo (§6) |
+| Função alterada | Um módulo, um objeto (§4); código morto (§1.5), regra duplicada (§4), fallback (§9) | A função vai para o objeto do módulo; o resto sai |
+| Arquivo tocado | Nome de arquivo (§2), pasta do tipo e da área (§4), util com regra (§4) | O arquivo ganha o nome e a pasta certos, com todos os imports |
+| Arquivo criado | Nome, pasta do tipo e da área (§2, §4) | Já nasce no padrão |
+
+- **Pendência deliberada, só em três casos:** renomear ou mover arquivo existente, levar util existente para a pasta que o papel dele pede e levar função solta ao objeto, quando isso arrasta imports demais para o escopo do PR. Ela vai nos Pontos de atenção (§14) com o que ficou, onde e por quê; o revisor julga o motivo. O resto da tabela se cumpre no mesmo PR.
+- **Ponto compartilhado** (store, host executor, cliente HTTP, broadcast do websocket): mudar o comportamento dele muda o de outras áreas, e o PR lista esses consumidores nos Impactos (§14).
+
 ## 2. Idioma e nomenclatura
 
 - **Identificadores em inglês** (variáveis, funções, tipos, componentes, campos persistidos), sem português misturado. O texto de `describe`/`it` segue o idioma do arquivo de teste (a maioria, pt-BR).
@@ -32,9 +47,41 @@
 - Função: **verbo preciso + objeto** (`assertMovableColumn`, `normalizeCardIds`), não `process`, `handle`, `manage`, `resolve` havendo ação mais precisa. Variável diz conteúdo e função, sem `data`, `tmp`, `result`, `x` ou abreviação opaca. **Todo nome se lê sem abrir a implementação**, inclusive parâmetro de callback e variável de laço (`row`, não `r`); uma coisa, um nome no mesmo escopo.
 - Referência nomeia a entidade (`cardId`, `accountSlug`, não `id` solto quando há mais de um); variantes deixam claras as duas diferenças (`originalValue` e `convertedValue`, não `value` e `convertedValue`).
 - Conceito novo: `grep` do termo no repo antes; se ele já nomeia outra coisa, escolha outro.
-- `camelCase` para funções/variáveis, `PascalCase` para componentes/classes/tipos, `UPPER_SNAKE_CASE` para constantes realmente estáticas (`EXEC_TIMEOUT_MS`); hooks começam com `use`. **Arquivo, inclusive de teste, segue a mesma convenção:** `camelCase.ts`, ou `PascalCase.tsx` quando exporta componente; o teste é o nome do testado mais `.test` (`sdkChat.test.ts`, `SdkChatView.test.tsx`), com sufixo de cenário quando há várias suítes (`cardSdk.lifecycle.test.ts`). Exceções: as primitivas de `front/src/components/ui/` seguem o kebab-case do shadcn (`dropdown-menu.tsx`), os idiomas de `front/src/i18n/` seguem a tag de idioma (`pt-BR.ts`) e as declarações `*.d.ts` seguem o pacote que declaram. Arquivo antigo fora do padrão só se renomeia com pedido (o rename arrasta imports).
+- `camelCase` para funções/variáveis, `PascalCase` para componentes/classes/tipos, `UPPER_SNAKE_CASE` para constantes realmente estáticas (`EXEC_TIMEOUT_MS`); hooks começam com `use`.
 - Cadeia de `filter`/`map`/`sort` que esconde regra importante ganha etapas intermediárias com nome.
-- Em código legado, o nome ruim no trecho que o PR altera sai corrigido no mesmo passo; rename que repercute em contrato ou em muitos consumidores é mudança de contrato.
+- Em código legado, o nome ruim no trecho que o PR altera sai corrigido no mesmo passo (§1, "Trecho tocado, trecho auditado"); rename que repercute em contrato persistido ou externo é mudança de contrato (§6).
+
+### Nome de arquivo
+
+**O nome do arquivo diz o que ele é: `<nome>.<tipo>.<extensão>`.** O `<nome>` é o assunto, em `camelCase`, ou em `PascalCase` quando o arquivo exporta componente ou classe; o `<tipo>` é o papel técnico, um sufixo da tabela abaixo, em inglês e no singular. Assim o arquivo se identifica sozinho na busca, na aba do editor e no stack trace, fora da pasta.
+
+- Exemplos: `Users.page.tsx`, `CardMenu.component.tsx`, `useNow.hook.ts`, `regex.util.ts`, `review.service.ts` (no back, a regra da área; no front, as chamadas HTTP dela), `reviews.route.ts`. A pasta da área não substitui o nome: nunca `service.ts` solto.
+- **Teste e story acompanham o testado:** o nome dele mais `.test` ou `.stories` (`regex.util.test.ts`, `CardMenu.component.stories.tsx`), com sufixo de cenário quando há várias suítes (`card.service.lifecycle.test.ts`).
+- **O nome que uma ferramenta ou a configuração exige prevalece:** ponto de entrada (`main.tsx`, `index.ts`), arquivo de configuração, as primitivas de `front/src/components/ui/` no kebab-case do shadcn (`dropdown-menu.tsx`), os idiomas de `front/src/i18n/` na tag de idioma (`pt-BR.ts`) e as declarações `*.d.ts` no pacote que declaram.
+- **Papel que a tabela não lista entra nela por PR antes de ser usado.** Plural (`.utils`), sufixo fora da tabela ou tipo colado no nome (`UsersPage.tsx`) estão fora do padrão.
+
+| Sufixo | O arquivo é |
+|---|---|
+| `.page` | Tela ligada a uma rota do front |
+| `.component` | Componente React |
+| `.hook` | Hook (`use*`) |
+| `.provider` | Contexto React e o provider dele |
+| `.rule` | Regra de domínio pura e sem estado, no front (§4) |
+| `.service` | Regra de uma área (back) ou as chamadas HTTP de uma área (front) |
+| `.route` | Superfície HTTP ou websocket: rotas, preHandlers de acesso, conversão de erro em status |
+| `.guard` | PreHandler de acesso reutilizado por várias rotas (`back/src/auth/`) |
+| `.tool` | Ferramenta do servidor MCP |
+| `.store` | Persistência (`back/src/store/`) |
+| `.schema` | Validação de entrada (zod) |
+| `.types` | Tipos e interfaces |
+| `.constant` | Valores estáticos e enums |
+| `.mapper` | Conversão entre formatos (contrato HTTP ↔ tela, externo ↔ interno) |
+| `.client` | Cliente de serviço externo (GitHub, Docker, SSH, SDK do Claude) |
+| `.adapter` | Implementação de um contrato para um terceiro (o host executor `local` e o `ssh`) |
+| `.script` | Script que roda dentro do container do runner ou monta a linha que ele executa |
+| `.config` | Leitura e validação de configuração e variáveis de ambiente |
+| `.util` | Operação técnica sem regra de domínio (§4) |
+| `.fixture` | Infra de teste compartilhada: fábrica, fake, repositório temporário (`back/src/testkit/`) |
 
 ## 3. Estilo e qualidade de código
 
@@ -78,7 +125,11 @@
 - **Simples** = o menor número de conceitos, arquivos e indireções que cobre o problema **inteiro**: casos, erros, autorização, consumidores e testes. Cortar algum deles para "simplificar" é entrega incompleta.
 - **Abstração só com necessidade real, hoje.** Camada, classe, factory, registry, estratégia, mapa paralelo, helper genérico, parâmetro de configuração ou arquivo entra quando protege uma fronteira, uma invariante ou uma duplicação relevante, ou quando há mais de um comportamento real; "para o futuro" e "por padrão arquitetural" não contam. **Teste mental:** "se eu escrever isto direto, onde é usado, o que fica pior **hoje**?" "Nada" ou "talvez um dia": escreva direto. Camada que só encaminha argumentos, sem decisão, transformação ou proteção de fronteira, sai quando seguro.
 - **Uma regra, um lugar.** Fato declarável em dois lugares é desenho errado: deixe um só, em vez de uma camada que concilia os dois.
-- **Cada arquivo no seu lugar:** a pasta diz o que ele **é**, o nome diz o que ele **faz** (mapa do back abaixo, do front na §5), e o teste mora **ao lado do código que testa**. Arquivo apagado, movido ou renomeado leva junto testes, tipos e irmãos: `grep` dos imports antigos e confira cada um que sobrou.
+- **Cada arquivo no seu lugar:** a pasta diz o que ele **é**, o nome diz o que ele **faz** (§2, "Nome de arquivo"). **Teste mental:** "um dev que nunca viu o repo, lendo só o caminho, adivinha o que tem no arquivo? E, procurando por isso, abriria esta pasta?" Se não, mova o arquivo, em vez de explicá-lo.
+  - **No front, uma pasta por tipo na raiz da área:** a pasta é o sufixo no plural (`.page` → `pages/`, `.hook` → `hooks/`, `.rule` → `rules/`, `.service` → `services/`, `.util` → `utils/`, `.constant` → `constants/`). Pasta de um tipo nunca fica dentro da de outro (`components/hooks/`); subpasta só agrupa arquivos do **mesmo** tipo por assunto (`components/terminal/`).
+  - **No back, o arquivo fica na raiz da área** (`back/src/services/<área>/`) e o sufixo diz o tipo (`orchestrator.service.ts`, `github.client.ts`, `review.types.ts`); as pastas de camada (`routes/`, `store/`, `runtime/`, `auth/`) seguem o mapa abaixo.
+  - **Teste e story moram ao lado do arquivo que cobrem.**
+  - Arquivo apagado, movido ou renomeado leva junto testes, stories, tipos e irmãos: `grep` dos imports antigos e confira cada um que sobrou.
 - Testes quase iguais (um por caso, mudando só os dados) viram **um** teste parametrizado (`describe.each`/`it.each`) no arquivo do assunto.
 
 | Pasta (back) | Guarda | Não guarda |
@@ -102,24 +153,34 @@
 
 **A área de um código é a pasta de `back/src/services/<área>/` que o atende; o front dela mora em `front/src/features/<área>/`, com o mesmo nome.** As duas do front sem service homônimo são `auth` (no back, `back/src/auth/`) e `setup` (o assistente da primeira instalação).
 
-- **Arquivo novo nasce na pasta da área dele**; a pasta do front que ainda não existe nasce no mesmo PR, com `components/`, `lib/` e `types/` (§5). **Teste mental:** "qual pasta de `back/src/services/` atende isto?" O nome dela é a pasta do front. Código do front sem service no back (tema, websocket) é técnico e vai para `front/src/lib/`.
+- **Arquivo novo nasce na pasta da área dele**, na subpasta do seu tipo; a pasta do front que ainda não existe nasce no mesmo PR, só com as subpastas que ganham arquivo. **Teste mental:** "qual pasta de `back/src/services/` atende isto?" O nome dela é a pasta do front. Código do front sem service no back (tema, websocket) é técnico e vai para a pasta compartilhada do seu tipo em `front/src/` (§5).
 - **`front/src/features/board/` guarda só o board:** colunas, card, projeto, seleção e deck. O resto nela (revisão e análise de PR, contas e uso, chat do SDK e medidor de contexto, cérebro, plugins, MCP, preview) é **legado à espera de mudança de pasta**, não exemplo; o nome diz a área (`board/lib/usage.ts` é de `accounts/`, `contextUsage.ts` de `sdk/`, `AnalysisConversation.tsx` de `review/`). O lint reprova todo arquivo novo nela, menos o teste ao lado de um arquivo que já existe (ele acompanha o testado quando este mudar de pasta); o que é de fato do board entra com o caminho exato em `APPROVED_BOARD_FILES` (`scripts/lint/lintChanged.mjs`), no mesmo PR, para o revisor julgar.
-- **Mexeu num arquivo legado de outra área:** a mudança fica nele (mudar de pasta é PR próprio, só de `git mv` e imports, com pedido, §12.6); o arquivo **novo** que ela cria vai para a pasta da área, importando o legado de onde está.
+- **Mexeu num arquivo legado fora do padrão** (pasta de outra área, `lib/` misturado, nome sem sufixo): ele vai para a pasta e o nome certos no mesmo PR, com os imports, ou vira pendência deliberada (§1, "Trecho tocado, trecho auditado").
 
 ### Utilitário × regra de negócio
 
-**`back/src/utils/` e `front/src/lib/` guardam o técnico; quem decide é a camada de regra da área** (o service no back; o hook ou a função de `features/<área>/lib/` no front). Técnico são operações (texto, data, lista, stream, conversão de formato) e infraestrutura de toda área (logger, guardas do processo, cliente HTTP, websocket, tema, hooks genéricos como `useNow`), que pode ter efeito colateral.
+**`back/src/utils/` e as pastas `utils/` do front guardam o técnico; quem decide é a camada de regra da área** (o `.service` no back; o `.hook` ou o `.rule` no front, onde o `.service` só faz as chamadas HTTP). Técnico são operações (texto, data, lista, stream, conversão de formato) e infraestrutura de toda área (logger, guardas do processo, cliente HTTP, websocket, tema, hooks genéricos como `useNow`), que pode ter efeito colateral.
 
 - **Não conhece o domínio** (card, conta, sessão, review, permissão) nem decide se uma operação pode acontecer. Usa biblioteca, outro util, configuração e i18n; lê o relógio quando a operação é sobre o instante atual. Pode recusar entrada tecnicamente impossível (texto ausente numa função de texto); "este card pode ser movido" é regra.
-- **A dependência vai só da área para a pasta compartilhada:** `utils/` e `lib/` não importam service, store, componente ou hook de área; quando chamar, com qual dado e o que fazer com o resultado fica na camada de regra.
+- **A dependência vai só da área para a pasta compartilhada:** `utils/` não importa service, store, componente ou hook de área; quando chamar, com qual dado e o que fazer com o resultado fica na camada de regra.
 - **Ser reutilizável não faz da função um util:** função com regra que duas áreas usam mora na área dona; sem dona, onde criar o lugar comum é decisão do usuário (§12). Montar URL, comando ou mensagem no formato de um terceiro (GitHub, Docker, CLI do Claude) é integração: mora no client ou service dela.
 - **Teste mental:** "esta função pode ser copiada para outro repositório levando só bibliotecas, outros utils, configuração e i18n?" Se não, não é util.
+- **Um arquivo por categoria técnica, nunca um por função:** as operações da mesma categoria ficam juntas em `<categoria>.util.ts` (`text.util.ts`, `date.util.ts`, `stream.util.ts`). Antes de criar uma função, procure no objeto da categoria: a operação pode já existir com outro nome. O nome é o da operação invariante (`extractDigits`), nem estreito (`extractDigitsFromCardTitle`) nem vazio (`format`).
 - **Regra de domínio em `utils/` ou `lib/` que o PR toca** vai para a área dona no mesmo PR, com os imports, ou vira pendência deliberada com o motivo.
+
+### Um módulo, um objeto
+
+**Todo arquivo `.service`, `.client`, `.adapter`, `.mapper`, `.util`, `.rule` ou `.store` (§2) concentra as funções num único objeto exportado, com o nome do assunto e do papel (`reviewService`, `githubClient`, `textUtils`), e quem usa chama pelo objeto** (`reviewService.startReview(cardId)`), dentro e fora do arquivo. A origem da função aparece na leitura, na busca e no stack trace, e o arquivo cresce acrescentando métodos.
+
+- **Tudo é método do objeto**, inclusive a etapa que só o próprio arquivo usa.
+- **Um método chama outro pelo nome do objeto** (`reviewService.readRound(...)`), não por `this`: o método continua funcionando passado como callback ou desestruturado.
+- **Objeto literal; classe só com estado** ou dependência a encapsular (conexão, processo, credencial).
+- **Arquivo legado de funções soltas:** o código novo entra no objeto, criado no arquivo se ainda não existir; a função solta que o PR altera vai para o objeto (§1, "Trecho tocado, trecho auditado"). Migrar o arquivo inteiro num PR de feature é refatoração à parte.
 
 ## 5. Frontend, React e TypeScript
 
 1. **Export nomeado** em código novo; `export default` só onde um formato de terceiro exige (a story do Storybook, CSF), e os existentes não se convertem de carona (§12.6).
-2. **Componente renderiza e compõe:** regra de domínio é função pura em `features/<área>/lib/*.ts`, com teste ao lado; orquestração com estado, hook `use*.ts`; chamada HTTP, o `api.ts` da feature.
+2. **Componente renderiza e compõe:** regra de domínio pura vai num `.rule` da área (`rules/`), com teste ao lado; orquestração com estado, ordem de chamadas e tratamento de erro de requisição vão num `.hook` (`hooks/`); chamada HTTP, no `.service` da área (`services/`).
 3. Estado visual simples e handler sem regra ficam no componente, sem hook artificial.
 4. **Contratos HTTP tipados só em `front/src/api/types.ts`**, espelhando o backend; tipo local de feature em `features/<área>/types/`, fora do componente.
 5. Sem `any`, cast sem fundamento, estado impossível ou interface redundante.
@@ -136,9 +197,12 @@
 
 | Pasta (front) | Guarda | Não guarda |
 |---------------|--------|------------|
-| `front/src/features/<área>/` | Tudo de uma área: `components/`, `lib/` (funções puras e hooks da área), `types/`, `api.ts`, testes ao lado; a regra de domínio da área, mesmo quando outra área também a usa (§4) | Código técnico usado por mais de uma área |
+| `front/src/features/<área>/` | Tudo de uma área, cada tipo na sua pasta (`pages/`, `components/`, `hooks/`, `rules/`, `services/`, `types/`, `constants/`, `utils/`), testes ao lado; a regra de domínio da área, mesmo quando outra área também a usa (§4) | Código técnico usado por mais de uma área |
 | `front/src/components/` | Componentes de mais de uma área; `ui/` = primitivas | Componente de uma área só |
-| `front/src/lib/` | Cliente HTTP, websocket, tema, utilitários e hooks genéricos compartilhados, sem regra de domínio (§4) | Regra de uma área |
+| `front/src/hooks/` | Hooks genéricos de mais de uma área, sem regra de domínio (`useNow`) | Hook de uma área só |
+| `front/src/services/` | Cliente HTTP e websocket compartilhados | Chamada de rota de uma área |
+| `front/src/utils/` | Operações técnicas compartilhadas, sem regra de domínio (§4) | Hook, componente, regra de uma área |
+| `front/src/lib/` | Legado: cliente HTTP, websocket, tema e utilitários misturados, à espera de ir para a pasta do seu tipo quando tocados | Arquivo novo |
 | `front/src/api/types.ts` | Contratos HTTP | Tipo local de componente |
 | `front/src/providers/` | Providers da aplicação (auth, query) | Regra de feature |
 | `front/src/i18n/` | Textos nos dois idiomas | Lógica |
@@ -220,6 +284,8 @@ SDK e CLI do Claude, GitHub, Docker e afins seguem a **documentação oficial do
 
 - Validar **nas fronteiras** (HTTP, websocket, hooks do runner, ferramentas MCP, entrada de CLI, respostas de integrações), no padrão de cada uma (§6).
 - **Guard impõe contrato; fallback mascara erro.** Campo obrigatório ausente vira erro observável, não `""`, `0`, `null` ou `[]`. `??`, `||` e `?.` só quando a ausência é do contrato; `0` e `false` podem ser valores válidos.
+- **Um valor, uma fonte.** O código lê o valor da fonte que o contrato define e falha quando ela falta. A cadeia que tenta várias origens até achar alguma coisa (`a ?? b?.c ?? d[0] ?? ""`) esconde qual fonte vale e transforma dado quebrado em tela "funcionando": o desenho certo decide a fonte e trata a ausência como erro, ou como o estado de domínio que ela é. O objetivo é o código que não erra por construção; quando erra, o erro aparece.
+- **O erro se trata pelo que ele é, não pela faixa:** quem captura classifica pelo código ou tipo do erro que o contrato define (`{ error: "phase_changed" }`), nunca pelo status sozinho, que agrupa causas diferentes (o 409 de "a revisão mudou" e o 409 de "o envio falhou" pedem reações diferentes). Erro que não é o esperado segue para o chamador.
 - **Dependência ausente falha à vista:** chamada sem destino (sessão, conexão, ouvinte) gera erro ou é impedida pelo tipo, nunca vira no-op silencioso.
 - Erro informa o bastante para diagnóstico, sem expor token, segredo ou caminho sensível.
 - Integração que falhou não aparece como concluída nem retorna sucesso falso: falha de login, de runner ou de integração vira aviso visível ao usuário com a ação que resolve. Retry só limitado e idempotente, nunca `setTimeout`/retry escondendo falha de fluxo.
@@ -286,10 +352,10 @@ Comando de teste que passaria de ~2 min vira recorte menor; o que ainda passa de
 2. **Localizar consumidores:** chamadas, imports, rotas, ferramentas MCP, scripts do runner e telas impactadas.
 3. **Definir escopo:** a menor alteração que resolva **o problema completo**.
 4. **Implementar de ponta a ponta:** consumidores, contratos, validação, acesso, i18n e testes na mesma entrega.
-5. **Auditar o trecho tocado:** nomes, `let`, comentário fora das exceções, código morto, duplicação, fallback indevido, leituras e execuções inúteis.
+5. **Auditar o trecho tocado:** percorrer a §13 item por item sobre o diff e corrigir o que a unidade de toque obriga (§1, "Trecho tocado, trecho auditado").
 6. **Não espalhar alterações:** problema vizinho que exige refatoração arriscada é comunicado, não corrigido de carona.
 7. **Validar:** lint, testes do recorte, typecheck e build quando aplicável, e revisar o diff (§11, comandos abaixo). O lint checa só o que a máquina consegue: as regras de `eslint.config.js` nas linhas novas, e, desde a base, o markdown fora do lugar (§15), o arquivo novo em `front/src/features/board/` (§4), o nome de arquivo novo em `back/src` e `front/src` (§2) e o emoji do título de cada commit da branch (§14). Verde não é conformidade; o resto deste arquivo é o passo 5 e a revisão do passo 8.
-8. **Revisão independente antes de entregar:** o diff passa, nesta ordem, por **simplificação** (aplicada) e por **code review** (correção, performance, aderência às regras e o que foi inventado), ambas por revisores SEM o contexto de quem escreveu, com a entrada de "Como revisar um PR" (§14). Cada achado confirmado segue a sua severidade (§14, "As severidades"); o descartado tem o motivo dito. O que a simplificação mudar volta pelo passo 7 antes do code review.
+8. **Revisão independente antes do merge:** o diff passa por **simplificação** (aplicada pelo autor, por um revisor sem o contexto de quem escreveu, e de volta pelo passo 7) e depois, com o PR aberto, por **code review numa sessão separada**, fora da conversa em que o código foi escrito, com a entrada de "Como revisar um PR" (§14). **Quem escreveu não julga a severidade dos achados:** achado que viola regra escrita é **bloqueia** e só se fecha com a correção e o teste, ou como pendência aceita pelo usuário.
 9. **Descrever o resultado:** o que mudou, o que foi verificado e as limitações reais ("Como relatar", abaixo); PR segue a §14.
 
 ### Autonomia corretiva e preservação do escopo
@@ -345,7 +411,23 @@ Vale para todo relatório: o resultado ao usuário, o de um subagente e os achad
 - **Layout de bater o olho:** veredito ou resultado na primeira linha; uma seção (`###`) por assunto; listas curtas, uma ideia por item; termos técnicos em `código`.
 - **Teste:** quem lê só o relatório explica o problema e a solução a um terceiro, sem abrir o código? Se não, reescreva.
 
-## 13. Encerramento
+## 13. Revisão final: confronto com este arquivo
+
+Esta lista é o roteiro do confronto do diff com este arquivo. O autor a percorre antes de entregar (§12, passo 5), item por item, e escreve a partir dela a seção "Conformidade" do PR (§14, item 10); o revisor a percorre em "Como revisar um PR". Cada item vale para a unidade de toque da §1. A lista resume, não dispensa: regra fora dela continua valendo quando o diff a toca.
+
+- [ ] **§1** O problema inteiro resolvido, todo consumidor atualizado; só `const`, sem código morto; o que a unidade de toque obriga foi feito ou virou pendência num dos três casos; nada afirmado sem ter sido executado?
+- [ ] **§2** Nomes em inglês, com verbo preciso, legíveis sem abrir a implementação, sem termo novo que colide com um existente; arquivo com `<nome>.<tipo>` da tabela; texto de tela pelo i18n?
+- [ ] **§3** Nenhum comentário fora das exceções; cálculo separado do efeito; `try/catch` que acrescenta algo?
+- [ ] **§4** Nenhuma abstração sem necessidade de hoje; **cada regra num lugar só**, com o predicado e o helper que já existem reaproveitados (procurados com `grep` antes de escrever); cada arquivo criado ou tocado na pasta do seu tipo e da sua área; `.service`, `.client`, `.adapter`, `.mapper`, `.util`, `.rule` e `.store` dentro do objeto do módulo; util sem regra de domínio?
+- [ ] **§5** Componente só renderiza e compõe, com regra em `.rule` e orquestração em `.hook`; tipos fora do componente; nenhum estado duplicando o mesmo fato; carregamento, vazio, erro e envio duplicado tratados; tela vista rodando, com print no PR?
+- [ ] **§6** Nenhum contrato ou formato paralelo; consumidores internos e externos considerados; dado persistido lido de forma compatível; chamada externa pela docs, com a fonte citada e exercitada de verdade?
+- [ ] **§7** Nenhuma cópia redundante nem gravação na leitura; idempotência e corrida verificadas onde há repetição?
+- [ ] **§8** O menor trabalho real, sem `docker exec`, leitura ou render a mais?
+- [ ] **§9** Validação na fronteira; **cada valor de uma fonte só, sem cadeia de fallback**; erro classificado pelo código do contrato e levado ao chamador; nada engolido fora do melhor esforço?
+- [ ] **§10** Toda rota com o preHandler certo; 404 para quem não alcança; nenhum segredo em argv, log ou resposta?
+- [ ] **§11** Cada comportamento com teste visto vermelho antes do verde, pelo fluxo real, mock só na fronteira, helper de teste compartilhado em vez de copiado, casos iguais em `it.each`?
+- [ ] **§12** Lint, typecheck e testes do recorte executados, com o resultado observado; cada dúvida virou pergunta?
+- [ ] **§14** Commits e PR no formato da §14?
 
 **Regra de encerramento:** código que funciona mas carrega conceitos, estados, leituras, arquivos ou indireções desnecessários se simplifica **antes de entregar**, preservando correção, integridade, segurança e testes.
 
@@ -370,7 +452,7 @@ Em pt-BR, markdown, com estas seções (`##`) nesta ordem, profundidade proporci
 9. **Pontos de atenção**: riscos do merge, limitações conhecidas, pendências deliberadas com o motivo e onde olhar com cuidado. Abre com duas respostas curtas:
    - **o merge tem volta?** Mão dupla quando reverter o commit desfaz tudo; mão única com dado migrado ou apagado, contrato publicado ou outro efeito que o revert não desfaz;
    - **até onde vai o estrago se der errado?** Quem e o que pode quebrar: telas, cards em andamento, runner, dados das instalações, consumidores da API.
-10. **Conformidade com o AGENTS.md**: para **cada seção deste arquivo cujas regras se aplicam às linhas alteradas**, a regra, como foi cumprida e, quando der, o `arquivo:linha`. Ausência (sem comentário, sem `let`, nenhum `docker exec` a mais) se prova com o comando e o resultado: `grep` no diff para o que está no texto; para o que acontece ao rodar (`docker exec`, leitura, render), a contagem ou medição antes e depois (§8), porque chamada nova a função existente não aparece no `grep`. Regra não seguida: qual, onde e por quê, como pendência deliberada. Frase genérica ("segue o AGENTS.md") não vale.
+10. **Conformidade com o AGENTS.md**: para **cada item da §13 cujas regras se aplicam à unidade de toque (§1)**, a regra, como foi cumprida e, quando der, o `arquivo:linha`. Ausência (sem comentário, sem `let`, nenhum `docker exec` a mais) se prova com o comando e o resultado: `grep` no diff para o que está no texto; para o que acontece ao rodar (`docker exec`, leitura, render), a contagem ou medição antes e depois (§8), porque chamada nova a função existente não aparece no `grep`. Regra não seguida: qual, onde e por quê, como pendência deliberada. Frase genérica ("segue o AGENTS.md") não vale.
 
 Causa, teste e justificativa só os reais; o não confirmado é dito como não confirmado.
 
@@ -498,7 +580,7 @@ Quem revisa (pessoa ou agente) é o **portão do merge**. Recebe o diff, este ar
 - **Prove cada achado** com o `arquivo:linha`: em comportamento, de preferência um teste que falha hoje, senão o cenário concreto; em regra, a regra escrita deste arquivo e o trecho que a viola. Separe fato de hipótese e diga o que não verificou.
 - **Confira o que o PR afirma:** cada causa, número, linha, resultado de teste, medição, pendência e justificativa da descrição, contra o código. Afirmação falsa ou sem sustentação é achado, mesmo com o código certo.
 - **Leia além do diff:** quem chama e quem é chamado; quem consome o que mudou (o front, as ferramentas MCP, os scripts plantados nos containers, os pontos compartilhados: store, host executor, broadcast do websocket); o contrato com terceiro pela docs ou pela versão instalada (§6); os dados já gravados nas instalações que o código novo lê (§6, §7); o deploy: cards e turnos em andamento, retomada após o reinício, runner reaproveitado, limites de terceiros (rate limit do GitHub, cota da conta Claude).
-- **Confronte cada linha `+` com este arquivo**, seção por seção (§2 a §11 e §14). Trecho tocado = trecho auditado: o que o PR acrescentou ou alterou responde como código novo; o que ficou fora do diff não entra.
+- **Confronte o diff com a §13**, item por item: o que o PR acrescentou ou alterou responde às regras como código novo; o que ficou fora da unidade de toque não entra (§1, "Trecho tocado, trecho auditado"). Para "uma regra, um lugar", procure com `grep` o predicado, o helper e o tipo que o diff reescreveu: a duplicata de algo que já existe só aparece fora do diff.
 - **O teste tem de provar:** falha sem a correção, pelo motivo certo; cobre o fluxo real, sem mockar a lógica interna (§11); depende do código, não do relógio, da carga ou da ordem de execução. Teste que não afirma nada, ou cujo nome promete mais do que verifica, é achado.
 - **A pendência deliberada é julgada.** Ela fica nos Pontos de atenção (item 9), mesmo quando outra seção a cita, ou na mensagem do commit antes de o PR existir. Sustenta-se quando o motivo é verdadeiro e fazer agora é impossível antes do merge (a integração que só roda depois do deploy) ou arrisca mais do que esperar; com motivo falso, ou escondendo violação simples de corrigir, é achado. O autor declara; o revisor julga e diz isso na revisão; quem aceita é quem autoriza o merge (o usuário, quando o trabalho é de agente), explicitamente e para aquela pendência, depois de ler o julgamento. O PR registra o aval (quem e quando); até lá, ela bloqueia.
 - **As severidades, e o que acontece com cada uma:**
