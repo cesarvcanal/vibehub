@@ -4776,6 +4776,22 @@ describe("SdkChatView — tarefas em segundo plano", () => {
     expect(screen.queryAllByTestId("sdk-tool").filter((tool) => ["Bash", "Read"].includes(tool.getAttribute("data-tool") ?? ""))).toHaveLength(0);
   });
 
+  it("no F5 em que as ações do ajudante saíram da janela do replay, a linha dele mostra o total gravado no fim do turno", async () => {
+    renderSdkChat();
+    const ws = await socket();
+    ws.accept();
+    ws.deliver({ type: "ready" });
+    ws.deliver({ type: "user", text: "/code-review high 30" });
+    ws.deliver({ type: "command_agent", agentId: "a884f7406c90b251c", status: "completed", description: "/code-review" } as never);
+    ws.deliver({ type: "command_agent", agentId: "a884f7406c90b251c", status: "completed", description: "/code-review", toolCount: 41 } as never);
+    ws.deliver({ type: "assistant_text", text: "10 achados" });
+    ws.deliver({ type: "result", isError: false, sessionId: "s-1" });
+
+    const helper = within(await screen.findByTestId("sdk-fleet")).getByTestId("sdk-fleet-agent");
+    expect(helper).toHaveTextContent("/code-review");
+    expect(helper).toHaveTextContent("41 actions");
+  });
+
   it("com um subagente rodando, a frota inteira fica presa acima do campo, com o robô, os concluídos e a barra, e sai da conversa", async () => {
     renderSdkChat();
     const ws = await socket();
