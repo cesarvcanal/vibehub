@@ -813,7 +813,7 @@ function parentToolUseIdOf(msg) {
 function toolResultFrames(msg) {
   const content = msg && msg.message && msg.message.content;
   if (!Array.isArray(content)) return [];
-  const parent = parentToolUseIdOf(msg);
+  const parent = typeof msg.parent_tool_use_id === "string" && msg.parent_tool_use_id !== "" ? msg.parent_tool_use_id : null;
   const blocks = content.filter((b) => b && b.type === "tool_result" && typeof b.tool_use_id === "string");
   return blocks.map((b) => {
     const text = resultText(b.content);
@@ -834,11 +834,9 @@ function toolResultFrames(msg) {
 const taskTools = new Map();
 
 /** The frame of a CLI `task_started`/`task_progress`/`task_notification`, or null. PURE (apart from the map). */
-function taskFrame(msg) {
+function taskFrame(msg, keepAmbient = false) {
   if (!msg || typeof msg.task_id !== "string") return null;
-  // external: SDK 0.3.300 SDKTaskStartedMessage.ambient asks hosts to leave ambient tasks out of activity; CLI 2.1.300 marks a slash command's subagent ambient, and it is the command's whole work.
-  const isSlashCommandAgent = [...forkedCommandAgentIds.values()].includes(msg.task_id);
-  if (!isSlashCommandAgent && (msg.ambient === true || msg.skip_transcript === true)) return null;
+  if (!keepAmbient && (msg.ambient === true || msg.skip_transcript === true)) return null;
   const toolUseId = typeof msg.tool_use_id === "string" && msg.tool_use_id !== "" ? msg.tool_use_id : taskTools.get(msg.task_id);
   if (toolUseId) taskTools.set(msg.task_id, toolUseId);
   const base = { taskId: msg.task_id, ...(toolUseId ? { toolUseId } : {}) };
@@ -865,10 +863,17 @@ function slashCommandAgentFrame(msg) {
   const isAgentWithoutCall = msg.subtype === "task_started" && msg.task_type === "local_agent" && typeof msg.task_id === "string" && !msg.tool_use_id;
   const description = String(msg.description ?? "");
   if (!isAgentWithoutCall || !description.startsWith("/")) return null;
-  taskTools.set(msg.task_id, msg.task_id);
-  // external: CLI 2.1.300 (SDK 0.3.300), measured 2026-12-11: the task_id is the agent-<id>.jsonl's id and its messages come with parent_tool_use_id "forked-command-<name>".
-  forkedCommandAgentIds.set(`forked-command-${description.slice(1)}`, msg.task_id);
   return { type: "command_agent", id: msg.task_id, description, ...(msg.subagent_type ? { subagentType: String(msg.subagent_type) } : {}) };
+}
+
+function registerSlashCommandAgent(commandAgent) {
+  taskTools.set(commandAgent.id, commandAgent.id);
+  // external: CLI 2.1.300 (SDK 0.3.300), measured 2026-12-11: the task_id is the agent-<id>.jsonl's id and its messages come with parent_tool_use_id "forked-command-<name>".
+  forkedCommandAgentIds.set(`forked-command-${commandAgent.description.slice(1)}`, commandAgent.id);
+}
+
+function isSlashCommandAgentTask(taskId) {
+  return [...forkedCommandAgentIds.values()].includes(taskId);
 }
 
 /* ------------------------------------------------- rewind (editar = voltar no tempo) */
@@ -1179,8 +1184,12 @@ async function runStream() {
           announceBackgroundTasks(tasks, myQuery);
         } else if (msg.subtype === "task_started" || msg.subtype === "task_progress" || msg.subtype === "task_notification") {
           const commandAgent = slashCommandAgentFrame(msg);
-          if (commandAgent) emit(commandAgent);
-          const frame = taskFrame(msg);
+          if (commandAgent) {
+            registerSlashCommandAgent(commandAgent);
+            emit(commandAgent);
+          }
+          // external: SDK 0.3.300 SDKTaskStartedMessage.ambient asks hosts to leave ambient tasks out of activity; CLI 2.1.300 marks a slash command's subagent ambient, and it is the command's whole work.
+          const frame = taskFrame(msg, isSlashCommandAgentTask(msg.task_id));
           if (frame) emit(frame);
         } else if (msg.subtype === "status") {
           // THE COMPACTION (the /compact, or the automatic one when the window fills up): the CLI spends seconds
@@ -1288,7 +1297,7 @@ async function runStream() {
         if (parent === null) void emitContextUsage(myQuery, false);
       } else if (msg.type === "user") {
         // The RESULT of each tool (the main agent's and the subagents') — see `toolResultFrames`.
-        for (const frame of toolResultFrames(msg)) {
+        for (const frame of toolResultFrames({ ...msg, parent_tool_use_id: parentToolUseIdOf(msg) })) {
           if (!frame.parentToolUseId) toolsInFlight.delete(frame.id);
           emit(frame);
         }
