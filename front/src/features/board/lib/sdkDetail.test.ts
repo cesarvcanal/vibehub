@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { setLanguage } from "@/i18n";
-import { INITIAL_SDK_STATE, applySdkEvent, groupSdkRows, type AgentTask, type BackgroundTask, type SdkChatState, type SdkRow } from "@/features/board/lib/sdkChat";
+import { INITIAL_SDK_STATE, applySdkEvent, groupSdkRows, type AgentTask, type BackgroundTask, type CommandAgent, type SdkChatState, type SdkRow } from "@/features/board/lib/sdkChat";
 import {
   AGENT_CLOCK_STALE_MS,
   agentElapsedMs,
   agentStatus,
+  agentViewStatus,
   bashOutput,
   changedFiles,
   createDetailChannel,
@@ -81,6 +82,27 @@ describe("o reducer guarda o resultado de cada ação", () => {
   it("resultado de uma ação que não está na tela não muda nada", () => {
     const s = ready();
     expect(applySdkEvent(s, { type: "tool_result", id: "nope", toolResult: { lines: 1 } })).toBe(s);
+  });
+});
+
+describe("status na janela da linha do tempo de um subagente", () => {
+  const commandAgent = (status: CommandAgent["status"]): CommandAgent => ({ agentId: "a1", status, description: "/code-review", startedAt: 1 });
+
+  it.each([
+    ["rodando", "running", "running"],
+    ["concluído", "completed", "ok"],
+    ["interrompido", "stopped", "error"],
+    ["com falha", "failed", "error"],
+  ] as const)("ajudante de um comando de barra %s, sem chamada nem tarefa: o status vem dele", (_case, status, expected) => {
+    expect(agentViewStatus(undefined, undefined, commandAgent(status))).toBe(expected);
+  });
+
+  it("sem chamada, tarefa nem ajudante: desconhecido", () => {
+    expect(agentViewStatus(undefined, undefined, null)).toBe("unknown");
+  });
+
+  it("a tarefa vale antes do ajudante", () => {
+    expect(agentViewStatus(undefined, { toolUseId: "t", taskId: "k", status: "completed" }, commandAgent("running"))).toBe("ok");
   });
 });
 

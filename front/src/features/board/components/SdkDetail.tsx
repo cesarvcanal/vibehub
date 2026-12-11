@@ -14,7 +14,7 @@ import {
   agentElapsedMs,
   agentName,
   agentStatus,
-  agentTaskStatus,
+  agentViewStatus,
   bashOutput,
   changedFiles,
   countAgentActions,
@@ -636,12 +636,6 @@ function ErrorBox({ text, label }: { text: string; label?: string }) {
 }
 
 /* ----------------------------------------------------------- one subagent */
-
-function agentViewStatus(row: ToolRow | undefined, task: AgentTask | undefined, commandAgent: CommandAgent | null): ToolStatus {
-  if (row) return agentStatus(row, task);
-  if (task) return agentTaskStatus(task);
-  return commandAgent ? "running" : "unknown";
-}
 
 function AgentView({
   id, rows, tasks, commandAgent, back, onOpenStep,
