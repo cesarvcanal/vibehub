@@ -242,6 +242,8 @@ export interface SdkEvent {
   toolResult?: ToolResultSummary;
   /** On `agent_task` (and in the tasks of `background_tasks`): the call that started the subagent. */
   toolUseId?: string;
+  toolCount?: number;
+  currentTool?: CommandAgentTool;
   /** On `agent_task`: the subagent's numbers and sentence (see `AgentTask`). */
   taskId?: string;
   subagentType?: string;
@@ -272,7 +274,22 @@ export interface SdkEvent {
  *  the call that started it: that is how the tray opens the subagent (or the action). */
 export interface BackgroundTask { id: string; type: string; description: string; toolUseId?: string }
 
-export interface CommandAgent { agentId: string; description: string; subagentType?: string; startedAt?: number }
+export interface CommandAgentTool { name: string; input: Record<string, string> }
+
+export interface CommandAgent {
+  agentId: string;
+  status: AgentTask["status"];
+  description: string;
+  startedAt: number;
+  toolCount?: number;
+  currentTool?: CommandAgentTool;
+}
+
+const AGENT_TASK_STATUSES: readonly AgentTask["status"][] = ["running", "completed", "failed", "stopped"];
+
+function isAgentTaskStatus(status: unknown): status is AgentTask["status"] {
+  return AGENT_TASK_STATUSES.includes(status as AgentTask["status"]);
+}
 
 /**
  * The SUMMARY of what a tool returned — mirror of the back's `ToolResultSummary`
@@ -1530,17 +1547,21 @@ export function applySdkEvent(state: SdkChatState, event: SdkEvent): SdkChatStat
       };
     }
     case "command_agent": {
-      if (typeof event.agentId !== "string" || !event.agentId) return state;
-      if (event.status === "running") {
-        const commandAgent: CommandAgent = {
-          agentId: event.agentId,
-          description: typeof event.description === "string" ? event.description : "",
-          ...(typeof event.subagentType === "string" ? { subagentType: event.subagentType } : {}),
-          ...(typeof event.startedAt === "number" ? { startedAt: event.startedAt } : {}),
-        };
-        return { ...state, commandAgent };
+      if (typeof event.agentId !== "string" || !event.agentId || !isAgentTaskStatus(event.status)) return state;
+      if (event.status !== "running") {
+        const endedAgent = state.commandAgent?.agentId === event.agentId ? { ...state.commandAgent, status: event.status } : null;
+        return endedAgent ? { ...state, commandAgent: endedAgent } : state;
       }
-      return state.commandAgent?.agentId === event.agentId ? { ...state, commandAgent: null } : state;
+      if (typeof event.description !== "string" || typeof event.startedAt !== "number") return state;
+      const commandAgent: CommandAgent = {
+        agentId: event.agentId,
+        status: "running",
+        description: event.description,
+        startedAt: event.startedAt,
+        ...(typeof event.toolCount === "number" ? { toolCount: event.toolCount } : {}),
+        ...(typeof event.currentTool?.name === "string" ? { currentTool: event.currentTool } : {}),
+      };
+      return { ...state, commandAgent };
     }
     case "local_output": {
       // `/cost` and friends: answered by the CLI itself, outside any turn. Its own row, so it is

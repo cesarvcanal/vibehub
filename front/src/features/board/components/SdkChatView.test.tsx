@@ -4726,32 +4726,30 @@ describe("SdkChatView — tarefas em segundo plano", () => {
     const ws = await socket();
     ws.accept();
     ws.deliver({ type: "ready" });
-    ws.deliver({ type: "command_agent", agentId: "a884f7406c90b251c", status: "running", description: "/code-review high 30", subagentType: "general-purpose", startedAt: Date.now() } as never);
+    const started = { type: "command_agent", agentId: "a884f7406c90b251c", status: "running", description: "/code-review high 30", startedAt: Date.now() };
+    ws.deliver(started as never);
 
     const tray = await screen.findByTestId("sdk-running-tasks");
     const helper = within(tray).getByTestId("sdk-command-agent");
     expect(helper).toHaveTextContent("/code-review high 30");
     expect(helper.tagName).toBe("BUTTON");
-    const timelineAsks = () => ws.sent.map((f) => JSON.parse(f) as { type: string; req?: string; id?: string; nonce?: string }).filter((f) => f.type === "detail" && f.req === "agent" && f.id === "a884f7406c90b251c");
-    await waitFor(() => expect(timelineAsks().length).toBeGreaterThan(0));
-    ws.deliver({
-      type: "detail", req: "agent", id: "a884f7406c90b251c", nonce: timelineAsks()[0]!.nonce,
-      data: { found: true, agentId: "a884f7406c90b251c", toolCount: 2, items: [
-        { kind: "tool", at: 1, id: "c1", name: "Bash", input: { command: "git diff", description: "Lendo o diff" } },
-        { kind: "tool", at: 2, id: "c2", name: "Read", input: { file_path: "/w/sdkChat.ts" } },
-      ] },
-    } as never);
+    ws.deliver({ ...started, toolCount: 2, currentTool: { name: "Read", input: { file_path: "/w/sdkChat.ts" } } } as never);
     await waitFor(() => expect(helper).toHaveTextContent("Read(sdkChat.ts)"));
     expect(helper).toHaveTextContent("2 actions");
+    const timelineAsks = () => ws.sent.map((f) => JSON.parse(f) as { type: string; req?: string; id?: string }).filter((f) => f.type === "detail" && f.req === "agent" && f.id === "a884f7406c90b251c");
+    expect(timelineAsks()).toEqual([]);
 
     fireEvent.click(helper);
     const dialog = await screen.findByTestId("sdk-detail");
     expect(dialog).toHaveAttribute("data-view", "agent");
     expect(within(dialog).getByText("/code-review high 30")).toBeInTheDocument();
     expect(within(dialog).getByTestId("sdk-detail-status")).toHaveAttribute("data-status", "running");
+    await waitFor(() => expect(timelineAsks().length).toBeGreaterThan(0));
 
-    ws.deliver({ type: "command_agent", agentId: "a884f7406c90b251c", status: "completed", description: "/code-review" } as never);
+    ws.deliver({ type: "command_agent", agentId: "a884f7406c90b251c", status: "completed" } as never);
     await waitFor(() => expect(screen.queryByTestId("sdk-command-agent")).toBeNull());
+    expect(within(dialog).getByText("/code-review high 30")).toBeInTheDocument();
+    expect(within(dialog).getByTestId("sdk-detail-status")).toHaveAttribute("data-status", "ok");
   });
 
   it("com um subagente rodando, a frota inteira fica presa acima do campo, com o robô, os concluídos e a barra, e sai da conversa", async () => {

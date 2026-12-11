@@ -1524,7 +1524,7 @@ export function SdkChatView({
   const settled = connected && !working && state.backgroundTasks.length === 0;
   const foregroundAgents = working ? listForegroundRunningAgents(state.rows, state.agentTasks, state.backgroundTasks) : [];
   const runningWork = listRunningWork(rendered, foregroundAgents, connected ? state.backgroundTasks : [], state.agentTasks);
-  const runningCommandAgent = connected ? state.commandAgent : null;
+  const runningCommandAgent = connected && state.commandAgent?.status === "running" ? state.commandAgent : null;
   const conversationEntries = rendered.filter((entry) => !runningWork.pinnedFleetIds.has(entry.id));
   const finishedAnswers = React.useMemo(() => finishedAnswerIds(state.rows, settled), [state.rows, settled]);
   // The sends that ARE catalogue commands (the chip), and which of them the current turn is running: the
@@ -1831,7 +1831,7 @@ export function SdkChatView({
           </span>
         ) : null}
       </div>
-      <SdkDetailHost rows={state.rows} tasks={state.agentTasks} commandAgent={runningCommandAgent} stack={detailStack} onStack={setDetailStack} />
+      <SdkDetailHost rows={state.rows} tasks={state.agentTasks} commandAgent={state.commandAgent} stack={detailStack} onStack={setDetailStack} />
     </div>
     </SdkDetailContext.Provider>
     </DetailChannelContext.Provider>
