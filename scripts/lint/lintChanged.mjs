@@ -104,9 +104,9 @@ function readFileTypes(repoDir) {
 function parseFileName(path) {
   const [stem, ...dottedParts] = basename(path).split(".");
   const qualifiers = dottedParts.slice(0, -1);
-  const companionType = COMPANION_FILE_TYPES.find((fileType) => qualifiers.at(-1) === fileType);
-  const scenarios = qualifiers.slice(1, companionType ? -1 : undefined);
-  return { stem, fileType: qualifiers[0], scenarios, companionType };
+  const isCompanion = COMPANION_FILE_TYPES.includes(qualifiers.at(-1));
+  const scenarios = qualifiers.slice(1, isCompanion ? -1 : undefined);
+  return { stem, fileType: qualifiers[0], scenarios, isCompanion };
 }
 
 function followsNamingConvention(path, fileTypes) {
@@ -115,9 +115,9 @@ function followsNamingConvention(path, fileTypes) {
   const isCamelCase = /^[a-z]/.test(nameParts.groups.stem);
   const isComponentFile = COMPONENT_EXTENSIONS.includes(nameParts.groups.extension);
   if (!isCamelCase && !isComponentFile) return false;
-  const { stem, fileType, scenarios, companionType } = parseFileName(path);
+  const { stem, fileType, scenarios, isCompanion } = parseFileName(path);
   const isEntryPoint = ENTRY_POINT_STEMS.includes(stem) && fileType === undefined;
-  const hasScenarioOnlyOnCompanion = scenarios.length === 0 || companionType !== undefined;
+  const hasScenarioOnlyOnCompanion = scenarios.length === 0 || isCompanion;
   return isEntryPoint || (fileTypes.includes(fileType) && hasScenarioOnlyOnCompanion);
 }
 
@@ -135,11 +135,11 @@ export function findMisnamedFiles({ repoDir, baseRef }) {
 }
 
 function isInFolderOfItsType(featurePath) {
-  const [, typeFolder, ...rest] = featurePath.split("/");
+  const [, typeFolder] = featurePath.split("/");
   const { fileType } = parseFileName(featurePath);
   if (fileType === undefined) return true;
   const expectedFolder = fileType.endsWith("s") ? fileType : `${fileType}s`;
-  return rest.length > 0 && typeFolder === expectedFolder;
+  return typeFolder === expectedFolder;
 }
 
 export function findMisplacedFeatureFiles({ repoDir, baseRef }) {
