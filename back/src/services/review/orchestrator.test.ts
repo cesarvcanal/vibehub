@@ -48,10 +48,14 @@ const send = vi.fn(async (cardId: string, _text: string, opts: SendOpts = {}): P
   if (failingSend.cardId === cardId) throw failingSend.error;
   const card = await boardRef?.getCard(cardId);
   const { AsleepCardRefusal } = await import("../maestro/maestro.js");
+  const { getCard, hasLiveSession } = await import("../board/registry.js");
   if (opts.wake && card && (card.pausedAt || card.column === "paused")) {
     throw new AsleepCardRefusal("paused", `card "${card.title}" was paused on purpose and is not woken by a message`);
   }
-  if (opts.wake && card?.column === "done") throw new AsleepCardRefusal("done", `card "${card.title}" is finished and asleep`);
+  const liveCard = await getCard(cardId);
+  if (opts.wake && liveCard?.column === "done" && !hasLiveSession(liveCard)) {
+    throw new AsleepCardRefusal("done", `card "${liveCard.title}" is finished and asleep`);
+  }
   await opts.beforeDeliver?.();
   calls.push(`send:${cardId}`);
   return { sent: true, cardId, title: "", project: "" };
@@ -2601,6 +2605,7 @@ describe("falha de entrega e fim de turno sem ferramenta", () => {
     const o = await load();
     const { author, review } = await started(o);
     await o.registry.updateCard(author.id, { column: "done" });
+    await o.registry.hibernateCard(author.id);
     const after = await o.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [BLOCKER], headSha: SHA1, summary: "x" });
     expect(after).toMatchObject({ phase: "impasse", impasseReason: expect.stringContaining("finished and asleep") });
     expect((await messagesOn(o, author.id)).map((e) => e.text)).toEqual([expect.stringMatching(/impasse/i)]);
@@ -2617,6 +2622,7 @@ describe("falha de entrega e fim de turno sem ferramenta", () => {
     onTestFinished(onLogLine("warn", (line) => loggedLines.push(line)));
     const { author, review } = await started(o);
     await o.registry.updateCard(author.id, { column: "done" });
+    await o.registry.hibernateCard(author.id);
     sendFailure = failure;
     const after = await o.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [BLOCKER], headSha: SHA1, summary: "x" });
     expect(after.phase).toBe("impasse");
