@@ -826,7 +826,7 @@ function toolResultFrames(msg) {
 const taskTools = new Map();
 const runningCommandAgentDescriptions = new Map();
 const commandAgentIdsByForkedParent = new Map();
-const endedCommandAgentToolCounts = new Map();
+const endedCommandAgents = new Map();
 
 function recordCommandAgentFrame(msg) {
   if (!msg || typeof msg.task_id !== "string") return null;
@@ -844,21 +844,23 @@ function recordCommandAgentFrame(msg) {
   const endsCommand = msg.subtype === "task_notification" && description !== undefined;
   if (endsCommand) {
     runningCommandAgentDescriptions.delete(msg.task_id);
-    const ended = { type: "command_agent", agentId: msg.task_id, status: msg.status, description };
-    endedCommandAgentToolCounts.set(msg.task_id, { ended, toolCount: 0 });
-    return ended;
+    const endedCommandAgent = { type: "command_agent", agentId: msg.task_id, status: msg.status, description };
+    endedCommandAgents.set(msg.task_id, { endedCommandAgent, toolCount: 0 });
+    return endedCommandAgent;
   }
   return null;
 }
 
-function addCommandAgentToolUses(agentId, toolUseCount) {
-  const counted = endedCommandAgentToolCounts.get(agentId);
-  if (counted) counted.toolCount += toolUseCount;
+function addCommandAgentToolCount(agentId, toolCount) {
+  const endedCommandAgent = endedCommandAgents.get(agentId);
+  if (endedCommandAgent) endedCommandAgent.toolCount += toolCount;
 }
 
 function takeCountedCommandAgentEnds() {
-  const countedEnds = [...endedCommandAgentToolCounts.values()].map(({ ended, toolCount }) => ({ ...ended, toolCount }));
-  endedCommandAgentToolCounts.clear();
+  const countedEnds = [...endedCommandAgents.values()]
+    .filter(({ toolCount }) => toolCount > 0)
+    .map(({ endedCommandAgent, toolCount }) => ({ ...endedCommandAgent, toolCount }));
+  endedCommandAgents.clear();
   return countedEnds;
 }
 
@@ -1288,7 +1290,7 @@ async function runStream() {
         // closes it with the aborted it owes — otherwise the manager saw the card working forever.
         if (parent === null && !turnActive) turnActive = true;
         const origin = parent === null ? {} : { parentToolUseId: parent };
-        addCommandAgentToolUses(parent, msg.message.content.filter((block) => block.type === "tool_use").length);
+        if (parent !== null) addCommandAgentToolCount(parent, msg.message.content.filter((block) => block.type === "tool_use").length);
         for (const block of msg.message.content) {
           if (block.type === "text") emit({ type: "assistant_text", text: block.text, ...origin });
           // `redacted_thinking` does not come in here on purpose: it carries no readable text (only the
@@ -1436,6 +1438,7 @@ async function emitContextUsage(handle, force) {
  * ends without one leaves the driver "busy" forever (no idle stop, the in-flight marker kept).
  */
 function closeTurnAborted() {
+  for (const countedEnd of takeCountedCommandAgentEnds()) emit(countedEnd);
   turnEnded();
   settleCompaction();
   if (!turnActive) return;

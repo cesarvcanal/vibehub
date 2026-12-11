@@ -240,6 +240,13 @@ export function query({ prompt, options }) {
         yield { type: "result", subtype: "success", session_id: SESSION, result: "ok" };
         continue;
       }
+      if (text === "/forky stopped" || text === "/forky cut") {
+        yield { type: "system", subtype: "task_started", task_id: "a5c0ffee5c0ffee51", description: "/forky", subagent_type: "general-purpose", task_type: "local_agent", skip_transcript: true, ambient: true, session_id: SESSION };
+        yield { type: "system", subtype: "task_notification", task_id: "a5c0ffee5c0ffee51", status: "stopped", summary: "/forky", skip_transcript: true, ambient: true, session_id: SESSION };
+        if (text === "/forky cut") throw new Error("CLI process exited with code 1");
+        yield { type: "result", subtype: "success", session_id: SESSION, result: "ok" };
+        continue;
+      }
       if (text === "toolgen") {
         // UM WRITE GRANDE SENDO GERADO (formas do SDK 0.3.246, includePartialMessages): o bloco
         // tool_use abre, o input escorre em input_json_delta, e o turno PARA no gate — o tempo em
@@ -919,6 +926,30 @@ describe("sdk-driver.mjs — subagentes", () => {
     ]);
     expect(after.find((e) => e.type === "tool_result")).toMatchObject({ id: "toolu_fork1", parentToolUseId: "a09fbdb6c48e2a951" });
     expect(after.filter((e) => e.type === "assistant_text")).toEqual([{ type: "assistant_text", text: "done 7" }]);
+  });
+
+  it("o ajudante parado sem nenhuma ação contada não ganha um segundo fim dizendo zero ações", async () => {
+    const driver = await driverAfterOneTurn();
+    const from = driver.events.length;
+    driver.send({ type: "user", text: "/forky stopped" });
+    await driver.waitFor((e) => e.type === "result", from);
+
+    expect(driver.events.slice(from).filter((e) => e.type === "command_agent")).toEqual([
+      { type: "command_agent", agentId: "a5c0ffee5c0ffee51", status: "running", description: "/forky" },
+      { type: "command_agent", agentId: "a5c0ffee5c0ffee51", status: "stopped", description: "/forky" },
+    ]);
+  });
+
+  it("o ajudante de um turno que caiu antes do result não reaparece no turno seguinte", async () => {
+    const driver = await driverAfterOneTurn();
+    const cutFrom = driver.events.length;
+    driver.send({ type: "user", text: "/forky cut" });
+    await driver.waitFor((e) => e.type === "result" && e.subtype === "aborted", cutFrom);
+    const nextFrom = driver.events.length;
+    driver.send({ type: "user", text: "/forky 7" });
+    await driver.waitFor((e) => e.type === "result", nextFrom);
+
+    expect(driver.events.slice(nextFrom).filter((e) => e.type === "command_agent" && e.agentId === "a5c0ffee5c0ffee51")).toEqual([]);
   });
 
   it("o fim do ajudante de um comando de barra sai de novo antes do fim do turno, com o total de ações que ele fez", async () => {
