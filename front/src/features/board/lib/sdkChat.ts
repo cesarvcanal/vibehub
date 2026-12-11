@@ -244,6 +244,7 @@ export interface SdkEvent {
   toolUseId?: string;
   toolCount?: number;
   currentTool?: CommandAgentTool;
+  updatesStopped?: boolean;
   /** On `agent_task`: the subagent's numbers and sentence (see `AgentTask`). */
   taskId?: string;
   subagentType?: string;
@@ -283,6 +284,12 @@ export interface CommandAgent {
   startedAt: number;
   toolCount?: number;
   currentTool?: CommandAgentTool;
+  updatesStopped?: true;
+}
+
+function isCommandAgentTool(tool: unknown): tool is CommandAgentTool {
+  const candidate = tool as Partial<CommandAgentTool> | undefined;
+  return typeof candidate?.name === "string" && typeof candidate.input === "object" && candidate.input !== null;
 }
 
 const AGENT_TASK_STATUSES: readonly AgentTask["status"][] = ["running", "completed", "failed", "stopped"];
@@ -1559,7 +1566,8 @@ export function applySdkEvent(state: SdkChatState, event: SdkEvent): SdkChatStat
         description: event.description,
         startedAt: event.startedAt,
         ...(typeof event.toolCount === "number" ? { toolCount: event.toolCount } : {}),
-        ...(typeof event.currentTool?.name === "string" ? { currentTool: event.currentTool } : {}),
+        ...(isCommandAgentTool(event.currentTool) ? { currentTool: event.currentTool } : {}),
+        ...(event.updatesStopped === true ? { updatesStopped: true } : {}),
       };
       return { ...state, commandAgent };
     }

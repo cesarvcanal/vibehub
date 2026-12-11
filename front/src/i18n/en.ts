@@ -726,6 +726,7 @@ export const en: Record<string, string> = {
   "sdk.verb.TodoWrite": "Updated todos",
   "sdk.verb.default": "Used {tool}",
   "sdk.toolBackground": "Running in the background",
+  "sdk.commandAgentUpdatesStopped": "Progress stopped updating — click to see the timeline",
   "sdk.result.thousands": "{n}k",
   "sdk.result.millions": "{n}M",
   "sdk.result.decimalSeparator": ".",

@@ -1570,6 +1570,16 @@ describe("command_agent — o ajudante que um comando de barra roda", () => {
   ])("início %s não entra", (_case, event) => {
     expect(feed([{ type: "ready" }, event as never]).commandAgent).toBeNull();
   });
+
+  it("ação atual sem os campos não entra; o ajudante sim", () => {
+    const state = feed([{ type: "ready" }, { ...started, currentTool: { name: "Read" } } as never]);
+    expect(state.commandAgent).toMatchObject({ agentId: "a884f7406c90b251c", status: "running" });
+    expect(state.commandAgent?.currentTool).toBeUndefined();
+  });
+
+  it("o aviso de que o acompanhamento parou entra no ajudante", () => {
+    expect(feed([{ type: "ready" }, { ...progressed, updatesStopped: true }]).commandAgent).toMatchObject({ updatesStopped: true, toolCount: 3 });
+  });
 });
 
 describe("background_tasks — o trabalho que segue depois do turno", () => {

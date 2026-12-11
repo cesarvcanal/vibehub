@@ -4738,6 +4738,9 @@ describe("SdkChatView — tarefas em segundo plano", () => {
     expect(helper).toHaveTextContent("2 actions");
     const timelineAsks = () => ws.sent.map((f) => JSON.parse(f) as { type: string; req?: string; id?: string }).filter((f) => f.type === "detail" && f.req === "agent" && f.id === "a884f7406c90b251c");
     expect(timelineAsks()).toEqual([]);
+    ws.deliver({ ...started, toolCount: 2, currentTool: { name: "Read", input: { file_path: "/w/sdkChat.ts" } }, updatesStopped: true } as never);
+    await waitFor(() => expect(helper).toHaveTextContent("stopped updating"));
+    expect(helper).not.toHaveTextContent("Read(sdkChat.ts)");
 
     fireEvent.click(helper);
     const dialog = await screen.findByTestId("sdk-detail");
