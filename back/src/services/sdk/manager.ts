@@ -804,6 +804,8 @@ function applyDriverEvent(session: DriverSession, event: DriverEvent): void {
       session.runningCommandAgent = event;
       startFollowingCommandAgent(session, event);
     } else if (session.runningCommandAgent?.agentId === event.agentId) {
+      const { startedAt, toolCount } = session.runningCommandAgent;
+      event = { ...event, ...(startedAt !== undefined ? { startedAt } : {}), ...(toolCount !== undefined ? { toolCount } : {}) };
       session.runningCommandAgent = undefined;
       session.commandAgentWatch?.stop();
     }

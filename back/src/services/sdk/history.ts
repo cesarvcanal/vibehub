@@ -119,6 +119,8 @@ export function replayableHistoryEvent(event: HistoryEvent): boolean {
     // A spoken turn of a voice call held in this chat: the call ends, the conversation stays.
     case "voice_turn":
       return true;
+    case "command_agent":
+      return (event as { status?: unknown }).status !== "running";
     // The /btw: the answer carries the question — it is its ONLY line in the log (the question does not go in
     // as `user`, neither here nor in the model's context). Only the one that ANSWERED: a transient failure
     // (queue full, deadline) redrawn on every F5 would be an eternal warning about something already past.
