@@ -14,7 +14,7 @@
 import type { WorkflowFeedItem, WorkflowRun } from "./workflowProbe.js";
 import type { RateLimitEvent } from "./rateLimit.js";
 import type { ContextUsageEvent } from "./contextUsage.js";
-import type { RawTaskEvent, RawToolResultEvent } from "./toolResult.js";
+import type { AgentTaskEvent, RawTaskEvent, RawToolResultEvent } from "./toolResult.js";
 import { defusedCommandList } from "../../utils/ultraWords.js";
 
 /* ------------------------------------------------------------------ events */
@@ -263,7 +263,11 @@ export interface KeywordEffortReplacedEvent { type: "keyword_effort_replaced" }
  * turn. Without this the chat swallowed the answer and the command looked like it did nothing.
  */
 export interface LocalOutputEvent { type: "local_output"; text: string }
-export interface CommandAgentEvent { type: "command_agent"; id: string; description: string; subagentType?: string }
+export interface CommandAgentTool { name: string; input: Record<string, string> }
+export interface RunningCommandAgentEvent { type: "command_agent"; agentId: string; status: "running"; description: string; startedAt?: number; toolCount?: number; currentTool?: CommandAgentTool; updatesStopped?: true }
+export type CommandAgentEvent =
+  | RunningCommandAgentEvent
+  | { type: "command_agent"; agentId: string; status: Exclude<AgentTaskEvent["status"], "running"> };
 /**
  * The answer to a `/btw` — the SIDE question the person asked with the turn running. It comes from a
  * separate query (the forked session, no tools, recording nothing in it), so the main agent

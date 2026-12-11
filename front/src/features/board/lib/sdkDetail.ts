@@ -1,6 +1,6 @@
 import * as React from "react";
 import { t as translate } from "@/i18n";
-import { listCurrentTurnRows, toolHeadline, type AgentTask, type BackgroundTask, type SdkRenderRow, type SdkRow, type ToolResultSummary } from "@/features/board/lib/sdkChat";
+import { listCurrentTurnRows, toolHeadline, type AgentTask, type BackgroundTask, type CommandAgent, type SdkRenderRow, type SdkRow, type ToolResultSummary } from "@/features/board/lib/sdkChat";
 import { isAgentTool } from "@/features/board/lib/sdkSubagents";
 import type { DiffRow } from "@/features/board/lib/toolDiff";
 
@@ -82,9 +82,25 @@ export function toolStatus(row: Extract<SdkRow, { kind: "tool" }>): ToolStatus {
 
 /* ------------------------------------------------------------------- subagents */
 
+export function agentViewStatus(
+  row: Extract<SdkRow, { kind: "tool" }> | undefined,
+  task: AgentTask | undefined,
+  commandAgent: CommandAgent | null,
+): ToolStatus {
+  if (row) return agentStatus(row, task);
+  if (task) return agentTaskStatus(task.status);
+  return commandAgent ? agentTaskStatus(commandAgent.status) : "unknown";
+}
+
+function agentTaskStatus(status: AgentTask["status"]): ToolStatus {
+  if (status === "running") return "running";
+  if (status === "completed") return "ok";
+  return "error";
+}
+
 /** Where a subagent stands: the task state rules; without it, the call's result. PURE. */
 export function agentStatus(row: Extract<SdkRow, { kind: "tool" }>, task: AgentTask | undefined): ToolStatus {
-  if (task) return task.status === "running" ? "running" : task.status === "completed" ? "ok" : "error";
+  if (task) return agentTaskStatus(task.status);
   if (row.result) {
     if (row.result.isError) return "error";
     return row.result.background ? (row.live ? "running" : "unknown") : "ok";

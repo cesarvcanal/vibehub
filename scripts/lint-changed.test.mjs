@@ -58,7 +58,7 @@ describe("npm run lint:changed", () => {
 
   it("linha nova que segue as regras sai 0", () => {
     const repoDir = createRepoWithLintInstalled();
-    writeRepoFile(repoDir, "back/src/added.ts", "export const added = 1;\n");
+    writeRepoFile(repoDir, "back/src/utils/added.util.ts", "export const added = 1;\n");
 
     const run = runLintChanged(repoDir);
 
@@ -100,6 +100,17 @@ describe("npm run lint:changed", () => {
     expect(run.status).toBe(1);
     expect(run.stdout).toContain("back/src/services/sdk/sdk-driver.ts");
     expect(run.stdout).toContain("AGENTS.md §2");
+  });
+
+  it("arquivo novo de uma área do front fora da pasta do seu tipo sai 1, com o caminho e a regra na saída", () => {
+    const repoDir = createRepoWithLintInstalled();
+    writeRepoFile(repoDir, "front/src/features/review/components/useDecisions.hook.ts", "export const useDecisions = () => 1;\n");
+
+    const run = runLintChanged(repoDir);
+
+    expect(run.status).toBe(1);
+    expect(run.stdout).toContain("front/src/features/review/components/useDecisions.hook.ts");
+    expect(run.stdout).toContain("AGENTS.md §4");
   });
 
   it("commit da branch sem emoji da tabela sai 1, com o título e a regra na saída", () => {

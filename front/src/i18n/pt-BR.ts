@@ -727,6 +727,7 @@ export const ptBR: Record<string, string> = {
   "sdk.verb.TodoWrite": "Atualizou as tarefas",
   "sdk.verb.default": "Usou {tool}",
   "sdk.toolBackground": "Rodando em segundo plano",
+  "sdk.commandAgentUpdatesStopped": "O andamento parou de atualizar — clique para ver a linha do tempo",
   "sdk.result.thousands": "{n} mil",
   "sdk.result.millions": "{n} mi",
   "sdk.result.decimalSeparator": ",",

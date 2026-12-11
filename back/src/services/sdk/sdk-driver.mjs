@@ -832,6 +832,24 @@ function toolResultFrames(msg) {
 /* ------------------------------------------------- subagents: start, progress, end */
 // task_id → tool_use_id of the call that spawned it: ties the background tray to its card.
 const taskTools = new Map();
+const commandAgentIds = new Set();
+
+function recordCommandAgentFrame(msg) {
+  if (!msg || typeof msg.task_id !== "string") return null;
+  // external: SDK 0.3.300 (captured 2026-12-11): a slash command's subagent starts as task_type local_agent with no tool_use_id and description "/<command> <args>"; its agentId is the task_id.
+  const startsCommand = msg.subtype === "task_started" && msg.task_type === "local_agent" && !msg.tool_use_id
+    && typeof msg.description === "string" && msg.description.startsWith("/");
+  if (startsCommand) {
+    commandAgentIds.add(msg.task_id);
+    return { type: "command_agent", agentId: msg.task_id, status: "running", description: msg.description };
+  }
+  const endsCommand = msg.subtype === "task_notification" && commandAgentIds.has(msg.task_id);
+  if (endsCommand) {
+    commandAgentIds.delete(msg.task_id);
+    return { type: "command_agent", agentId: msg.task_id, status: msg.status };
+  }
+  return null;
+}
 
 /** The frame of a CLI `task_started`/`task_progress`/`task_notification`, or null. PURE (apart from the map). */
 function taskFrame(msg, keepAmbient = false) {
@@ -1183,13 +1201,7 @@ async function runStream() {
             }));
           announceBackgroundTasks(tasks, myQuery);
         } else if (msg.subtype === "task_started" || msg.subtype === "task_progress" || msg.subtype === "task_notification") {
-          const commandAgent = slashCommandAgentFrame(msg);
-          if (commandAgent) {
-            registerSlashCommandAgent(commandAgent);
-            emit(commandAgent);
-          }
-          // external: SDK 0.3.300 SDKTaskStartedMessage.ambient asks hosts to leave ambient tasks out of activity; CLI 2.1.300 marks a slash command's subagent ambient, and it is the command's whole work.
-          const frame = taskFrame(msg, isSlashCommandAgentTask(msg.task_id));
+          const frame = recordCommandAgentFrame(msg) ?? taskFrame(msg);
           if (frame) emit(frame);
         } else if (msg.subtype === "status") {
           // THE COMPACTION (the /compact, or the automatic one when the window fills up): the CLI spends seconds

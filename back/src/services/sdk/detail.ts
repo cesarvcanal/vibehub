@@ -2,6 +2,7 @@ import { config } from "../../config/env.js";
 import { hostExecutor, shQuote } from "../../runtime/host.js";
 import { asFields, asInstant, asString, lastJsonLine } from "./fields.js";
 import { summarizeToolResult, type ToolResultSummary } from "./toolResult.js";
+import type { CommandAgentTool } from "./protocol.js";
 
 /**
  * THE ON-DEMAND DETAIL — what opens when someone clicks an action or a subagent.
@@ -30,6 +31,9 @@ const DETAIL_INPUT_MAX = 60_000;
 const THINKING_MAX = 6_000;
 const TIMELINE_ITEMS_MAX = 400;
 const TIMELINE_TAIL_BYTES = 4 * 1024 * 1024;
+const PROGRESS_INPUT_TEXT_MAX = 300;
+const PROGRESS_INPUT_FIELDS_MAX = 4;
+const PROGRESS_CHUNK_BYTES = 4 * 1024 * 1024;
 
 const PROBE_COMMON = String.raw`
 const fs=require('fs'),p=require('path');
@@ -134,7 +138,8 @@ console.log(JSON.stringify(main(process.argv[1]||'',process.argv[2]||'')));
 export const AGENT_TIMELINE_PROBE_JS = PROBE_COMMON + String.raw`
 function findAgentFile(dir,id){
   const all=sessions(dir);
-  for(const f of all){if(f.indexOf('/subagents/')<0)continue;if(agentOfFile(f)===id)return f;const m=metaOf(f);if(m.toolUseId===id)return f}
+  const own=all.find(function(f){return f.endsWith('/subagents/agent-'+id+'.jsonl')});if(own)return own;
+  for(const f of all){if(f.indexOf('/subagents/')<0)continue;const m=metaOf(f);if(m.toolUseId===id)return f}
   for(const f of all){
     if(f.indexOf('/subagents/')>=0)continue;
     let raw;try{raw=fs.readFileSync(f,'utf8')}catch(e){continue}
@@ -188,24 +193,31 @@ console.log(JSON.stringify(main(process.argv[1]||'',process.argv[2]||'')));
 `.trim();
 
 export const AGENT_PROGRESS_PROBE_JS = PROBE_COMMON + String.raw`
-function main(subagentsDir,id,readFrom){
-  const file=p.join(subagentsDir,'agent-'+id+'.jsonl');
-  if(!fs.existsSync(file))return {found:false};
-  const size=fs.statSync(file).size;
-  const start=Math.min(readFrom,size);
-  const chunk=Buffer.alloc(size-start);
-  const fd=fs.openSync(file,'r');try{fs.readSync(fd,chunk,0,chunk.length,start)}finally{fs.closeSync(fd)}
-  const text=chunk.toString('utf8');
-  const completeLines=text.slice(0,text.lastIndexOf('\n')+1);
-  const toolCalls=completeLines.split('\n')
-    .filter(function(line){return line.indexOf('"tool_use"')>=0})
-    .map(parse)
-    .filter(function(entry){return entry&&entry.type==='assistant'})
-    .flatMap(function(entry){return blocks(entry).filter(function(block){return block&&block.type==='tool_use'})});
-  const lastCall=toolCalls[toolCalls.length-1];
-  return {found:true,readUpTo:start+Buffer.byteLength(completeLines),toolUses:toolCalls.length,lastTool:lastCall?cap(lastCall.name,80):''};
+function toolSummary(b){
+  const src=b.input&&typeof b.input==='object'&&!Array.isArray(b.input)?b.input:{};
+  const fields=Object.keys(src).filter(function(k){return typeof src[k]==='string'}).slice(0,${PROGRESS_INPUT_FIELDS_MAX});
+  return {name:cap(b.name,${PROGRESS_INPUT_TEXT_MAX}),input:Object.fromEntries(fields.map(function(k){return [k,cap(src[k],${PROGRESS_INPUT_TEXT_MAX})]}))};
 }
-console.log(JSON.stringify(main(process.argv[1],process.argv[2],Number(process.argv[3]))));
+function main(dir,sessionId,id,from){
+  if(!${TOOL_ID_RE}.test(id)||!${TOOL_ID_RE}.test(sessionId)||!/^[0-9]{1,15}$/.test(from))return {error:'invalid-id'};
+  const f=p.join(dir,sessionId,'subagents','agent-'+id+'.jsonl');
+  if(!fs.existsSync(f))return {found:false};
+  const start=Number(from);
+  const size=fs.statSync(f).size;
+  if(size<start)throw new Error('transcript shrank');
+  const buf=Buffer.alloc(Math.min(size-start,${PROGRESS_CHUNK_BYTES}));
+  const fd=fs.openSync(f,'r');
+  try{fs.readSync(fd,buf,0,buf.length,start)}finally{fs.closeSync(fd)}
+  const lineTooLong=buf.lastIndexOf(10)<0&&buf.length===${PROGRESS_CHUNK_BYTES};
+  const complete=lineTooLong?buf.length:buf.lastIndexOf(10)+1;
+  const tools=lineTooLong?[]:buf.subarray(0,complete).toString('utf8').split('\n')
+    .filter(function(l){return l.indexOf('tool_use')>=0})
+    .map(parse).filter(function(o){return o&&o.type==='assistant'})
+    .flatMap(function(o){return blocks(o).filter(function(b){return b&&b.type==='tool_use'})});
+  const last=tools[tools.length-1];
+  return Object.assign({found:true,offset:start+complete,toolCount:tools.length},last?{currentTool:toolSummary(last)}:{});
+}
+console.log(JSON.stringify(main(process.argv[1]||'',process.argv[2]||'',process.argv[3]||'',process.argv[4]||'')));
 `.trim();
 
 /** A probe's command. The id is validated HERE, before a command exists. PURE. */
@@ -215,10 +227,10 @@ export function buildDetailProbeScript(containerName: string, transcriptDir: str
   return `docker exec ${shQuote(containerName)} node -e ${shQuote(js)} ${shQuote(transcriptDir)} ${shQuote(id)}`;
 }
 
-export function buildAgentProgressProbeScript(containerName: string, subagentsDir: string, agentId: string, readFrom: number): string {
-  if (!TOOL_ID_RE.test(agentId)) throw new InvalidDetailIdError(`invalid agent id: ${JSON.stringify(agentId)}`);
-  if (!Number.isSafeInteger(readFrom) || readFrom < 0) throw new InvalidDetailIdError(`invalid read offset: ${readFrom}`);
-  return `docker exec ${shQuote(containerName)} node -e ${shQuote(AGENT_PROGRESS_PROBE_JS)} ${shQuote(subagentsDir)} ${shQuote(agentId)} ${readFrom}`;
+export function buildAgentProgressProbeScript(containerName: string, transcriptDir: string, sessionId: string, agentId: string, offset: number): string {
+  if (!TOOL_ID_RE.test(sessionId) || !TOOL_ID_RE.test(agentId)) throw new InvalidDetailIdError(`invalid session or agent id: ${JSON.stringify(`${sessionId}/${agentId}`)}`);
+  if (!Number.isSafeInteger(offset) || offset < 0) throw new RangeError(`invalid transcript offset: ${offset}`);
+  return `docker exec ${shQuote(containerName)} node -e ${shQuote(AGENT_PROGRESS_PROBE_JS)} ${shQuote(transcriptDir)} ${shQuote(sessionId)} ${shQuote(agentId)} ${shQuote(String(offset))}`;
 }
 
 /* ------------------------------------------------------------------ reading */
@@ -364,6 +376,26 @@ const DETAIL_PROBE_TIMEOUT_MS = 60_000;
 export async function readToolDetail(transcriptDir: string, id: string): Promise<ToolDetail> {
   const { stdout } = await hostExecutor().runScript(buildDetailProbeScript(config.runner.container, transcriptDir, id, "tool"), { timeoutMs: DETAIL_PROBE_TIMEOUT_MS });
   return parseToolDetail(stdout);
+}
+
+export type AgentProgress = { found: false } | { found: true; offset: number; toolCount: number; currentTool?: CommandAgentTool };
+
+export function parseAgentProgress(stdout: string): AgentProgress {
+  const o = asFields(lastJsonLine(stdout));
+  if (o?.found === false) return { found: false };
+  if (!o || o.found !== true || typeof o.offset !== "number" || typeof o.toolCount !== "number") {
+    throw new Error(`unexpected agent progress probe output: ${stdout.slice(0, 200)}`);
+  }
+  const tool = asFields(o.currentTool);
+  const toolName = asString(tool?.name);
+  const textInput = Object.fromEntries(Object.entries(asFields(tool?.input) ?? {}).filter((field): field is [string, string] => typeof field[1] === "string"));
+  return { found: true, offset: o.offset, toolCount: o.toolCount, ...(toolName ? { currentTool: { name: toolName, input: textInput } } : {}) };
+}
+
+export async function readAgentProgress(transcriptDir: string, sessionId: string, agentId: string, offset: number): Promise<AgentProgress> {
+  const script = buildAgentProgressProbeScript(config.runner.container, transcriptDir, sessionId, agentId, offset);
+  const { stdout } = await hostExecutor().runScript(script, { timeoutMs: DETAIL_PROBE_TIMEOUT_MS });
+  return parseAgentProgress(stdout);
 }
 
 /** Reads a subagent's timeline from the runner now. */
