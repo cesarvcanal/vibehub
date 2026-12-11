@@ -921,6 +921,23 @@ describe("sdk-driver.mjs — subagentes", () => {
     expect(after.filter((e) => e.type === "assistant_text")).toEqual([{ type: "assistant_text", text: "done 7" }]);
   });
 
+  it("o fim do ajudante de um comando de barra sai de novo antes do fim do turno, com o total de ações que ele fez", async () => {
+    const driver = await driverAfterOneTurn();
+    const from = driver.events.length;
+    driver.send({ type: "user", text: "/forky 7" });
+    await driver.waitFor((e) => e.type === "result", from);
+    const after = driver.events.slice(from);
+
+    expect(after.filter((e) => e.type === "command_agent")).toEqual([
+      { type: "command_agent", agentId: "a09fbdb6c48e2a951", status: "running", description: "/forky" },
+      { type: "command_agent", agentId: "a09fbdb6c48e2a951", status: "completed", description: "/forky" },
+      { type: "command_agent", agentId: "a09fbdb6c48e2a951", status: "completed", description: "/forky", toolCount: 1 },
+    ]);
+    const countedEnd = after.findIndex((e) => e.type === "command_agent" && "toolCount" in e);
+    expect(countedEnd).toBeGreaterThan(after.findIndex((e) => e.type === "tool_use"));
+    expect(countedEnd).toBeLessThan(after.findIndex((e) => e.type === "result"));
+  });
+
   it("o ponto de volta de um rebobinar é a última mensagem do PRINCIPAL, nunca a de um subagente", async () => {
     const driver = await driverAfterOneTurn();
     const subFrom = driver.events.length;

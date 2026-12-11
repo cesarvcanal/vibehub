@@ -826,6 +826,7 @@ function toolResultFrames(msg) {
 const taskTools = new Map();
 const runningCommandAgentDescriptions = new Map();
 const commandAgentIdsByForkedParent = new Map();
+const endedCommandAgentToolCounts = new Map();
 
 function recordCommandAgentFrame(msg) {
   if (!msg || typeof msg.task_id !== "string") return null;
@@ -843,9 +844,22 @@ function recordCommandAgentFrame(msg) {
   const endsCommand = msg.subtype === "task_notification" && description !== undefined;
   if (endsCommand) {
     runningCommandAgentDescriptions.delete(msg.task_id);
-    return { type: "command_agent", agentId: msg.task_id, status: msg.status, description };
+    const ended = { type: "command_agent", agentId: msg.task_id, status: msg.status, description };
+    endedCommandAgentToolCounts.set(msg.task_id, { ended, toolCount: 0 });
+    return ended;
   }
   return null;
+}
+
+function addCommandAgentToolUses(agentId, toolUseCount) {
+  const counted = endedCommandAgentToolCounts.get(agentId);
+  if (counted) counted.toolCount += toolUseCount;
+}
+
+function takeCountedCommandAgentEnds() {
+  const countedEnds = [...endedCommandAgentToolCounts.values()].map(({ ended, toolCount }) => ({ ...ended, toolCount }));
+  endedCommandAgentToolCounts.clear();
+  return countedEnds;
 }
 
 function remapForkedParentToolUseId(msg) {
@@ -1274,6 +1288,7 @@ async function runStream() {
         // closes it with the aborted it owes — otherwise the manager saw the card working forever.
         if (parent === null && !turnActive) turnActive = true;
         const origin = parent === null ? {} : { parentToolUseId: parent };
+        addCommandAgentToolUses(parent, msg.message.content.filter((block) => block.type === "tool_use").length);
         for (const block of msg.message.content) {
           if (block.type === "text") emit({ type: "assistant_text", text: block.text, ...origin });
           // `redacted_thinking` does not come in here on purpose: it carries no readable text (only the
@@ -1301,6 +1316,7 @@ async function runStream() {
         // In streaming input mode the CLI emits ONE result per turn and keeps running — the
         // stream stays open for the next message. Absorbed sends never produce their own result.
         if (msg.session_id) lastSessionId = msg.session_id;
+        for (const countedEnd of takeCountedCommandAgentEnds()) emit(countedEnd);
         turnActive = false;
         turnEnded();
         settleCompaction();

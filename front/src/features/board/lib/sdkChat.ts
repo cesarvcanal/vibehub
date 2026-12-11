@@ -1559,7 +1559,13 @@ export function applySdkEvent(state: SdkChatState, event: SdkEvent): SdkChatStat
         if (typeof event.description !== "string") return state;
         const agentId = event.agentId;
         const commandAgent = state.commandAgent?.agentId === agentId ? { ...state.commandAgent, status: event.status } : state.commandAgent;
-        const endedTask: AgentTask = { toolUseId: agentId, taskId: agentId, status: event.status, description: event.description };
+        const endedTask: AgentTask = {
+          toolUseId: agentId,
+          taskId: agentId,
+          status: event.status,
+          description: event.description,
+          ...(typeof event.toolCount === "number" ? { toolUses: event.toolCount } : {}),
+        };
         const alreadyDrawn = state.rows.some((row) => row.kind === "tool" && row.id === agentId);
         const withAgentRow = alreadyDrawn
           ? state

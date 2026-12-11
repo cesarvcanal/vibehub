@@ -1604,6 +1604,12 @@ describe("command_agent — o ajudante que um comando de barra roda", () => {
     expect(state.agentTasks["a884f7406c90b251c"]).toMatchObject({ status: "stopped" });
   });
 
+  it("no F5 sem as ações do ajudante, que saíram da janela do replay, o total contado no fim do turno vale", () => {
+    const state = feed([{ type: "user", text: "/code-review high 30" }, ended, { ...ended, toolCount: 41 }]);
+    expect(state.rows.filter((row) => row.kind === "tool")).toHaveLength(1);
+    expect(state.agentTasks["a884f7406c90b251c"]).toMatchObject({ status: "completed", toolUses: 41 });
+  });
+
   it("o fim que chega duas vezes não desenha o ajudante duas vezes", () => {
     expect(feed([{ type: "ready" }, ended, ended]).rows.filter((row) => row.kind === "tool")).toHaveLength(1);
   });
