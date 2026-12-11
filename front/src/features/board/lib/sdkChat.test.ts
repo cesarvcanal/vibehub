@@ -1538,6 +1538,32 @@ describe("workflow — a frota visível no chat", () => {
   });
 });
 
+describe("command_agent — o ajudante que um comando de barra roda", () => {
+  const started = { type: "command_agent", agentId: "a884f7406c90b251c", status: "running", description: "/code-review high 30", subagentType: "general-purpose", startedAt: 1_000 } as const;
+  const ended = { type: "command_agent", agentId: "a884f7406c90b251c", status: "completed", description: "/code-review" } as const;
+
+  it("o início vira o ajudante em execução, com o que a tela mostra dele", () => {
+    const state = feed([{ type: "ready" }, started]);
+    expect(state.commandAgent).toEqual({ agentId: "a884f7406c90b251c", description: "/code-review high 30", subagentType: "general-purpose", startedAt: 1_000 });
+  });
+
+  it("o fim do mesmo ajudante o tira da tela", () => {
+    expect(feed([{ type: "ready" }, started, ended]).commandAgent).toBeNull();
+  });
+
+  it("o fim de outro ajudante não tira o que está rodando", () => {
+    expect(feed([{ type: "ready" }, started, { ...ended, agentId: "outro0000000" }]).commandAgent).toMatchObject({ agentId: "a884f7406c90b251c" });
+  });
+
+  it("um ready (driver novo ou reconexão) zera — o back reenvia o vigente logo atrás", () => {
+    expect(feed([{ type: "ready" }, started, { type: "ready" }]).commandAgent).toBeNull();
+  });
+
+  it("sem agentId não entra", () => {
+    expect(feed([{ type: "ready" }, { ...started, agentId: undefined }]).commandAgent).toBeNull();
+  });
+});
+
 describe("background_tasks — o trabalho que segue depois do turno", () => {
   const bash = { id: "b1", type: "local_bash", description: "Aguarda o deploy" };
 

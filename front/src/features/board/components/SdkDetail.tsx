@@ -7,7 +7,7 @@ import { useT, type Translate } from "@/i18n";
 import { Markdown } from "@/features/board/components/ChatView";
 import { AgentTaskPanel } from "@/features/board/components/AgentTaskPanel";
 import { groupAgentTimeline, type AgentTimelineWorkBlock, type TimelineToolItem } from "@/features/board/lib/agentTimeline";
-import { toolHeadline, type AgentTask, type SdkRow, type ToolResultSummary } from "@/features/board/lib/sdkChat";
+import { toolHeadline, type AgentTask, type CommandAgent, type SdkRow, type ToolResultSummary } from "@/features/board/lib/sdkChat";
 import { hunksToRows, toolDiff } from "@/features/board/lib/toolDiff";
 import { DiffView, SyntaxText, useCodeTokens } from "@/features/board/components/DiffView";
 import {
@@ -349,12 +349,13 @@ export function FleetRow({
 interface HostProps {
   rows: readonly SdkRow[];
   tasks: Record<string, AgentTask>;
+  commandAgent: CommandAgent | null;
   stack: DetailView[];
   onStack: (stack: DetailView[]) => void;
 }
 
 /** Where the modals live: a stack (an action opened from inside a subagent goes back to it). */
-export function SdkDetailHost({ rows, tasks, stack, onStack }: HostProps) {
+export function SdkDetailHost({ rows, tasks, commandAgent, stack, onStack }: HostProps) {
   const t = useT();
   const view = stack[stack.length - 1];
   const back = stack.length > 1 ? () => onStack(stack.slice(0, -1)) : undefined;
@@ -380,7 +381,7 @@ export function SdkDetailHost({ rows, tasks, stack, onStack }: HostProps) {
         {view?.kind === "action" ? (
           <ActionView view={view} rows={rows} tasks={tasks} back={back} onNav={replace} onOpenAgent={(id) => push({ kind: "agent", id })} />
         ) : view?.kind === "agent" ? (
-          <AgentView id={view.id} rows={rows} tasks={tasks} back={back} onOpenStep={(id, seq) => push({ kind: "action", id, seq, owner: view.id })} />
+          <AgentView id={view.id} rows={rows} tasks={tasks} commandAgent={commandAgent?.agentId === view.id ? commandAgent : null} back={back} onOpenStep={(id, seq) => push({ kind: "action", id, seq, owner: view.id })} />
         ) : view?.kind === "changes" ? (
           <ChangesView rows={rows} onOpenAction={(id) => push({ kind: "action", id })} />
         ) : (
@@ -635,19 +636,26 @@ function ErrorBox({ text, label }: { text: string; label?: string }) {
 
 /* ----------------------------------------------------------- one subagent */
 
+function agentViewStatus(row: ToolRow | undefined, task: AgentTask | undefined, commandAgent: CommandAgent | null): ToolStatus {
+  if (row) return agentStatus(row, task);
+  if (task) return task.status === "running" ? "running" : task.status === "completed" ? "ok" : "error";
+  return commandAgent ? "running" : "unknown";
+}
+
 function AgentView({
-  id, rows, tasks, back, onOpenStep,
+  id, rows, tasks, commandAgent, back, onOpenStep,
 }: {
   id: string;
   rows: readonly SdkRow[];
   tasks: Record<string, AgentTask>;
+  commandAgent: CommandAgent | null;
   back?: () => void;
   onOpenStep: (id: string, seq: string[]) => void;
 }) {
   const t = useT();
   const row = rows.find((r) => r.kind === "tool" && r.id === id) as ToolRow | undefined;
   const task = tasks[id];
-  const status = row ? agentStatus(row, task) : task ? (task.status === "running" ? "running" : task.status === "completed" ? "ok" : "error") : "unknown";
+  const status = agentViewStatus(row, task, commandAgent);
   const running = status === "running";
   const visible = usePageVisible();
   const now = useNow(running && visible);
@@ -655,7 +663,7 @@ function AgentView({
   const [tab, setTab] = React.useState<"timeline" | "task" | "report">("timeline");
   const { data, loading, error } = useDetail<AgentTimelineData>("agent", { id }, id, running ? AGENT_POLL_MS : undefined);
   const timeline = data && data.found ? data : null;
-  const name = row ? agentName(row.input) : task?.description || timeline?.description || "Agent";
+  const name = row ? agentName(row.input) : task?.description || commandAgent?.description || timeline?.description || "Agent";
   const prompt = timeline?.prompt || field(row?.input, "prompt");
   const lastText = timeline ? [...timeline.items].reverse().find((i) => i.kind === "text") : undefined;
   const report = !running ? (task?.summary || (lastText && lastText.kind === "text" ? lastText.text : "")) : "";

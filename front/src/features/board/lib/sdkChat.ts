@@ -87,6 +87,7 @@ export interface SdkEvent {
     | "rewound"
     | "catalog"
     | "local_output"
+    | "command_agent"
     | "btw_answer"
     | "compaction"
     | "background_tasks"
@@ -270,6 +271,8 @@ export interface SdkEvent {
 /** One live background task (mirror of `BackgroundTaskInfo` in the back's protocol). `toolUseId` =
  *  the call that started it: that is how the tray opens the subagent (or the action). */
 export interface BackgroundTask { id: string; type: string; description: string; toolUseId?: string }
+
+export interface CommandAgent { agentId: string; description: string; subagentType?: string; startedAt?: number }
 
 /**
  * The SUMMARY of what a tool returned — mirror of the back's `ToolResultSummary`
@@ -603,6 +606,7 @@ export interface SdkChatState {
    * above the input while something is alive — the "1 background task" of Claude Code's footer.
    */
   backgroundTasks: BackgroundTask[];
+  commandAgent: CommandAgent | null;
   /**
    * THE STATE OF EACH SUBAGENT keyed by the call that started it (`agent_task`): status, counters and
    * the sentence of what it is doing now. It is what the fleet and the tray draw.
@@ -631,6 +635,7 @@ export const INITIAL_SDK_STATE: SdkChatState = {
   rows: [],
   workflowMeta: {},
   backgroundTasks: [],
+  commandAgent: null,
   agentTasks: {},
   rateLimits: {},
   accountAccessLoss: null,
@@ -1524,6 +1529,19 @@ export function applySdkEvent(state: SdkChatState, event: SdkEvent): SdkChatStat
         contextUsage: null,
       };
     }
+    case "command_agent": {
+      if (typeof event.agentId !== "string" || !event.agentId) return state;
+      if (event.status === "running") {
+        const commandAgent: CommandAgent = {
+          agentId: event.agentId,
+          description: typeof event.description === "string" ? event.description : "",
+          ...(typeof event.subagentType === "string" ? { subagentType: event.subagentType } : {}),
+          ...(typeof event.startedAt === "number" ? { startedAt: event.startedAt } : {}),
+        };
+        return { ...state, commandAgent };
+      }
+      return state.commandAgent?.agentId === event.agentId ? { ...state, commandAgent: null } : state;
+    }
     case "local_output": {
       // `/cost` and friends: answered by the CLI itself, outside any turn. Its own row, so it is
       // never mistaken for something Claude said.
@@ -1604,6 +1622,7 @@ export function applySdkEvent(state: SdkChatState, event: SdkEvent): SdkChatStat
         // current set right behind this `ready` (see `attachSocket`). Zeroing here is what prevents a
         // "rodando em segundo plano" strip hanging around after the process running it died.
         backgroundTasks: [],
+        commandAgent: null,
         // Same for the limit warning: the back resends the current one behind the `ready`; a new driver
         // (a switched account, included) does not inherit the previous account's warning.
         rateLimits: {},

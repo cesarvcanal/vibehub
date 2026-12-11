@@ -29,7 +29,7 @@ const meta = {
     const rows: SdkRow[] = [{ kind: "tool", id: "b1", name: "Bash", summary: COMMAND, input: { command: COMMAND }, result: buildResult(isError) }];
     return (
       <DetailChannelContext.Provider value={buildAnsweringChannel(isError, stderr)}>
-        <SdkDetailHost rows={rows} tasks={{}} stack={[{ kind: "action", id: "b1" }]} onStack={() => undefined} />
+        <SdkDetailHost rows={rows} tasks={{}} commandAgent={null} stack={[{ kind: "action", id: "b1" }]} onStack={() => undefined} />
       </DetailChannelContext.Provider>
     );
   },
