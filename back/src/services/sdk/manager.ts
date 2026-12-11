@@ -17,7 +17,7 @@ import { normalizeContextUsage, type ContextUsageInfo } from "./contextUsage.js"
 import { saveLastContext, type StoredContext } from "./lastContext.js";
 import { forgetCardWorkflows, lastWorkflowRuns, readAgentFeed, readWorkflowRuns, watchCardWorkflows } from "./workflow.js";
 import { InvalidWorkflowIdError, type WorkflowRun } from "./workflowProbe.js";
-import { InvalidDetailIdError, readAgentTimeline, readToolDetail } from "./detail.js";
+import { InvalidDetailIdError, readAgentProgress, readAgentTimeline, readToolDetail } from "./detail.js";
 import { readCardChanges, readCardFileDiff } from "../maestro/changes.js";
 import { mergeTaskEvent, taskSnapshot, toolResultEvent, type AgentTaskEvent, type RawTaskEvent, type RawToolResultEvent } from "./toolResult.js";
 import { isHarnessFiller } from "../chat/chat.js";
@@ -90,6 +90,15 @@ const BACKGROUND_SETTLE_MS = 15_000;
 /** How many subagents/tasks the session remembers (the oldest finished ones go first). */
 const TASKS_MAX = 200;
 
+export const COMMAND_AGENT_PROGRESS_MS = 10_000;
+const COMMAND_AGENT_PROGRESS_FAILURES_MAX = 3;
+
+interface CommandAgentWatch {
+  agentId: string;
+  failures: number;
+  timer?: NodeJS.Timeout;
+}
+
 /**
  * THE RESUME HAS TO TAKE. The CLI coming back from a dead process with background work first opens
  * a turn of ITS OWN — the notification that the task died — and closes it with an empty
@@ -137,6 +146,7 @@ export interface DriverSession {
    * resent to whoever connects; only the END goes into the history.
    */
   tasks: Map<string, AgentTaskEvent>;
+  commandAgentWatch?: CommandAgentWatch;
   /**
    * The last plan limit warning PER WINDOW (`five_hour`, `seven_day`, …), as the CLI emitted it.
    * Session state: resent to whoever connects later, never recorded.
@@ -673,6 +683,7 @@ function clearSessionTimers(session: DriverSession): void {
   clearTimeout(session.backgroundSettleTimer);
   clearTimeout(session.resumeWatch?.timer);
   clearTimeout(session.apiRetry?.timer);
+  clearTimeout(session.commandAgentWatch?.timer);
 }
 
 function clearIdleTimer(session: DriverSession): void {
@@ -768,6 +779,7 @@ function applyDriverEvent(session: DriverSession, event: DriverEvent): void {
   // side as "it finished" (production, 2026-10-02). The journal probe starts here, at the instant
   // of the call, and closes on its own (see services/sdk/workflow.ts): it is what feeds the panel.
   if (event.type === "tool_use" && event.name === "Workflow") startWorkflowWatch(session);
+  if (event.type === "command_agent") startCommandAgentWatch(session, event.id);
   if (event.type === "tool_result") {
     // The RAW result (capped text + structured) becomes the line's SUMMARY; the raw one does not leave here.
     event = toolResultEvent(event as RawToolResultEvent) as unknown as DriverEvent;
@@ -1071,6 +1083,39 @@ function startWorkflowWatch(session: DriverSession): void {
     watchers: () => session.sockets.size + (Date.now() - (session.fleetViewedAt ?? 0) < FLEET_VIEWER_TTL_MS ? 1 : 0),
     publish: (run) => broadcast(session, { type: "workflow_progress", ...run }),
   });
+}
+
+function startCommandAgentWatch(session: DriverSession, agentId: string): void {
+  clearTimeout(session.commandAgentWatch?.timer);
+  const watch: CommandAgentWatch = { agentId, failures: 0 };
+  session.commandAgentWatch = watch;
+  scheduleCommandAgentProgress(session, watch);
+}
+
+function scheduleCommandAgentProgress(session: DriverSession, watch: CommandAgentWatch): void {
+  watch.timer = setTimeout(() => void readCommandAgentProgress(session, watch), COMMAND_AGENT_PROGRESS_MS);
+  watch.timer.unref?.();
+}
+
+async function readCommandAgentProgress(session: DriverSession, watch: CommandAgentWatch): Promise<void> {
+  const isRunning = () => session.commandAgentWatch === watch && !session.closed && session.tasks.get(watch.agentId)?.status === "running";
+  if (!isRunning()) return;
+  if (session.sockets.size > 0 && session.transcriptDir) {
+    try {
+      const progress = await readAgentProgress(session.transcriptDir, watch.agentId);
+      watch.failures = 0;
+      if (progress.found && isRunning()) {
+        applyDriverEvent(session, { type: "task_progress", taskId: watch.agentId, toolUseId: watch.agentId, toolUses: progress.toolUses, lastTool: progress.lastTool });
+      }
+    } catch (err) {
+      watch.failures += 1;
+      if (watch.failures >= COMMAND_AGENT_PROGRESS_FAILURES_MAX) {
+        logger.warn({ card: session.label, agentId: watch.agentId, detail: (err as Error).message }, "slash command subagent progress probe kept failing — no more live counter for it");
+        return;
+      }
+    }
+  }
+  scheduleCommandAgentProgress(session, watch);
 }
 
 export function watchCardFleet(cardId: string): WorkflowRun[] {

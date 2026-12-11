@@ -4,11 +4,13 @@ import { appendFile, mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  AGENT_PROGRESS_PROBE_JS,
   AGENT_TIMELINE_PROBE_JS,
   DETAIL_TEXT_MAX,
   InvalidDetailIdError,
   TOOL_DETAIL_PROBE_JS,
   buildDetailProbeScript,
+  parseAgentProgress,
   parseAgentTimeline,
   parseToolDetail,
 } from "./detail.js";
@@ -159,6 +161,24 @@ describe("linha do tempo de um subagente", () => {
     await writeFile(join(sub, "agent-a884f7406c90b251c.meta.json"), JSON.stringify({ agentType: "general-purpose", requestShape: "foreground", requestNonInteractive: true }));
     const tl = parseAgentTimeline(probe(AGENT_TIMELINE_PROBE_JS, "a884f7406c90b251c"));
     expect(tl).toMatchObject({ found: true, agentId: "a884f7406c90b251c", agentType: "general-purpose", prompt: "Review target: `30`", toolCount: 1 });
+  });
+});
+
+describe("andamento de um subagente, lido do transcript dele", () => {
+  it("conta as ações e diz a última ferramenta", () => {
+    expect(parseAgentProgress(probe(AGENT_PROGRESS_PROBE_JS, "a0abc123"))).toEqual({ found: true, toolUses: 2, lastTool: "Bash" });
+  });
+
+  it("subagente sem transcript: não achou", () => {
+    expect(parseAgentProgress(probe(AGENT_PROGRESS_PROBE_JS, "a0ffff00"))).toEqual({ found: false });
+  });
+
+  it("saída torta vira não achou", () => {
+    expect(parseAgentProgress("Error: docker exec falhou")).toEqual({ found: false });
+  });
+
+  it("id torto nunca vira comando", () => {
+    expect(() => buildDetailProbeScript("vibehub-runner", dir, "a0abc; rm -rf /", "progress")).toThrow(InvalidDetailIdError);
   });
 });
 
