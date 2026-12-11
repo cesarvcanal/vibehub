@@ -227,10 +227,7 @@ export function query({ prompt, options }) {
         continue;
       }
       if (text === "/forky 7") {
-        // UM SLASH COMMAND QUE RODA NUM SUBAGENTE (skill com context: fork, o /code-review), como o CLI
-        // 2.1.300 do SDK 0.3.300 o emite (medido em 2026-12-11): o task_started SEM tool_use_id e marcado
-        // ambient, e as mensagens do subagente só no fim, todas juntas, com um parent_tool_use_id que não
-        // é chamada.
+        // external: CLI 2.1.300 (SDK 0.3.300), measured 2026-12-11: a forked slash command's task_started has no tool_use_id and is ambient; its messages arrive at the end with parent_tool_use_id "forked-command-<name>".
         yield { type: "system", subtype: "task_started", task_id: "a09fbdb6c48e2a951", description: "/forky", subagent_type: "general-purpose", task_type: "local_agent", is_backgrounded: false, spawn_depth: 1, skip_transcript: true, ambient: true, session_id: SESSION };
         yield { type: "system", subtype: "task_notification", task_id: "a09fbdb6c48e2a951", status: "completed", summary: "/forky", skip_transcript: true, ambient: true, session_id: SESSION };
         yield { type: "assistant", uuid: "a-fork-child", parent_tool_use_id: "forked-command-forky", session_id: SESSION, message: { content: [
@@ -244,7 +241,6 @@ export function query({ prompt, options }) {
         continue;
       }
       if (text === "/plain") {
-        // UM SLASH COMMAND SEM SUBAGENTE: nenhuma tarefa, só a resposta.
         yield { type: "assistant", uuid: "a-plain", parent_tool_use_id: null, session_id: SESSION, message: { content: [{ type: "text", text: "feito" }] } };
         yield { type: "result", subtype: "success", session_id: SESSION, result: "ok" };
         continue;

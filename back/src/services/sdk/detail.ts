@@ -190,17 +190,18 @@ console.log(JSON.stringify(main(process.argv[1]||'',process.argv[2]||'')));
 export const AGENT_PROGRESS_PROBE_JS = PROBE_COMMON + String.raw`
 function main(dir,id){
   if(!${TOOL_ID_RE}.test(id))return {error:'invalid-id'};
-  const f=sessions(dir).find(function(x){return x.indexOf('/subagents/')>=0&&agentOfFile(x)===id});
-  let raw;try{raw=f?fs.readFileSync(f,'utf8'):''}catch(e){raw=''}
+  const agentFile=sessions(dir).find(function(file){return file.indexOf('/subagents/')>=0&&agentOfFile(file)===id});
+  const raw=agentFile?readTextOrEmpty(agentFile):'';
   if(!raw)return {found:false};
-  let toolUses=0,lastTool='';
-  for(const l of raw.split('\n')){
-    if(l.indexOf('"tool_use"')<0)continue;
-    const o=parse(l);if(!o||o.type!=='assistant')continue;
-    for(const b of blocks(o))if(b&&b.type==='tool_use'){toolUses++;lastTool=cap(b.name,80)}
-  }
-  return {found:true,toolUses:toolUses,lastTool:lastTool};
+  const toolCalls=raw.split('\n')
+    .filter(function(line){return line.indexOf('"tool_use"')>=0})
+    .map(parse)
+    .filter(function(entry){return entry&&entry.type==='assistant'})
+    .flatMap(function(entry){return blocks(entry).filter(function(block){return block&&block.type==='tool_use'})});
+  const lastCall=toolCalls[toolCalls.length-1];
+  return {found:true,toolUses:toolCalls.length,lastTool:lastCall?cap(lastCall.name,80):''};
 }
+function readTextOrEmpty(file){try{return fs.readFileSync(file,'utf8')}catch(e){return ''}}
 console.log(JSON.stringify(main(process.argv[1]||'',process.argv[2]||'')));
 `.trim();
 
@@ -367,9 +368,9 @@ export async function readAgentTimeline(transcriptDir: string, toolUseId: string
 export type AgentProgress = { found: false } | { found: true; toolUses: number; lastTool: string };
 
 export function parseAgentProgress(stdout: string): AgentProgress {
-  const o = asFields(lastJsonLine(stdout));
-  if (!o || o.found !== true || typeof o.toolUses !== "number") return { found: false };
-  return { found: true, toolUses: o.toolUses, lastTool: asString(o.lastTool) };
+  const probeOutput = asFields(lastJsonLine(stdout));
+  if (!probeOutput || probeOutput.found !== true || typeof probeOutput.toolUses !== "number") return { found: false };
+  return { found: true, toolUses: probeOutput.toolUses, lastTool: asString(probeOutput.lastTool) };
 }
 
 export async function readAgentProgress(transcriptDir: string, agentId: string): Promise<AgentProgress> {
