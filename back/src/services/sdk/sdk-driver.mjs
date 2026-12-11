@@ -852,8 +852,8 @@ function recordCommandAgentFrame(msg) {
 }
 
 function addCommandAgentToolCount(agentId, toolCount) {
-  const endedCommandAgent = endedCommandAgents.get(agentId);
-  if (endedCommandAgent) endedCommandAgent.toolCount += toolCount;
+  const countedCommandAgent = endedCommandAgents.get(agentId);
+  if (countedCommandAgent) countedCommandAgent.toolCount += toolCount;
 }
 
 function takeCountedCommandAgentEnds() {
