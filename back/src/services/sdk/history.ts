@@ -136,6 +136,7 @@ export function replayableHistoryEvent(event: HistoryEvent): boolean {
       return !(event as { parentToolUseId?: unknown }).parentToolUseId && "toolResult" in event;
     // A subagent's END (completed, failed, stopped), so its card settles after the F5.
     case "agent_task":
+    case "command_agent":
       return (event as { status?: unknown }).status !== "running";
     case "permission":
       return typeof (event as { id?: unknown }).id === "string";

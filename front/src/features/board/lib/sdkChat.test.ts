@@ -1539,19 +1539,19 @@ describe("workflow — a frota visível no chat", () => {
 });
 
 describe("command_agent — o ajudante que um comando de barra roda", () => {
-  const started = { type: "command_agent", agentId: "a884f7406c90b251c", status: "running", description: "/code-review high 30", startedAt: 1_000 } as const;
+  const started = { type: "command_agent", agentId: "a884f7406c90b251c", status: "running", description: "/code-review", startedAt: 1_000 } as const;
   const progressed = { ...started, toolCount: 3, currentTool: { name: "Read", input: { file_path: "/w/a.ts" } } } as const;
-  const ended = { type: "command_agent", agentId: "a884f7406c90b251c", status: "completed" } as const;
+  const ended = { type: "command_agent", agentId: "a884f7406c90b251c", status: "completed", description: "/code-review" } as const;
 
   it("o início vira o ajudante em execução, e cada progresso do servidor o substitui inteiro", () => {
-    expect(feed([{ type: "ready" }, started]).commandAgent).toEqual({ agentId: "a884f7406c90b251c", status: "running", description: "/code-review high 30", startedAt: 1_000 });
+    expect(feed([{ type: "ready" }, started]).commandAgent).toEqual({ agentId: "a884f7406c90b251c", status: "running", description: "/code-review", startedAt: 1_000 });
     expect(feed([{ type: "ready" }, started, progressed]).commandAgent).toEqual({
-      agentId: "a884f7406c90b251c", status: "running", description: "/code-review high 30", startedAt: 1_000, toolCount: 3, currentTool: { name: "Read", input: { file_path: "/w/a.ts" } },
+      agentId: "a884f7406c90b251c", status: "running", description: "/code-review", startedAt: 1_000, toolCount: 3, currentTool: { name: "Read", input: { file_path: "/w/a.ts" } },
     });
   });
 
   it("o fim do mesmo ajudante guarda como ele terminou, com o nome, para a linha do tempo aberta", () => {
-    expect(feed([{ type: "ready" }, progressed, { ...ended, status: "stopped" }]).commandAgent).toMatchObject({ status: "stopped", description: "/code-review high 30", toolCount: 3 });
+    expect(feed([{ type: "ready" }, progressed, { ...ended, status: "stopped" }]).commandAgent).toMatchObject({ status: "stopped", description: "/code-review", toolCount: 3 });
   });
 
   it("o fim de outro ajudante não mexe no que está rodando", () => {
@@ -1579,6 +1579,43 @@ describe("command_agent — o ajudante que um comando de barra roda", () => {
 
   it("o aviso de que o acompanhamento parou entra no ajudante", () => {
     expect(feed([{ type: "ready" }, { ...progressed, updatesStopped: true }]).commandAgent).toMatchObject({ updatesStopped: true, toolCount: 3 });
+  });
+
+  it("terminado, o ajudante vira a linha de subagente logo depois do comando, e o que ele fez fica debaixo dele", () => {
+    const state = feed([
+      { type: "ready" },
+      { type: "user", text: "/code-review high 30" },
+      started,
+      ended,
+      { type: "tool_use", id: "c1", name: "Bash", input: { command: "git diff" }, parentToolUseId: "a884f7406c90b251c" },
+    ]);
+    expect(state.rows.map((row) => [row.kind, row.id, row.kind === "tool" ? row.parent : undefined])).toEqual([
+      ["user", expect.any(String), undefined],
+      ["tool", "a884f7406c90b251c", undefined],
+      ["tool", "c1", "a884f7406c90b251c"],
+    ]);
+    expect(state.rows[1]).toMatchObject({ name: "Agent", input: { description: "/code-review" } });
+    expect(state.agentTasks["a884f7406c90b251c"]).toEqual({ toolUseId: "a884f7406c90b251c", taskId: "a884f7406c90b251c", status: "completed", description: "/code-review" });
+  });
+
+  it("no F5, o fim gravado sozinho redesenha o ajudante terminado na conversa", () => {
+    const state = feed([{ type: "user", text: "/code-review high 30" }, { ...ended, status: "stopped" }]);
+    expect(state.rows.map((row) => [row.kind, row.kind === "tool" ? row.name : undefined])).toEqual([["user", undefined], ["tool", "Agent"]]);
+    expect(state.agentTasks["a884f7406c90b251c"]).toMatchObject({ status: "stopped" });
+  });
+
+  it("no F5 sem as ações do ajudante, que saíram da janela do replay, o total contado no fim do turno vale", () => {
+    const state = feed([{ type: "user", text: "/code-review high 30" }, ended, { ...ended, toolCount: 41 }]);
+    expect(state.rows.filter((row) => row.kind === "tool")).toHaveLength(1);
+    expect(state.agentTasks["a884f7406c90b251c"]).toMatchObject({ status: "completed", toolUses: 41 });
+  });
+
+  it("o fim que chega duas vezes não desenha o ajudante duas vezes", () => {
+    expect(feed([{ type: "ready" }, ended, ended]).rows.filter((row) => row.kind === "tool")).toHaveLength(1);
+  });
+
+  it("fim sem o comando não entra", () => {
+    expect(feed([{ type: "ready" }, { ...ended, description: undefined } as never]).rows).toEqual([]);
   });
 });
 

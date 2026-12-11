@@ -2776,8 +2776,8 @@ describe("background_tasks — o trabalho que segue depois do turno", () => {
   });
 
   describe("ajudante de um comando de barra (/code-review): estado da sessão enquanto roda", () => {
-    const started = { type: "command_agent", agentId: "a884f7406c90b251c", status: "running", description: "/code-review high 30" };
-    const ended = { type: "command_agent", agentId: "a884f7406c90b251c", status: "completed" };
+    const started = { type: "command_agent", agentId: "a884f7406c90b251c", status: "running", description: "/code-review" };
+    const ended = { type: "command_agent", agentId: "a884f7406c90b251c", status: "completed", description: "/code-review" };
     const commandAgentFrames = (socket: ReturnType<typeof fakeSocket>): unknown[] =>
       socket.sent.map((raw) => JSON.parse(raw) as { type: string }).filter((frame) => frame.type === "command_agent");
 
@@ -2816,8 +2816,24 @@ describe("background_tasks — o trabalho que segue depois do turno", () => {
       expect(commandAgentFrames(late)).toEqual([]);
     });
 
-    it("nunca vai para a conversa gravada", () => {
+    it("rodando, nunca vai para a conversa gravada; o fim vai, para o F5 redesenhar o ajudante", () => {
       expect(replayableHistoryEvent(started as never)).toBe(false);
+      expect(replayableHistoryEvent(ended as never)).toBe(true);
+    });
+
+    it("o fim sai e fica gravado sem a contagem do vigia, que para de contar antes das últimas ações", async () => {
+      const session = followedSession();
+      const open = fakeSocket();
+      attachSocket(session, open as never);
+      spawned[0]!.stdout.emit("data", line(started));
+      await vi.advanceTimersByTimeAsync(COMMAND_AGENT_POLL_MS);
+      spawned[0]!.stdout.emit("data", line(ended));
+
+      expect(commandAgentFrames(open).at(-1)).toEqual(ended);
+      await vi.waitFor(async () => expect((await readHistory(CARD)).filter((event) => event.type === "command_agent")).toEqual([expect.objectContaining(ended)]));
+      const [recordedEnd] = (await readHistory(CARD)).filter((event) => event.type === "command_agent");
+      expect(recordedEnd).not.toHaveProperty("toolCount");
+      expect(recordedEnd).not.toHaveProperty("startedAt");
     });
 
     it("o fim de outro ajudante não tira o que está rodando de quem conecta depois", () => {
