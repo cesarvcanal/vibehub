@@ -17,11 +17,13 @@ Cada etapa usa a sua skill (seção 3) e só termina quando o critério dela est
 2. **Diagnosticar ou desenhar.** Bug: pronto quando há um comando que reproduz a falha e a causa está provada. Feature: pronto quando o caminho foi aprovado pelo usuário. Tela nova ou redesenho: pronto quando o protótipo foi aprovado, antes do React; mudança de layout numa tela existente segue a linha dela no mapa (seção 3).
 3. **Planejar** a tarefa de várias etapas. Pronto quando cada etapa tem o arquivo, o teste e o critério dela.
 4. **Implementar em TDD.** Pronto quando cada mudança de comportamento tem um teste visto vermelho antes do verde (AGENTS.md §11), e a §11 ("Antes do primeiro helper de teste") foi seguida antes do primeiro helper.
-5. **Antes de cada arquivo novo**, confira os três pontos: a pasta é a da área no mapa (AGENTS.md §4); o nome do arquivo segue a §2; o termo novo passou pelo `grep` da §2.
+5. **Antes de criar ou editar um arquivo**, abra as seções do AGENTS.md que o trecho toca e confronte cada linha nova com elas. Arquivo novo ou tocado: a pasta é a do tipo e da área (AGENTS.md §4), o nome é `<nome>.<tipo>` da tabela da §2, e o que a unidade de toque obriga (§1, "Trecho tocado, trecho auditado") entra no mesmo PR. Antes de escrever uma regra, um predicado ou um helper de teste, o `grep` acha o que já existe (§2, §4).
 6. **Antes de cada commit**: `npm run lint:changed` verde e a mensagem pela §14 ("Commits"). Os hooks do `.claude/settings.json` rodam o mesmo lint depois de cada Edit e Write, antes do `git commit` e no fim do turno com mudança na worktree, e barram enquanto ele estiver vermelho; o erro que aparece depois de uma edição se corrige antes da próxima. O hook do `git commit` roda antes da mensagem existir e por isso pula os títulos (`--skip-commit-titles`): título fora da §14 aparece no lint seguinte e se corrige com `git commit --amend` enquanto o commit não foi enviado.
-7. **Fechamento** (seção 5). Pronto quando cada achado confirmado foi corrigido ou registrado conforme a severidade.
-8. **Verificar** com o `verify:changed` (AGENTS.md §11, "Rodar testes no runner", passo 2), depois de aplicar o que a revisão achou. Pronto quando ele rodou verde nesta sessão, no último commit.
-9. **Entregar** (seção 6).
+7. **Auditar e simplificar** (seção 5, passos 1 e 2). Pronto quando a §13 do AGENTS.md foi percorrida item por item sobre o diff e a simplificação foi aplicada.
+8. **Verificar** com o `verify:changed` (AGENTS.md §11, "Rodar testes no runner", passo 2). Pronto quando ele rodou verde nesta sessão, no último commit.
+9. **Abrir o PR** (seção 6), sem `authorized`.
+10. **Code review em card separado** (seção 5, passo 3). Pronto quando cada achado foi corrigido com o teste ou aceito pelo usuário como pendência.
+11. **Merge** (seção 6), só com o aval do usuário.
 
 ## 3. Skill é a retroescavadeira: use sempre
 
@@ -57,9 +59,9 @@ Fazer na mão o que uma skill instalada faz é cavar uma vala com as mãos com a
 | Modernizar código legado | subagente `code-refactoring:legacy-modernizer` |
 | **Verificar e revisar** | |
 | Antes de afirmar pronto, passando ou corrigido | `superpowers:verification-before-completion` |
-| Revisão agnóstica do que escreveu, antes de entregar | Seção 5 deste arquivo |
+| Auditar o próprio diff antes de abrir o PR | Seção 5 deste arquivo, passo 1 |
 | Achar bug no diff ou num PR | `/code-review` (o nível `ultra`, faturado, só a pedido do usuário) |
-| Code review do diff antes de entregar (seção 5), em dois eixos: padrões e spec | `mattpocock-skills:code-review` |
+| Code review do PR aberto, antes do merge (seção 5, passo 3) | `vibehub_review_start` (card revisor separado) |
 | Recebeu review (pessoa ou bot) | `superpowers:receiving-code-review` |
 | Segurança das mudanças pendentes | `security-review` |
 | **Documentação** | |
@@ -74,9 +76,15 @@ Fazer na mão o que uma skill instalada faz é cavar uma vala com as mãos com a
 - **Saída de subagente é candidata, não verdade:** confira no working tree o que ele relatou e escreveu; ressalva do tipo "não auditei X" se resolve abrindo o X.
 - **Paralelismo é multi-dispatch seu:** vários agentes numa única mensagem, cada um dono de um pacote. A profundidade 2 (`CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH` no `.claude/settings.json`) serve para um subagente ler ou pesquisar, não para paralelizar escrita: dois agentes na mesma working tree sobrescrevem um ao outro em silêncio. Trabalho que precisa de branch própria vai para outro card (`vibehub_send_to_terminal`).
 
-## 5. Fechamento: revisão agnóstica
+## 5. Fechamento: auditoria, simplificação e revisão separada
 
-É o passo 8 da AGENTS.md §12, antes da entrega, sem esperar ser mandado. Cada revisor recebe só este prompt e o pedido da etapa, sem justificativa nem lista de foco: quem escreveu não escolhe onde o revisor olha.
+São os passos 5 e 8 da AGENTS.md §12, sem esperar ser mandado. Quem escreveu audita o próprio diff, mas não julga a revisão: o code review roda em outro card, sem esta conversa.
+
+1. **Auditoria:** percorra a §13 do AGENTS.md item por item sobre `git diff origin/main...HEAD`, com o `grep` de cada predicado, helper e tipo que o diff escreveu, e corrija o que ela acusar. A mesma lista vira a seção "Conformidade" do PR.
+2. **Simplificação:** subagente `code-simplifier:code-simplifier`, que recebe só o prompt abaixo e o pedido de confrontar cada trecho com as regras e aplicar o que simplifica sem mudar comportamento. Confira o que ele escreveu e rode o lint e os testes do recorte.
+3. **Code review em card separado**, com o PR aberto: `vibehub_review_start` com o revisor que o usuário indicar (sem indicação, pergunte quem revisa). O revisor recebe o diff, o PR e o AGENTS.md, sem esta conversa; a IA do autor corrige cada achado com o teste que o prova, e achado que viola regra escrita só se fecha corrigido ou como pendência aceita pelo usuário (AGENTS.md §14, "Como revisar um PR"). O vibehub mergeia sozinho quando a revisão termina pronta e sem nada aberto, em nome de quem mergeia: diga isso ao usuário ao pedir quem revisa.
+
+O prompt do subagente de simplificação, sem justificativa nem lista de foco (quem escreveu não escolhe onde o revisor olha):
 
 ```text
 Revise a branch atual contra o AGENTS.md da raiz do repositório.
@@ -86,11 +94,8 @@ O relatório segue "Como relatar" (§12 do AGENTS.md) e abre com a lista abaixo 
 <pedido da etapa, abaixo, como lista de tarefas>
 ```
 
-1. **Simplificação:** subagente `code-simplifier:code-simplifier`, com o pedido de confrontar cada trecho com as regras e aplicar o que simplifica sem mudar comportamento. Confira o que ele escreveu e rode o lint e os testes do recorte.
-2. **Code review**, depois da simplificação: a skill `mattpocock-skills:code-review`, com `origin/main` como ponto fixo. Ela despacha dois revisores sem o seu contexto, em paralelo: **padrões**, com o AGENTS.md como fonte de padrões, e **spec**, com o que o autor afirma (a descrição do PR, ou as mensagens dos commits quando o PR ainda não existe) como spec; nenhum rastreador de issues entra. Cada um recebe o prompt acima e o pedido de seguir "Como revisar um PR" (AGENTS.md §14), não mexer no working tree e entregar os achados com severidade, que valem sobre o formato e o limite de palavras da skill. A `description` de cada despacho nomeia o eixo ("Code review · padrões", "Code review · spec"). Os revisores usam o shell para `git`, lint e testes existentes; o teste novo que provaria um achado eles descrevem, e você escreve e roda. Você junta os dois relatórios, cada eixo na sua seção como a skill manda, e fecha com um veredito só: **não apto** se qualquer eixo tem achado que bloqueia ou decisão em aberto.
-3. Cada achado se confere na fonte e segue a severidade (AGENTS.md §14), em commit próprio quando se corrige.
-
 ## 6. Entrega
 
 - Dentro de um card do vibehub, a entrega é o `vibehub_deliver`: push, PR, o `verify:changed` no runner (vermelho, o merge é recusado) e merge quando autorizado. O `git push` direto do card sai com a credencial de quem deu a ordem (AGENTS.md §10), a mesma do deliver, e serve para empurrar a correção de um PR que já existe; um 403 nele quer dizer que essa conta não alcança o repositório: avise, nunca troque de credencial. Fora do runner, "Como publicar" (AGENTS.md §14) com o `gh`.
+- **O merge sai pelo `vibehub_deliver` ou pela própria revisão**, nunca pelo botão do GitHub: só assim o título do merge leva o Gitmoji e a verificação roda no commit que entra.
 - **`authorized: true` só com o aval explícito do usuário na conversa** (merge na branch que publica é deploy, AGENTS.md §12) e com os Pontos de atenção do PR relidos: pendência que bloqueia sem o aval registrado (AGENTS.md §14) segue sem `authorized`.
