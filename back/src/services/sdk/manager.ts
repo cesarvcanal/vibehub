@@ -17,7 +17,7 @@ import { normalizeContextUsage, type ContextUsageInfo } from "./contextUsage.js"
 import { saveLastContext, type StoredContext } from "./lastContext.js";
 import { forgetCardWorkflows, lastWorkflowRuns, readAgentFeed, readWorkflowRuns, watchCardWorkflows } from "./workflow.js";
 import { InvalidWorkflowIdError, type WorkflowRun } from "./workflowProbe.js";
-import { InvalidDetailIdError, readAgentTimeline, readToolDetail } from "./detail.js";
+import { InvalidDetailIdError, readAgentProgress, readAgentTimeline, readToolDetail } from "./detail.js";
 import { startCommandAgentWatch, type CommandAgentWatch } from "./commandAgentWatch.js";
 import { readCardChanges, readCardFileDiff } from "../maestro/changes.js";
 import { mergeTaskEvent, taskSnapshot, toolResultEvent, type AgentTaskEvent, type RawTaskEvent, type RawToolResultEvent } from "./toolResult.js";
@@ -1077,14 +1077,13 @@ function workflowDirs(session: Pick<DriverSession, "transcriptDir" | "lastSessio
 
 const FLEET_VIEWER_TTL_MS = 15_000;
 
-/** Turns on this card's fleet probe (idempotent — see `watchCardWorkflows`). */
 function startFollowingCommandAgent(session: DriverSession, agent: RunningCommandAgentEvent): void {
   session.commandAgentWatch?.stop();
   const transcriptDir = session.transcriptDir;
   if (!transcriptDir) return;
   session.commandAgentWatch = startCommandAgentWatch(agent.agentId, {
     label: session.label,
-    readTimeline: (agentId) => readAgentTimeline(transcriptDir, agentId),
+    readProgress: (agentId) => readAgentProgress(transcriptDir, agentId),
     watchers: () => session.sockets.size,
     publish: (progress) => {
       if (session.runningCommandAgent?.agentId !== agent.agentId) return;
@@ -1094,6 +1093,7 @@ function startFollowingCommandAgent(session: DriverSession, agent: RunningComman
   });
 }
 
+/** Turns on this card's fleet probe (idempotent — see `watchCardWorkflows`). */
 function startWorkflowWatch(session: DriverSession): void {
   watchCardWorkflows(session.cardId, {
     label: session.label,

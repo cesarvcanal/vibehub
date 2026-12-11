@@ -264,7 +264,7 @@ export interface KeywordEffortReplacedEvent { type: "keyword_effort_replaced" }
  */
 export interface LocalOutputEvent { type: "local_output"; text: string }
 export interface CommandAgentTool { name: string; input: Record<string, string> }
-export interface RunningCommandAgentEvent { type: "command_agent"; agentId: string; status: "running"; description: string; startedAt?: number; toolCount?: number; currentTool?: CommandAgentTool }
+export interface RunningCommandAgentEvent { type: "command_agent"; agentId: string; status: "running"; description: string; startedAt?: number; toolCount?: number; currentTool?: CommandAgentTool; updatesStopped?: true }
 export type CommandAgentEvent =
   | RunningCommandAgentEvent
   | { type: "command_agent"; agentId: string; status: Exclude<AgentTaskEvent["status"], "running"> };

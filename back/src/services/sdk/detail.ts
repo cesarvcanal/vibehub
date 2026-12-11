@@ -2,6 +2,7 @@ import { config } from "../../config/env.js";
 import { hostExecutor, shQuote } from "../../runtime/host.js";
 import { asFields, asInstant, asString, lastJsonLine } from "./fields.js";
 import { summarizeToolResult, type ToolResultSummary } from "./toolResult.js";
+import type { CommandAgentTool } from "./protocol.js";
 
 /**
  * THE ON-DEMAND DETAIL — what opens when someone clicks an action or a subagent.
@@ -30,6 +31,7 @@ const DETAIL_INPUT_MAX = 60_000;
 const THINKING_MAX = 6_000;
 const TIMELINE_ITEMS_MAX = 400;
 const TIMELINE_TAIL_BYTES = 4 * 1024 * 1024;
+const PROGRESS_INPUT_TEXT_MAX = 300;
 
 const PROBE_COMMON = String.raw`
 const fs=require('fs'),p=require('path');
@@ -188,11 +190,34 @@ function main(dir,id){
 console.log(JSON.stringify(main(process.argv[1]||'',process.argv[2]||'')));
 `.trim();
 
+export const AGENT_PROGRESS_PROBE_JS = PROBE_COMMON + String.raw`
+function main(dir,id){
+  if(!${TOOL_ID_RE}.test(id))return {error:'invalid-id'};
+  const f=sessions(dir).find(function(x){return x.endsWith('/subagents/agent-'+id+'.jsonl')});if(!f)return {found:false};
+  let raw;try{raw=fs.readFileSync(f,'utf8')}catch(e){return {found:false}}
+  let toolCount=0,last=null;
+  for(const l of raw.split('\n')){
+    if(l.indexOf('tool_use')<0)continue;
+    const o=parse(l);if(!o||o.type!=='assistant')continue;
+    for(const b of blocks(o))if(b&&b.type==='tool_use'){toolCount++;last=b}
+  }
+  const out={found:true,toolCount:toolCount};
+  if(last){
+    const src=last.input&&typeof last.input==='object'?last.input:{},input={};
+    for(const k in src)if(typeof src[k]==='string')input[k]=cap(src[k],${PROGRESS_INPUT_TEXT_MAX});
+    out.currentTool={name:cap(last.name,${PROGRESS_INPUT_TEXT_MAX}),input:input};
+  }
+  return out;
+}
+console.log(JSON.stringify(main(process.argv[1]||'',process.argv[2]||'')));
+`.trim();
+
+const PROBES = { tool: TOOL_DETAIL_PROBE_JS, agent: AGENT_TIMELINE_PROBE_JS, progress: AGENT_PROGRESS_PROBE_JS } as const;
+
 /** A probe's command. The id is validated HERE, before a command exists. PURE. */
-export function buildDetailProbeScript(containerName: string, transcriptDir: string, id: string, which: "tool" | "agent"): string {
+export function buildDetailProbeScript(containerName: string, transcriptDir: string, id: string, which: keyof typeof PROBES): string {
   if (!TOOL_ID_RE.test(id)) throw new InvalidDetailIdError(`invalid tool use id: ${JSON.stringify(id)}`);
-  const js = which === "tool" ? TOOL_DETAIL_PROBE_JS : AGENT_TIMELINE_PROBE_JS;
-  return `docker exec ${shQuote(containerName)} node -e ${shQuote(js)} ${shQuote(transcriptDir)} ${shQuote(id)}`;
+  return `docker exec ${shQuote(containerName)} node -e ${shQuote(PROBES[which])} ${shQuote(transcriptDir)} ${shQuote(id)}`;
 }
 
 /* ------------------------------------------------------------------ reading */
@@ -338,6 +363,26 @@ const DETAIL_PROBE_TIMEOUT_MS = 60_000;
 export async function readToolDetail(transcriptDir: string, id: string): Promise<ToolDetail> {
   const { stdout } = await hostExecutor().runScript(buildDetailProbeScript(config.runner.container, transcriptDir, id, "tool"), { timeoutMs: DETAIL_PROBE_TIMEOUT_MS });
   return parseToolDetail(stdout);
+}
+
+export interface AgentProgress { found: boolean; toolCount?: number; currentTool?: CommandAgentTool }
+
+export function parseAgentProgress(stdout: string): AgentProgress {
+  const o = asFields(lastJsonLine(stdout));
+  if (!o || o.found !== true) return { found: false };
+  const tool = asFields(o.currentTool);
+  const toolName = asString(tool?.name);
+  const textInput = Object.fromEntries(Object.entries(asFields(tool?.input) ?? {}).filter((field): field is [string, string] => typeof field[1] === "string"));
+  return {
+    found: true,
+    ...(typeof o.toolCount === "number" ? { toolCount: o.toolCount } : {}),
+    ...(toolName ? { currentTool: { name: toolName, input: textInput } } : {}),
+  };
+}
+
+export async function readAgentProgress(transcriptDir: string, agentId: string): Promise<AgentProgress> {
+  const { stdout } = await hostExecutor().runScript(buildDetailProbeScript(config.runner.container, transcriptDir, agentId, "progress"), { timeoutMs: DETAIL_PROBE_TIMEOUT_MS });
+  return parseAgentProgress(stdout);
 }
 
 /** Reads a subagent's timeline from the runner now. */
