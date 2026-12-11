@@ -6,7 +6,7 @@ import type { Card, CardPr, Finding, ReviewSummary } from "@/api/types";
 import { RequestReviewDialog } from "@/features/board/components/RequestReviewDialog";
 import { prStripCounts, readsPerPr, reviewPill, summaryForPr, visiblePrs } from "@/features/board/lib/review";
 import { useLiveReview } from "@/features/board/lib/useLiveReview";
-import { ReviewDecisionsCard } from "@/features/review/components/ReviewDecisionsCard";
+import { ReviewDecisionsCard } from "@/features/review/components/ReviewDecisionsCard.component";
 import { analysisPill } from "@/features/board/lib/analysis";
 import { useCardAnalysis } from "@/features/board/lib/useCardAnalysis";
 import { cn } from "@/lib/utils";

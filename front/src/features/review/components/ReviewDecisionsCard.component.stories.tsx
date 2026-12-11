@@ -3,7 +3,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useQueryClient } from "@tanstack/react-query";
 import type { Finding, Review, User } from "@/api/types";
 import { ME_KEY } from "@/providers/auth";
-import { ReviewDecisionsCard } from "@/features/review/components/ReviewDecisionsCard";
+import { ReviewDecisionsCard } from "@/features/review/components/ReviewDecisionsCard.component";
 
 const REVIEWER: User = { id: "u-rev", username: "cesar", role: "owner" };
 const AUTHOR: User = { id: "u-aut", username: "albert", role: "member" };
