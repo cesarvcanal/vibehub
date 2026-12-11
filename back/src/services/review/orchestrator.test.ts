@@ -46,9 +46,11 @@ const send = vi.fn(async (cardId: string, _text: string, opts: SendOpts = {}): P
   if (sendFailure) throw sendFailure;
   if (failingSend.cardId === cardId) throw failingSend.error;
   const card = await boardRef?.getCard(cardId);
+  const { AsleepCardRefusal } = await import("../maestro/maestro.js");
   if (opts.wake && card && (card.pausedAt || card.column === "paused")) {
-    throw new Error(`paused: card "${card.title}" was paused on purpose and is not woken by a message`);
+    throw new AsleepCardRefusal("paused", `card "${card.title}" was paused on purpose and is not woken by a message`);
   }
+  if (opts.wake && card?.column === "done") throw new AsleepCardRefusal("done", `card "${card.title}" is finished and asleep`);
   await opts.beforeDeliver?.();
   calls.push(`send:${cardId}`);
   return { sent: true, cardId, title: "", project: "" };
@@ -2601,6 +2603,23 @@ describe("falha de entrega e fim de turno sem ferramenta", () => {
     const after = await o.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [BLOCKER], headSha: SHA1, summary: "x" });
     expect(after).toMatchObject({ phase: "impasse", impasseReason: expect.stringContaining("finished and asleep") });
     expect((await messagesOn(o, author.id)).map((e) => e.text)).toEqual([expect.stringMatching(/impasse/i)]);
+  });
+
+  it.each([
+    ["card do autor concluído por uma pessoa não entra na lista de falhas do vibehub", null, 0],
+    ["card do autor sem agente entra na lista de falhas do vibehub", new Error("no agent running"), 1],
+  ])("envio que falha: %s", async (_case, failure, capturedCount) => {
+    const o = await load();
+    const { onLogLine } = await import("../../utils/logger.js");
+    const { isPlatformFailureLogLine } = await import("../platformFailures/backendError.js");
+    const loggedLines: import("../../utils/logger.js").LogLine[] = [];
+    onTestFinished(onLogLine("warn", (line) => loggedLines.push(line)));
+    const { author, review } = await started(o);
+    await o.registry.updateCard(author.id, { column: "done" });
+    sendFailure = failure;
+    const after = await o.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [BLOCKER], headSha: SHA1, summary: "x" });
+    expect(after.phase).toBe("impasse");
+    expect(loggedLines.filter((line) => isPlatformFailureLogLine(line, undefined, Date.now()))).toHaveLength(capturedCount);
   });
 
   it("aprovação que não chega ao revisor mantém o ready com approvePending, avisa e o retry reenvia", async () => {

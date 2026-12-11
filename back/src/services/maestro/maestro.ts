@@ -46,6 +46,12 @@ const TAIL_LINES = 800;
 /** What a terminal is doing right now, in words a coordinating agent can act on. */
 export type TerminalSituation = "working" | "waiting" | "paused" | "done" | "stopped" | "no session";
 
+export class AsleepCardRefusal extends Error {
+  constructor(readonly code: "paused" | "done", detail: string) {
+    super(`${code}: ${detail}`);
+  }
+}
+
 export interface TerminalSummary {
   cardId: string;
   title: string;
@@ -476,14 +482,16 @@ export async function sendToTerminal(cardId: string, text: string, opts: SendOpt
   if (wake) {
     // A pause is a person's decision; a message does not overrule it (neither does the deploy resume).
     if (card.pausedAt || card.column === "paused") {
-      throw new Error(
-        `paused: card "${card.title}" was paused on purpose and is not woken by a message — move it out of Paused (or ask the user), then send again`,
+      throw new AsleepCardRefusal(
+        "paused",
+        `card "${card.title}" was paused on purpose and is not woken by a message — move it out of Paused (or ask the user), then send again`,
       );
     }
     if (!hasLiveSession(card)) {
       if (card.column === "done") {
-        throw new Error(
-          `done: card "${card.title}" is finished and asleep — move it back to Waiting/Working first, then send again`,
+        throw new AsleepCardRefusal(
+          "done",
+          `card "${card.title}" is finished and asleep — move it back to Waiting/Working first, then send again`,
         );
       }
       const before = card.hibernatedAt ? "hibernated" : card.openedAt ? "no session" : "never opened";

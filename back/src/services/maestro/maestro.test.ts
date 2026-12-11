@@ -252,6 +252,19 @@ describe("sendToTerminal", () => {
     expect(runScript).toHaveBeenCalledOnce();
     expect((runScript.mock.calls[0] as unknown as string[])[0]).toContain("run the tests");
   });
+
+  it.each([
+    ["paused", { column: "paused" }],
+    ["done", { column: "done" }],
+  ] as const)("a wake to a card a person left %s is refused with that code, nothing sent", async (code, placement) => {
+    const { maestro, registry } = await load();
+    const p = await registry.createProject({ name: "billing" });
+    const c = await registry.createCard({ projectId: p.id, title: "asleep" }, placement);
+    const refusal = await maestro.sendToTerminal(c.id, "hello", { wake: true }).catch((err: unknown) => err);
+    expect(refusal).toBeInstanceOf(maestro.AsleepCardRefusal);
+    expect(refusal).toMatchObject({ code, message: expect.stringMatching(new RegExp(`^${code}: card "asleep"`)) });
+    expect(runScript).not.toHaveBeenCalled();
+  });
 });
 
 describe("readTerminal", () => {
