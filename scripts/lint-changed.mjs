@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { lintChangedLines, findStrayMarkdown, findNewFilesOutsideBoardArea, findMisnamedFiles, findCommitsWithoutGitmoji } from "./lint/lintChanged.mjs";
+import { lintChangedLines, findStrayMarkdown, findNewFilesOutsideBoardArea, findMisnamedFiles, findMisplacedFeatureFiles, findCommitsWithoutGitmoji } from "./lint/lintChanged.mjs";
 
 const repoDir = join(import.meta.dirname, "..");
 const baseRef = process.env.VIBEHUB_BASE_REF ?? "origin/main";
@@ -15,8 +15,12 @@ const ruleViolations = [
     items: findNewFilesOutsideBoardArea({ repoDir, baseRef }),
   },
   {
-    rule: `arquivo novo com nome fora da convenção (AGENTS.md §2, "Idioma e nomenclatura"): camelCase.ts, ou PascalCase.tsx quando exporta componente; o teste é o nome do testado, que fica ao lado, mais .test, com sufixo de cenário opcional (cardSdk.lifecycle.test.ts). Ficam de fora front/src/components/ui/ (kebab-case do shadcn), *.d.ts e os idiomas de front/src/i18n/ (pt-BR.ts)`,
+    rule: `arquivo novo com nome fora da convenção (AGENTS.md §2, "Nome de arquivo"): <nome>.<tipo>.<extensão>, com o <nome> em camelCase (PascalCase em .tsx quando exporta componente) e o <tipo> um sufixo da tabela da §2 (Users.page.tsx, regex.util.ts, review.service.ts); teste e story são o nome do testado mais .test ou .stories, com cenário opcional antes (card.service.lifecycle.test.ts). Papel que a tabela não lista entra nela no mesmo PR. Ficam de fora main e index, front/src/components/ui/ (kebab-case do shadcn), *.d.ts e os idiomas de front/src/i18n/ (pt-BR.ts)`,
     items: findMisnamedFiles({ repoDir, baseRef }),
+  },
+  {
+    rule: `arquivo novo de front/src/features/<área>/ fora da pasta do seu tipo (AGENTS.md §4, "Cada arquivo no seu lugar"): a pasta é o sufixo no plural, logo abaixo da área (.page em pages/, .hook em hooks/, .rule em rules/), e o teste e a story ficam ao lado do arquivo que cobrem`,
+    items: findMisplacedFeatureFiles({ repoDir, baseRef }),
   },
   {
     rule: `commit da branch cujo título não abre com um emoji da tabela de Gitmoji seguido de espaço (AGENTS.md §14, "Commits"): <emoji> <tipo>(<area>): <título>. Commit ainda não enviado se corrige com git commit --amend ou rebase; enviado, reescrever é operação de risco (§12) e pede o aval do usuário`,
