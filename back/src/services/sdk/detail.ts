@@ -188,30 +188,37 @@ console.log(JSON.stringify(main(process.argv[1]||'',process.argv[2]||'')));
 `.trim();
 
 export const AGENT_PROGRESS_PROBE_JS = PROBE_COMMON + String.raw`
-function main(dir,id){
-  if(!${TOOL_ID_RE}.test(id))return {error:'invalid-id'};
-  const agentFile=sessions(dir).find(function(file){return file.indexOf('/subagents/')>=0&&agentOfFile(file)===id});
-  const raw=agentFile?readTextOrEmpty(agentFile):'';
-  if(!raw)return {found:false};
-  const toolCalls=raw.split('\n')
+function main(subagentsDir,id,readFrom){
+  const file=p.join(subagentsDir,'agent-'+id+'.jsonl');
+  if(!fs.existsSync(file))return {found:false};
+  const size=fs.statSync(file).size;
+  const start=Math.min(readFrom,size);
+  const chunk=Buffer.alloc(size-start);
+  const fd=fs.openSync(file,'r');try{fs.readSync(fd,chunk,0,chunk.length,start)}finally{fs.closeSync(fd)}
+  const text=chunk.toString('utf8');
+  const completeLines=text.slice(0,text.lastIndexOf('\n')+1);
+  const toolCalls=completeLines.split('\n')
     .filter(function(line){return line.indexOf('"tool_use"')>=0})
     .map(parse)
     .filter(function(entry){return entry&&entry.type==='assistant'})
     .flatMap(function(entry){return blocks(entry).filter(function(block){return block&&block.type==='tool_use'})});
   const lastCall=toolCalls[toolCalls.length-1];
-  return {found:true,toolUses:toolCalls.length,lastTool:lastCall?cap(lastCall.name,80):''};
+  return {found:true,readUpTo:start+Buffer.byteLength(completeLines),toolUses:toolCalls.length,lastTool:lastCall?cap(lastCall.name,80):''};
 }
-function readTextOrEmpty(file){try{return fs.readFileSync(file,'utf8')}catch(e){return ''}}
-console.log(JSON.stringify(main(process.argv[1]||'',process.argv[2]||'')));
+console.log(JSON.stringify(main(process.argv[1],process.argv[2],Number(process.argv[3]))));
 `.trim();
 
-const PROBES = { tool: TOOL_DETAIL_PROBE_JS, agent: AGENT_TIMELINE_PROBE_JS, progress: AGENT_PROGRESS_PROBE_JS } as const;
-
 /** A probe's command. The id is validated HERE, before a command exists. PURE. */
-export function buildDetailProbeScript(containerName: string, transcriptDir: string, id: string, which: keyof typeof PROBES): string {
+export function buildDetailProbeScript(containerName: string, transcriptDir: string, id: string, which: "tool" | "agent"): string {
   if (!TOOL_ID_RE.test(id)) throw new InvalidDetailIdError(`invalid tool use id: ${JSON.stringify(id)}`);
-  const js = PROBES[which];
+  const js = which === "tool" ? TOOL_DETAIL_PROBE_JS : AGENT_TIMELINE_PROBE_JS;
   return `docker exec ${shQuote(containerName)} node -e ${shQuote(js)} ${shQuote(transcriptDir)} ${shQuote(id)}`;
+}
+
+export function buildAgentProgressProbeScript(containerName: string, subagentsDir: string, agentId: string, readFrom: number): string {
+  if (!TOOL_ID_RE.test(agentId)) throw new InvalidDetailIdError(`invalid agent id: ${JSON.stringify(agentId)}`);
+  if (!Number.isSafeInteger(readFrom) || readFrom < 0) throw new InvalidDetailIdError(`invalid read offset: ${readFrom}`);
+  return `docker exec ${shQuote(containerName)} node -e ${shQuote(AGENT_PROGRESS_PROBE_JS)} ${shQuote(subagentsDir)} ${shQuote(agentId)} ${readFrom}`;
 }
 
 /* ------------------------------------------------------------------ reading */
@@ -365,15 +372,18 @@ export async function readAgentTimeline(transcriptDir: string, toolUseId: string
   return parseAgentTimeline(stdout);
 }
 
-export type AgentProgress = { found: false } | { found: true; toolUses: number; lastTool: string };
+export type AgentProgress = { found: false } | { found: true; readUpTo: number; toolUses: number; lastTool: string };
 
 export function parseAgentProgress(stdout: string): AgentProgress {
   const probeOutput = asFields(lastJsonLine(stdout));
-  if (!probeOutput || probeOutput.found !== true || typeof probeOutput.toolUses !== "number") return { found: false };
-  return { found: true, toolUses: probeOutput.toolUses, lastTool: asString(probeOutput.lastTool) };
+  if (probeOutput?.found === false) return { found: false };
+  if (probeOutput?.found !== true || typeof probeOutput.readUpTo !== "number" || typeof probeOutput.toolUses !== "number") {
+    throw new Error(`unexpected agent progress probe output: ${stdout.slice(0, 200)}`);
+  }
+  return { found: true, readUpTo: probeOutput.readUpTo, toolUses: probeOutput.toolUses, lastTool: asString(probeOutput.lastTool) };
 }
 
-export async function readAgentProgress(transcriptDir: string, agentId: string): Promise<AgentProgress> {
-  const { stdout } = await hostExecutor().runScript(buildDetailProbeScript(config.runner.container, transcriptDir, agentId, "progress"), { timeoutMs: DETAIL_PROBE_TIMEOUT_MS });
+export async function readAgentProgress(subagentsDir: string, agentId: string, readFrom: number): Promise<AgentProgress> {
+  const { stdout } = await hostExecutor().runScript(buildAgentProgressProbeScript(config.runner.container, subagentsDir, agentId, readFrom), { timeoutMs: DETAIL_PROBE_TIMEOUT_MS });
   return parseAgentProgress(stdout);
 }

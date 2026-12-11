@@ -4,22 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fakeDriverChild, type FakeDriverChild } from "../../testkit/fakeDriverChild.js";
 import { FakeSocket } from "../../testkit/fakeSocket.js";
+import { mockHostExecutor } from "../../testkit/fakeHost.js";
 
-const { runScript } = vi.hoisted(() => ({
-  runScript: vi.fn<(script: string, opts?: unknown) => Promise<{ stdout: string; stderr: string }>>(),
-}));
-vi.mock("../../runtime/host.js", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../../runtime/host.js")>();
-  return { ...actual, hostExecutor: () => ({ kind: "local", label: "test", runScript, ptyCommand: vi.fn() }) };
-});
-vi.mock("../board/registry.js", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../board/registry.js")>();
-  return { ...actual, updateCard: () => Promise.resolve(undefined), markCardHumanActive: () => Promise.resolve(undefined) };
-});
-vi.mock("../events/cardEvents.js", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../events/cardEvents.js")>();
-  return { ...actual, observeDriverEvent: () => Promise.resolve() };
-});
+const runScript = vi.fn<(script: string) => Promise<{ stdout: string; stderr: string }>>();
+mockHostExecutor(runScript);
 
 const { attachSocket, ensureDriverSession, resetSdkSessionsForTesting, setDriverSpawnerForTesting, COMMAND_AGENT_PROGRESS_MS } = await import("./manager.js");
 const { readHistory, rewindHistory } = await import("./history.js");
@@ -27,13 +15,14 @@ const { config } = await import("../../config/env.js");
 
 const CARD = "c0a1b2c3-98dd-44b6-97ee-c06a181c3769";
 const AGENT_ID = "a884f7406c90b251c";
-const TRANSCRIPT_DIR = "/root/.claude/projects/p";
+const SUBAGENTS_DIR = "/root/.claude/projects/p/s1/subagents";
 
 const line = (event: object) => Buffer.from(JSON.stringify(event) + "\n");
-const progressStdout = (toolUses: number, lastTool: string) => ({ stdout: `${JSON.stringify({ found: true, toolUses, lastTool })}\n`, stderr: "" });
+const progressStdout = (readUpTo: number, toolUses: number, lastTool: string) =>
+  ({ stdout: `${JSON.stringify({ found: true, readUpTo, toolUses, lastTool })}\n`, stderr: "" });
 type Frame = { type: string; toolUseId?: string; status?: string; toolUses?: number; lastTool?: string };
-const agentTasks = (socket: FakeSocket): Frame[] =>
-  socket.sent.map((sent) => JSON.parse(sent) as Frame).filter((frame) => frame.type === "agent_task");
+const framesOf = (socket: FakeSocket): Frame[] => socket.sent.map((sent) => JSON.parse(sent) as Frame);
+const agentTasks = (socket: FakeSocket): Frame[] => framesOf(socket).filter((frame) => frame.type === "agent_task");
 
 async function startCard(): Promise<{ driver: FakeDriverChild; openChat: () => FakeSocket }> {
   const dataDir = await mkdtemp(join(tmpdir(), "vibehub-command-agent-"));
@@ -55,7 +44,7 @@ async function startCard(): Promise<{ driver: FakeDriverChild; openChat: () => F
     config.dataDir = savedDataDir;
     await rm(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });
   });
-  const session = ensureDriverSession({ cardId: CARD, label: "t", command: { file: "docker", args: ["exec"] }, transcriptDir: TRANSCRIPT_DIR });
+  const session = ensureDriverSession({ cardId: CARD, label: "t", command: { file: "docker", args: ["exec"] }, transcriptDir: "/root/.claude/projects/p" });
   const driver = drivers[0]!;
   driver.stdout.emit("data", line({ type: "session", sessionId: "s1" }));
   const openChat = () => {
@@ -70,35 +59,67 @@ const startSlashCommandAgent = (driver: FakeDriverChild) => {
   driver.stdout.emit("data", line({ type: "command_agent", id: AGENT_ID, description: "/code-review", subagentType: "general-purpose" }));
   driver.stdout.emit("data", line({ type: "task_started", taskId: AGENT_ID, toolUseId: AGENT_ID, description: "/code-review", subagentType: "general-purpose", taskType: "local_agent" }));
 };
+const finishSlashCommandAgent = (driver: FakeDriverChild) => {
+  driver.stdout.emit("data", line({ type: "task_notification", taskId: AGENT_ID, toolUseId: AGENT_ID, status: "completed", summary: "/code-review" }));
+};
 
 describe("subagente de um slash command — o chat acompanha o que ele faz", () => {
   it("a aba recebe o subagente e, a cada leitura do transcript dele, o número de ações e a última ferramenta", async () => {
     const { driver, openChat } = await startCard();
     const chat = openChat();
-    runScript.mockResolvedValue(progressStdout(3, "Read"));
+    runScript.mockResolvedValue(progressStdout(900, 3, "Read"));
 
     startSlashCommandAgent(driver);
-    expect(chat.sent.map((sent) => JSON.parse(sent) as Frame).some((frame) => frame.type === "command_agent")).toBe(true);
+    expect(framesOf(chat).some((frame) => frame.type === "command_agent")).toBe(true);
     await vi.advanceTimersByTimeAsync(COMMAND_AGENT_PROGRESS_MS);
 
     expect(runScript).toHaveBeenCalledTimes(1);
-    expect(String(runScript.mock.calls[0]![0])).toContain(`'${TRANSCRIPT_DIR}' '${AGENT_ID}'`);
+    expect(String(runScript.mock.calls[0]![0])).toContain(`'${SUBAGENTS_DIR}' '${AGENT_ID}' 0`);
     expect(agentTasks(chat).at(-1)).toMatchObject({ toolUseId: AGENT_ID, status: "running", toolUses: 3, lastTool: "Read" });
     await vi.waitFor(async () => expect((await readHistory(CARD)).some((event) => event.type === "command_agent")).toBe(true));
+  });
+
+  it("cada leitura continua de onde a anterior parou e soma as ações novas", async () => {
+    const { driver, openChat } = await startCard();
+    const chat = openChat();
+    runScript.mockResolvedValueOnce(progressStdout(900, 3, "Read")).mockResolvedValueOnce(progressStdout(1500, 2, "Grep"));
+    startSlashCommandAgent(driver);
+
+    await vi.advanceTimersByTimeAsync(COMMAND_AGENT_PROGRESS_MS * 2);
+
+    expect(String(runScript.mock.calls[1]![0])).toContain(`'${AGENT_ID}' 900`);
+    expect(agentTasks(chat).at(-1)).toMatchObject({ toolUses: 5, lastTool: "Grep" });
   });
 
   it("quando o subagente termina, o acompanhamento para", async () => {
     const { driver, openChat } = await startCard();
     const chat = openChat();
-    runScript.mockResolvedValue(progressStdout(1, "Bash"));
+    runScript.mockResolvedValue(progressStdout(100, 1, "Bash"));
     startSlashCommandAgent(driver);
     await vi.advanceTimersByTimeAsync(COMMAND_AGENT_PROGRESS_MS);
 
-    driver.stdout.emit("data", line({ type: "task_notification", taskId: AGENT_ID, toolUseId: AGENT_ID, status: "completed", summary: "/code-review" }));
+    finishSlashCommandAgent(driver);
     await vi.advanceTimersByTimeAsync(COMMAND_AGENT_PROGRESS_MS * 3);
 
     expect(runScript).toHaveBeenCalledTimes(1);
     expect(agentTasks(chat).at(-1)).toMatchObject({ toolUseId: AGENT_ID, status: "completed" });
+  });
+
+  it("o fim que chega no meio de uma leitura não é desfeito pela contagem que volta atrasada", async () => {
+    const { driver, openChat } = await startCard();
+    const chat = openChat();
+    const pendingRead = Promise.withResolvers<{ stdout: string; stderr: string }>();
+    runScript.mockReturnValue(pendingRead.promise);
+    startSlashCommandAgent(driver);
+    await vi.advanceTimersByTimeAsync(COMMAND_AGENT_PROGRESS_MS);
+
+    finishSlashCommandAgent(driver);
+    pendingRead.resolve(progressStdout(100, 4, "Read"));
+    await vi.advanceTimersByTimeAsync(COMMAND_AGENT_PROGRESS_MS * 2);
+
+    expect(runScript).toHaveBeenCalledTimes(1);
+    expect(agentTasks(chat).at(-1)).toMatchObject({ status: "completed" });
+    expect(agentTasks(chat).some((frame) => frame.toolUses === 4)).toBe(false);
   });
 
   it("sem ninguém com o chat aberto, nada é lido no runner", async () => {

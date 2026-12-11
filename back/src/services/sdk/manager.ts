@@ -96,6 +96,9 @@ const COMMAND_AGENT_PROGRESS_FAILURES_MAX = 3;
 interface CommandAgentWatch {
   agentId: string;
   failures: number;
+  readUpTo: number;
+  toolUses: number;
+  lastTool: string;
   timer?: NodeJS.Timeout;
 }
 
@@ -1087,25 +1090,37 @@ function startWorkflowWatch(session: DriverSession): void {
 
 function startCommandAgentWatch(session: DriverSession, agentId: string): void {
   clearTimeout(session.commandAgentWatch?.timer);
-  const watch: CommandAgentWatch = { agentId, failures: 0 };
+  const watch: CommandAgentWatch = { agentId, failures: 0, readUpTo: 0, toolUses: 0, lastTool: "" };
   session.commandAgentWatch = watch;
   scheduleCommandAgentProgress(session, watch);
 }
 
 function scheduleCommandAgentProgress(session: DriverSession, watch: CommandAgentWatch): void {
-  watch.timer = setTimeout(() => void readCommandAgentProgress(session, watch), COMMAND_AGENT_PROGRESS_MS);
+  watch.timer = setTimeout(() => void publishCommandAgentProgress(session, watch), COMMAND_AGENT_PROGRESS_MS);
   watch.timer.unref?.();
 }
 
-async function readCommandAgentProgress(session: DriverSession, watch: CommandAgentWatch): Promise<void> {
+function sessionSubagentsDir(session: Pick<DriverSession, "transcriptDir" | "lastSessionId">): string | null {
+  const dir = session.transcriptDir;
+  const sessionId = session.lastSessionId;
+  return dir && sessionId ? `${dir.replace(/\/+$/, "")}/${sessionId}/subagents` : null;
+}
+
+async function publishCommandAgentProgress(session: DriverSession, watch: CommandAgentWatch): Promise<void> {
   const isRunning = () => session.commandAgentWatch === watch && !session.closed && session.tasks.get(watch.agentId)?.status === "running";
   if (!isRunning()) return;
-  if (session.sockets.size > 0 && session.transcriptDir) {
+  const subagentsDir = sessionSubagentsDir(session);
+  if (session.sockets.size > 0 && subagentsDir) {
     try {
-      const progress = await readAgentProgress(session.transcriptDir, watch.agentId);
+      const progress = await readAgentProgress(subagentsDir, watch.agentId, watch.readUpTo);
       watch.failures = 0;
-      if (progress.found && isRunning()) {
-        applyDriverEvent(session, { type: "task_progress", taskId: watch.agentId, toolUseId: watch.agentId, toolUses: progress.toolUses, lastTool: progress.lastTool });
+      if (progress.found) {
+        watch.readUpTo = progress.readUpTo;
+        watch.toolUses += progress.toolUses;
+        if (progress.lastTool) watch.lastTool = progress.lastTool;
+      }
+      if (progress.found && progress.toolUses > 0 && isRunning()) {
+        applyDriverEvent(session, { type: "task_progress", taskId: watch.agentId, toolUseId: watch.agentId, toolUses: watch.toolUses, lastTool: watch.lastTool });
       }
     } catch (err) {
       watch.failures += 1;
