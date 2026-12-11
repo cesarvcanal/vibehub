@@ -226,6 +226,28 @@ export function query({ prompt, options }) {
         yield { type: "result", subtype: "success", session_id: SESSION, result: "ok" };
         continue;
       }
+      if (text === "/forky 7") {
+        // UM SLASH COMMAND QUE RODA NUM SUBAGENTE (skill com context: fork, o /code-review), como o CLI
+        // 2.1.300 do SDK 0.3.300 o emite (medido em 2026-12-11): o task_started SEM tool_use_id, e as
+        // mensagens do subagente só no fim, todas juntas, com um parent_tool_use_id que não é chamada.
+        yield { type: "system", subtype: "task_started", task_id: "a09fbdb6c48e2a951", description: "/forky", subagent_type: "general-purpose", task_type: "local_agent", session_id: SESSION };
+        yield { type: "system", subtype: "task_notification", task_id: "a09fbdb6c48e2a951", status: "completed", summary: "/forky", session_id: SESSION };
+        yield { type: "assistant", uuid: "a-fork-child", parent_tool_use_id: "forked-command-forky", session_id: SESSION, message: { content: [
+          { type: "tool_use", id: "toolu_fork1", name: "Bash", input: { command: "echo hi" } },
+        ] } };
+        yield { type: "user", parent_tool_use_id: "forked-command-forky", session_id: SESSION, message: { content: [
+          { type: "tool_result", tool_use_id: "toolu_fork1", content: "hi" },
+        ] } };
+        yield { type: "assistant", uuid: "a-fork-main", parent_tool_use_id: null, session_id: SESSION, message: { content: [{ type: "text", text: "done 7" }] } };
+        yield { type: "result", subtype: "success", session_id: SESSION, result: "ok" };
+        continue;
+      }
+      if (text === "/plain") {
+        // UM SLASH COMMAND SEM SUBAGENTE: nenhuma tarefa, só a resposta.
+        yield { type: "assistant", uuid: "a-plain", parent_tool_use_id: null, session_id: SESSION, message: { content: [{ type: "text", text: "feito" }] } };
+        yield { type: "result", subtype: "success", session_id: SESSION, result: "ok" };
+        continue;
+      }
       if (text === "toolgen") {
         // UM WRITE GRANDE SENDO GERADO (formas do SDK 0.3.246, includePartialMessages): o bloco
         // tool_use abre, o input escorre em input_json_delta, e o turno PARA no gate — o tempo em
@@ -891,6 +913,47 @@ describe("sdk-driver.mjs — subagentes", () => {
     expect(after.filter((e) => e.type === "thinking_delta" || e.type === "thinking")).toEqual([]);
     // SESSION (system) messages keep passing, even coming from inside the subagent.
     expect(after.some((e) => e.type === "background_tasks")).toBe(true);
+  });
+
+  it("o slash command que roda num subagente anuncia o subagente pelo id dele, e o que ele fez fica debaixo dele", async () => {
+    const driver = await driverAfterOneTurn();
+    const from = driver.events.length;
+    driver.send({ type: "user", text: "/forky 7" });
+    await driver.waitFor((e) => e.type === "result", from);
+    const after = driver.events.slice(from);
+
+    expect(after.filter((e) => e.type === "command_agent")).toEqual([
+      { type: "command_agent", id: "a09fbdb6c48e2a951", description: "/forky", subagentType: "general-purpose" },
+    ]);
+    expect(after.filter((e) => e.type.startsWith("task_")).map((e) => [e.type, e.toolUseId])).toEqual([
+      ["task_started", "a09fbdb6c48e2a951"],
+      ["task_notification", "a09fbdb6c48e2a951"],
+    ]);
+    expect(after.filter((e) => e.type === "tool_use")).toEqual([
+      { type: "tool_use", id: "toolu_fork1", name: "Bash", input: { command: "echo hi" }, parentToolUseId: "a09fbdb6c48e2a951" },
+    ]);
+    expect(after.find((e) => e.type === "tool_result")).toMatchObject({ id: "toolu_fork1", parentToolUseId: "a09fbdb6c48e2a951" });
+    expect(after.filter((e) => e.type === "assistant_text")).toEqual([{ type: "assistant_text", text: "done 7" }]);
+  });
+
+  it("o slash command sem subagente não anuncia subagente nenhum", async () => {
+    const driver = await driverAfterOneTurn();
+    const from = driver.events.length;
+    driver.send({ type: "user", text: "/plain" });
+    await driver.waitFor((e) => e.type === "result", from);
+    const after = driver.events.slice(from);
+
+    expect(after.filter((e) => e.type === "command_agent" || e.type.startsWith("task_"))).toEqual([]);
+    expect(after.filter((e) => e.type === "assistant_text")).toEqual([{ type: "assistant_text", text: "feito" }]);
+  });
+
+  it("o subagente da ferramenta Agent continua sem anúncio de slash command", async () => {
+    const driver = await driverAfterOneTurn();
+    const from = driver.events.length;
+    driver.send({ type: "user", text: "sub" });
+    await driver.waitFor((e) => e.type === "result", from);
+
+    expect(driver.events.slice(from).some((e) => e.type === "command_agent")).toBe(false);
   });
 
   it("o ponto de volta de um rebobinar é a última mensagem do PRINCIPAL, nunca a de um subagente", async () => {

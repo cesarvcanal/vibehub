@@ -802,11 +802,18 @@ function outputLines(r) {
   return lineTotal(r.stdout) + lineTotal(r.stderr);
 }
 
+const forkedCommandAgentIds = new Map();
+
+function parentToolUseIdOf(msg) {
+  const parent = typeof msg.parent_tool_use_id === "string" && msg.parent_tool_use_id !== "" ? msg.parent_tool_use_id : null;
+  return parent === null ? null : forkedCommandAgentIds.get(parent) ?? parent;
+}
+
 /** The `tool_result` frames of a CLI `user` message (main agent or subagent). PURE. */
 function toolResultFrames(msg) {
   const content = msg && msg.message && msg.message.content;
   if (!Array.isArray(content)) return [];
-  const parent = typeof msg.parent_tool_use_id === "string" && msg.parent_tool_use_id !== "" ? msg.parent_tool_use_id : null;
+  const parent = parentToolUseIdOf(msg);
   const blocks = content.filter((b) => b && b.type === "tool_result" && typeof b.tool_use_id === "string");
   return blocks.map((b) => {
     const text = resultText(b.content);
@@ -849,6 +856,16 @@ function taskFrame(msg) {
       ...(typeof msg.summary === "string" ? { summary: msg.summary.slice(0, RESULT_TEXT_MAX) } : {}) };
   }
   return null;
+}
+
+function slashCommandAgentFrame(msg) {
+  const isAgentWithoutCall = msg.subtype === "task_started" && msg.task_type === "local_agent" && typeof msg.task_id === "string" && !msg.tool_use_id;
+  const description = String(msg.description ?? "");
+  if (!isAgentWithoutCall || !description.startsWith("/")) return null;
+  taskTools.set(msg.task_id, msg.task_id);
+  // external: CLI 2.1.300 (SDK 0.3.300), measured 2026-12-11: the task_id is the agent-<id>.jsonl's id and its messages come with parent_tool_use_id "forked-command-<name>".
+  forkedCommandAgentIds.set(`forked-command-${description.slice(1)}`, msg.task_id);
+  return { type: "command_agent", id: msg.task_id, description, ...(msg.subagent_type ? { subagentType: String(msg.subagent_type) } : {}) };
 }
 
 /* ------------------------------------------------- rewind (editar = voltar no tempo) */
@@ -1158,6 +1175,8 @@ async function runStream() {
             }));
           announceBackgroundTasks(tasks, myQuery);
         } else if (msg.subtype === "task_started" || msg.subtype === "task_progress" || msg.subtype === "task_notification") {
+          const commandAgent = slashCommandAgentFrame(msg);
+          if (commandAgent) emit(commandAgent);
           const frame = taskFrame(msg);
           if (frame) emit(frame);
         } else if (msg.subtype === "status") {
@@ -1224,7 +1243,7 @@ async function runStream() {
         // point is always the tip of the last completed answer.
         // A SUBAGENT's message lives on a sidechain: rewinding to its uuid would take the main
         // session to a point that is not its own. Only the main agent moves the fork point.
-        const parent = typeof msg.parent_tool_use_id === "string" && msg.parent_tool_use_id !== "" ? msg.parent_tool_use_id : null;
+        const parent = parentToolUseIdOf(msg);
         if (msg.uuid && parent === null) lastAssistantUuid = msg.uuid;
         if (msg.error === "authentication_failed") {
           // The CLI's own words still go to the conversation below; this is what tells the screen it is the ACCOUNT.
