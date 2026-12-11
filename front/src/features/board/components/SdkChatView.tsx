@@ -133,6 +133,7 @@ import {
   toolLiveLabel,
   turnHasRoomForMore,
   type AccountAccessLoss,
+  type CommandAgent,
   type SdkActivity,
   type SdkChatState,
   cancelledText,
@@ -142,6 +143,7 @@ import {
   type SdkEvent,
   type SdkRow,
 } from "@/features/board/lib/sdkChat";
+import { CommandAgentRow } from "@/features/sdk/components/CommandAgentRow";
 import {
   OUTBOX_ACK_TIMEOUT_MS,
   addToOutbox,
@@ -1522,6 +1524,7 @@ export function SdkChatView({
   const settled = connected && !working && state.backgroundTasks.length === 0;
   const foregroundAgents = working ? listForegroundRunningAgents(state.rows, state.agentTasks, state.backgroundTasks) : [];
   const runningWork = listRunningWork(rendered, foregroundAgents, connected ? state.backgroundTasks : [], state.agentTasks);
+  const runningCommandAgent = connected && state.commandAgent?.status === "running" ? state.commandAgent : null;
   const conversationEntries = rendered.filter((entry) => !runningWork.pinnedFleetIds.has(entry.id));
   const finishedAnswers = React.useMemo(() => finishedAnswerIds(state.rows, settled), [state.rows, settled]);
   // The sends that ARE catalogue commands (the chip), and which of them the current turn is running: the
@@ -1707,8 +1710,8 @@ export function SdkChatView({
       ) : null}
       </div>
 
-      {runningWork.agents.length > 0 || runningWork.looseTasks.length > 0 ? (
-        <SdkRunningTray runningWork={runningWork} agentTasks={state.agentTasks} rows={state.rows} subagentRows={split.children} />
+      {runningWork.agents.length > 0 || runningWork.looseTasks.length > 0 || runningCommandAgent ? (
+        <SdkRunningTray runningWork={runningWork} commandAgent={runningCommandAgent} agentTasks={state.agentTasks} rows={state.rows} subagentRows={split.children} />
       ) : null}
 
       {/* PENDING DECISIONS — the questions still waiting on the user, surfaced right above the
@@ -1828,7 +1831,7 @@ export function SdkChatView({
           </span>
         ) : null}
       </div>
-      <SdkDetailHost rows={state.rows} tasks={state.agentTasks} stack={detailStack} onStack={setDetailStack} />
+      <SdkDetailHost rows={state.rows} tasks={state.agentTasks} commandAgent={state.commandAgent} stack={detailStack} onStack={setDetailStack} />
     </div>
     </SdkDetailContext.Provider>
     </DetailChannelContext.Provider>
@@ -1860,11 +1863,13 @@ function SdkChangesButton({ rows }: { rows: readonly SdkRow[] }) {
 
 function SdkRunningTray({
   runningWork,
+  commandAgent,
   agentTasks,
   rows,
   subagentRows,
 }: {
   runningWork: RunningWork;
+  commandAgent: CommandAgent | null;
   agentTasks: SdkChatState["agentTasks"];
   rows: readonly SdkRow[];
   subagentRows: SubagentSplit["children"];
@@ -1893,21 +1898,22 @@ function SdkRunningTray({
       />
     );
   });
+  const trayRows = commandAgent ? [<CommandAgentRow key={commandAgent.agentId} agent={commandAgent} />, ...looseTaskRows] : looseTaskRows;
   const trayClassName = "mt-1.5 max-h-[20vh] shrink-0 overflow-y-auto overscroll-contain";
   if (runningWork.agents.length > 0) {
-    return <SdkFleet rows={runningWork.agents} tasks={agentTasks} children={subagentRows} pinned={{ className: trayClassName, looseTaskRows }} />;
+    return <SdkFleet rows={runningWork.agents} tasks={agentTasks} children={subagentRows} pinned={{ className: trayClassName, looseTaskRows: trayRows }} />;
   }
   return (
     <FleetPanel
       testId="sdk-running-tasks"
       role="status"
-      count={looseTaskRows.length}
+      count={trayRows.length}
       icon={<Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-primary" />}
-      title={t("sdk.runningTitle", { n: looseTaskRows.length })}
+      title={t("sdk.runningTitle", { n: trayRows.length })}
       subtitle={t("sdk.backgroundHint")}
       className={trayClassName}
     >
-      {looseTaskRows}
+      {trayRows}
     </FleetPanel>
   );
 }

@@ -4,11 +4,14 @@ import { appendFile, mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  AGENT_PROGRESS_PROBE_JS,
   AGENT_TIMELINE_PROBE_JS,
   DETAIL_TEXT_MAX,
   InvalidDetailIdError,
   TOOL_DETAIL_PROBE_JS,
+  buildAgentProgressProbeScript,
   buildDetailProbeScript,
+  parseAgentProgress,
   parseAgentTimeline,
   parseToolDetail,
 } from "./detail.js";
@@ -144,6 +147,91 @@ describe("linha do tempo de um subagente", () => {
     const tl = parseAgentTimeline(probe(AGENT_TIMELINE_PROBE_JS, "toolu_agent1"));
     expect(tl.found).toBe(true);
     expect(tl.agentId).toBe("a0abc123");
+  });
+
+  it("ajudante de um comando de barra (sem chamada e sem toolUseId no meta): achado pelo próprio agentId", async () => {
+    const sub = join(dir, SESSION, "subagents");
+    await writeFile(join(sub, "agent-a884f7406c90b251c.jsonl"), [
+      line({ type: "user", isSidechain: true, agentId: "a884f7406c90b251c", timestamp: "2026-12-11T13:24:10.152Z", message: { role: "user", content: "Review target: `30`" } }),
+      line({ type: "assistant", isSidechain: true, timestamp: "2026-12-11T13:24:12.000Z", message: { content: [{ type: "tool_use", id: "toolu_cmd_diff", name: "Bash", input: { command: "git diff" } }] } }),
+    ].join("\n") + "\n");
+    await writeFile(join(sub, "agent-a884f7406c90b251c.meta.json"), JSON.stringify({ agentType: "general-purpose", requestShape: "foreground", requestNonInteractive: true }));
+    const tl = parseAgentTimeline(probe(AGENT_TIMELINE_PROBE_JS, "a884f7406c90b251c"));
+    expect(tl).toMatchObject({ found: true, agentId: "a884f7406c90b251c", agentType: "general-purpose", prompt: "Review target: `30`", toolCount: 1 });
+  });
+
+  const progressProbe = (agentId: string, offset: number): string =>
+    execFileSync("node", ["-e", AGENT_PROGRESS_PROBE_JS, dir, SESSION, agentId, String(offset)]).toString();
+
+  it("progresso do ajudante de um comando: lê só os bytes novos desde a última leitura, e a linha ainda pela metade fica para a próxima", async () => {
+    const file = join(dir, SESSION, "subagents", "agent-acmdprogress01.jsonl");
+    const firstLines = [
+      line({ type: "user", isSidechain: true, message: { role: "user", content: "Review target: `30`" } }),
+      line({ type: "assistant", isSidechain: true, message: { content: [{ type: "tool_use", id: "toolu_p1", name: "Bash", input: { command: "git diff" } }] } }),
+      line({ type: "user", isSidechain: true, message: { content: [{ type: "tool_result", tool_use_id: "toolu_p1", content: "x".repeat(5_000) }] } }),
+    ].join("\n") + "\n";
+    const writeLine = line({ type: "assistant", isSidechain: true, message: { content: [{ type: "text", text: "lendo" }, { type: "tool_use", id: "toolu_p2", name: "Write", input: { file_path: "/w/b.ts", content: "y".repeat(50_000), replace: true } }] } });
+    await writeFile(file, firstLines + writeLine.slice(0, 40));
+
+    const first = parseAgentProgress(progressProbe("acmdprogress01", 0));
+    expect(first).toEqual({ found: true, offset: Buffer.byteLength(firstLines), toolCount: 1, currentTool: { name: "Bash", input: { command: "git diff" } } });
+
+    await appendFile(file, writeLine.slice(40) + "\n");
+    const stdout = progressProbe("acmdprogress01", first.offset!);
+    expect(stdout.length).toBeLessThan(1_000);
+    expect(parseAgentProgress(stdout)).toEqual({
+      found: true, offset: Buffer.byteLength(firstLines + writeLine + "\n"), toolCount: 1,
+      currentTool: { name: "Write", input: { file_path: "/w/b.ts", content: "y".repeat(300) } },
+    });
+  });
+
+  it("progresso sem nada novo: nenhuma ação nova e o mesmo ponto de leitura", async () => {
+    const file = join(dir, SESSION, "subagents", "agent-acmdprogress02.jsonl");
+    await writeFile(file, line({ type: "user", isSidechain: true, message: { role: "user", content: "x" } }) + "\n");
+    const size = Buffer.byteLength(line({ type: "user", isSidechain: true, message: { role: "user", content: "x" } }) + "\n");
+    expect(parseAgentProgress(progressProbe("acmdprogress02", size))).toEqual({ found: true, offset: size, toolCount: 0 });
+  });
+
+  it("progresso de um ajudante cujo transcript ainda não existe: não achou", () => {
+    expect(parseAgentProgress(progressProbe("anaoexiste000", 0))).toEqual({ found: false });
+  });
+
+  it.each([
+    ["lixo", "lixo"],
+    ["achou sem o ponto de leitura", JSON.stringify({ found: true, toolCount: 1 })],
+    ["id recusado pela sonda", JSON.stringify({ error: "invalid-id" })],
+  ])("saída da sonda de progresso fora do contrato é erro, não \"não achou\": %s", (_case, stdout) => {
+    expect(() => parseAgentProgress(stdout)).toThrow();
+  });
+
+  it("transcript do ajudante que não dá para ler é erro, não \"não achou\"", async () => {
+    await mkdir(join(dir, SESSION, "subagents", "agent-acmdunreadable.jsonl"), { recursive: true });
+    expect(() => progressProbe("acmdunreadable", 0)).toThrow();
+  });
+
+  it("transcript do ajudante que encolheu desde a última leitura é erro", async () => {
+    await writeFile(join(dir, SESSION, "subagents", "agent-acmdshrunk01.jsonl"), "{}\n");
+    expect(() => progressProbe("acmdshrunk01", 1_000)).toThrow();
+  });
+
+  it("linha maior que o bloco lido (um resultado enorme) é pulada, e as ações depois dela contam", async () => {
+    const file = join(dir, SESSION, "subagents", "agent-acmdhugeline1.jsonl");
+    const hugeResult = line({ type: "user", isSidechain: true, message: { content: [{ type: "tool_result", tool_use_id: "toolu_h1", content: "z".repeat(5 * 1024 * 1024) }] } });
+    const afterIt = line({ type: "assistant", isSidechain: true, message: { content: [{ type: "tool_use", id: "toolu_h2", name: "Grep", input: { pattern: "tool_use" } }] } });
+    await writeFile(file, `${hugeResult}\n${afterIt}\n`);
+    const first = parseAgentProgress(progressProbe("acmdhugeline1", 0));
+    expect(first).toMatchObject({ found: true, toolCount: 0 });
+    const second = parseAgentProgress(progressProbe("acmdhugeline1", first.found ? first.offset : 0));
+    expect(second).toEqual({ found: true, offset: Buffer.byteLength(`${hugeResult}\n${afterIt}\n`), toolCount: 1, currentTool: { name: "Grep", input: { pattern: "tool_use" } } });
+  });
+
+  it.each([
+    ["sessão com barra", "../outra", "acmdprogress01", 0],
+    ["ajudante com espaço", SESSION, "a b c d e f", 0],
+    ["ponto de leitura negativo", SESSION, "acmdprogress01", -1],
+    ["ponto de leitura fracionário", SESSION, "acmdprogress01", 1.5],
+  ])("comando da sonda de progresso recusa %s antes de existir", (_case, sessionId, agentId, offset) => {
+    expect(() => buildAgentProgressProbeScript("runner", "/t", sessionId, agentId, offset)).toThrow();
   });
 
   it("chamada sem subagente: não achou", () => {

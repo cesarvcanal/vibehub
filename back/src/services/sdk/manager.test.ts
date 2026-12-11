@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { config } from "../../config/env.js";
 import { readCardCatalog } from "./catalog.js";
-import { readHistory, rewindHistory } from "./history.js";
+import { readHistory, replayableHistoryEvent, rewindHistory } from "./history.js";
+import { COMMAND_AGENT_POLL_MS } from "./commandAgentWatch.js";
 import { logger, onLogLine, type LogLine } from "../../utils/logger.js";
 import { isPlatformFailureLogLine } from "../platformFailures/backendError.js";
 import {
@@ -60,6 +61,21 @@ vi.mock("../board/registry.js", async (importOriginal) => {
   return {
     ...actual,
     markCardHumanActive: (cardId: string) => { humanActiveCalls.push(cardId); return Promise.resolve(undefined); },
+  };
+});
+
+const runner = vi.hoisted(() => ({ agentProgressReads: [] as string[], failAgentProgress: false }));
+vi.mock("./detail.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./detail.js")>();
+  return {
+    ...actual,
+    readAgentProgress: (transcriptDir: string, sessionId: string, agentId: string, offset: number) => {
+      runner.agentProgressReads.push(`${transcriptDir}|${sessionId}|${agentId}|${offset}`);
+      if (runner.failAgentProgress) return Promise.reject(new Error("runner lento"));
+      return Promise.resolve(offset === 0
+        ? { found: true, offset: 120, toolCount: 1, currentTool: { name: "Read", input: { file_path: "/w/a.ts" } } }
+        : { found: true, offset, toolCount: 0 });
+    },
   };
 });
 
@@ -2757,6 +2773,111 @@ describe("background_tasks — o trabalho que segue depois do turno", () => {
     attachSocket(fresh, late as never);
     expect(fresh).not.toBe(session);
     expect(sentTypes(late)).not.toContain("background_tasks");
+  });
+
+  describe("ajudante de um comando de barra (/code-review): estado da sessão enquanto roda", () => {
+    const started = { type: "command_agent", agentId: "a884f7406c90b251c", status: "running", description: "/code-review high 30" };
+    const ended = { type: "command_agent", agentId: "a884f7406c90b251c", status: "completed" };
+    const commandAgentFrames = (socket: ReturnType<typeof fakeSocket>): unknown[] =>
+      socket.sent.map((raw) => JSON.parse(raw) as { type: string }).filter((frame) => frame.type === "command_agent");
+
+    it("chega às abas abertas e é reenviado, com o instante em que começou, a uma aba que conecta no meio", () => {
+      const session = ensure();
+      const open = fakeSocket();
+      attachSocket(session, open as never);
+      spawned[0]!.stdout.emit("data", line(started));
+      expect(commandAgentFrames(open)).toEqual([expect.objectContaining(started)]);
+
+      const late = fakeSocket();
+      attachSocket(session, late as never);
+      expect(commandAgentFrames(late)).toEqual(commandAgentFrames(open));
+      expect(commandAgentFrames(late)[0]).toMatchObject({ startedAt: expect.any(Number) });
+    });
+
+    it("terminado, o fim chega às abas e quem conecta depois não recebe ajudante nenhum", () => {
+      const session = ensure();
+      const open = fakeSocket();
+      attachSocket(session, open as never);
+      spawned[0]!.stdout.emit("data", line(started));
+      spawned[0]!.stdout.emit("data", line(ended));
+      expect(commandAgentFrames(open).at(-1)).toMatchObject(ended);
+      const late = fakeSocket();
+      attachSocket(session, late as never);
+      expect(commandAgentFrames(late)).toEqual([]);
+    });
+
+    it("um driver NOVO começa sem ajudante: o do processo antigo morreu com ele", () => {
+      const session = ensure();
+      attachSocket(session, fakeSocket() as never);
+      spawned[0]!.stdout.emit("data", line(started));
+      stopCardDriver(CARD);
+      const late = fakeSocket();
+      attachSocket(ensure(), late as never);
+      expect(commandAgentFrames(late)).toEqual([]);
+    });
+
+    it("nunca vai para a conversa gravada", () => {
+      expect(replayableHistoryEvent(started as never)).toBe(false);
+    });
+
+    it("o fim de outro ajudante não tira o que está rodando de quem conecta depois", () => {
+      const session = ensure();
+      attachSocket(session, fakeSocket() as never);
+      spawned[0]!.stdout.emit("data", line(started));
+      spawned[0]!.stdout.emit("data", line({ ...ended, agentId: "outro0000000" }));
+      const late = fakeSocket();
+      attachSocket(session, late as never);
+      expect(commandAgentFrames(late)).toEqual([expect.objectContaining(started)]);
+    });
+
+    const followedSession = () => {
+      vi.useFakeTimers();
+      onTestFinished(() => { vi.useRealTimers(); });
+      runner.agentProgressReads.length = 0;
+      runner.failAgentProgress = false;
+      onTestFinished(() => { runner.failAgentProgress = false; });
+      const session = ensureDriverSession({ cardId: CARD, label: "t", command: { file: "docker", args: ["exec"] }, transcriptDir: "/runner/projects/card" });
+      spawned[0]!.stdout.emit("data", line({ type: "session", sessionId: "s-1" }));
+      return session;
+    };
+
+    it("enquanto roda, um vigia só lê o progresso do ajudante, a partir de onde parou, e manda às abas a ação atual; no fim, para", async () => {
+      const session = followedSession();
+      const open = fakeSocket();
+      attachSocket(session, open as never);
+      attachSocket(session, fakeSocket() as never);
+      spawned[0]!.stdout.emit("data", line(started));
+      await vi.advanceTimersByTimeAsync(COMMAND_AGENT_POLL_MS * 2);
+      expect(runner.agentProgressReads).toEqual(["/runner/projects/card|s-1|a884f7406c90b251c|0", "/runner/projects/card|s-1|a884f7406c90b251c|120"]);
+      expect(commandAgentFrames(open).at(-1)).toMatchObject({ ...started, toolCount: 1, currentTool: { name: "Read", input: { file_path: "/w/a.ts" } } });
+
+      spawned[0]!.stdout.emit("data", line(ended));
+      await vi.advanceTimersByTimeAsync(COMMAND_AGENT_POLL_MS * 3);
+      expect(runner.agentProgressReads).toHaveLength(2);
+    });
+
+    it("o vigia que desiste avisa as abas, e quem conecta depois também recebe o aviso", async () => {
+      const session = followedSession();
+      attachSocket(session, fakeSocket() as never);
+      spawned[0]!.stdout.emit("data", line(started));
+      await vi.advanceTimersByTimeAsync(COMMAND_AGENT_POLL_MS);
+      runner.failAgentProgress = true;
+      await vi.advanceTimersByTimeAsync(COMMAND_AGENT_POLL_MS * 3);
+      const late = fakeSocket();
+      attachSocket(session, late as never);
+      expect(commandAgentFrames(late)).toEqual([expect.objectContaining({ ...started, toolCount: 1, updatesStopped: true })]);
+    });
+
+    it("driver que morre com o ajudante rodando para o vigia: nenhuma leitura depois", async () => {
+      const session = followedSession();
+      attachSocket(session, fakeSocket() as never);
+      spawned[0]!.stdout.emit("data", line(started));
+      await vi.advanceTimersByTimeAsync(COMMAND_AGENT_POLL_MS);
+      stopCardDriver(CARD);
+      attachSocket(session, fakeSocket() as never);
+      await vi.advanceTimersByTimeAsync(COMMAND_AGENT_POLL_MS * 3);
+      expect(runner.agentProgressReads).toHaveLength(1);
+    });
   });
 
   it("o idle stop NÃO mata um driver com tarefa em segundo plano viva — só quando ela termina", () => {

@@ -1538,6 +1538,50 @@ describe("workflow — a frota visível no chat", () => {
   });
 });
 
+describe("command_agent — o ajudante que um comando de barra roda", () => {
+  const started = { type: "command_agent", agentId: "a884f7406c90b251c", status: "running", description: "/code-review high 30", startedAt: 1_000 } as const;
+  const progressed = { ...started, toolCount: 3, currentTool: { name: "Read", input: { file_path: "/w/a.ts" } } } as const;
+  const ended = { type: "command_agent", agentId: "a884f7406c90b251c", status: "completed" } as const;
+
+  it("o início vira o ajudante em execução, e cada progresso do servidor o substitui inteiro", () => {
+    expect(feed([{ type: "ready" }, started]).commandAgent).toEqual({ agentId: "a884f7406c90b251c", status: "running", description: "/code-review high 30", startedAt: 1_000 });
+    expect(feed([{ type: "ready" }, started, progressed]).commandAgent).toEqual({
+      agentId: "a884f7406c90b251c", status: "running", description: "/code-review high 30", startedAt: 1_000, toolCount: 3, currentTool: { name: "Read", input: { file_path: "/w/a.ts" } },
+    });
+  });
+
+  it("o fim do mesmo ajudante guarda como ele terminou, com o nome, para a linha do tempo aberta", () => {
+    expect(feed([{ type: "ready" }, progressed, { ...ended, status: "stopped" }]).commandAgent).toMatchObject({ status: "stopped", description: "/code-review high 30", toolCount: 3 });
+  });
+
+  it("o fim de outro ajudante não mexe no que está rodando", () => {
+    expect(feed([{ type: "ready" }, started, { ...ended, agentId: "outro0000000" }]).commandAgent).toMatchObject({ agentId: "a884f7406c90b251c", status: "running" });
+  });
+
+  it("um ready (driver novo ou reconexão) zera — o back reenvia o vigente logo atrás", () => {
+    expect(feed([{ type: "ready" }, started, { type: "ready" }]).commandAgent).toBeNull();
+  });
+
+  it.each([
+    ["sem agentId", { ...started, agentId: undefined }],
+    ["sem o comando", { ...started, description: undefined }],
+    ["sem o instante do início", { ...started, startedAt: undefined }],
+    ["com um status que não existe", { ...started, status: "paused" }],
+  ])("início %s não entra", (_case, event) => {
+    expect(feed([{ type: "ready" }, event as never]).commandAgent).toBeNull();
+  });
+
+  it("ação atual sem os campos não entra; o ajudante sim", () => {
+    const state = feed([{ type: "ready" }, { ...started, currentTool: { name: "Read" } } as never]);
+    expect(state.commandAgent).toMatchObject({ agentId: "a884f7406c90b251c", status: "running" });
+    expect(state.commandAgent?.currentTool).toBeUndefined();
+  });
+
+  it("o aviso de que o acompanhamento parou entra no ajudante", () => {
+    expect(feed([{ type: "ready" }, { ...progressed, updatesStopped: true }]).commandAgent).toMatchObject({ updatesStopped: true, toolCount: 3 });
+  });
+});
+
 describe("background_tasks — o trabalho que segue depois do turno", () => {
   const bash = { id: "b1", type: "local_bash", description: "Aguarda o deploy" };
 

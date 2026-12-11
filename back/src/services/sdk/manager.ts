@@ -17,13 +17,14 @@ import { normalizeContextUsage, type ContextUsageInfo } from "./contextUsage.js"
 import { saveLastContext, type StoredContext } from "./lastContext.js";
 import { forgetCardWorkflows, lastWorkflowRuns, readAgentFeed, readWorkflowRuns, watchCardWorkflows } from "./workflow.js";
 import { InvalidWorkflowIdError, type WorkflowRun } from "./workflowProbe.js";
-import { InvalidDetailIdError, readAgentTimeline, readToolDetail } from "./detail.js";
+import { InvalidDetailIdError, readAgentProgress, readAgentTimeline, readToolDetail } from "./detail.js";
+import { startCommandAgentWatch, type CommandAgentWatch } from "./commandAgentWatch.js";
 import { readCardChanges, readCardFileDiff } from "../maestro/changes.js";
 import { mergeTaskEvent, taskSnapshot, toolResultEvent, type AgentTaskEvent, type RawTaskEvent, type RawToolResultEvent } from "./toolResult.js";
 import { isHarnessFiller } from "../chat/chat.js";
 import {
   NOTE_CONVERSATION_CLEARED, appendStoppedTasksNotice, buildLateAnswerText, buildOrphanAnswerText, mergePeerAnswers, buildSupersedeText, interruptNote, normalizeSlashCommands, withBtwCommand, parseDriverLine, parseSdkClientFrame, parseTypingFrame, parseVoiceCallFrame, parseQueuedNoteFrame, parseQuestionDraftFrame, isEmptyQuestionDraft, parseWorkflowFeedFrame, parseDetailFrame, encodeControl,
-  type AccountAccessLossEvent, type BackgroundTaskInfo, type CatalogEvent, type DriverControl, type DriverEvent, type EffortAckEvent, type QuestionAnswerControl, type QuestionDraft, type StopHow, type UserQuestionItem,
+  type AccountAccessLossEvent, type BackgroundTaskInfo, type CatalogEvent, type DriverControl, type DriverEvent, type EffortAckEvent, type QuestionAnswerControl, type QuestionDraft, type RunningCommandAgentEvent, type StopHow, type UserQuestionItem,
   type WorkflowFeedEvent, type WorkflowFeedRequest, type DetailRequest, type ResultEvent,
 } from "./protocol.js";
 import type { MessageOrigin } from "../chat/provenance.js";
@@ -131,6 +132,8 @@ export interface DriverSession {
    * connects later, never recorded — and, while it is not empty, the driver is NOT idle.
    */
   backgroundTasks: BackgroundTaskInfo[];
+  runningCommandAgent?: RunningCommandAgentEvent;
+  commandAgentWatch?: CommandAgentWatch;
   /**
    * The state of each SUBAGENT (or task) spawned by a call, by that call's id — what
    * the fleet and the tray show (counters, the sentence of what it is doing now, the end). Session state:
@@ -673,6 +676,7 @@ function clearSessionTimers(session: DriverSession): void {
   clearTimeout(session.backgroundSettleTimer);
   clearTimeout(session.resumeWatch?.timer);
   clearTimeout(session.apiRetry?.timer);
+  session.commandAgentWatch?.stop();
 }
 
 function clearIdleTimer(session: DriverSession): void {
@@ -793,6 +797,16 @@ function applyDriverEvent(session: DriverSession, event: DriverEvent): void {
       }
     }
     event = taskSnapshot(merged, Date.now()) as unknown as DriverEvent;
+  }
+  if (event.type === "command_agent") {
+    if (event.status === "running") {
+      event = { ...event, startedAt: Date.now() };
+      session.runningCommandAgent = event;
+      startFollowingCommandAgent(session, event);
+    } else if (session.runningCommandAgent?.agentId === event.agentId) {
+      session.runningCommandAgent = undefined;
+      session.commandAgentWatch?.stop();
+    }
   }
   if (event.type === "background_tasks") {
     // Normalised HERE, on the side that talks to the browser (like the catalog): what goes out is only what the
@@ -1062,6 +1076,27 @@ function workflowDirs(session: Pick<DriverSession, "transcriptDir" | "lastSessio
 }
 
 const FLEET_VIEWER_TTL_MS = 15_000;
+
+function startFollowingCommandAgent(session: DriverSession, agent: RunningCommandAgentEvent): void {
+  session.commandAgentWatch?.stop();
+  const transcriptDir = session.transcriptDir;
+  if (!transcriptDir) return;
+  session.commandAgentWatch = startCommandAgentWatch({
+    label: session.label,
+    agentId: agent.agentId,
+    readProgress: async (offset) => {
+      const sessionId = session.lastSessionId;
+      if (!sessionId) throw new Error("command agent started before the session id");
+      return await readAgentProgress(transcriptDir, sessionId, agent.agentId, offset);
+    },
+    watchers: () => session.sockets.size,
+    publish: (progress) => {
+      if (session.runningCommandAgent?.agentId !== agent.agentId) return;
+      session.runningCommandAgent = { ...agent, ...progress };
+      broadcast(session, session.runningCommandAgent);
+    },
+  });
+}
 
 /** Turns on this card's fleet probe (idempotent — see `watchCardWorkflows`). */
 function startWorkflowWatch(session: DriverSession): void {
@@ -2250,6 +2285,7 @@ export function attachSocket(
   if (session.backgroundTasks.length > 0) {
     sendFrame(socket, { type: "background_tasks", tasks: session.backgroundTasks });
   }
+  if (session.runningCommandAgent) sendFrame(socket, session.runningCommandAgent);
 
   // Each subagent's state too (counters, "o que ele faz agora"): the CLI only speaks on change.
   // The time goes up to now (taskSnapshot): the tab counts from what it receives.
