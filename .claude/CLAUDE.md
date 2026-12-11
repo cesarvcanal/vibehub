@@ -23,7 +23,7 @@ Cada etapa usa a sua skill (seção 3) e só termina quando o critério dela est
 8. **Verificar** com o `verify:changed` (AGENTS.md §11, "Rodar testes no runner", passo 2). Pronto quando ele rodou verde nesta sessão, no último commit.
 9. **Abrir o PR** (seção 6), sem `authorized`.
 10. **Code review em card separado** (seção 5, passo 3). Pronto quando cada achado foi corrigido com o teste ou aceito pelo usuário como pendência.
-11. **Merge** (seção 6), só com o aval do usuário.
+11. **Merge** (seção 6): sai da própria revisão quando ela termina pronta e sem nada aberto, em nome de quem o usuário indicou para mergear ao pedir a revisão; fora disso, só com o aval do usuário.
 
 ## 3. Skill é a retroescavadeira: use sempre
 
@@ -71,7 +71,7 @@ Fazer na mão o que uma skill instalada faz é cavar uma vala com as mãos com a
 ## 4. Subagentes
 
 - **Quem delegou responde pelo `git diff`.** O subagente que abriu o trecho e viu o defeito conserta ali mesmo, num pacote que não cruza com o de outro agente; feature grande se fatia antes de despachar; mudança pequena, ou que atravessa muitos arquivos, você escreve.
-- **Tarefa de subagente é checklist.** O que ele tem de entregar vai no prompt como lista de tarefas markdown, um item por entregável verificável (`- [ ] achados do eixo padrões com severidade`); o contexto (o diff, o diretório, o comando) fica em texto antes da lista. O relatório dele abre com a mesma lista, os mesmos textos na mesma ordem, marcando `- [x]` o que fez e deixando `- [ ]` o que não fez, com o motivo no item. Quando o trabalho roda num card do vibehub, a aba Tarefa do subagente mostra essa lista com o que ficou feito e o que faltou. No fechamento (seção 5), a lista traz só os entregáveis da etapa, sem apontar trecho, arquivo ou seção.
+- **Tarefa de subagente é checklist.** O que ele tem de entregar vai no prompt como lista de tarefas markdown, um item por entregável verificável (`- [ ] simplificação aplicada sem mudar comportamento`); o contexto (o diff, o diretório, o comando) fica em texto antes da lista. O relatório dele abre com a mesma lista, os mesmos textos na mesma ordem, marcando `- [x]` o que fez e deixando `- [ ]` o que não fez, com o motivo no item. Quando o trabalho roda num card do vibehub, a aba Tarefa do subagente mostra essa lista com o que ficou feito e o que faltou. No fechamento (seção 5), a lista traz só os entregáveis da etapa, sem apontar trecho, arquivo ou seção.
 - **Relatório de subagente segue "Como relatar" (AGENTS.md §12)**, e o prompt diz isso a ele: o subagente não sabe quem vai ler.
 - **Saída de subagente é candidata, não verdade:** confira no working tree o que ele relatou e escreveu; ressalva do tipo "não auditei X" se resolve abrindo o X.
 - **Paralelismo é multi-dispatch seu:** vários agentes numa única mensagem, cada um dono de um pacote. A profundidade 2 (`CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH` no `.claude/settings.json`) serve para um subagente ler ou pesquisar, não para paralelizar escrita: dois agentes na mesma working tree sobrescrevem um ao outro em silêncio. Trabalho que precisa de branch própria vai para outro card (`vibehub_send_to_terminal`).

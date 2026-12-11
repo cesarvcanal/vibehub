@@ -58,7 +58,7 @@ O que o PR acrescenta ou altera responde a este arquivo como código novo; o que
 - Exemplos: `Users.page.tsx`, `CardMenu.component.tsx`, `useNow.hook.ts`, `regex.util.ts`, `review.service.ts` (no back, a regra da área; no front, as chamadas HTTP dela), `reviews.route.ts`. A pasta da área não substitui o nome: nunca `service.ts` solto.
 - **Teste e story acompanham o testado:** o nome dele mais `.test` ou `.stories` (`regex.util.test.ts`, `CardMenu.component.stories.tsx`), com sufixo de cenário quando há várias suítes (`card.service.lifecycle.test.ts`).
 - **O nome que uma ferramenta ou a configuração exige prevalece:** ponto de entrada (`main.tsx`, `index.ts`), arquivo de configuração, as primitivas de `front/src/components/ui/` no kebab-case do shadcn (`dropdown-menu.tsx`), os idiomas de `front/src/i18n/` na tag de idioma (`pt-BR.ts`) e as declarações `*.d.ts` no pacote que declaram.
-- **Papel que a tabela não lista entra nela por PR antes de ser usado.** Plural (`.utils`), sufixo fora da tabela ou tipo colado no nome (`UsersPage.tsx`) estão fora do padrão.
+- **Papel que a tabela não lista entra nela no mesmo PR que o usa** (§14, "Regras de entrega"). Plural (`.utils`), sufixo fora da tabela ou tipo colado no nome (`UsersPage.tsx`) estão fora do padrão.
 
 | Sufixo | O arquivo é |
 |---|---|
@@ -599,7 +599,7 @@ Quem revisa (pessoa ou agente) é o **portão do merge**. Recebe o diff, este ar
 | `AGENTS.md` (este) | Todas as regras do projeto, para qualquer agente e pessoa |
 | `.claude/CLAUDE.md` | Como o Claude Code trabalha aqui: ordem das etapas, mapa de skills, subagentes, fechamento e entrega; importa este arquivo e nunca repete regra dele |
 | `.claude/settings.json` | Configuração do Claude Code: plugins, permissões, profundidade de subagente e os hooks que o `.claude/CLAUDE.md` descreve |
-| `eslint.config.js`, `scripts/lint/` | A parte deste arquivo que a máquina checa (`npm run lint:changed`, §12 passo 7); os emojis dos commits ela lê da tabela da §14, sem cópia |
+| `eslint.config.js`, `scripts/lint/` | A parte deste arquivo que a máquina checa (`npm run lint:changed`, §12 passo 7); os sufixos de arquivo e os emojis dos commits ela lê das tabelas da §2 e da §14, sem cópia |
 | `README.md`, `SECURITY.md` | Páginas públicas do repositório, sem regra de desenvolvimento |
 | `back/src/services/brain/personas/*.md` | Instruções que o servidor MCP do vibehub entrega a todo card (código do produto) |
 | `docs/` | Documentação do projeto (arquitetura, API, processos do runner), não canônica para regra. Spec e plano das skills (brainstorming, writing-plans) ficam fora do repositório, em `/tmp/<card>/` |
