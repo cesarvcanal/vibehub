@@ -116,7 +116,8 @@ export async function cardSdkRoutes(app: FastifyInstance): Promise<void> {
         return;
       }
       const refuseRemovedCard = (): void => {
-        try { socket.send(JSON.stringify({ type: "error", message: "this card no longer exists" })); } catch { /* ignore */ }
+        // eslint-disable-next-line no-restricted-syntax -- best effort: a tab already gone cannot read the refusal, and the close below ends it either way
+        try { socket.send(JSON.stringify({ type: "error", message: "this card no longer exists" })); } catch {}
         socket.close();
         stopHearing();
       };
