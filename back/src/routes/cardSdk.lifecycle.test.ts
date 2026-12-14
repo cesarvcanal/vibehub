@@ -30,6 +30,7 @@ const h = vi.hoisted(() => ({
   resumeId: undefined as string | undefined,
   rememberedContext: null as null | { sessionId: string; info: { usedTokens: number; maxTokens: number; percent: number } },
   noticeStreams: [] as { cardId: string; viewerIsOwner: boolean; stopped: boolean }[],
+  cardRemoved: false,
 }));
 
 // The route reads the author with `requestUser` (the user the gate already resolved); with no gate here, nobody.
@@ -46,7 +47,7 @@ vi.mock("../services/board/registry.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../services/board/registry.js")>();
   return {
     ...actual,
-    getCard: () => Promise.resolve({ id: CARD, projectId: "p1", worktreeSlug: "t", ...(h.resumeId ? { resumeSessionId: h.resumeId } : {}) }),
+    getCard: () => Promise.resolve(h.cardRemoved ? undefined : { id: CARD, projectId: "p1", worktreeSlug: "t", ...(h.resumeId ? { resumeSessionId: h.resumeId } : {}) }),
     getProject: () => Promise.resolve({ id: "p1" }),
     effectiveAccountSlug: () => undefined,
     updateCard: () => Promise.resolve(undefined),
@@ -170,6 +171,7 @@ beforeEach(() => {
   h.resumeId = undefined;
   h.rememberedContext = null;
   h.noticeStreams = [];
+  h.cardRemoved = false;
   let resolve: () => void = () => undefined;
   const promise = new Promise<void>((r) => { resolve = r; });
   h.install = { promise, resolve };
@@ -217,6 +219,28 @@ describe("/api/cards/:id/sdk — a aba que fecha no meio do setup", () => {
     expect(isCardChatInUse(CARD)).toBe(false);
     expect(h.acquireCalls).toBe(0);
     expect(h.externalSubscriptions).toBe(0);
+  });
+});
+
+describe("/api/cards/:id/sdk — o card apagado no meio do setup", () => {
+  it("a reconexão que a purga provoca não pega espelho, driver nem barramento de um card que saiu do board", async () => {
+    const handler = await captureHandler();
+    const socket = fakeSocket();
+    const done = handler(socket as unknown as WebSocket, { params: { id: CARD } });
+    await new Promise((r) => setTimeout(r, 0));
+    h.cardRemoved = true;
+    h.install?.resolve();
+    await done;
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(spawnedCount).toBe(0);
+    expect(hasDriverSession(CARD)).toBe(false);
+    expect(h.acquireCalls).toBe(0);
+    expect(h.externalSubscriptions).toBe(0);
+    expect(h.noticeStreams).toEqual([]);
+    expect(socket.readyState).toBe(3);
+    expect(socket.sent.map((frame) => JSON.parse(frame) as { type: string; message?: string }).at(-1))
+      .toEqual({ type: "error", message: "this card no longer exists" });
   });
 });
 

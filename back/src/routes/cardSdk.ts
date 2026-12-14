@@ -115,12 +115,15 @@ export async function cardSdkRoutes(app: FastifyInstance): Promise<void> {
         stopHearing();
         return;
       }
-      const card = await registry.getCard(req.params.id);
-      const project = card ? await registry.getProject(card.projectId) : undefined;
-      if (!card || !project) {
+      const refuseRemovedCard = (): void => {
         try { socket.send(JSON.stringify({ type: "error", message: "this card no longer exists" })); } catch { /* ignore */ }
         socket.close();
         stopHearing();
+      };
+      const card = await registry.getCard(req.params.id);
+      const project = card ? await registry.getProject(card.projectId) : undefined;
+      if (!card || !project) {
+        refuseRemovedCard();
         return;
       }
       // Whether the card's driver is ALREADY alive decides two things below: the install becomes a
@@ -199,11 +202,16 @@ export async function cardSdkRoutes(app: FastifyInstance): Promise<void> {
       // context meter remembered on disk (both used only when the card has no live driver), and the "/"
       // menu remembered on disk (see below).
       const resumeSessionId = resumeTargetFor(card, latestSessionId);
-      const [command, rememberedCatalog, rememberedContext] = await Promise.all([
+      const [command, rememberedCatalog, rememberedContext, cardStillOnBoard] = await Promise.all([
         sdkDriverCommand(project, { ...card, resumeSessionId }),
         readCardCatalog(card.id),
         readLastContext(card.id),
+        registry.getCard(card.id),
       ]);
+      if (!cardStillOnBoard) {
+        refuseRemovedCard();
+        return;
+      }
       // THE TAB MAY BE GONE BY NOW. Everything above awaited for seconds with no `close` listener,
       // so a socket closed in that window already fired its `close` — nobody will ever hear it
       // again. Acquiring past this point (the external bus, a mirror ref, a driver, a slot in
