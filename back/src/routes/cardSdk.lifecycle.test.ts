@@ -226,12 +226,12 @@ describe("/api/cards/:id/sdk — o card apagado no meio do setup", () => {
   it("a reconexão que a purga provoca não pega espelho, driver nem barramento de um card que saiu do board", async () => {
     const handler = await captureHandler();
     const socket = fakeSocket();
-    const done = handler(socket as unknown as WebSocket, { params: { id: CARD } });
-    await new Promise((r) => setTimeout(r, 0));
+    const setup = handler(socket as unknown as WebSocket, { params: { id: CARD } });
+    await new Promise((resolve) => setTimeout(resolve, 0));
     h.cardRemoved = true;
     h.install?.resolve();
-    await done;
-    await new Promise((r) => setTimeout(r, 0));
+    await setup;
+    await new Promise((resolve) => setTimeout(resolve, 0));
 
     expect(spawnedCount).toBe(0);
     expect(hasDriverSession(CARD)).toBe(false);
