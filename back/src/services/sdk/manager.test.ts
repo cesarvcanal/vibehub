@@ -2268,8 +2268,7 @@ describe("dispatchClientFrame — quem parou o turno cancela a pergunta, e o car
     mussa.emit("message", Buffer.from(`{"type":"interrupt"}`));
     emit({ type: "question_result", id: "q1", timedOut: false, superseded: false });
     expect(results(cesar)).toEqual([expect.objectContaining({ id: "q1", cancelledBy: "mussa", cancelledHow: "stop" })]);
-    for (let i = 0; i < 5; i += 1) await new Promise((r) => setTimeout(r, 10)); // the history writes in the background
-    expect((await readHistory(CARD)).find((e) => e.type === "question_result")).toMatchObject({ cancelledBy: "mussa" });
+    await vi.waitFor(async () => expect((await readHistory(CARD)).find((e) => e.type === "question_result")).toMatchObject({ cancelledBy: "mussa" }));
   });
 
   it("o \"enviar agora\" com a pergunta aberta também a cancela — e diz isso", () => {
