@@ -73,3 +73,24 @@ describe("useStickToBottom com rolagem suave", () => {
     expect(scroller.scrollTop).toBe(stoppedAt);
   });
 });
+
+describe("useStickToBottom com o leitor rolado para cima", () => {
+  it("com o aviso de nova mensagem já aceso, conteúdo novo redesenha a conversa uma vez só", () => {
+    const renders = { count: 0 };
+    const hook = renderHook(({ content }) => {
+      renders.count += 1;
+      return useStickToBottom(content);
+    }, { initialProps: { content: 1 } });
+    hook.result.current.scrollerRef.current = fakeScroller() as unknown as HTMLDivElement;
+    act(() => hook.result.current.onScroll());
+    hook.rerender({ content: 2 });
+    expect(hook.result.current.newSince).toBe(true);
+
+    const rendersBefore = renders.count;
+    hook.rerender({ content: 3 });
+    hook.rerender({ content: 4 });
+
+    expect(renders.count - rendersBefore).toBe(2);
+    expect(hook.result.current.newSince).toBe(true);
+  });
+});

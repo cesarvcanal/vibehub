@@ -41,6 +41,8 @@ export function useStickToBottom(content: unknown, { smooth = false }: { smooth?
   const lastScrollTop = React.useRef(0);
   const [atBottom, setAtBottom] = React.useState(true);
   const [newSince, setNewSince] = React.useState(false);
+  const newSinceShown = React.useRef(newSince);
+  newSinceShown.current = newSince;
   const first = React.useRef(true);
   const cancelGlide = React.useRef<(() => void) | null>(null);
 
@@ -91,7 +93,7 @@ export function useStickToBottom(content: unknown, { smooth = false }: { smooth?
     }
     // Scrolled up: never yank — just note that the conversation moved on (skip the mount pass,
     // which is the replay drawing what was already there).
-    if (!first.current) setNewSince(true);
+    if (!first.current && !newSinceShown.current) setNewSince(true);
   }, [content, smooth]);
   React.useEffect(() => {
     first.current = false;
