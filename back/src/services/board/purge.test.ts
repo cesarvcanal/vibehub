@@ -228,6 +228,22 @@ describe("purgeCard — the card and everything that belonged to it", () => {
     expect(order.indexOf("board")).toBeLessThan(order.lastIndexOf("erase"));
   });
 
+  it("o card conta como apagado desde a primeira parada, antes de sair do board, e a marca some no fim", async () => {
+    const { card } = await seed();
+    const { purgeMarkService } = await import("./purgeMark.service.js");
+    const liveDuringKill: boolean[] = [];
+    runScript.mockImplementation(async (script: string) => {
+      if (/kill-session/.test(script) && !/VIBEHUB_PURGE/.test(script)) {
+        const onBoard = await reg.getCard(card.id);
+        liveDuringKill.push(onBoard !== undefined && purgeMarkService.isLiveCard(onBoard));
+      }
+      return { stdout: "", stderr: "" };
+    });
+    await purge.purgeCard(card.id);
+    expect(liveDuringKill).toEqual([false]);
+    expect(purgeMarkService.isLiveCard({ ...card })).toBe(true);
+  });
+
   it("ONE kill exec per card: the erase ends the sessions in its own exec, right before the files go", async () => {
     // #284: the erase used to fire a second kill exec of its own after the strict one. That second
     // kill is not redundant in a delete — it is the only one after the card left the board, and a

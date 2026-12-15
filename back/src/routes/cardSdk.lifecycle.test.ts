@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi, onTestFinished } from "vitest";
 import { EventEmitter } from "node:events";
 import type { FastifyInstance } from "fastify";
 import type { WebSocket } from "ws";
@@ -30,6 +30,8 @@ const h = vi.hoisted(() => ({
   resumeId: undefined as string | undefined,
   rememberedContext: null as null | { sessionId: string; info: { usedTokens: number; maxTokens: number; percent: number } },
   noticeStreams: [] as { cardId: string; viewerIsOwner: boolean; stopped: boolean }[],
+  cardRemoved: false,
+  installCalls: 0,
 }));
 
 // The route reads the author with `requestUser` (the user the gate already resolved); with no gate here, nobody.
@@ -46,7 +48,7 @@ vi.mock("../services/board/registry.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../services/board/registry.js")>();
   return {
     ...actual,
-    getCard: () => Promise.resolve({ id: CARD, projectId: "p1", worktreeSlug: "t", ...(h.resumeId ? { resumeSessionId: h.resumeId } : {}) }),
+    getCard: () => Promise.resolve(h.cardRemoved ? undefined : { id: CARD, projectId: "p1", worktreeSlug: "t", ...(h.resumeId ? { resumeSessionId: h.resumeId } : {}) }),
     getProject: () => Promise.resolve({ id: "p1" }),
     effectiveAccountSlug: () => undefined,
     updateCard: () => Promise.resolve(undefined),
@@ -57,7 +59,10 @@ vi.mock("../services/board/registry.js", async (importOriginal) => {
   };
 });
 vi.mock("../services/sdk/driver.js", () => ({
-  installCardSdkDriver: () => h.install?.promise ?? Promise.resolve(),
+  installCardSdkDriver: () => {
+    h.installCalls += 1;
+    return h.install?.promise ?? Promise.resolve();
+  },
   // The real shape: the whole line in one `bash -lc` argument (LocalExecutor.pipeCommand).
   sdkDriverCommand: (_project: unknown, card: { resumeSessionId?: string }) =>
     Promise.resolve({ file: "bash", args: ["-lc", `docker exec -i runner node sdk-driver.mjs${card.resumeSessionId ? ` --resume ${card.resumeSessionId}` : ""}`] }),
@@ -110,6 +115,7 @@ vi.mock("../services/platformFailures/cardNotice.js", () => ({
 }));
 
 const { cardSdkRoutes } = await import("./cardSdk.js");
+const { purgeMarkService } = await import("../services/board/purgeMark.service.js");
 const { hasDriverSession, isCardChatInUse, resetSdkSessionsForTesting, setDriverSpawnerForTesting } =
   await import("../services/sdk/manager.js");
 
@@ -170,6 +176,8 @@ beforeEach(() => {
   h.resumeId = undefined;
   h.rememberedContext = null;
   h.noticeStreams = [];
+  h.cardRemoved = false;
+  h.installCalls = 0;
   let resolve: () => void = () => undefined;
   const promise = new Promise<void>((r) => { resolve = r; });
   h.install = { promise, resolve };
@@ -217,6 +225,33 @@ describe("/api/cards/:id/sdk — a aba que fecha no meio do setup", () => {
     expect(isCardChatInUse(CARD)).toBe(false);
     expect(h.acquireCalls).toBe(0);
     expect(h.externalSubscriptions).toBe(0);
+  });
+});
+
+describe("/api/cards/:id/sdk — o card apagado no meio do setup", () => {
+  it.each([
+    { when: "já saiu do board", startPurge: () => { h.cardRemoved = true; } },
+    { when: "ainda está no board, com a exclusão parando previews e navegador", startPurge: () => { onTestFinished(purgeMarkService.markBeingPurged(CARD)); } },
+  ])("a reconexão que a purga provoca não pega espelho, driver nem barramento de um card que $when", async ({ startPurge }) => {
+    const handler = await captureHandler();
+    const socket = fakeSocket();
+    const setup = handler(socket as unknown as WebSocket, { params: { id: CARD } });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(h.installCalls).toBe(1);
+    startPurge();
+    h.install?.resolve();
+    await setup;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(spawnedCount).toBe(0);
+    expect(hasDriverSession(CARD)).toBe(false);
+    expect(isCardChatInUse(CARD)).toBe(false);
+    expect(h.acquireCalls).toBe(0);
+    expect(h.externalSubscriptions).toBe(0);
+    expect(h.noticeStreams).toEqual([]);
+    expect(socket.readyState).toBe(3);
+    expect(socket.sent.map((frame) => JSON.parse(frame) as { type: string; message?: string }).at(-1))
+      .toEqual({ type: "error", message: "this card no longer exists" });
   });
 });
 

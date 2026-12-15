@@ -3,6 +3,7 @@ import { WebSocket } from "ws";
 import { requireCardWork } from "../auth/access.js";
 import { requestUser } from "../auth/session.js";
 import * as registry from "../services/board/registry.js";
+import { purgeMarkService } from "../services/board/purgeMark.service.js";
 import { recordCardActor, authorsTheTurn, isCardActor } from "../services/board/actor.js";
 import { getSettings } from "../services/settings/settings.js";
 import { installCardSdkDriver, sdkDriverCommand } from "../services/sdk/driver.js";
@@ -107,20 +108,22 @@ export async function cardSdkRoutes(app: FastifyInstance): Promise<void> {
       // through the connection, so every message arriving here is from this person, with no new lookup.
       // Connecting does NOT stamp: opening the card to look is not an order, and it would take the
       // authorship of work another person asked for and that is still running. Only a message stamps (below).
+      const refuseConnection = (message: string): void => {
+        // eslint-disable-next-line no-restricted-syntax -- best effort: a tab already gone cannot read the refusal, and the close below ends it either way
+        try { socket.send(JSON.stringify({ type: "error", message })); } catch {}
+        socket.close();
+        stopHearing();
+      };
       const author = await requestUser(req);
       const settings = await getSettings();
       if (!settings.sdkDriver) {
-        try { socket.send(JSON.stringify({ type: "error", message: "the SDK driver is off (enable the sdkDriver setting)" })); } catch { /* ignore */ }
-        socket.close();
-        stopHearing();
+        refuseConnection("the SDK driver is off (enable the sdkDriver setting)");
         return;
       }
       const card = await registry.getCard(req.params.id);
       const project = card ? await registry.getProject(card.projectId) : undefined;
-      if (!card || !project) {
-        try { socket.send(JSON.stringify({ type: "error", message: "this card no longer exists" })); } catch { /* ignore */ }
-        socket.close();
-        stopHearing();
+      if (!purgeMarkService.isLiveCard(card) || !project) {
+        refuseConnection("this card no longer exists");
         return;
       }
       // Whether the card's driver is ALREADY alive decides two things below: the install becomes a
@@ -130,9 +133,7 @@ export async function cardSdkRoutes(app: FastifyInstance): Promise<void> {
         try {
           await installCardSdkDriver();
         } catch (err) {
-          try { socket.send(JSON.stringify({ type: "error", message: `could not install the driver in the runner: ${(err as Error).message}` })); } catch { /* ignore */ }
-          socket.close();
-          stopHearing();
+          refuseConnection(`could not install the driver in the runner: ${(err as Error).message}`);
           return;
         }
         // The driver is about to be spawned IN the worktree: if the folder is gone (the card's own
@@ -199,11 +200,16 @@ export async function cardSdkRoutes(app: FastifyInstance): Promise<void> {
       // context meter remembered on disk (both used only when the card has no live driver), and the "/"
       // menu remembered on disk (see below).
       const resumeSessionId = resumeTargetFor(card, latestSessionId);
-      const [command, rememberedCatalog, rememberedContext] = await Promise.all([
+      const [command, rememberedCatalog, rememberedContext, cardStillOnBoard] = await Promise.all([
         sdkDriverCommand(project, { ...card, resumeSessionId }),
         readCardCatalog(card.id),
         readLastContext(card.id),
+        registry.getCard(card.id),
       ]);
+      if (!purgeMarkService.isLiveCard(cardStillOnBoard)) {
+        refuseConnection("this card no longer exists");
+        return;
+      }
       // THE TAB MAY BE GONE BY NOW. Everything above awaited for seconds with no `close` listener,
       // so a socket closed in that window already fired its `close` — nobody will ever hear it
       // again. Acquiring past this point (the external bus, a mirror ref, a driver, a slot in
