@@ -9,7 +9,7 @@ import { cardHoldsBackgroundWork, cardSwitchingAccount, cardUsageLimit } from ".
 import { findUser } from "../../auth/users.js";
 import { cardLevel } from "../../auth/access.js";
 import { cardAccountSlug, getUserGit, linkedAccountSlug } from "../../auth/userGit.js";
-import { sendToTerminal, SEND_READY_WAIT_MS } from "../maestro/maestro.js";
+import { AsleepCardRefusal, sendToTerminal, SEND_READY_WAIT_MS } from "../maestro/maestro.js";
 import { afterPrMerged, gateAtCommit, readPrApproval, readPrDiffUnchanged, readPrReviews, readPrState, setPrPeople } from "../maestro/deliver.js";
 import type { GateResult } from "../maestro/verify.js";
 import type { MessageOrigin } from "../chat/provenance.js";
@@ -376,7 +376,11 @@ async function relayReview(
     return true;
   } catch (err) {
     const reason = (err as Error).message;
-    logger.warn({ review: r.id, card: cardId, side, detail: reason }, "PR review relay failed");
+    if (err instanceof AsleepCardRefusal) {
+      logger.info({ review: r.id, card: cardId, side, refusal: err.code }, "PR review not relayed: the card is paused or done");
+    } else {
+      logger.warn({ review: r.id, card: cardId, side, detail: reason }, "PR review relay failed");
+    }
     if (opts.optional) throw new Error(`envio_falhou: não consegui entregar ao card do ${side === "author" ? "autor" : "revisor"} (${reason})`);
     const who = side === "author" ? "autor" : "revisor";
     try {
