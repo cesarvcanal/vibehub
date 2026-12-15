@@ -1910,7 +1910,6 @@ function SdkRunningTray({
       count={trayRows.length}
       icon={<Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-primary" />}
       title={t("sdk.runningTitle", { n: trayRows.length })}
-      subtitle={t("sdk.backgroundHint")}
       className={trayClassName}
     >
       {trayRows}

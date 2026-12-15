@@ -43,7 +43,6 @@ function SdkQueueTrayView({
       <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
         <Clock3 className="h-3 w-3 shrink-0" />
         <span>{t("sdk.queueTitle", { n: queue.length })}</span>
-        <span className="min-w-0 truncate font-normal opacity-80">{t("sdk.queueHint")}</span>
       </div>
       {queue.map((message) => (
         <div
