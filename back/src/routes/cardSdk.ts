@@ -107,24 +107,22 @@ export async function cardSdkRoutes(app: FastifyInstance): Promise<void> {
       // through the connection, so every message arriving here is from this person, with no new lookup.
       // Connecting does NOT stamp: opening the card to look is not an order, and it would take the
       // authorship of work another person asked for and that is still running. Only a message stamps (below).
-      const author = await requestUser(req);
-      const settings = await getSettings();
-      if (!settings.sdkDriver) {
-        try { socket.send(JSON.stringify({ type: "error", message: "the SDK driver is off (enable the sdkDriver setting)" })); } catch { /* ignore */ }
-        socket.close();
-        stopHearing();
-        return;
-      }
-      const refuseRemovedCard = (): void => {
+      const refuseConnection = (message: string): void => {
         // eslint-disable-next-line no-restricted-syntax -- best effort: a tab already gone cannot read the refusal, and the close below ends it either way
-        try { socket.send(JSON.stringify({ type: "error", message: "this card no longer exists" })); } catch {}
+        try { socket.send(JSON.stringify({ type: "error", message })); } catch {}
         socket.close();
         stopHearing();
       };
+      const author = await requestUser(req);
+      const settings = await getSettings();
+      if (!settings.sdkDriver) {
+        refuseConnection("the SDK driver is off (enable the sdkDriver setting)");
+        return;
+      }
       const card = await registry.getCard(req.params.id);
       const project = card ? await registry.getProject(card.projectId) : undefined;
       if (!card || !project) {
-        refuseRemovedCard();
+        refuseConnection("this card no longer exists");
         return;
       }
       // Whether the card's driver is ALREADY alive decides two things below: the install becomes a
@@ -134,9 +132,7 @@ export async function cardSdkRoutes(app: FastifyInstance): Promise<void> {
         try {
           await installCardSdkDriver();
         } catch (err) {
-          try { socket.send(JSON.stringify({ type: "error", message: `could not install the driver in the runner: ${(err as Error).message}` })); } catch { /* ignore */ }
-          socket.close();
-          stopHearing();
+          refuseConnection(`could not install the driver in the runner: ${(err as Error).message}`);
           return;
         }
         // The driver is about to be spawned IN the worktree: if the folder is gone (the card's own
@@ -210,7 +206,7 @@ export async function cardSdkRoutes(app: FastifyInstance): Promise<void> {
         registry.getCard(card.id),
       ]);
       if (!cardStillOnBoard) {
-        refuseRemovedCard();
+        refuseConnection("this card no longer exists");
         return;
       }
       // THE TAB MAY BE GONE BY NOW. Everything above awaited for seconds with no `close` listener,
