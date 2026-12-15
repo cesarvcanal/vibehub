@@ -32,6 +32,7 @@ import { forgetCardActor } from "./actor.js";
 import { CARD_ID_RE } from "./cardId.js";
 import { CARD_TMP_ROOT } from "./cardTmp.js";
 import { closeReviewsOfRemovedCard } from "../review/orchestrator.js";
+import { purgeMarkService } from "./purgeMark.service.js";
 
 /**
  * CARD PURGE — deleting a card ERASES the card, not the tile that showed it.
@@ -99,6 +100,15 @@ async function step(steps: PurgeStep[], name: string, work: () => Promise<string
 export async function purgeCard(cardId: string, by?: string): Promise<PurgeReport | null> {
   const card = await registry.getCard(cardId);
   if (!card) return null;
+  const unmarkBeingPurged = purgeMarkService.markBeingPurged(card.id);
+  try {
+    return await purgeMarkedCard(card, by);
+  } finally {
+    unmarkBeingPurged();
+  }
+}
+
+async function purgeMarkedCard(card: Card, by?: string): Promise<PurgeReport> {
   const steps: PurgeStep[] = [];
 
   // 1. KILL — nothing may be writing into the card while it is being erased.
