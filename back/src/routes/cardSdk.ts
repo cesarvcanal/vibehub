@@ -3,6 +3,7 @@ import { WebSocket } from "ws";
 import { requireCardWork } from "../auth/access.js";
 import { requestUser } from "../auth/session.js";
 import * as registry from "../services/board/registry.js";
+import { purgeMarkService } from "../services/board/purgeMark.service.js";
 import { recordCardActor, authorsTheTurn, isCardActor } from "../services/board/actor.js";
 import { getSettings } from "../services/settings/settings.js";
 import { installCardSdkDriver, sdkDriverCommand } from "../services/sdk/driver.js";
@@ -121,7 +122,7 @@ export async function cardSdkRoutes(app: FastifyInstance): Promise<void> {
       }
       const card = await registry.getCard(req.params.id);
       const project = card ? await registry.getProject(card.projectId) : undefined;
-      if (!card || !project) {
+      if (!purgeMarkService.isLiveCard(card) || !project) {
         refuseConnection("this card no longer exists");
         return;
       }
@@ -205,7 +206,7 @@ export async function cardSdkRoutes(app: FastifyInstance): Promise<void> {
         readLastContext(card.id),
         registry.getCard(card.id),
       ]);
-      if (!cardStillOnBoard) {
+      if (!purgeMarkService.isLiveCard(cardStillOnBoard)) {
         refuseConnection("this card no longer exists");
         return;
       }
