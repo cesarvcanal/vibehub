@@ -1,5 +1,6 @@
 import * as registry from "../board/registry.js";
 import { effectiveAccountSlug } from "../board/registry.js";
+import { purgeMarkService } from "../board/purgeMark.service.js";
 import { reapplyCardIdentity, restoreMissingWorkspace } from "../board/workspace.js";
 import { installCardSdkDriver, sdkDriverCommand } from "./driver.js";
 import { ensureDriverSession, liveDriverSession, type DriverSession } from "./manager.js";
@@ -44,7 +45,7 @@ export async function startCardDriver(cardId: string): Promise<DriverSession> {
 async function prepareAndSpawn(cardId: string): Promise<DriverSession> {
   const card = await registry.getCard(cardId);
   const project = card ? await registry.getProject(card.projectId) : undefined;
-  if (!card || !project) throw new Error("card not found");
+  if (!purgeMarkService.isLiveCard(card) || !project) throw new Error("card not found");
   await installCardSdkDriver();
   await restoreMissingWorkspace(card.id);
   await reapplyCardIdentity(card.id);
@@ -61,10 +62,12 @@ async function prepareAndSpawn(cardId: string): Promise<DriverSession> {
     logger.warn({ card: card.worktreeSlug, detail: (err as Error).message }, "could not read the card transcript before a headless driver start");
   }
   const resumeTarget = resumeTargetFor(card, latestSessionId);
-  const [command, rememberedContext] = await Promise.all([
+  const [command, rememberedContext, cardStillOnBoard] = await Promise.all([
     sdkDriverCommand(project, { ...card, resumeSessionId: resumeTarget }),
     readLastContext(card.id),
+    registry.getCard(card.id),
   ]);
+  if (!purgeMarkService.isLiveCard(cardStillOnBoard)) throw new Error("card not found");
   // Re-check: a chat tab may have spawned the driver while this one was preparing.
   const raced = liveDriverSession(card.id);
   if (raced) return raced;
