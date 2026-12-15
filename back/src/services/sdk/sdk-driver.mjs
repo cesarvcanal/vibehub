@@ -802,11 +802,10 @@ function outputLines(r) {
   return lineTotal(r.stdout) + lineTotal(r.stderr);
 }
 
-/** The `tool_result` frames of a CLI `user` message (main agent or subagent). PURE. */
 function toolResultFrames(msg) {
   const content = msg && msg.message && msg.message.content;
   if (!Array.isArray(content)) return [];
-  const parent = typeof msg.parent_tool_use_id === "string" && msg.parent_tool_use_id !== "" ? msg.parent_tool_use_id : null;
+  const parent = remapForkedParentToolUseId(msg);
   const blocks = content.filter((b) => b && b.type === "tool_result" && typeof b.tool_use_id === "string");
   return blocks.map((b) => {
     const text = resultText(b.content);
@@ -825,23 +824,49 @@ function toolResultFrames(msg) {
 /* ------------------------------------------------- subagents: start, progress, end */
 // task_id → tool_use_id of the call that spawned it: ties the background tray to its card.
 const taskTools = new Map();
-const commandAgentIds = new Set();
+const runningCommandAgentDescriptions = new Map();
+const commandAgentIdsByForkedParent = new Map();
+const endedCommandAgents = new Map();
 
 function recordCommandAgentFrame(msg) {
   if (!msg || typeof msg.task_id !== "string") return null;
-  // external: SDK 0.3.300 (captured 2026-12-11): a slash command's subagent starts as task_type local_agent with no tool_use_id and description "/<command> <args>"; its agentId is the task_id.
+  // external: SDK 0.3.300 (captured 2026-12-11): a slash command's subagent starts as task_type local_agent with no tool_use_id and description "/<command>", without the arguments; its agentId is the task_id.
   const startsCommand = msg.subtype === "task_started" && msg.task_type === "local_agent" && !msg.tool_use_id
     && typeof msg.description === "string" && msg.description.startsWith("/");
   if (startsCommand) {
-    commandAgentIds.add(msg.task_id);
+    const commandName = msg.description.slice(1);
+    runningCommandAgentDescriptions.set(msg.task_id, msg.description);
+    // external: CLI 2.1.300 (SDK 0.3.300), measured 2026-12-11: the subagent's messages arrive after its task_notification, with parent_tool_use_id "forked-command-<command>".
+    commandAgentIdsByForkedParent.set(`forked-command-${commandName}`, msg.task_id);
     return { type: "command_agent", agentId: msg.task_id, status: "running", description: msg.description };
   }
-  const endsCommand = msg.subtype === "task_notification" && commandAgentIds.has(msg.task_id);
+  const description = runningCommandAgentDescriptions.get(msg.task_id);
+  const endsCommand = msg.subtype === "task_notification" && description !== undefined;
   if (endsCommand) {
-    commandAgentIds.delete(msg.task_id);
-    return { type: "command_agent", agentId: msg.task_id, status: msg.status };
+    runningCommandAgentDescriptions.delete(msg.task_id);
+    const endedCommandAgent = { type: "command_agent", agentId: msg.task_id, status: msg.status, description };
+    endedCommandAgents.set(msg.task_id, { endedCommandAgent, toolCount: 0 });
+    return endedCommandAgent;
   }
   return null;
+}
+
+function addCommandAgentToolCount(agentId, toolCount) {
+  const countedCommandAgent = endedCommandAgents.get(agentId);
+  if (countedCommandAgent) countedCommandAgent.toolCount += toolCount;
+}
+
+function takeCountedCommandAgentEnds() {
+  const countedEnds = [...endedCommandAgents.values()]
+    .filter(({ toolCount }) => toolCount > 0)
+    .map(({ endedCommandAgent, toolCount }) => ({ ...endedCommandAgent, toolCount }));
+  endedCommandAgents.clear();
+  return countedEnds;
+}
+
+function remapForkedParentToolUseId(msg) {
+  const parent = typeof msg.parent_tool_use_id === "string" && msg.parent_tool_use_id !== "" ? msg.parent_tool_use_id : null;
+  return parent === null ? null : commandAgentIdsByForkedParent.get(parent) ?? parent;
 }
 
 /** The frame of a CLI `task_started`/`task_progress`/`task_notification`, or null. PURE (apart from the map). */
@@ -1242,7 +1267,7 @@ async function runStream() {
         // point is always the tip of the last completed answer.
         // A SUBAGENT's message lives on a sidechain: rewinding to its uuid would take the main
         // session to a point that is not its own. Only the main agent moves the fork point.
-        const parent = typeof msg.parent_tool_use_id === "string" && msg.parent_tool_use_id !== "" ? msg.parent_tool_use_id : null;
+        const parent = remapForkedParentToolUseId(msg);
         if (msg.uuid && parent === null) lastAssistantUuid = msg.uuid;
         if (msg.error === "authentication_failed") {
           // The CLI's own words still go to the conversation below; this is what tells the screen it is the ACCOUNT.
@@ -1265,6 +1290,7 @@ async function runStream() {
         // closes it with the aborted it owes — otherwise the manager saw the card working forever.
         if (parent === null && !turnActive) turnActive = true;
         const origin = parent === null ? {} : { parentToolUseId: parent };
+        if (parent !== null) addCommandAgentToolCount(parent, msg.message.content.filter((block) => block.type === "tool_use").length);
         for (const block of msg.message.content) {
           if (block.type === "text") emit({ type: "assistant_text", text: block.text, ...origin });
           // `redacted_thinking` does not come in here on purpose: it carries no readable text (only the
@@ -1292,6 +1318,7 @@ async function runStream() {
         // In streaming input mode the CLI emits ONE result per turn and keeps running — the
         // stream stays open for the next message. Absorbed sends never produce their own result.
         if (msg.session_id) lastSessionId = msg.session_id;
+        for (const countedEnd of takeCountedCommandAgentEnds()) emit(countedEnd);
         turnActive = false;
         turnEnded();
         settleCompaction();
@@ -1411,6 +1438,7 @@ async function emitContextUsage(handle, force) {
  * ends without one leaves the driver "busy" forever (no idle stop, the in-flight marker kept).
  */
 function closeTurnAborted() {
+  for (const countedEnd of takeCountedCommandAgentEnds()) emit(countedEnd);
   turnEnded();
   settleCompaction();
   if (!turnActive) return;

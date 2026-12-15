@@ -1556,8 +1556,21 @@ export function applySdkEvent(state: SdkChatState, event: SdkEvent): SdkChatStat
     case "command_agent": {
       if (typeof event.agentId !== "string" || !event.agentId || !isAgentTaskStatus(event.status)) return state;
       if (event.status !== "running") {
-        const endedAgent = state.commandAgent?.agentId === event.agentId ? { ...state.commandAgent, status: event.status } : null;
-        return endedAgent ? { ...state, commandAgent: endedAgent } : state;
+        if (typeof event.description !== "string") return state;
+        const agentId = event.agentId;
+        const commandAgent = state.commandAgent?.agentId === agentId ? { ...state.commandAgent, status: event.status } : state.commandAgent;
+        const endedTask: AgentTask = {
+          toolUseId: agentId,
+          taskId: agentId,
+          status: event.status,
+          description: event.description,
+          ...(typeof event.toolCount === "number" ? { toolUses: event.toolCount } : {}),
+        };
+        const alreadyDrawn = state.rows.some((row) => row.kind === "tool" && row.id === agentId);
+        const withAgentRow = alreadyDrawn
+          ? state
+          : applySdkEvent(state, { type: "tool_use", id: agentId, name: "Agent", input: { description: event.description }, source: event.source });
+        return { ...withAgentRow, commandAgent, agentTasks: { ...withAgentRow.agentTasks, [agentId]: endedTask } };
       }
       if (typeof event.description !== "string" || typeof event.startedAt !== "number") return state;
       const commandAgent: CommandAgent = {

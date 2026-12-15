@@ -226,6 +226,32 @@ export function query({ prompt, options }) {
         yield { type: "result", subtype: "success", session_id: SESSION, result: "ok" };
         continue;
       }
+      if (text === "/forky 7") {
+        // external: CLI 2.1.300 (SDK 0.3.300), measured 2026-12-11: a forked slash command's messages arrive after its task_notification, with parent_tool_use_id "forked-command-<name>".
+        yield { type: "system", subtype: "task_started", task_id: "a09fbdb6c48e2a951", description: "/forky", subagent_type: "general-purpose", task_type: "local_agent", skip_transcript: true, ambient: true, session_id: SESSION };
+        yield { type: "system", subtype: "task_notification", task_id: "a09fbdb6c48e2a951", status: "completed", summary: "/forky", skip_transcript: true, ambient: true, session_id: SESSION };
+        yield { type: "assistant", uuid: "a-fork-child", parent_tool_use_id: "forked-command-forky", session_id: SESSION, message: { content: [
+          { type: "tool_use", id: "toolu_fork1", name: "Bash", input: { command: "echo hi" } },
+        ] } };
+        yield { type: "user", parent_tool_use_id: "forked-command-forky", session_id: SESSION, message: { content: [
+          { type: "tool_result", tool_use_id: "toolu_fork1", content: "hi" },
+        ] } };
+        yield { type: "assistant", uuid: "a-fork-main", parent_tool_use_id: null, session_id: SESSION, message: { content: [{ type: "text", text: "done 7" }] } };
+        yield { type: "result", subtype: "success", session_id: SESSION, result: "ok" };
+        continue;
+      }
+      if (text === "/forky stopped" || text === "/forky cut") {
+        yield { type: "system", subtype: "task_started", task_id: "a5c0ffee5c0ffee51", description: "/forky", subagent_type: "general-purpose", task_type: "local_agent", skip_transcript: true, ambient: true, session_id: SESSION };
+        yield { type: "system", subtype: "task_notification", task_id: "a5c0ffee5c0ffee51", status: "stopped", summary: "/forky", skip_transcript: true, ambient: true, session_id: SESSION };
+        if (text === "/forky cut") {
+          yield { type: "assistant", uuid: "a-cut-child", parent_tool_use_id: "forked-command-forky", session_id: SESSION, message: { content: [
+            { type: "tool_use", id: "toolu_cut1", name: "Read", input: { file_path: "/w/a.ts" } },
+          ] } };
+          throw new Error("CLI process exited with code 1");
+        }
+        yield { type: "result", subtype: "success", session_id: SESSION, result: "ok" };
+        continue;
+      }
       if (text === "toolgen") {
         // UM WRITE GRANDE SENDO GERADO (formas do SDK 0.3.246, includePartialMessages): o bloco
         // tool_use abre, o input escorre em input_json_delta, e o turno PARA no gate — o tempo em
@@ -891,6 +917,65 @@ describe("sdk-driver.mjs — subagentes", () => {
     expect(after.filter((e) => e.type === "thinking_delta" || e.type === "thinking")).toEqual([]);
     // SESSION (system) messages keep passing, even coming from inside the subagent.
     expect(after.some((e) => e.type === "background_tasks")).toBe(true);
+  });
+
+  it("o que o ajudante de um comando de barra fez, e que só chega no fim, sai pendurado no id dele", async () => {
+    const driver = await driverAfterOneTurn();
+    const from = driver.events.length;
+    driver.send({ type: "user", text: "/forky 7" });
+    await driver.waitFor((e) => e.type === "result", from);
+    const after = driver.events.slice(from);
+
+    expect(after.filter((e) => e.type === "tool_use")).toEqual([
+      { type: "tool_use", id: "toolu_fork1", name: "Bash", input: { command: "echo hi" }, parentToolUseId: "a09fbdb6c48e2a951" },
+    ]);
+    expect(after.find((e) => e.type === "tool_result")).toMatchObject({ id: "toolu_fork1", parentToolUseId: "a09fbdb6c48e2a951" });
+    expect(after.filter((e) => e.type === "assistant_text")).toEqual([{ type: "assistant_text", text: "done 7" }]);
+  });
+
+  it("o ajudante parado sem nenhuma ação contada não ganha um segundo fim dizendo zero ações", async () => {
+    const driver = await driverAfterOneTurn();
+    const from = driver.events.length;
+    driver.send({ type: "user", text: "/forky stopped" });
+    await driver.waitFor((e) => e.type === "result", from);
+
+    expect(driver.events.slice(from).filter((e) => e.type === "command_agent")).toEqual([
+      { type: "command_agent", agentId: "a5c0ffee5c0ffee51", status: "running", description: "/forky" },
+      { type: "command_agent", agentId: "a5c0ffee5c0ffee51", status: "stopped", description: "/forky" },
+    ]);
+  });
+
+  it("o ajudante de um turno que caiu antes do result sai com o total no fim desse turno e não reaparece no seguinte", async () => {
+    const driver = await driverAfterOneTurn();
+    const cutFrom = driver.events.length;
+    driver.send({ type: "user", text: "/forky cut" });
+    await driver.waitFor((e) => e.type === "result" && e.subtype === "aborted", cutFrom);
+    const cutTurn = driver.events.slice(cutFrom);
+    const countedEnd = cutTurn.findIndex((e) => e.type === "command_agent" && "toolCount" in e);
+    expect(cutTurn[countedEnd]).toEqual({ type: "command_agent", agentId: "a5c0ffee5c0ffee51", status: "stopped", description: "/forky", toolCount: 1 });
+    expect(countedEnd).toBeLessThan(cutTurn.findIndex((e) => e.type === "result"));
+    const nextFrom = driver.events.length;
+    driver.send({ type: "user", text: "/forky 7" });
+    await driver.waitFor((e) => e.type === "result", nextFrom);
+
+    expect(driver.events.slice(nextFrom).filter((e) => e.type === "command_agent" && e.agentId === "a5c0ffee5c0ffee51")).toEqual([]);
+  });
+
+  it("o fim do ajudante de um comando de barra sai de novo antes do fim do turno, com o total de ações que ele fez", async () => {
+    const driver = await driverAfterOneTurn();
+    const from = driver.events.length;
+    driver.send({ type: "user", text: "/forky 7" });
+    await driver.waitFor((e) => e.type === "result", from);
+    const after = driver.events.slice(from);
+
+    expect(after.filter((e) => e.type === "command_agent")).toEqual([
+      { type: "command_agent", agentId: "a09fbdb6c48e2a951", status: "running", description: "/forky" },
+      { type: "command_agent", agentId: "a09fbdb6c48e2a951", status: "completed", description: "/forky" },
+      { type: "command_agent", agentId: "a09fbdb6c48e2a951", status: "completed", description: "/forky", toolCount: 1 },
+    ]);
+    const countedEnd = after.findIndex((e) => e.type === "command_agent" && "toolCount" in e);
+    expect(countedEnd).toBeGreaterThan(after.findIndex((e) => e.type === "tool_use"));
+    expect(countedEnd).toBeLessThan(after.findIndex((e) => e.type === "result"));
   });
 
   it("o ponto de volta de um rebobinar é a última mensagem do PRINCIPAL, nunca a de um subagente", async () => {
