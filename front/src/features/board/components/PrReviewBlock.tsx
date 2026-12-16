@@ -7,6 +7,7 @@ import { RequestReviewDialog } from "@/features/board/components/RequestReviewDi
 import { prStripCounts, readsPerPr, reviewPill, summaryForPr, visiblePrs } from "@/features/board/lib/review";
 import { useLiveReview } from "@/features/board/lib/useLiveReview";
 import { ReviewDecisionsCard } from "@/features/review/components/ReviewDecisionsCard.component";
+import { BranchPrLine } from "@/features/github/components/BranchPrLine.component";
 import { analysisPill } from "@/features/board/lib/analysis";
 import { useCardAnalysis } from "@/features/board/lib/useCardAnalysis";
 import { cn } from "@/lib/utils";
@@ -269,9 +270,14 @@ export function PrReviewBlocks({
   onOpenPanel: (prNumber?: number) => void;
   askDecisions?: boolean;
 }) {
-  return readsPerPr(card)
-    ? <PerPrBlocks card={card} onOpenPanel={onOpenPanel} askDecisions={askDecisions} />
-    : <CardReviewBlocks card={card} onOpenPanel={onOpenPanel} askDecisions={askDecisions} />;
+  return (
+    <>
+      <BranchPrLine cardId={card.id} />
+      {readsPerPr(card)
+        ? <PerPrBlocks card={card} onOpenPanel={onOpenPanel} askDecisions={askDecisions} />
+        : <CardReviewBlocks card={card} onOpenPanel={onOpenPanel} askDecisions={askDecisions} />}
+    </>
+  );
 }
 
 /** A card with several PRs under review, or attached ones: every line reads its own review. */

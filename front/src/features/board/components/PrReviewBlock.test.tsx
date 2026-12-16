@@ -72,6 +72,7 @@ beforeEach(() => {
     if (url === "/auth/me") return { user: { id: "u1", username: "mussa", role: "member" } };
     if (url === "/setup/state") return setupState();
     if (url === "/cards/c1/people") return { people: [{ id: "u1", username: "mussa", canReview: true }] };
+    if (url === "/cards/c1/branch-pr") return { kind: null };
     if (url === "/cards/c1/analysis") {
       analysisServer.reads += 1;
       return analysisServer.answer;
@@ -419,6 +420,15 @@ describe("PrReviewBlocks", () => {
       <PrReviewBlocks card={{ id: "c1", prs: [PR], review: reviewOf({ phase: "ready" }) }} onOpenPanel={() => {}} />,
     );
     await waitFor(() => expect(container).toBeEmptyDOMElement());
+  });
+
+  it("card aberto de uma branch com PR mostra esse PR antes de entregar qualquer coisa", async () => {
+    const base = get.getMockImplementation()!;
+    get.mockImplementation(async (url: string) => (url === "/cards/c1/branch-pr"
+      ? { kind: "sourceBranch", pr: { number: 46, title: "fix: issue 46", url: "https://github.com/acme/erp/pull/46", state: "open", head: "fix-issue-46", base: "dev" } }
+      : await base(url)));
+    renderApp(<PrReviewBlocks card={{ id: "c1", prs: [] }} onOpenPanel={() => {}} />);
+    expect(await screen.findByTestId("branch-pr-line")).toHaveTextContent("#46");
   });
 
   it("hands the card's actor to the dialog as the suggested author", async () => {
