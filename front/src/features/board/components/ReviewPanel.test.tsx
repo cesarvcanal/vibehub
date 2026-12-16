@@ -546,6 +546,16 @@ describe("ReviewPanel — o que mostra", () => {
       expect(story).toHaveTextContent("1 bloqueia");
       expect(story).toHaveTextContent("albert (autor): corrigiu 1 (commit abc1234)");
     });
+
+    it("revisão feita pelo /code-review, sem frota gravada, não mostra a grade de assuntos que nunca rodaram", async () => {
+      open("aut", review({ phase: "fixing", round: 1, lastSubmitRound: 1, findings: [finding({ id: "f1", title: "token no log" })] }));
+      await loaded();
+      await userEvent.click(screen.getByRole("tab", { name: "Relatório" }));
+      const report = screen.getByTestId("review-report");
+      expect(within(report).getByTestId("review-report-verdict")).toHaveTextContent("Ainda não apto: 1 item bloqueia");
+      expect(within(report).queryByTestId("review-report-dimension-tests")).toBeNull();
+      expect(within(report).queryByText("Assuntos revisados na última rodada com agentes")).toBeNull();
+    });
   });
 
   it("sem co-autor o papel não aparece", async () => {

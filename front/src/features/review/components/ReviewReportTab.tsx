@@ -34,10 +34,12 @@ export function ReviewReportTab({
   return (
     <div data-testid="review-report" className="space-y-4 py-1 pr-1 text-xs">
       <Verdict review={review} stillOpen={stillOpen} />
-      <section className="space-y-1.5">
-        <h4 className="text-[13px] font-semibold">{t("review.report.dimensions")}</h4>
-        <DimensionGrid runs={latestRuns} />
-      </section>
+      {latestRuns.length > 0 ? (
+        <section className="space-y-1.5">
+          <h4 className="text-[13px] font-semibold">{t("review.report.dimensions")}</h4>
+          <DimensionGrid runs={latestRuns} />
+        </section>
+      ) : null}
       <FindingsSummary summary={progressSummary} />
       {stillOpen.length > 0 ? (
         <section className="space-y-1.5">
