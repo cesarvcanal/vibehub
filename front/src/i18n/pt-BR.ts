@@ -1879,6 +1879,8 @@ export const ptBR: Record<string, string> = {
   "review.finding.why": "Por quê",
   "review.finding.whatHappens": "O que está acontecendo",
   "review.finding.whatAiDoes": "O que a IA vai fazer se você mandar corrigir",
+  "review.finding.whatAiFixed": "O que a IA corrigiu",
+  "review.finding.proposedFix": "Correção proposta",
   "review.finding.recommendation": "Recomendação: {choice}. {reason}",
   "review.finding.scope.outside": "Fora do que o PR mudou",
   "review.finding.scope.pr": "No que o PR mudou",

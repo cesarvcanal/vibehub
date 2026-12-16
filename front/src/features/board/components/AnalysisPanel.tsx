@@ -7,11 +7,11 @@ import {
   type DimensionHealth,
 } from "@/api/types";
 import { FindingScopeBadge } from "@/features/review/components/FindingScopeBadge.component";
-import { decisionChoiceTextMapper } from "@/features/review/mappers/decisionChoiceText.mapper";
 import { AnalysisPreviousRounds } from "@/features/review/components/AnalysisPreviousRounds";
 import { AnalysisRoundRequest } from "@/features/review/components/AnalysisRoundRequest";
 import { useAnalysisConversation } from "@/features/review/hooks/useAnalysisConversation.hook";
 import { reportRound } from "@/features/review/lib/analysisRounds";
+import { decisionChoiceTextMapper } from "@/features/review/mappers/decisionChoiceText.mapper";
 import * as React from "react";
 import { AnalysisConversation } from "@/features/board/components/AnalysisConversation";
 import { Markdown } from "@/features/board/components/ChatView";
@@ -340,7 +340,7 @@ export function FindingCard({ finding }: { finding: AnalysisFinding }) {
       ) : null}
       {finding.fix ? (
         <div className="space-y-0.5 border-l-2 border-sky-500/50 pl-2.5">
-          <div className="text-[11px] text-sky-500/90">{t("review.finding.whatAiDoes")}</div>
+          <div className="text-[11px] text-sky-500/90">{decisionChoiceTextMapper.fixLabel(finding.status, t)}</div>
           <p className="whitespace-pre-line break-words leading-relaxed text-foreground">{finding.fix}</p>
         </div>
       ) : null}

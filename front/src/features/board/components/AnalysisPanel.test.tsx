@@ -171,6 +171,34 @@ describe("painel da análise de PR", () => {
     expect(within(questions).queryByText("Como resolver")).not.toBeInTheDocument();
   });
 
+  it("achado do PR mostra a etiqueta No que o PR mudou", async () => {
+    const inside: AnalysisFinding = {
+      id: "f8", severity: "question", dimension: "security", status: "open",
+      title: "Conta local continua aceitando senha?", problem: "Pode ser a intenção ou uma brecha.", scope: "pr",
+    };
+    await renderReportTab(readModel(doneReport({ findings: [inside] }), "not_apt"));
+    const questions = await screen.findByRole("region", { name: "Dúvidas" });
+    expect(within(questions).getByText("No que o PR mudou")).toBeInTheDocument();
+  });
+
+  it("o rótulo do que a IA faz acompanha o estado do achado: aberto, corrigido e decidido", async () => {
+    const open: AnalysisFinding = {
+      id: "f7", severity: "blocking", dimension: "correctness", status: "open",
+      title: "Aberto", problem: "Problema.", fix: "Gravar expiresAt.",
+    };
+    const fixed: AnalysisFinding = { ...open, id: "f6", status: "fixed", commit: "9f3e2c1", title: "Corrigido" };
+    const decided: AnalysisFinding = { ...open, id: "f5", severity: "question", status: "decided", decision: "manter", title: "Decidido" };
+    await renderReportTab(readModel(doneReport({ findings: [open, fixed, decided] }), "not_apt"));
+    const openCard = (await screen.findByText("Aberto")).closest("article")!;
+    const fixedCard = screen.getByText("Corrigido").closest("article")!;
+    const decidedCard = screen.getByText("Decidido").closest("article")!;
+    expect(within(openCard).getByText("O que a IA vai fazer se você mandar corrigir")).toBeInTheDocument();
+    expect(within(fixedCard).getByText("O que a IA corrigiu")).toBeInTheDocument();
+    expect(within(fixedCard).queryByText(/mandar corrigir/)).not.toBeInTheDocument();
+    expect(within(decidedCard).getByText("Correção proposta")).toBeInTheDocument();
+    expect(within(decidedCard).queryByText(/mandar corrigir/)).not.toBeInTheDocument();
+  });
+
   it("achado antigo, sem escopo nem recomendação, não mostra etiqueta nem linha de recomendação", async () => {
     await renderReportTab(readModel(doneReport(), "not_apt"));
     const questions = await screen.findByRole("region", { name: "Dúvidas" });

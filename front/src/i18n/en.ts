@@ -1867,6 +1867,8 @@ export const en: Record<string, string> = {
   "review.finding.why": "Why",
   "review.finding.whatHappens": "What is happening",
   "review.finding.whatAiDoes": "What the AI will do if you have it fixed",
+  "review.finding.whatAiFixed": "What the AI fixed",
+  "review.finding.proposedFix": "Proposed fix",
   "review.finding.recommendation": "Recommendation: {choice}. {reason}",
   "review.finding.scope.outside": "Outside what the PR changed",
   "review.finding.scope.pr": "In what the PR changed",

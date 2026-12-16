@@ -1,4 +1,4 @@
-import type { Finding } from "@/api/types";
+import type { AnalysisFinding, Finding } from "@/api/types";
 import type { Translate } from "@/i18n";
 import type { DecisionChoice, DecisionChoiceKey, SuggestionChoice } from "@/features/review/types/decisionChoice";
 
@@ -22,6 +22,17 @@ export const decisionChoiceTextMapper = {
     if (choice.kind === "comment") return t("review.choice.comment.desc");
     if (choice.kind === "answer") return t("review.choice.answer.desc");
     return t(CHOICE_TEXT_KEYS[choice.key].desc);
+  },
+
+  fixLabel(status: AnalysisFinding["status"], t: Translate): string {
+    switch (status) {
+      case "open":
+        return t("review.finding.whatAiDoes");
+      case "fixed":
+        return t("review.finding.whatAiFixed");
+      case "decided":
+        return t("review.finding.proposedFix");
+    }
   },
 
   recommendationLine(recommendation: NonNullable<Finding["recommendation"]>, t: Translate): string {
