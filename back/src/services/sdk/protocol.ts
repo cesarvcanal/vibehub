@@ -320,8 +320,7 @@ export type { ContextUsageEvent };
 export interface ConversationResetEvent { type: "conversation_reset"; trigger?: string }
 /**
  * The ACCOUNT's login died: the CLI answered `authentication_failed` (the OAuth stopped renewing, the token was
- * revoked). SESSION state like the limit warning: resent to whoever connects, never recorded. `login_restored`
- * is the back's, never the driver's: the first turn that works after it.
+ * revoked). SESSION state like the limit warning: resent to whoever connects, never recorded.
  */
 export interface LoginFailedEvent { type: "login_failed" }
 export interface LoginRestoredEvent { type: "login_restored" }

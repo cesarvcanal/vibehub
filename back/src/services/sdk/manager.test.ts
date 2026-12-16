@@ -3296,6 +3296,20 @@ describe.each([
     expect(accessLossFrames(late)).toEqual([]);
   });
 
+  it("a primeira ferramenta que o modelo chama depois do relogin apaga o aviso, sem esperar o fim do turno", () => {
+    const session = ensure();
+    const open = fakeSocket();
+    attachSocket(session, open as never);
+    spawned[0]!.stdout.emit("data", line({ type: accessLossType }));
+    spawned[0]!.stdout.emit("data", line({ type: "tool_use", id: "t1", name: "Bash", input: { command: "ls" } }));
+    spawned[0]!.stdout.emit("data", line({ type: "tool_use", id: "t2", name: "Read", input: { file_path: "/a" } }));
+    expect(accessLossFrames(open)).toEqual([{ type: accessLossType }, { type: "login_restored" }]);
+
+    const late = fakeSocket();
+    attachSocket(session, late as never);
+    expect(accessLossFrames(late)).toEqual([]);
+  });
+
   it("sem a conta recusada, um turno bom não manda aviso nenhum", () => {
     const session = ensure();
     const open = fakeSocket();

@@ -857,9 +857,11 @@ function applyDriverEvent(session: DriverSession, event: DriverEvent): void {
   const accountAccessLoss = event.type === "login_failed" || event.type === "subscription_disabled" ? event.type : null;
   if (accountAccessLoss) session.accountAccessLoss = accountAccessLoss;
   if (accountAccessLoss || event.type === "usage_limited") session.accountRefusedTurn = true;
-  const accountAccessRestored = event.type === "result" && session.accountAccessLoss !== null && !event.isError && event.subtype !== "aborted";
+  const succeededTurn = event.type === "result" && !event.isError && event.subtype !== "aborted";
+  const modelAnsweredForAccount = succeededTurn || event.type === "tool_use";
+  const accountAccessRestored = modelAnsweredForAccount && session.accountAccessLoss !== null;
   if (accountAccessRestored) session.accountAccessLoss = null;
-  if (event.type === "result" && !event.isError && event.subtype !== "aborted") session.usageLimit = undefined;
+  if (succeededTurn) session.usageLimit = undefined;
   if (event.type === "usage_limited") {
     const refusal = normalizeRateLimit(event.rateLimit);
     if (refusal?.status === "rejected") session.usageLimit = refusal.resetsAt === undefined ? {} : { resetsAt: refusal.resetsAt };
