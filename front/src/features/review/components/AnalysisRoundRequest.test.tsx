@@ -92,13 +92,13 @@ describe("pedir a rodada nova da análise", () => {
 
   it("rodada pedida mostra o estado de espera no lugar do botão", async () => {
     renderRequest(asked("d".repeat(40)), true);
-    expect(await screen.findByRole("status")).toHaveTextContent("Rodada 2 pedida: a frota vai ler só o que mudou no PR.");
+    expect(await screen.findByRole("status")).toHaveTextContent("Rodada 2 pedida: a revisão vai ler só o que mudou no PR.");
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
   });
 
   it("rodada pedida que vai ler o PR inteiro diz isso", async () => {
     renderRequest(asked(), true);
-    expect(await screen.findByRole("status")).toHaveTextContent("Rodada 2 pedida: a frota vai ler o PR inteiro.");
+    expect(await screen.findByRole("status")).toHaveTextContent("Rodada 2 pedida: a revisão vai ler o PR inteiro.");
   });
 
   it("rodada pedida com o card parado oferece entregar o pedido de novo", async () => {

@@ -511,11 +511,11 @@ describe("ReviewPanel — o que mostra", () => {
   });
 
   describe("aba Relatório", () => {
-    it("antes de o revisor entregar a primeira rodada, diz que o relatório sai quando a frota terminar", async () => {
+    it("antes de o revisor entregar a primeira rodada, diz que o relatório sai quando a revisão terminar", async () => {
       open("aut", review({ phase: "reviewing", round: 1 }));
       await loaded();
       await userEvent.click(screen.getByRole("tab", { name: "Relatório" }));
-      expect(screen.getByText("O relatório sai quando a frota terminar")).toBeInTheDocument();
+      expect(screen.getByText("O relatório sai quando a revisão terminar")).toBeInTheDocument();
     });
 
     it("depois da rodada, mostra o veredito, cada assunto revisado e a história de cada rodada", async () => {

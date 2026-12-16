@@ -199,22 +199,20 @@ describe("painel da análise de PR", () => {
       { correctness: "not_run", security: "not_run", performance: "not_run", contracts: "not_run", tests: "not_run", repoRules: "not_run" },
       [...LEGACY_ANALYSIS_DIMENSIONS],
     ));
-    expect(await screen.findByText("A frota de agentes não rodou neste card")).toBeInTheDocument();
+    expect(await screen.findByText("A análise não rodou neste card")).toBeInTheDocument();
     expect(screen.getByText("the Workflow tool is not available")).toBeInTheDocument();
     expect(screen.getByText(
       "Leia o motivo e resolva o que ele aponta; depois, peça a análise de novo na lista de PRs do projeto.",
     )).toBeInTheDocument();
-    expect(screen.getByText("Frota indisponível")).toBeInTheDocument();
+    expect(screen.getByText("Análise não rodou")).toBeInTheDocument();
     expect(screen.queryByRole("list", { name: "Dimensões revisadas" })).not.toBeInTheDocument();
   });
 
-  it("card sem relatório ainda mostra as dimensões que a frota vai julgar e aponta a conversa ao vivo", async () => {
+  it("card sem relatório ainda mostra as duas fontes que vão ser julgadas, sem mandar acompanhar frota na Conversa", async () => {
     renderPanel({ analysis: null });
     await userEvent.click(await screen.findByRole("tab", { name: "Relatório" }));
-    const pending = await screen.findByRole("status", { name: "O relatório sai quando a frota terminar" });
-    expect(within(pending).getByText(
-      "Cada dimensão que o PR toca recebe aqui o veredito dos agentes. Enquanto isso, acompanhe a frota ao vivo na aba Conversa.",
-    )).toBeInTheDocument();
+    const pending = await screen.findByRole("status", { name: "O relatório sai quando a revisão terminar" });
+    expect(within(pending).getByText("A revisão de código e a simplificação recebem aqui o veredito de cada uma.")).toBeInTheDocument();
     const dimensionNames = within(pending).getAllByRole("listitem").map((item) => item.textContent);
     expect(dimensionNames).toEqual(["Revisão de código", "Simplificação"]);
   });
@@ -224,8 +222,8 @@ describe("painel da análise de PR", () => {
     async (_case, kind) => {
       renderPanel({ analysis: null }, undefined, undefined, { kind, label: kind });
       await userEvent.click(await screen.findByRole("tab", { name: "Relatório" }));
-      expect(await screen.findByText("A frota de agentes não rodou neste card")).toBeInTheDocument();
-      expect(screen.queryByRole("status", { name: "O relatório sai quando a frota terminar" })).not.toBeInTheDocument();
+      expect(await screen.findByText("A análise não rodou neste card")).toBeInTheDocument();
+      expect(screen.queryByRole("status", { name: "O relatório sai quando a revisão terminar" })).not.toBeInTheDocument();
     },
   );
 
@@ -233,7 +231,7 @@ describe("painel da análise de PR", () => {
     renderPanel(new Promise<CardAnalysisResponse>(() => {}), undefined, () => new Promise<AnalysisConversationResponse>(() => {}));
     expect(await screen.findByRole("status", { name: "Carregando o relatório" })).toBeInTheDocument();
     expect(screen.queryByText("Carregando")).not.toBeInTheDocument();
-    expect(screen.queryByRole("status", { name: "O relatório sai quando a frota terminar" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("status", { name: "O relatório sai quando a revisão terminar" })).not.toBeInTheDocument();
     expect(screen.queryByRole("list", { name: "Dimensões revisadas" })).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("tab", { name: "Conversa" }));
     expect(await screen.findByRole("status", { name: "Carregando a conversa da frota" })).toBeInTheDocument();
@@ -243,7 +241,7 @@ describe("painel da análise de PR", () => {
     renderPanel(Promise.reject(apiReject(500, "analysis store unreadable")));
     expect(await screen.findByText("analysis store unreadable")).toBeInTheDocument();
     expect(screen.queryByRole("status", { name: "Carregando o relatório" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("status", { name: "O relatório sai quando a frota terminar" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("status", { name: "O relatório sai quando a revisão terminar" })).not.toBeInTheDocument();
   });
 
   it("o botão de fechar fecha o painel", async () => {
@@ -492,7 +490,7 @@ describe("aba Conversa: a correção depois da frota", () => {
     await openConversation();
     const steps = within(await screen.findByRole("list", { name: "Correção" })).getAllByRole("listitem");
     expect(steps.map((step) => step.textContent)).toEqual([
-      expect.stringContaining("Relatório da frota gravado: 2 achados para tratar"),
+      expect.stringContaining("Relatório gravado: 2 achados para tratar"),
       expect.stringContaining("Corrigindo f1 · Sessão SSO não expira com o token"),
       expect.stringContaining("f1 corrigido no commit 9f3e2c1 · Sessão SSO não expira com o token"),
       expect.stringContaining("Reconferência das correções: nada novo"),
@@ -843,6 +841,6 @@ describe("painel da análise com rodadas", () => {
     renderPanel({ ...readModel(round2, "not_apt"), previousRounds: [{ ...round1, verdict: "not_apt" as const }], timeline });
     await userEvent.click(await screen.findByRole("tab", { name: "Conversa" }));
     const steps = within(await screen.findByRole("list", { name: "Correção" })).getAllByRole("listitem");
-    expect(steps.map((listed) => listed.textContent)).toEqual([expect.stringContaining("Relatório da frota gravado")]);
+    expect(steps.map((listed) => listed.textContent)).toEqual([expect.stringContaining("Relatório gravado")]);
   });
 });
