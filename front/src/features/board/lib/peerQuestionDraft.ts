@@ -38,13 +38,20 @@ export function isEmptyDraft(draft: QuestionDraft): boolean {
 const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : []);
 
 /** The received frame, checked. `null` when the essentials are missing. PURE. */
-export function readPeerQuestionDraft(frame: { id?: unknown; name?: unknown; picked?: unknown; other?: unknown; at?: unknown; away?: unknown }):
-  { id: string; name: string; draft: QuestionDraft } | null {
+export function readPeerQuestionDraft(
+  frame: { id?: unknown; name?: unknown; picked?: unknown; other?: unknown; at?: unknown; sentAt?: unknown; away?: unknown },
+  receivedAt: number = Date.now(),
+): { id: string; name: string; draft: QuestionDraft } | null {
   if (typeof frame.id !== "string" || frame.id === "" || typeof frame.name !== "string" || frame.name === "") return null;
   const picked = Array.isArray(frame.picked) ? frame.picked.map(strings) : [];
-  const draft: QuestionDraft = { picked, other: strings(frame.other) };
-  if (typeof frame.at === "number" && Number.isFinite(frame.at)) draft.at = frame.at;
-  if (frame.away === true) draft.away = true;
+  const serverClockOffset = typeof frame.sentAt === "number" && Number.isFinite(frame.sentAt) ? receivedAt - frame.sentAt : 0;
+  const at = typeof frame.at === "number" && Number.isFinite(frame.at) ? frame.at + serverClockOffset : undefined;
+  const draft: QuestionDraft = {
+    picked,
+    other: strings(frame.other),
+    ...(at !== undefined ? { at } : {}),
+    ...(frame.away === true ? { away: true } : {}),
+  };
   return { id: frame.id, name: frame.name, draft };
 }
 

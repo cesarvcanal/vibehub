@@ -648,7 +648,7 @@ export function SdkChatView({
    */
   const draftSender = React.useMemo(
     () => createDraftSender((id, draft) => sendFrame({
-      type: "question_draft", id, picked: draft.picked, other: draft.other, ...(draft.at !== undefined ? { at: draft.at } : {}),
+      type: "question_draft", id, picked: draft.picked, other: draft.other, ...(draft.at !== undefined ? { at: draft.at, sentAt: Date.now() } : {}),
     })),
     [sendFrame],
   );

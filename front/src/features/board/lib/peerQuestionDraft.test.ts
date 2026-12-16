@@ -59,6 +59,13 @@ describe("readPeerQuestionDraft — o frame conferido", () => {
       .toEqual({ picked: [], other: [] });
   });
 
+  it.each([
+    { case: "relógio deste navegador uma hora atrasado", at: 3_605_000, sentAt: 3_610_000, receivedAt: 10_000, expected: 5_000 },
+    { case: "relógio deste navegador uma hora adiantado", at: 5_000, sentAt: 10_000, receivedAt: 3_610_000, expected: 3_605_000 },
+  ])("o horário da mudança passa para o relógio deste navegador pelo horário do envio do servidor: $case", ({ at, sentAt, receivedAt, expected }) => {
+    expect(readPeerQuestionDraft({ id: "q1", name: "albert", picked: [], other: [], at, sentAt }, receivedAt)?.draft.at).toBe(expected);
+  });
+
   it("lê o frame e descarta o que não é texto", () => {
     expect(readPeerQuestionDraft({ id: "q1", name: "albert", picked: [["A", 3]], other: ["oi", null] })).toEqual({
       id: "q1", name: "albert", draft: { picked: [["A"]], other: ["oi"] },

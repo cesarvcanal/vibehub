@@ -794,7 +794,7 @@ describe("SdkChatView — perguntas com opções (AskUserQuestion)", () => {
       await userEvent.click(screen.getAllByRole("button", { name: "Mussa" })[0]!);
       await userEvent.type(screen.getAllByTestId("sdk-question-other")[1]!, "albert revisa");
       await waitFor(() =>
-        expect(drafts().at(-1)).toEqual({ type: "question_draft", id: "q_peer", picked: [["Mussa"], []], other: ["", "albert revisa"], at: expect.any(Number) }),
+        expect(drafts().at(-1)).toEqual({ type: "question_draft", id: "q_peer", picked: [["Mussa"], []], other: ["", "albert revisa"], at: expect.any(Number), sentAt: expect.any(Number) }),
       );
       expect(drafts().length).toBeLessThan("albert revisa".length + 1); // it is not one frame per keystroke
       expect(ws.sent.map((x) => JSON.parse(x)).some((f) => f.type === "question_answer")).toBe(false);
@@ -4482,6 +4482,34 @@ describe("SdkChatView — quem escreve e quem está digitando", () => {
       ws.deliver({ type: "peer_question_draft", id: "q_back", name: "operator", picked: [["Faixa de capacidade"], ["Avisa"]], other: ["", ""], at: 7_000 });
       expect(screen.getByRole("button", { name: "Faixa de capacidade" })).toHaveAttribute("aria-pressed", "true");
       expect(screen.getByRole("button", { name: "Avisa" })).toHaveAttribute("aria-pressed", "true");
+    });
+
+    it("com o relógio deste computador atrasado, o rascunho feito antes em outro aparelho não desfaz o clique daqui", async () => {
+      renderSdkChat();
+      const ws = await socket();
+      ws.accept();
+      await signedIn();
+      ws.deliver({ type: "ready" });
+      ws.deliver(Q);
+      const serverClock = Date.now() + 60 * 60 * 1000;
+      const fromPhone = { type: "peer_question_draft" as const, id: "q_back", name: "operator", picked: [[], ["Avisa"]], other: ["", ""], at: serverClock - 60_000, sentAt: serverClock };
+      ws.deliver({ ...fromPhone, away: true });
+      await userEvent.click(screen.getByRole("button", { name: "Tipo no cadastro" }));
+      ws.deliver(fromPhone);
+      expect(screen.getByRole("button", { name: "Tipo no cadastro" })).toHaveAttribute("aria-pressed", "true");
+    });
+
+    it("o rascunho sai com o horário do envio, para o servidor acertar o relógio deste aparelho", async () => {
+      renderSdkChat();
+      const ws = await socket();
+      ws.accept();
+      await signedIn();
+      ws.deliver({ type: "ready" });
+      ws.deliver(Q);
+      const before = Date.now();
+      await userEvent.click(screen.getByRole("button", { name: "Tipo no cadastro" }));
+      const sent = ws.sent.map((x) => JSON.parse(x)).filter((f) => f.type === "question_draft");
+      expect(sent.at(-1)?.sentAt).toBeGreaterThanOrEqual(before);
     });
 
     it("quem fechou a aba continua com as marcações na tela, mas não aparece como 'respondendo'", async () => {
