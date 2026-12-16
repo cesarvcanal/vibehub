@@ -1251,6 +1251,33 @@ describe("buildDeleteBranchScript / parseDeleteBranch", () => {
     expect(() => deliver.buildDeleteBranchScript("vibehub-runner", TOKEN, "https://example.com/x", "b")).toThrow(/PR/);
   });
 
+  it.each([
+    ["sem PR aberto saindo dela nem entrando nela, é apagada", "0", "0", "deleted", true],
+    ["com outro PR aberto saindo dela, fica", "1", "0", "kept", false],
+    ["destino de um PR aberto (uma branch fixa como a dev), fica", "0", "2", "kept", false],
+  ])("executado de verdade (gh falso): %s", async (_case, openFrom, openInto, expected, deleted) => {
+    const { deliver } = await load();
+    const root = await mkdtemp(join(tmpdir(), "vibehub-delete-branch-"));
+    onTestFinished(() => rm(root, { recursive: true, force: true }));
+    await mkdir(join(root, "bin"));
+    await writeFile(join(root, "bin", "gh"), [
+      "#!/bin/bash",
+      'echo "gh $*" >> "$ROOT/log"',
+      'case "$*" in',
+      '  "repo view"*) echo main ;;',
+      '  *"--head feat-7"*) echo "$FAKE_OPEN_FROM" ;;',
+      '  *"--base feat-7"*) echo "$FAKE_OPEN_INTO" ;;',
+      "esac",
+    ].join("\n"), { mode: 0o755 });
+    const script = deliver.buildDeleteBranchScript("vibehub-runner", TOKEN, PR, "feat-7");
+    const env = {
+      PATH: `${join(root, "bin")}:${await pathWithFakeDocker()}`, ROOT: root, FAKE_OPEN_FROM: openFrom, FAKE_OPEN_INTO: openInto,
+    };
+    const stdout = execFileSync("bash", ["-c", script], { env, encoding: "utf8" });
+    expect(deliver.parseDeleteBranch(stdout)).toBe(expected);
+    expect((await readFile(join(root, "log"), "utf8")).includes("api -X DELETE repos/acme/repo/git/refs/heads/feat-7")).toBe(deleted);
+  });
+
   it("lê o resultado: apagada, mantida ou falha (uma branch que já não existe conta como apagada)", async () => {
     const { deliver } = await load();
     expect(deliver.parseDeleteBranch("__VIBEHUB_DELIVER__ branch deleted")).toBe("deleted");

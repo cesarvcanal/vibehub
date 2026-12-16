@@ -716,14 +716,6 @@ export async function readPrInfo(cardId: string, ref: number | string): Promise<
 
 const oneLineOf = (s: string): string => s.replace(/\s+/g, " ").trim().slice(0, 200);
 
-/**
- * Deletes a MERGED PR's head branch on GitHub — the work is in the base now, and a branch left behind
- * is clutter nobody cleans. Two guards, in the script, against the moment it runs: the repo's default
- * branch is never deleted, and neither is a branch another OPEN PR still comes from (a card with a PR
- * to `dev` and another to `prod`: deleting it would close the second one). Emits
- * `__VIBEHUB_DELIVER__ branch deleted|kept`, or `__VIBEHUB_DELIVER__ error <stage>`. A branch that
- * is already gone (GitHub's own auto-delete) counts as deleted. PURE.
- */
 export function buildDeleteBranchScript(containerName: string, token: string, prUrl: string, branch: string): string {
   const repo = parsePrUrl(prUrl)?.repo;
   if (!repo) throw new Error(`not a GitHub PR url: ${prUrl}`);
@@ -738,6 +730,10 @@ export function buildDeleteBranchScript(containerName: string, token: string, pr
     `  printf '%s\\n' "$OPEN"; echo "${MARKER} error list"; exit 0;`,
     `fi`,
     `if [ "$OPEN" != "0" ]; then echo "${MARKER} branch kept"; exit 0; fi`,
+    `if ! OPEN_INTO=$(gh pr list --repo ${shQuote(repo)} --base ${shQuote(branch)} --state open --json number --jq length 2>&1); then`,
+    `  printf '%s\\n' "$OPEN_INTO"; echo "${MARKER} error list"; exit 0;`,
+    `fi`,
+    `if [ "$OPEN_INTO" != "0" ]; then echo "${MARKER} branch kept"; exit 0; fi`,
     `if OUT=$(gh api -X DELETE ${ref} 2>&1); then echo "${MARKER} branch deleted"; exit 0; fi`,
     `case "$OUT" in *"Reference does not exist"*) echo "${MARKER} branch deleted"; exit 0;; esac`,
     `printf '%s\\n' "$OUT"; echo "${MARKER} error delete"`,
