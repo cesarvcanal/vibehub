@@ -18,7 +18,9 @@ export function registerPlatformFailureTools(server: McpServer): void {
         "(measured_slowness, with measuredMs); something vibehub SHOWS that does not match its source — a stale number, " +
         "a swapped state, a screen that contradicts what vibehub promises (inconsistency); the USER describing in the " +
         "chat a problem of vibehub itself (user_report) — always report it, even when you could not reproduce it, with " +
-        "what you could not confirm in `hypothesis`. Do NOT report: something the user did (interrupting, stopping, " +
+        "what you could not confirm in `hypothesis`. Do NOT report: the vibehub problem YOUR card was created to fix " +
+        "(the bug the user is describing is the task of your card) — fix it here, while an unrelated vibehub problem " +
+        "you notice along the way is still reported; something the user did (interrupting, stopping, " +
         "sending a message) that ended cleanly; errors of the project's own code; a push the person's GitHub account " +
         "cannot make; a logged-out Claude account. Never put data, names or code of the project's " +
         "business in the report — only how vibehub behaved. The report shows up as a notice inside the affected card; " +
