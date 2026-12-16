@@ -1272,6 +1272,10 @@ export interface AccountBackupResponse {
   backupAccountSlug: string | null;
 }
 
+export interface AccountLoginConfirmResponse {
+  loggedIn: boolean;
+}
+
 export interface AccountLoan {
   originalCardAccountSlug?: string;
   originalEffectiveAccount: string;

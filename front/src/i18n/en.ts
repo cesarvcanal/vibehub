@@ -1200,6 +1200,7 @@ export const en: Record<string, string> = {
   "accounts.loginHelp":
     "Cmd-click the link, authorise with the right account and paste the code here. Close when you are done.",
   "accounts.loginTerminalAria": "Claude login terminal — {name}",
+  "accounts.loginConfirmFailed": "Could not check the {name} login. If the chat still says the login was lost, send a message: the first answer clears the warning.",
   "accounts.tokenFor": "Long-lived token — {name}",
   "accounts.tokenStored": "Token stored",
   "accounts.pasteToken": "Paste a long-lived token",

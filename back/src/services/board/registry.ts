@@ -1501,6 +1501,12 @@ function findAccountOrDefault(doc: BoardDoc, accountSlug: string): Account | typ
   return account;
 }
 
+export const accountRegistry = {
+  async assertKnownAccount(accountSlug: string): Promise<void> {
+    findAccountOrDefault(await store.load(), accountSlug);
+  },
+};
+
 function accountSlugOf(account: Account | typeof DEFAULT_ACCOUNT_SLUG): string {
   return account === DEFAULT_ACCOUNT_SLUG ? account : account.slug;
 }

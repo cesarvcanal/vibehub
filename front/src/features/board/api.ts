@@ -235,6 +235,10 @@ export const cardKey = (cardId: string) => ["board", "card", cardId] as const;
 export const cardSessionKey = (cardId: string) => ["board", "card", cardId, "session"] as const;
 /** Plan usage of the account ONE card runs on — shared by the bar's meter and the chat's alert. */
 export const cardUsageKey = (cardId: string) => ["board", "card", cardId, "usage"] as const;
+export const isCardUsageKey = (queryKey: readonly unknown[]): boolean => {
+  const [scope, entity, , reading] = cardUsageKey("");
+  return queryKey.length === 4 && queryKey[0] === scope && queryKey[1] === entity && queryKey[3] === reading;
+};
 /** The card's outbox: what was composed and has not reached the agent yet. */
 export const cardMessagesKey = (cardId: string) => ["board", "card", cardId, "messages"] as const;
 export const cardBrowserKey = (cardId: string) => ["board", "card", cardId, "browser"] as const;

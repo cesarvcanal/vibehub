@@ -14,6 +14,7 @@ import {
 } from "@/features/board/lib/terminalZoom";
 import { ArrowDown, Minus, Plus } from "lucide-react";
 import { useT } from "@/i18n";
+import { keyboardUtils } from "@/utils/keyboard.util";
 
 /**
  * A live terminal: an xterm bound to a vibehub websocket.
@@ -289,6 +290,7 @@ export const XTerminal = React.forwardRef<XTerminalHandle, XTerminalProps>(funct
       scrollback: 10_000,
       // Truecolor: never re-tint what the agent printed. See note 4 at the top.
       minimumContrastRatio: 1,
+      rightClickSelectsWord: false,
       theme: THEME,
     });
     termRef.current = term;
@@ -404,6 +406,7 @@ export const XTerminal = React.forwardRef<XTerminalHandle, XTerminalProps>(funct
     //   zoom (Cmd/Ctrl +/−/0) — otherwise the BROWSER zooms and the fit goes with it;
     //   Shift/Alt+Enter — a newline in the prompt instead of a submit;
     //   Cmd+C with a selection — copy without sending ^C to the pty (Ctrl+C still interrupts).
+    const isMac = keyboardUtils.isMacPlatform(navigator.platform);
     const onKey = (event: KeyboardEvent): boolean => {
       const action = zoomActionFromKey(event);
       if (action) {
@@ -411,6 +414,8 @@ export const XTerminal = React.forwardRef<XTerminalHandle, XTerminalProps>(funct
         zoom(action);
         return false;
       }
+
+      if (keyboardUtils.isPasteShortcut(event, isMac)) return false;
 
       const sequence = shiftEnterSequence(event);
       if (sequence !== null) {

@@ -1207,6 +1207,7 @@ export const ptBR: Record<string, string> = {
   "accounts.loginHelp":
     "Clique no link com Cmd, autorize com a conta certa e cole o código aqui. Quando terminar, feche.",
   "accounts.loginTerminalAria": "Terminal de login do Claude — {name}",
+  "accounts.loginConfirmFailed": "Não deu para conferir o login da conta {name}. Se o chat ainda disser que o login foi perdido, mande uma mensagem: a primeira resposta tira o aviso.",
   "accounts.tokenFor": "Token de longa duração — {name}",
   "accounts.tokenStored": "Token guardado",
   "accounts.pasteToken": "Cole um token de longa duração",

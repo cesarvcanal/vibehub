@@ -32,6 +32,7 @@ import {
   setDriverSpawnerForTesting,
   shutdownAllDrivers,
   stopCardDriver,
+  sdkManager,
 } from "./manager.js";
 import { readInflightMarker } from "./inflight.js";
 import { loadQuestionDrafts, questionDraftsSettled } from "./questionDrafts.js";
@@ -3296,12 +3297,66 @@ describe.each([
     expect(accessLossFrames(late)).toEqual([]);
   });
 
+  it.each([
+    { caller: "do agente principal", toolUse: { type: "tool_use", id: "t1", name: "Bash", input: {} } },
+    { caller: "de um subagente", toolUse: { type: "tool_use", id: "t2", name: "Read", input: {}, parentToolUseId: "agent-1" } },
+  ])("uma ferramenta chamada $caller prova que a conta voltou: o aviso some sem esperar o fim do turno", ({ toolUse }) => {
+    const session = ensure();
+    const open = fakeSocket();
+    attachSocket(session, open as never);
+    spawned[0]!.stdout.emit("data", line({ type: accessLossType }));
+    spawned[0]!.stdout.emit("data", line(toolUse));
+    spawned[0]!.stdout.emit("data", line({ type: "tool_use", id: "t3", name: "Bash", input: {} }));
+    expect(accessLossFrames(open)).toEqual([{ type: accessLossType }, { type: "login_restored" }]);
+
+    const late = fakeSocket();
+    attachSocket(session, late as never);
+    expect(accessLossFrames(late)).toEqual([]);
+  });
+
   it("sem a conta recusada, um turno bom não manda aviso nenhum", () => {
     const session = ensure();
     const open = fakeSocket();
     attachSocket(session, open as never);
     spawned[0]!.stdout.emit("data", line({ type: "result", subtype: "success", isError: false, sessionId: "s1" }));
     expect(accessLossFrames(open)).toEqual([]);
+  });
+});
+
+describe("sdkManager.restoreAccountLogin — o login da conta foi refeito no modal", () => {
+  const accessFrames = (socket: ReturnType<typeof fakeSocket>) =>
+    socket.sent.map((s) => JSON.parse(s) as { type: string }).filter((e) => ["login_failed", "subscription_disabled", "login_restored"].includes(e.type));
+
+  it("apaga o aviso de login perdido do card na hora, sem esperar a próxima resposta", () => {
+    const session = ensure();
+    const open = fakeSocket();
+    attachSocket(session, open as never);
+    spawned[0]!.stdout.emit("data", line({ type: "login_failed" }));
+
+    expect(sdkManager.restoreAccountLogin(CARD)).toBe(true);
+    expect(accessFrames(open)).toEqual([{ type: "login_failed" }, { type: "login_restored" }]);
+    const late = fakeSocket();
+    attachSocket(session, late as never);
+    expect(accessFrames(late)).toEqual([]);
+  });
+
+  it("acesso por assinatura desativado não volta com um login novo: o aviso fica", () => {
+    const session = ensure();
+    const open = fakeSocket();
+    attachSocket(session, open as never);
+    spawned[0]!.stdout.emit("data", line({ type: "subscription_disabled" }));
+
+    expect(sdkManager.restoreAccountLogin(CARD)).toBe(false);
+    expect(accessFrames(open)).toEqual([{ type: "subscription_disabled" }]);
+  });
+
+  it("card sem chat aberto ou sem aviso não recebe nada", () => {
+    expect(sdkManager.restoreAccountLogin(CARD)).toBe(false);
+    const session = ensure();
+    const open = fakeSocket();
+    attachSocket(session, open as never);
+    expect(sdkManager.restoreAccountLogin(CARD)).toBe(false);
+    expect(accessFrames(open)).toEqual([]);
   });
 });
 
