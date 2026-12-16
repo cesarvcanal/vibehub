@@ -30,6 +30,8 @@ describe("entrada da vibehub_analysis_report", () => {
     ["question sem recomendação", { ...blocking, severity: "question" }, "recommendation"],
     ["fora do PR sem recomendação", { ...blocking, scope: "outside" }, "recommendation"],
     ["recomendação com código de commit", { ...blocking, severity: "suggestion", recommendation: { choice: "fix", reason: "Veja o e6cfac8da" } }, "reason"],
+    ["com código de commit no título", { ...blocking, title: "Login quebrou no e6cfac8da" }, "title"],
+    ["com código de commit no problema", { ...blocking, problem: "Desde o e6cfac8da o login não abre." }, "problem"],
   ])("achado %s é recusado, com o campo na mensagem", (_case, finding, field) => {
     const parsed = analysisReportInput.safeParse({ ...base, findings: [finding] });
     expect(parsed.success).toBe(false);
