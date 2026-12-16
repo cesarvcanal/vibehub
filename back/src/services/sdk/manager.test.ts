@@ -3298,7 +3298,7 @@ describe.each([
     expect(accessLossFrames(late)).toEqual([]);
   });
 
-  it("a primeira ferramenta que o modelo chama depois do relogin apaga o aviso, sem esperar o fim do turno", () => {
+  it("a primeira ferramenta que o agente principal chama depois do relogin apaga o aviso, sem esperar o fim do turno", () => {
     const session = ensure();
     const open = fakeSocket();
     attachSocket(session, open as never);
@@ -3310,6 +3310,19 @@ describe.each([
     const late = fakeSocket();
     attachSocket(session, late as never);
     expect(accessLossFrames(late)).toEqual([]);
+  });
+
+  it("a ferramenta de um ajudante não prova que a conta voltou: o aviso fica aceso", () => {
+    const session = ensure();
+    const open = fakeSocket();
+    attachSocket(session, open as never);
+    spawned[0]!.stdout.emit("data", line({ type: accessLossType }));
+    spawned[0]!.stdout.emit("data", line({ type: "tool_use", id: "t1", name: "Bash", input: { command: "ls" }, parentToolUseId: "agent-1" }));
+    expect(accessLossFrames(open)).toEqual([{ type: accessLossType }]);
+
+    const late = fakeSocket();
+    attachSocket(session, late as never);
+    expect(accessLossFrames(late)).toEqual([{ type: accessLossType }]);
   });
 
   const refusalReason = accessLossType === "login_failed" ? "login" : "subscription_disabled";

@@ -862,7 +862,8 @@ function applyDriverEvent(session: DriverSession, event: DriverEvent): void {
   }
   if (accountAccessLoss || event.type === "usage_limited") session.accountRefusedTurn = true;
   const succeededTurn = event.type === "result" && !event.isError && event.subtype !== "aborted";
-  const modelAnsweredForAccount = succeededTurn || event.type === "tool_use";
+  const mainAgentCalledTool = event.type === "tool_use" && !event.parentToolUseId;
+  const modelAnsweredForAccount = succeededTurn || mainAgentCalledTool;
   const accountAccessRestored = modelAnsweredForAccount && session.accountAccessLoss !== null;
   if (accountAccessRestored) session.accountAccessLoss = null;
   if (succeededTurn) session.usageLimit = undefined;
