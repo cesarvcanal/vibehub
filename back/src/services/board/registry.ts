@@ -2025,6 +2025,29 @@ export function openAnalysisCards(cards: Card[], prUrl: string): Card[] {
   return cards.filter((card) => card.pushBranch !== undefined && card.column !== "done" && (card.prs ?? []).some((pr) => pr.url === prUrl));
 }
 
+export const cardRegistry = {
+  isAnalysisOrReviewerCard(card: Pick<Card, "pushBranch" | "reviewOf">): boolean {
+    return card.pushBranch !== undefined || card.reviewOf !== undefined;
+  },
+
+  async listBranchesInUse(project: Project): Promise<Set<string>> {
+    const doc = await store.load();
+    const lowerCaseRepoFullName = project.repoFullName?.toLowerCase();
+    const sameRepoProjects = lowerCaseRepoFullName === undefined
+      ? [project]
+      : doc.projects.filter((candidate) => candidate.repoFullName?.toLowerCase() === lowerCaseRepoFullName);
+    const sameRepoProjectIds = new Set(sameRepoProjects.map((candidate) => candidate.id));
+    const openCards = doc.cards.filter((card) => sameRepoProjectIds.has(card.projectId) && card.column !== "done");
+    const cardsOnTheirOwnBase = openCards.filter((card) => !cardRegistry.isAnalysisOrReviewerCard(card));
+    return new Set([
+      ...sameRepoProjects.map((candidate) => candidate.baseBranch),
+      ...cardsOnTheirOwnBase.map((card) => card.base),
+      ...openCards.flatMap((card) => (card.branch === undefined ? [] : [card.branch])),
+      ...openCards.flatMap((card) => (card.prs ?? []).map((pr) => pr.base)),
+    ]);
+  },
+};
+
 export interface UpdateCardInput {
   title?: string;
   column?: BoardColumn;
