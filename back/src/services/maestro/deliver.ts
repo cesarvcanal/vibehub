@@ -132,15 +132,6 @@ function dockerBashScript(containerName: string, body: string[]): string {
   return ["set -e", `docker exec -i ${shQuote(containerName)} bash -s <<'${DELIM}'`, ...body, DELIM].join("\n");
 }
 
-/**
- * Bash line run right before the push: when `branch` no longer exists on the remote, drop the local
- * `origin/<branch>`. A merge deletes the PR's branch on GitHub ({@link deliverService.afterDeliveryMerged}), but the
- * worktree keeps its remote-tracking ref at the old head; `--force-with-lease` leases against that
- * ref, finds nothing on the remote and refuses with "stale info" — so a card that goes on working
- * after its PR merged could never push again. `ls-remote --exit-code` answers 2 only for "no such
- * ref": a branch that still exists (even moved by someone else) keeps its ref and its lease, and a
- * network failure changes nothing (the push then fails as it would). PURE.
- */
 export function forgetDeletedRemoteBranch(branch: string): string {
   // The FULL ref: a bare name is a pattern matched against the END of every ref, so another branch
   // like `feature/<branch>` would answer "exists" and keep the stale ref.
@@ -715,8 +706,8 @@ const oneLineOf = (s: string): string => s.replace(/\s+/g, " ").trim().slice(0, 
 
 /** Parses the branch deletion. PURE. */
 export function parseDeleteBranch(stdout: string): MergedBranchOutcome {
-  const outcomeMarker = new RegExp(`${MARKER} branch (deleted|kept)\\b`).exec(stdout);
-  return outcomeMarker ? (outcomeMarker[1] as "deleted" | "kept") : "failed";
+  const outcomeMatch = new RegExp(`${MARKER} branch (deleted|kept)\\b`).exec(stdout);
+  return outcomeMatch ? (outcomeMatch[1] as Exclude<MergedBranchOutcome, "failed">) : "failed";
 }
 
 /** A GitHub login: letters, digits and single hyphens, up to 39 characters. */
