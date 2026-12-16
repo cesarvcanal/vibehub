@@ -4508,8 +4508,8 @@ describe("SdkChatView — quem escreve e quem está digitando", () => {
       ws.deliver(Q);
       const before = Date.now();
       await userEvent.click(screen.getByRole("button", { name: "Tipo no cadastro" }));
-      const sent = ws.sent.map((x) => JSON.parse(x)).filter((f) => f.type === "question_draft");
-      expect(sent.at(-1)?.sentAt).toBeGreaterThanOrEqual(before);
+      const sentDrafts = ws.sent.map((raw) => JSON.parse(raw)).filter((frame) => frame.type === "question_draft");
+      expect(sentDrafts.at(-1)?.sentAt).toBeGreaterThanOrEqual(before);
     });
 
     it("quem fechou a aba continua com as marcações na tela, mas não aparece como 'respondendo'", async () => {

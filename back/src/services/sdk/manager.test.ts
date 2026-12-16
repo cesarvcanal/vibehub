@@ -2317,7 +2317,7 @@ describe("attachSocket — rascunho do cartão de pergunta em tempo real", () =>
   const emit = (event: object) => spawned[0]!.stdout.emit("data", line(event as never));
   const draft = (id: string, picked: string[][], other: string[]): Buffer =>
     Buffer.from(JSON.stringify({ type: "question_draft", id, picked, other }));
-  type PeerDraft = { type: string; id?: string; name?: string; picked?: string[][]; other?: string[] };
+  type PeerDraft = { type: string; id?: string; name?: string; picked?: string[][]; other?: string[]; at?: number; sentAt?: number };
   const draftFrames = (socket: FakeSocket): PeerDraft[] =>
     socket.sent.map((s) => JSON.parse(s) as PeerDraft).filter((e) => e.type === "peer_question_draft");
 
@@ -2486,9 +2486,10 @@ describe("attachSocket — rascunho do cartão de pergunta em tempo real", () =>
     attachSocket(session, laptop as never, CESAR);
     const before = Date.now();
     phone.emit("message", Buffer.from(JSON.stringify({ type: "question_draft", id: "q1", picked: [["A"]], other: [""], at: 5_000, sentAt: 6_000 })));
-    const frame = laptop.sent.map((s) => JSON.parse(s) as { type: string; at: number; sentAt: number }).find((e) => e.type === "peer_question_draft");
+    const frame = draftFrames(laptop).at(-1);
     expect(frame?.sentAt).toBeGreaterThanOrEqual(before);
-    expect(frame && frame.sentAt - frame.at).toBeGreaterThanOrEqual(1_000);
+    expect(frame?.at).toBeGreaterThanOrEqual(before - 1_000);
+    expect(frame?.at).toBeLessThanOrEqual(Date.now() - 1_000);
   });
 
   it("a pergunta encerrada sai do disco também", async () => {
