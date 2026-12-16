@@ -3345,6 +3345,19 @@ describe.each([
     expect(outcomes).toEqual([{ kind: "refused", reason: refusalReason }]);
   });
 
+  it("a recusa da conta vale só para o turno em que veio: o turno seguinte que falha só com aviso de limite não é recusa", () => {
+    const outcomes: AccountTurnOutcome[] = [];
+    onTestFinished(onAccountTurnOutcome((_cardId, outcome) => outcomes.push(outcome)));
+    ensure();
+    spawned[0]!.stdout.emit("data", line({ type: accessLossType }));
+    spawned[0]!.stdout.emit("data", line(failedResult));
+    expect(outcomes).toEqual([{ kind: "refused", reason: refusalReason }]);
+
+    spawned[0]!.stdout.emit("data", line({ type: "usage_limited", rateLimit: { status: "allowed_warning", rateLimitType: "seven_day" } }));
+    spawned[0]!.stdout.emit("data", line(failedResult));
+    expect(outcomes).toEqual([{ kind: "refused", reason: refusalReason }]);
+  });
+
   it("sem a conta recusada, um turno bom não manda aviso nenhum", () => {
     const session = ensure();
     const open = fakeSocket();
