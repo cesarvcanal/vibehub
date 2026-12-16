@@ -245,7 +245,8 @@ Question-draft times: `at` is when the person made the change; `sentAt` is the s
 frame left. Each side measures the other's clock offset once per connection (`receivedAt - sentAt`, taken
 as zero below `CLOCK_SKEW_TOLERANCE_MS`, which is network delay rather than a wrong clock) and converts
 every `at` of that connection with it before comparing. The back measures on the first `question_draft`
-carrying `sentAt` and stores `at` on its own clock, never later than the frame's arrival. The browser
+carrying `sentAt`, against the time the frame reached the socket (a frame buffered during the setup keeps
+its own arrival time), and stores `at` on its own clock, never later than that arrival. The browser
 measures on `server_clock`, sent before the replay so a long history does not count as clock difference,
 and compares `peer_question_draft` times on its own clock. A tab or a back without these fields (from
 before them) compares the times as they came.
