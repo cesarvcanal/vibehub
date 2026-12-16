@@ -10,19 +10,33 @@ const stuckBlocking = (overrides: Partial<Finding> = {}): Finding => ({
 });
 
 describe("listDecisionChoices — a caixa 'Sua decisão' no formato da pergunta do Claude", () => {
-  it("dúvida com respostas do revisor: as respostas (a primeira recomendada), depois descartar e o comentário livre", () => {
+  it("dúvida com respostas do revisor: as respostas (a primeira recomendada), depois deixar como está e o comentário livre", () => {
     const finding = doubt({ answerOptions: ["Recusar o CPF repetido agora", "Registrar como pendência"] });
     expect(decisionChoicesRule.listDecisionChoices(finding, "pending")).toEqual([
       { key: "answer-0", kind: "answer", decision: "block", answer: "Recusar o CPF repetido agora", recommended: true },
       { key: "answer-1", kind: "answer", decision: "block", answer: "Registrar como pendência", recommended: false },
-      { key: "drop", kind: "decision", decision: "drop", recommended: false },
+      { key: "leave", kind: "decision", decision: "drop", recommended: false },
       { key: "comment", kind: "comment", decision: "block" },
     ]);
   });
 
-  it("dúvida antiga, sem respostas do revisor: as decisões genéricas com 'corrigir' recomendado, e o comentário livre", () => {
-    expect(decisionChoicesRule.listDecisionChoices(doubt(), "pending").map((choice) => choice.key)).toEqual(["block", "accept_risk", "drop", "comment"]);
-    expect(decisionChoicesRule.listDecisionChoices(doubt(), "pending")[0]).toMatchObject({ recommended: true });
+  it("dúvida com respostas cujo revisor recomenda deixar como está: só o deixar como está sai recomendado", () => {
+    const finding = doubt({ answerOptions: ["a", "b"], recommendation: { choice: "leave", reason: "custo alto" } });
+    expect(decisionChoicesRule.listDecisionChoices(finding, "pending").filter((choice) => choice.kind !== "comment" && choice.recommended))
+      .toEqual([{ key: "leave", kind: "decision", decision: "drop", recommended: true }]);
+  });
+
+  it.each([
+    ["recomenda corrigir", { choice: "fix", reason: "erro comprovado" }, ["fix", "leave", "comment"], "fix"],
+    ["recomenda deixar como está", { choice: "leave", reason: "repetição tolerada" }, ["leave", "fix", "comment"], "leave"],
+    ["antiga, sem recomendação", undefined, ["fix", "leave", "comment"], undefined],
+  ] as const)("dúvida sem respostas que %s: corrigir e deixar como está, a recomendada primeiro, e o comentário livre", (_case, recommendation, keys, recommendedKey) => {
+    const choices = decisionChoicesRule.listDecisionChoices(doubt({ recommendation }), "pending");
+    expect(choices.map((choice) => choice.key)).toEqual(keys);
+    expect(choices.filter((choice) => choice.kind === "decision" && choice.recommended).map((choice) => choice.key))
+      .toEqual(recommendedKey ? [recommendedKey] : []);
+    expect(choices.find((choice) => choice.key === "fix")).toMatchObject({ decision: "block" });
+    expect(choices.find((choice) => choice.key === "leave")).toMatchObject({ decision: "drop" });
   });
 
   it("bloqueante travado no impasse: manter recomendado, aceitar o risco, descartar e o comentário, que mantém o bloqueio", () => {
@@ -47,5 +61,19 @@ describe("listDecisionChoices — a caixa 'Sua decisão' no formato da pergunta 
 
   it("quem não decide não recebe escolha nenhuma", () => {
     expect(decisionChoicesRule.listDecisionChoices(doubt({ answerOptions: ["a", "b"] }), null)).toEqual([]);
+  });
+});
+
+describe("listSuggestionChoices — corrigir ou deixar como está, sem comentário livre (o pedido da sugestão só leva os dois)", () => {
+  const suggestion = (overrides: Partial<Finding> = {}): Finding => ({
+    id: "s1", severity: "suggestion", title: "Login repetido", status: "open", introducedInRound: 1, ...overrides,
+  });
+
+  it.each([
+    ["recomenda corrigir", { choice: "fix", reason: "r" }, [{ key: "fix", recommended: true }, { key: "leave", recommended: false }]],
+    ["recomenda deixar como está", { choice: "leave", reason: "r" }, [{ key: "leave", recommended: true }, { key: "fix", recommended: false }]],
+    ["antiga, sem recomendação", undefined, [{ key: "fix", recommended: false }, { key: "leave", recommended: false }]],
+  ] as const)("sugestão que %s", (_case, recommendation, expected) => {
+    expect(decisionChoicesRule.listSuggestionChoices(suggestion({ recommendation }))).toEqual(expected);
   });
 });

@@ -6,8 +6,6 @@ import type { ChatAnswers, ChatDecision } from "@/features/review/types/chatDeci
 import type { DecideFindingRequest } from "@/api/types";
 
 export const CHAT_DECISION_BATCH = 4;
-export const SUGGESTION_APPLY = "apply";
-export const SUGGESTION_SKIP = "skip";
 
 export const chatDecisionsRule = {
   listChatDecisions(review: Review): { batch: ChatDecision[]; total: number } {
@@ -19,7 +17,7 @@ export const chatDecisionsRule = {
       .map((finding) => ({ kind: "decision", finding, choices: decisionChoicesRule.listDecisionChoices(finding, standing) }));
     const suggestions = review.findings
       .filter(suggestionAwaitsChoice)
-      .map((finding): ChatDecision => ({ kind: "suggestion", finding }));
+      .map((finding): ChatDecision => ({ kind: "suggestion", finding, choices: decisionChoicesRule.listSuggestionChoices(finding) }));
     const all = [...decisionsOf("pending"), ...decisionsOf("stuck"), ...suggestions];
     return { batch: all.slice(0, CHAT_DECISION_BATCH), total: all.length };
   },
@@ -38,8 +36,8 @@ export const chatDecisionsRule = {
     const suggestionIds = items.filter((item) => item.kind === "suggestion").map((item) => item.finding.id);
     return {
       decisions,
-      apply: suggestionIds.filter((id) => picks[id] === SUGGESTION_APPLY),
-      skip: suggestionIds.filter((id) => picks[id] === SUGGESTION_SKIP),
+      apply: suggestionIds.filter((id) => picks[id] === "fix"),
+      skip: suggestionIds.filter((id) => picks[id] === "leave"),
     };
   },
 };

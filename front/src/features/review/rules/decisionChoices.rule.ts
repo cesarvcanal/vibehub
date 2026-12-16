@@ -1,10 +1,11 @@
-import type { Finding, FindingDecision } from "@/api/types";
-import type { DecisionChoice, DecisionStanding } from "@/features/review/types/decisionChoice";
+import type { Finding, FindingDecision, FindingRecommendation } from "@/api/types";
+import type { DecisionChoice, DecisionStanding, SuggestionChoice } from "@/features/review/types/decisionChoice";
 
 export const DECISION_ANSWER_MAX_CHARS = 2000;
 
 const DROP: DecisionChoice = { key: "drop", kind: "decision", decision: "drop", recommended: false };
 const ACCEPT_RISK: DecisionChoice = { key: "accept_risk", kind: "decision", decision: "accept_risk", recommended: false };
+const DECISION_OF_RECOMMENDATION: Record<FindingRecommendation, FindingDecision> = { fix: "block", leave: "drop" };
 
 export const decisionChoicesRule = {
   listDecisionChoices(finding: Finding, standing: DecisionStanding | null): DecisionChoice[] {
@@ -15,13 +16,23 @@ export const decisionChoicesRule = {
     if (standing === "stuck") {
       return [{ key: "keep", kind: "decision", decision: "keep", recommended: true }, ACCEPT_RISK, DROP, comment];
     }
-    const answerOptions = finding.answerOptions ?? [];
-    if (answerOptions.length === 0) {
-      return [{ key: "block", kind: "decision", decision: "block", recommended: true }, ACCEPT_RISK, DROP, comment];
-    }
-    const answers = answerOptions.map((answer, index): DecisionChoice => (
-      { key: `answer-${index}`, kind: "answer", decision: "block", answer, recommended: index === 0 }
+    const fixOrLeave = decisionChoicesRule.listSuggestionChoices(finding).map((choice): DecisionChoice => (
+      { key: choice.key, kind: "decision", decision: DECISION_OF_RECOMMENDATION[choice.key], recommended: choice.recommended }
     ));
-    return [...answers, DROP, comment];
+    const answerOptions = finding.answerOptions ?? [];
+    if (answerOptions.length === 0) return [...fixOrLeave, comment];
+    const reviewerRecommendsLeaving = finding.recommendation?.choice === "leave";
+    const answers = answerOptions.map((answer, index): DecisionChoice => (
+      { key: `answer-${index}`, kind: "answer", decision: "block", answer, recommended: index === 0 && !reviewerRecommendsLeaving }
+    ));
+    const leave = fixOrLeave.filter((choice) => choice.key === "leave");
+    return [...answers, ...leave, comment];
+  },
+
+  listSuggestionChoices(finding: Finding): SuggestionChoice[] {
+    const recommendedKey = finding.recommendation?.choice;
+    const fix: SuggestionChoice = { key: "fix", recommended: recommendedKey === "fix" };
+    const leave: SuggestionChoice = { key: "leave", recommended: recommendedKey === "leave" };
+    return leave.recommended ? [leave, fix] : [fix, leave];
   },
 };

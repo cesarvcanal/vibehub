@@ -44,15 +44,28 @@ describe("listChatDecisions", () => {
     expect(item.kind === "decision" && item.choices).toEqual([
       expect.objectContaining({ kind: "answer", answer: "Opção 1", recommended: true }),
       expect.objectContaining({ kind: "answer", answer: "Opção 2", recommended: false }),
-      expect.objectContaining({ kind: "decision", decision: "drop" }),
+      expect.objectContaining({ key: "leave", kind: "decision", decision: "drop" }),
       expect.objectContaining({ kind: "comment" }),
     ]);
   });
 
-  it("dúvida antiga sem respostas do revisor oferece bloquear como recomendado", () => {
+  it("dúvida antiga sem respostas nem recomendação oferece corrigir e deixar como está, nenhum recomendado", () => {
     const [item] = chatDecisionsRule.listChatDecisions(createReview({ findings: [question("q1", { answerOptions: undefined })] })).batch;
 
-    expect(item.kind === "decision" && item.choices[0]).toEqual(expect.objectContaining({ decision: "block", recommended: true }));
+    expect(item.kind === "decision" && item.choices.slice(0, 2)).toEqual([
+      expect.objectContaining({ key: "fix", decision: "block", recommended: false }),
+      expect.objectContaining({ key: "leave", decision: "drop", recommended: false }),
+    ]);
+  });
+
+  it("a sugestão vem com corrigir e deixar como está, e cada escolha vira o pedido de aplicar ou de tirar da lista", () => {
+    const review = createReview({
+      findings: [suggestion("s1", { recommendation: { choice: "leave", reason: "r" } }), suggestion("s2"), suggestion("s3")],
+    });
+    const { batch } = chatDecisionsRule.listChatDecisions(review);
+
+    expect(batch[0].kind === "suggestion" && batch[0].choices).toEqual([{ key: "leave", recommended: true }, { key: "fix", recommended: false }]);
+    expect(chatDecisionsRule.readChatAnswers(batch, { s1: "leave", s2: "fix" }, {})).toEqual({ decisions: [], apply: ["s2"], skip: ["s1"] });
   });
 
   it("não pergunta o que uma pessoa já decidiu, o bloqueante fora do impasse nem a melhoria", () => {

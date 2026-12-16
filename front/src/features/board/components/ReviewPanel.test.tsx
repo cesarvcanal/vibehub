@@ -1189,7 +1189,7 @@ describe("ReviewPanel — merge", () => {
     expect(await screen.findByText(/O merge já está em andamento/)).toBeInTheDocument();
 
     await user.click(screen.getByRole("tab", { name: /Achados/ }));
-    await user.click(screen.getByRole("button", { name: /Fazer todas e enviar/ }));
+    await user.click(screen.getByRole("button", { name: /Corrigir todas e enviar/ }));
     await waitFor(() => expect(post).toHaveBeenCalledWith("/reviews/r1/suggestions", expect.anything()));
     await tick(3_100);
 
@@ -1478,11 +1478,10 @@ describe("ReviewPanel — dúvidas e impasse", () => {
     expect(screen.getByTestId("decision-banner")).toHaveTextContent("Precisa da sua decisão: 1 dúvida do revisor");
     const card = cardOf("O cálculo está certo?");
     expect(within(card).getAllByRole("radio").map((radio) => radio.closest("label")?.querySelector("[data-choice-title]")?.textContent)).toEqual([
-      "É problema: o autor corrige (recomendado)", "Aceitar o risco", "Não é problema: descartar", "Outra: comente",
+      "Corrigir", "Deixar como está", "Outra: comente",
     ]);
     // each choice says what it does
-    expect(within(card).getByText("É problema: o autor corrige (recomendado)")).toBeInTheDocument();
-    expect(within(card).getByText(/Vira bloqueante/)).toBeInTheDocument();
+    expect(within(card).getByText("A IA do autor faz o que está acima e o revisor confere.")).toBeInTheDocument();
     // without a choice, it does not confirm
     expect(within(card).getByRole("button", { name: "Confirmar decisão" })).toBeDisabled();
     cleanup();
@@ -1490,7 +1489,7 @@ describe("ReviewPanel — dúvidas e impasse", () => {
     // The owner decides too.
     open("own", review({ phase: "reviewing", findings: [doubt()] }));
     await openFindingsTab();
-    expect(within(cardOf("O cálculo está certo?")).getAllByRole("radio")).toHaveLength(4);
+    expect(within(cardOf("O cálculo está certo?")).getAllByRole("radio")).toHaveLength(3);
     cleanup();
 
     // Author, merge assignee and co-author see the doubt and whom it waits for, without the choices.
@@ -1509,27 +1508,25 @@ describe("ReviewPanel — dúvidas e impasse", () => {
   it("escolher e confirmar manda a decisão daquele achado", async () => {
     open("rev", review({ phase: "reviewing", findings: [doubt({ id: "q1" }), doubt({ id: "q2", title: "Outra dúvida" })] }));
     await openFindingsTab();
-    await decide("Outra dúvida", /É problema/);
+    await decide("Outra dúvida", /^Corrigir/);
     expect(post).toHaveBeenLastCalledWith("/reviews/r1/decide", { findingId: "q2", decision: "block" });
-    await decide("O cálculo está certo?", /Não é problema/);
+    await decide("O cálculo está certo?", /Deixar como está/);
     expect(post).toHaveBeenLastCalledWith("/reviews/r1/decide", { findingId: "q1", decision: "drop" });
-    await decide("O cálculo está certo?", /Aceitar o risco/);
-    expect(post).toHaveBeenLastCalledWith("/reviews/r1/decide", { findingId: "q1", decision: "accept_risk" });
   });
 
-  it("dúvida com respostas do revisor: elas na ordem dele, a primeira recomendada, depois descartar e 'Outra: comente'", async () => {
+  it("dúvida com respostas do revisor: elas na ordem dele, a primeira recomendada, depois deixar como está e 'Outra: comente'", async () => {
     const answerOptions = ["Recusar o CPF repetido agora", "Registrar como pendência deliberada"];
     open("rev", review({ phase: "reviewing", findings: [doubt({ answerOptions })] }));
     await openFindingsTab();
     const card = cardOf("O cálculo está certo?");
     expect(within(card).getAllByRole("radio").map((radio) => radio.closest("label")?.querySelector("[data-choice-title]")?.textContent)).toEqual([
-      "Recusar o CPF repetido agora (recomendado)", "Registrar como pendência deliberada", "Não é problema: descartar", "Outra: comente",
+      "Recusar o CPF repetido agora (recomendado)", "Registrar como pendência deliberada", "Deixar como está", "Outra: comente",
     ]);
     expect(within(card).queryByRole("radio", { name: /Aceitar o risco/ })).toBeNull();
 
     await decide("O cálculo está certo?", /Registrar como pendência deliberada/);
     expect(post).toHaveBeenLastCalledWith("/reviews/r1/decide", { findingId: "q1", decision: "block", answer: "Registrar como pendência deliberada" });
-    await decide("O cálculo está certo?", /Não é problema/);
+    await decide("O cálculo está certo?", /Deixar como está/);
     expect(post).toHaveBeenLastCalledWith("/reviews/r1/decide", { findingId: "q1", decision: "drop" });
   });
 
@@ -1630,7 +1627,7 @@ describe("ReviewPanel — dúvidas e impasse", () => {
     post.mockRejectedValue(failure(409, { error: "a revisão está em ready: não há decisão pendente" }));
     open("rev", review({ phase: "reviewing", findings: [doubt()] }));
     await openFindingsTab();
-    await decide("O cálculo está certo?", /É problema/);
+    await decide("O cálculo está certo?", /^Corrigir/);
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith("a revisão está em ready: não há decisão pendente"));
     expect(within(cardOf("O cálculo está certo?")).getByRole("button", { name: "Confirmar decisão" })).toBeEnabled();
   });
@@ -1744,8 +1741,26 @@ describe("ReviewPanel — dúvidas e impasse", () => {
     const card = cardOf("O cálculo está certo?");
     expect(within(card).getAllByText("src/a.ts:9")).toHaveLength(2);
     expect(within(card).getByText(/^Por quê:/).parentElement).toHaveTextContent("Por quê: cenário src/a.ts:9soma de centavos perde precisão");
-    expect(within(card).getByText(/^O problema:/).parentElement).toHaveTextContent("O problema: O total do pedido sai com centavos a menos.");
+    expect(within(card).getByText(/^O que está acontecendo:/).parentElement).toHaveTextContent("O que está acontecendo: O total do pedido sai com centavos a menos.");
     expect(within(card).getByText(/^Como resolver:/).parentElement).toHaveTextContent("Como resolver: trocar por Decimal");
+  });
+
+  it("achado que espera uma pessoa diz o que a IA vai fazer, a recomendação com o motivo e se é fora do que o PR mudou", async () => {
+    open("rev", review({
+      phase: "reviewing", findings: [doubt({
+        fix: "Recusar o segundo cadastro com o mesmo e-mail.", scope: "outside",
+        recommendation: { choice: "leave", reason: "Custo limitado: repetição tolerada pela regra." },
+      })],
+    }));
+    await openFindingsTab();
+    const card = cardOf("O cálculo está certo?");
+    expect(within(card).getByText(/^O que a IA vai fazer se você mandar corrigir:/).parentElement)
+      .toHaveTextContent("O que a IA vai fazer se você mandar corrigir: Recusar o segundo cadastro com o mesmo e-mail.");
+    expect(within(card).getByText("Recomendação: Deixar como está. Custo limitado: repetição tolerada pela regra.")).toBeInTheDocument();
+    expect(within(card).getByText("Fora do que o PR mudou")).toBeInTheDocument();
+    expect(within(card).getAllByRole("radio").map((radio) => radio.closest("label")?.querySelector("[data-choice-title]")?.textContent)).toEqual([
+      "Deixar como está (recomendado)", "Corrigir", "Outra: comente",
+    ]);
   });
 
   it("problema longo no card vem recolhido, com ver mais / ver menos", async () => {
@@ -1762,12 +1777,12 @@ describe("ReviewPanel — dúvidas e impasse", () => {
     open("rev", review({ phase: "reviewing", findings: [doubt()] }));
     await openFindingsTab();
     const card = cardOf("O cálculo está certo?");
-    expect(within(card).queryByText("O problema")).toBeNull();
+    expect(within(card).queryByText("O que está acontecendo")).toBeNull();
     expect(within(card).queryByText("Como resolver")).toBeNull();
   });
 });
 
-describe("ReviewPanel — sugestões: fazer ou não fazer", () => {
+describe("ReviewPanel — sugestões: corrigir ou deixar como está", () => {
   const suggestions = [
     finding({ id: "s1", severity: "suggestion", title: "Renomear pump" }),
     finding({ id: "s2", severity: "suggestion", title: "Extrair helper" }),
@@ -1775,43 +1790,43 @@ describe("ReviewPanel — sugestões: fazer ou não fazer", () => {
   ];
   const choices = (title: string) => screen.getByRole("radiogroup", { name: `O que fazer com: ${title}` });
 
-  it("cada sugestão em aberto tem 'Fazer' e 'Não fazer', explicados; um confirmar manda as duas listas", async () => {
+  it("cada sugestão em aberto tem 'Corrigir' e 'Deixar como está', explicados; um confirmar manda as duas listas", async () => {
     open("mer", review({ phase: "ready", findings: suggestions }));
     await loaded();
     await userEvent.click(screen.getByRole("tab", { name: /Achados/ }));
     // only the open ones have a choice
     expect(screen.getAllByRole("radiogroup", { name: /O que fazer com/ })).toHaveLength(2);
-    expect(within(choices("Renomear pump")).getByText("A IA do autor aplica e o revisor confere.")).toBeInTheDocument();
-    expect(within(choices("Renomear pump")).getByText("Sai da lista; o PR segue sem ela.")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Escolha fazer ou não fazer" })).toBeDisabled();
+    expect(within(choices("Renomear pump")).getByText("A IA do autor faz o que está acima e o revisor confere.")).toBeInTheDocument();
+    expect(within(choices("Renomear pump")).getByText("Sai da lista; o PR segue sem essa mudança.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Escolha corrigir ou deixar como está" })).toBeDisabled();
 
-    await userEvent.click(within(choices("Renomear pump")).getByRole("radio", { name: /Não fazer/ }));
-    await userEvent.click(within(choices("Extrair helper")).getByRole("radio", { name: /^Fazer/ }));
-    expect(within(choices("Extrair helper")).getByRole("radio", { name: /^Fazer/ })).toHaveAttribute("aria-checked", "true");
-    await userEvent.click(screen.getByRole("button", { name: "Confirmar: 1 pra fazer, 1 pra não fazer" }));
+    await userEvent.click(within(choices("Renomear pump")).getByRole("radio", { name: /Deixar como está/ }));
+    await userEvent.click(within(choices("Extrair helper")).getByRole("radio", { name: /^Corrigir/ }));
+    expect(within(choices("Extrair helper")).getByRole("radio", { name: /^Corrigir/ })).toHaveAttribute("aria-checked", "true");
+    await userEvent.click(screen.getByRole("button", { name: "Confirmar: 1 pra corrigir, 1 deixar como está" }));
     expect(post).toHaveBeenLastCalledWith("/reviews/r1/suggestions", { apply: ["s2"], skip: ["s1"] });
-    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Enviado: 1 pro autor fazer, 1 fora da lista"));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Enviado: 1 pro autor corrigir, 1 fora da lista"));
   });
 
-  it("clicar de novo na mesma escolha desfaz; 'Fazer todas e enviar' manda todas as em aberto num clique", async () => {
+  it("clicar de novo na mesma escolha desfaz; 'Corrigir todas e enviar' manda todas as em aberto num clique", async () => {
     open("aut", review({ phase: "ready", findings: suggestions }));
     await loaded();
     await userEvent.click(screen.getByRole("tab", { name: /Achados/ }));
-    const skip = within(choices("Renomear pump")).getByRole("radio", { name: /Não fazer/ });
+    const skip = within(choices("Renomear pump")).getByRole("radio", { name: /Deixar como está/ });
     await userEvent.click(skip);
     await userEvent.click(skip);
     expect(skip).toHaveAttribute("aria-checked", "false");
-    await userEvent.click(screen.getByRole("button", { name: "Fazer todas e enviar (2)" }));
+    await userEvent.click(screen.getByRole("button", { name: "Corrigir todas e enviar (2)" }));
     expect(post).toHaveBeenLastCalledWith("/reviews/r1/suggestions", { apply: ["s1", "s2"], skip: [] });
-    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Enviado: 2 pro autor fazer, 0 fora da lista"));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Enviado: 2 pro autor corrigir, 0 fora da lista"));
   });
 
-  it("'Fazer todas e enviar' respeita as marcadas como 'Não fazer'", async () => {
+  it("'Corrigir todas e enviar' respeita as marcadas como 'Deixar como está'", async () => {
     open("aut", review({ phase: "ready", findings: suggestions }));
     await loaded();
     await userEvent.click(screen.getByRole("tab", { name: /Achados/ }));
-    await userEvent.click(within(choices("Renomear pump")).getByRole("radio", { name: /Não fazer/ }));
-    await userEvent.click(screen.getByRole("button", { name: "Fazer todas e enviar (1)" }));
+    await userEvent.click(within(choices("Renomear pump")).getByRole("radio", { name: /Deixar como está/ }));
+    await userEvent.click(screen.getByRole("button", { name: "Corrigir todas e enviar (1)" }));
     expect(post).toHaveBeenLastCalledWith("/reviews/r1/suggestions", { apply: ["s2"], skip: ["s1"] });
   });
 
@@ -1827,7 +1842,7 @@ describe("ReviewPanel — sugestões: fazer ou não fazer", () => {
     expect(within(card).getByTestId("finding-requested")).toHaveTextContent("pedida ao autor por mussa");
     expect(within(card).getByTestId("finding-requested")).toHaveAttribute("title", "Pedida em 31/12/1969 21:00 (horário de Brasília)");
     expect(screen.queryByRole("radiogroup", { name: "O que fazer com: Renomear pump" })).toBeNull();
-    await userEvent.click(screen.getByRole("button", { name: "Fazer todas e enviar (1)" }));
+    await userEvent.click(screen.getByRole("button", { name: "Corrigir todas e enviar (1)" }));
     expect(post).toHaveBeenLastCalledWith("/reviews/r1/suggestions", { apply: ["s2"], skip: [] });
   });
 
@@ -1853,19 +1868,19 @@ describe("ReviewPanel — sugestões: fazer ou não fazer", () => {
     open("aut", review({ phase: "ready", findings: suggestions }));
     await loaded();
     await userEvent.click(screen.getByRole("tab", { name: /Achados/ }));
-    await userEvent.click(within(choices("Renomear pump")).getByRole("radio", { name: /Não fazer/ }));
-    await userEvent.click(screen.getByRole("button", { name: "Fazer todas e enviar (1)" }));
+    await userEvent.click(within(choices("Renomear pump")).getByRole("radio", { name: /Deixar como está/ }));
+    await userEvent.click(screen.getByRole("button", { name: "Corrigir todas e enviar (1)" }));
     await waitFor(() => expect(toast.error).toHaveBeenCalled());
-    expect(within(choices("Renomear pump")).getByRole("radio", { name: /Não fazer/ })).toHaveAttribute("aria-checked", "true");
+    expect(within(choices("Renomear pump")).getByRole("radio", { name: /Deixar como está/ })).toHaveAttribute("aria-checked", "true");
   });
 
-  it("com todas marcadas 'Não fazer', 'Fazer todas e enviar' fica desligado", async () => {
+  it("com todas marcadas 'Deixar como está', 'Corrigir todas e enviar' fica desligado", async () => {
     open("aut", review({ phase: "ready", findings: suggestions }));
     await loaded();
     await userEvent.click(screen.getByRole("tab", { name: /Achados/ }));
-    await userEvent.click(within(choices("Renomear pump")).getByRole("radio", { name: /Não fazer/ }));
-    await userEvent.click(within(choices("Extrair helper")).getByRole("radio", { name: /Não fazer/ }));
-    expect(screen.getByRole("button", { name: "Fazer todas e enviar (0)" })).toBeDisabled();
+    await userEvent.click(within(choices("Renomear pump")).getByRole("radio", { name: /Deixar como está/ }));
+    await userEvent.click(within(choices("Extrair helper")).getByRole("radio", { name: /Deixar como está/ }));
+    expect(screen.getByRole("button", { name: "Corrigir todas e enviar (0)" })).toBeDisabled();
   });
 
   it("quem não tem papel na revisão, ou revisão encerrada, não escolhe", async () => {

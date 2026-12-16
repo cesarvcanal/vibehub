@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { Check, ChevronRight, ExternalLink, FileDiff, ListChecks, Loader2, SquareTerminal, X } from "lucide-react";
 import { BADGE_ACCENT, BADGE_TEXT, Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import type { Finding, FindingDecision, FindingSeverity, Review, ReviewFleetRun, ReviewPhase, ReviewWorking } from "@/api/types";
+import type { Finding, FindingDecision, FindingRecommendation, FindingSeverity, Review, ReviewFleetRun, ReviewPhase, ReviewWorking } from "@/api/types";
 import type { RunAgentDetail } from "@/features/board/components/ReviewFleet";
 import type { RunConversationRead } from "@/features/board/types/reviewConversation";
 import { ReviewAgentsTab } from "@/features/review/components/ReviewAgentsTab";
@@ -23,6 +23,7 @@ import { findingAwaitsAuthor, findingAwaitsPeople } from "@/features/review/lib/
 import { readDecisionStanding, suggestionAwaitsChoice } from "@/features/review/lib/decisionStanding";
 import type { DecisionChoice, DecisionStanding } from "@/features/review/types/decisionChoice";
 import { FindingsSummary } from "@/features/review/components/FindingsSummary";
+import { FindingScopeBadge } from "@/features/review/components/FindingScopeBadge.component";
 import { FindingOriginLine } from "@/features/review/components/FindingOriginLine";
 import { readFindingOrigins, readFindingProgress, summarizeFindingProgress } from "@/features/review/lib/findingProgress";
 import type { FindingOrigin, FindingProgress, FindingProgressSummary } from "@/features/review/types/findingProgress";
@@ -409,19 +410,19 @@ function FindingsList({
   const t = useT();
   // What the person chose for each open suggestion: do it (the author applies it) or not (it leaves
   // the list). One confirm sends both. A suggestion that stops being open drops out of the choice.
-  const [choices, setChoices] = React.useState<Map<string, SuggestionChoice>>(() => new Map());
+  const [choices, setChoices] = React.useState<Map<string, FindingRecommendation>>(() => new Map());
   // An open suggestion already sent to the author is not a choice any more: it waits for the author.
   const openSuggestions = review.findings
     .filter(suggestionAwaitsChoice)
     .map((finding) => finding.id);
-  const chosen = (c: SuggestionChoice) => openSuggestions.filter((id) => choices.get(id) === c);
-  const apply = chosen("apply");
-  const skip = chosen("skip");
-  const choose = (id: string, c: SuggestionChoice) =>
-    setChoices((prev) => {
-      const next = new Map(prev);
-      if (next.get(id) === c) next.delete(id);
-      else next.set(id, c);
+  const chosen = (choice: FindingRecommendation) => openSuggestions.filter((id) => choices.get(id) === choice);
+  const apply = chosen("fix");
+  const skip = chosen("leave");
+  const choose = (findingId: string, choice: FindingRecommendation) =>
+    setChoices((previous) => {
+      const next = new Map(previous);
+      if (next.get(findingId) === choice) next.delete(findingId);
+      else next.set(findingId, choice);
       return next;
     });
 
@@ -481,8 +482,6 @@ function FindingsList({
                     ? t("review.suggestions.confirm.none")
                     : t("review.suggestions.confirm", { apply: apply.length, skip: skip.length })}
                 </Button>
-                {/* One click for the common case: every open suggestion goes to the author, except the
-                    ones marked "não fazer", which leave the list. No marking each one, then confirming. */}
                 <Button
                   type="button"
                   size="sm"
@@ -581,18 +580,6 @@ function FindingGroupHeader({ accent, title, count, about }: { accent: string; t
   );
 }
 
-/** What a person chose for a suggestion: the author applies it, or it leaves the list. */
-type SuggestionChoice = "apply" | "skip";
-const SUGGESTION_CHOICES: SuggestionChoice[] = ["apply", "skip"];
-
-/**
- * One finding, as a card that answers the questions a person has before deciding anything: WHAT it
- * is (title, severity, where it stands), the PROBLEM in plain words, HOW to solve it, WHERE (file:line)
- * and WHY the reviewer raised it (the proof and its detail). The latest reply of each AI is folded under it (the
- * whole back-and-forth is in the conversation). An open suggestion this person can decide offers
- * "do it" or "don't" (confirmed for the whole group at once); a doubt or a stuck item waiting on this
- * person shows its choices — pick one, then confirm.
- */
 function FindingCard({
   finding: f, origin, progress, standing, busy, onDecide, suggestion,
 }: {
@@ -602,8 +589,7 @@ function FindingCard({
   standing: DecisionStanding | null;
   busy: boolean;
   onDecide: (decision: FindingDecision, answer?: string) => void;
-  /** An open suggestion this person can decide: do it, or not. */
-  suggestion?: { choice: SuggestionChoice | null; onChoose: (choice: SuggestionChoice) => void };
+  suggestion?: { choice: FindingRecommendation | null; onChoose: (choice: FindingRecommendation) => void };
 }) {
   const t = useT();
   const [open, setOpen] = React.useState(false);
@@ -615,6 +601,7 @@ function FindingCard({
   const closed = !findingIsOpen(f);
   const choices = decisionChoicesRule.listDecisionChoices(f, standing);
   const deciding = choices.length > 0;
+  const fixWaitsOnPerson = f.recommendation !== undefined;
   const severityTone = FINDING_SEVERITY_TONE[f.severity];
 
   return (
@@ -626,8 +613,8 @@ function FindingCard({
       className={cn(
         "space-y-1.5 rounded-md border border-l-2 px-3 py-2.5 text-xs",
         deciding ? "border-sky-500/50 bg-sky-500/5"
-          : suggestion?.choice === "apply" ? "border-emerald-500/40 bg-emerald-500/5"
-            : suggestion?.choice === "skip" ? "border-border/40 bg-card/20"
+          : suggestion?.choice === "fix" ? "border-emerald-500/40 bg-emerald-500/5"
+            : suggestion?.choice === "leave" ? "border-border/40 bg-card/20"
               : "border-border/60 bg-card/40",
         BADGE_ACCENT[severityTone],
       )}
@@ -637,6 +624,7 @@ function FindingCard({
           {t(`review.severity.${f.severity}`)}
         </span>
         {f.commit ? <code className="font-mono text-[10px] text-muted-foreground">{f.commit.slice(0, 7)}</code> : null}
+        {f.scope ? <FindingScopeBadge scope={f.scope} /> : null}
         <span className="ml-auto flex flex-wrap items-center justify-end gap-1">
           {f.requested && f.status === "open" ? (
             <Badge
@@ -658,8 +646,8 @@ function FindingCard({
       <p
         className={cn(
           "break-words text-[13px] font-medium leading-snug",
-          (refuted || closed || suggestion?.choice === "skip") && "text-muted-foreground",
-          (refuted || suggestion?.choice === "skip") && "line-through",
+          (refuted || closed || suggestion?.choice === "leave") && "text-muted-foreground",
+          (refuted || suggestion?.choice === "leave") && "line-through",
         )}
       >
         {f.title}
@@ -669,8 +657,11 @@ function FindingCard({
         <code className="block break-all font-mono text-[10px] text-muted-foreground">{f.line !== undefined ? `${f.file}:${f.line}` : f.file}</code>
       ) : null}
       {f.humanDecision === "keep" && !closed ? <p className="text-[11px] text-amber-300">{t("review.finding.kept")}</p> : null}
-      {f.problem ? <FindingText label={t("review.finding.problem")}>{f.problem}</FindingText> : null}
-      {f.fix ? <FindingText label={t("review.finding.fix")}>{f.fix}</FindingText> : null}
+      {f.problem ? <FindingText label={t("review.finding.whatHappens")}>{f.problem}</FindingText> : null}
+      {f.fix ? <FindingText label={t(fixWaitsOnPerson ? "review.finding.whatAiDoes" : "review.finding.fix")}>{f.fix}</FindingText> : null}
+      {f.recommendation ? (
+        <p className="break-words text-xs leading-relaxed text-muted-foreground">{decisionChoiceTextMapper.recommendationLine(f.recommendation, t)}</p>
+      ) : null}
       {f.humanAnswer ? <FindingText label={t("review.finding.answer")}>{f.humanAnswer}</FindingText> : null}
       {f.proof ? (
         <p className="break-words text-[11px] text-muted-foreground">
@@ -705,25 +696,25 @@ function FindingCard({
 
       {suggestion ? (
         <div role="radiogroup" aria-label={t("review.suggestions.legend", { title: f.title })} className="grid grid-cols-2 gap-1.5">
-          {SUGGESTION_CHOICES.map((c) => (
+          {decisionChoicesRule.listSuggestionChoices(f).map((choice) => (
             <button
-              key={c}
+              key={choice.key}
               type="button"
               role="radio"
-              aria-checked={suggestion.choice === c}
-              onClick={() => suggestion.onChoose(c)}
+              aria-checked={suggestion.choice === choice.key}
+              onClick={() => suggestion.onChoose(choice.key)}
               className={cn(
                 "rounded-md border px-2 py-1.5 text-left transition-colors",
-                suggestion.choice === c
-                  ? c === "apply" ? "border-emerald-400/70 bg-emerald-500/15 text-emerald-100" : "border-foreground/40 bg-muted/60 text-foreground"
+                suggestion.choice === choice.key
+                  ? choice.key === "fix" ? "border-emerald-400/70 bg-emerald-500/15 text-emerald-100" : "border-foreground/40 bg-muted/60 text-foreground"
                   : "border-border/60 hover:bg-card/60",
               )}
             >
-              <span className="flex items-center gap-1 text-xs font-medium">
-                {suggestion.choice === c ? <Check aria-hidden className="h-3.5 w-3.5" /> : null}
-                {t(`review.suggestions.${c}.title`)}
+              <span className="flex items-center gap-1 break-words text-xs font-medium">
+                {suggestion.choice === choice.key ? <Check aria-hidden className="h-3.5 w-3.5 shrink-0" /> : null}
+                {decisionChoiceTextMapper.decisionChoiceTitle(choice, t)}
               </span>
-              <span className="block text-[11px] text-muted-foreground">{t(`review.suggestions.${c}.desc`)}</span>
+              <span className="block text-[11px] text-muted-foreground">{decisionChoiceTextMapper.decisionChoiceDescription(choice, t)}</span>
             </button>
           ))}
         </div>
