@@ -96,7 +96,7 @@ describe("relatório da análise pela ferramenta do card", () => {
     await reportService.recordAnalysisReport(analysisCard.id, input({ stage: "fleet_unavailable", unavailableReason: "Workflow desligado" }));
     const cardMessage = (await events.eventsAfter(0)).events.find((event) => event.cardId === analysisCard.id && event.kind === "message");
     expect(cardMessage).toMatchObject({ severity: "warning" });
-    expect(cardMessage?.text).toContain("Workflow desligado");
+    expect(cardMessage?.text).toBe(`A análise do PR #${PR.number} não rodou o /code-review: Workflow desligado`);
   });
 
   it("frota indisponível conclui o card e solta a PR: nenhum card de análise aberto a segura", async () => {
@@ -283,11 +283,11 @@ describe("relatório da análise pela ferramenta do card", () => {
     expect((await store.getAnalysis(analysisCard.id))?.findings).toHaveLength(1);
   });
 
-  it("frota indisponível depois do analysed gravado é recusada: os achados da frota não somem", async () => {
+  it("frota indisponível depois do analysed gravado é recusada: os achados do /code-review não somem", async () => {
     const { analysisCard, reportService, store } = await load();
     await reportService.recordAnalysisReport(analysisCard.id, input({ findings: [blockingFinding] }));
     await expect(reportService.recordAnalysisReport(analysisCard.id, input({ stage: "fleet_unavailable", unavailableReason: "x" })))
-      .rejects.toThrow(/frota já rodou/);
+      .rejects.toThrow(/o \/code-review já rodou/);
     expect((await store.getAnalysis(analysisCard.id))?.findings).toHaveLength(1);
   });
 
@@ -320,7 +320,7 @@ describe("relatório da análise pela ferramenta do card", () => {
     const registry = await import("../board/registry.js");
     await registry.updateCard(analysisCard.id, { column: "working" });
     const lateRecording = reportService.recordAnalysisReport(analysisCard.id, input(lateReport));
-    await expect(lateRecording).rejects.toThrow("a frota não rodou neste card: pare; um novo pedido da PR abre outro card");
+    await expect(lateRecording).rejects.toThrow("o /code-review não rodou neste card: pare; um novo pedido da PR abre outro card");
     expect((await store.getAnalysis(analysisCard.id))?.stage).toBe("fleet_unavailable");
     expect(registry.openAnalysisCards(await registry.listCards(analysisCard.projectId), PR.url)).toEqual([]);
   });
@@ -410,7 +410,8 @@ describe("rodada nova da análise", () => {
     expect(saved.nextRound).toBeUndefined();
     const warning = (await events.eventsAfter(0)).events.findLast((event) => event.cardId === analysisCard.id && event.kind === "message");
     expect(warning).toMatchObject({ severity: "warning" });
-    expect(warning?.text).toContain("rodada 2");
+    expect(warning?.text).toContain("A rodada 2 da análise do PR #");
+    expect(warning?.text).toContain("não rodou o /code-review: Workflow desligado. Peça a rodada de novo.");
   });
 
   it("done sem deliveredSha é recusado", async () => {

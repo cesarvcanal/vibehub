@@ -30,7 +30,7 @@ function stageMessage(report: AnalysisReport): string {
     case "done":
       return `Análise do PR #${report.prNumber} concluída: ${report.summary}`;
     case "fleet_unavailable":
-      return `A análise do PR #${report.prNumber} não rodou a frota de agentes: ${report.unavailableReason ?? report.summary}`;
+      return `A análise do PR #${report.prNumber} não rodou o /code-review: ${report.unavailableReason ?? report.summary}`;
   }
 }
 
@@ -82,7 +82,7 @@ function opensAskedRound(saved: AnalysisReport | undefined, report: AnalysisRepo
 
 function assertReportFollowsSaved(saved: AnalysisReport | undefined, report: AnalysisReport): void {
   if (saved?.stage === "fleet_unavailable") {
-    throw new FleetDidNotRunError("a frota não rodou neste card: pare; um novo pedido da PR abre outro card");
+    throw new FleetDidNotRunError("o /code-review não rodou neste card: pare; um novo pedido da PR abre outro card");
   }
   if (opensAskedRound(saved, report)) {
     const askedRound = saved.nextRound.round;
@@ -95,13 +95,13 @@ function assertReportFollowsSaved(saved: AnalysisReport | undefined, report: Ana
     throw new Error("o relatório done já está gravado neste card: a análise está concluída, pare");
   }
   if (report.stage === "fleet_unavailable" && saved) {
-    throw new Error("a frota já rodou e o relatório analysed está gravado: siga do passo 4, sem fleet_unavailable");
+    throw new Error("o /code-review já rodou e o relatório analysed está gravado: siga do passo 4, sem fleet_unavailable");
   }
   if (report.stage === "analysed" && saved) {
     throw new Error("o relatório analysed já foi gravado neste card: siga do passo 4 com os findings dele");
   }
   if (report.stage !== "done") return;
-  if (!saved) throw new Error("grave antes o relatório analysed (passo 3): o done só confirma o que a frota achou");
+  if (!saved) throw new Error("grave antes o relatório analysed (passo 3): o done só confirma o que o /code-review achou");
   if (!report.deliveredSha) {
     throw new Error("o done leva deliveredSha: o head que você entregou (git rev-parse HEAD depois do vibehub_deliver)");
   }
@@ -173,7 +173,7 @@ async function dropUnstartedRound(current: AnalysisWithAskedRound, reason: strin
     cardId: current.cardId,
     type: "info",
     severity: "warning",
-    text: `A rodada ${asked.round} da análise do PR #${current.prNumber} não rodou a frota de agentes: ${reason}. Peça a rodada de novo.`,
+    text: `A rodada ${asked.round} da análise do PR #${current.prNumber} não rodou o /code-review: ${reason}. Peça a rodada de novo.`,
     idempotencyKey: `analysis-round-unavailable-${asked.round}-${asked.at}`,
   });
   const { nextRound: _cleared, ...stillCurrent } = current;
@@ -193,7 +193,7 @@ export async function recordAnalysisReport(cardId: string, input: AnalysisReport
   const analysedPr = await requireOpenAnalysisCardPr(cardId);
   const current = await getAnalysis(cardId);
   if (input.stage === "fleet_unavailable" && current?.nextRound) {
-    if (!input.unavailableReason) throw new Error("fleet_unavailable leva unavailableReason: o motivo de a frota não ter rodado");
+    if (!input.unavailableReason) throw new Error("fleet_unavailable leva unavailableReason: o motivo de o /code-review não ter rodado");
     return await dropUnstartedRound({ ...current, nextRound: current.nextRound }, input.unavailableReason);
   }
   const report: AnalysisReport = {

@@ -4491,7 +4491,7 @@ describe("Rodar os agentes de novo: rodada pedida no painel", () => {
     return { author, review: ready };
   }
 
-  it("num PR pronto, abre a rodada seguinte e manda o revisor rodar a frota no PR inteiro", async () => {
+  it("num PR pronto, abre a rodada seguinte e manda o revisor rodar o /code-review no PR inteiro", async () => {
     const o = await load();
     const { review } = await readyAtRound(o, 1);
     const after = await o.orch.requestFleetRound(review.id, "merger");
@@ -4500,7 +4500,9 @@ describe("Rodar os agentes de novo: rodada pedida no painel", () => {
     expect(readOrdersSentTo(review.reviewerCardId)).toHaveLength(1);
     expect(lastText()).toContain("a skill lê o PR inteiro");
     expect(lastText()).toContain(`args "high origin/${PR.base}...HEAD"`);
-    expect(after.log.at(-1)).toMatchObject({ who: "human", by: "merger" });
+    expect(after.log.at(-1)).toMatchObject({
+      who: "human", by: "merger", text: "Rodar os agentes de novo: rodada 2, o /code-review lê o PR inteiro.",
+    });
   });
 
   it("com dúvida esperando decisão, abre a rodada seguinte sem esperar a decisão", async () => {

@@ -1450,7 +1450,7 @@ export async function requestFleetRound(reviewId: string, by: string): Promise<R
     review.nudges = 0;
     delete review.usageLimitWait;
     delete review.usageLimitResumes;
-    note(review, "human", `Rodar os agentes de novo: rodada ${review.round}, a frota lê o PR inteiro.`, { by });
+    note(review, "human", `Rodar os agentes de novo: rodada ${review.round}, o /code-review lê o PR inteiro.`, { by });
   });
   cancelUsageResume(reviewId);
   logger.info({ audit: true, action: "review.fleet_round", review: reviewId, round: after.round, by }, "PR review: fleet round requested");
