@@ -32,6 +32,7 @@ const h = vi.hoisted(() => ({
   noticeStreams: [] as { cardId: string; viewerIsOwner: boolean; stopped: boolean }[],
   cardRemoved: false,
   installCalls: 0,
+  history: [] as object[],
 }));
 
 // The route reads the author with `requestUser` (the user the gate already resolved); with no gate here, nobody.
@@ -87,7 +88,7 @@ vi.mock("../services/sdk/history.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../services/sdk/history.js")>();
   return {
     ...actual,
-    readHistory: () => Promise.resolve([]),
+    readHistory: () => Promise.resolve(h.history),
     appendHistory: () => Promise.resolve(),
     onExternalMessage: () => { h.externalSubscriptions += 1; return () => { h.externalSubscriptions -= 1; }; },
   };
@@ -178,6 +179,7 @@ beforeEach(() => {
   h.noticeStreams = [];
   h.cardRemoved = false;
   h.installCalls = 0;
+  h.history = [];
   let resolve: () => void = () => undefined;
   const promise = new Promise<void>((r) => { resolve = r; });
   h.install = { promise, resolve };
@@ -225,6 +227,22 @@ describe("/api/cards/:id/sdk — a aba que fecha no meio do setup", () => {
     expect(isCardChatInUse(CARD)).toBe(false);
     expect(h.acquireCalls).toBe(0);
     expect(h.externalSubscriptions).toBe(0);
+  });
+});
+
+describe("/api/cards/:id/sdk — a hora do servidor", () => {
+  it("é o primeiro quadro da conexão, antes do histórico, para a tela medir o relógio sem a demora do replay", async () => {
+    h.history = [{ type: "user", text: "conversa antiga", at: 1_000 }];
+    const handler = await captureHandler();
+    const socket = fakeSocket();
+    h.install?.resolve();
+    const before = Date.now();
+    await handler(socket as unknown as WebSocket, { params: { id: CARD } });
+    const frames = socket.sent.map((frame) => JSON.parse(frame) as { type: string; sentAt?: number; text?: string });
+
+    expect(frames[0]?.type).toBe("server_clock");
+    expect(frames[0]?.sentAt).toBeGreaterThanOrEqual(before);
+    expect(frames.findIndex((frame) => frame.text === "conversa antiga")).toBeGreaterThan(0);
   });
 });
 

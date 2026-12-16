@@ -98,6 +98,7 @@ export async function cardSdkRoutes(app: FastifyInstance): Promise<void> {
       const pendingFrames: string[] = [];
       const bufferFrame = (raw: Buffer): void => { pendingFrames.push(raw.toString()); };
       socket.on("message", bufferFrame);
+      socket.send(JSON.stringify({ type: "server_clock", sentAt: Date.now() }));
       // The same gap, from the OTHER side: someone else's message sent while this tab sets up lands
       // in no replay (read too early) and in no relay (this socket is not attached yet). Heard from
       // here — before the replay read — and delivered after the attach (see `missedDuringSetup`).

@@ -2316,9 +2316,9 @@ describe("attachSocket — rascunho do cartão de pergunta em tempo real", () =>
   const CESAR = { kind: "user" as const, name: "cesar" };
   const ALBERT = { kind: "user" as const, name: "albert" };
   const emit = (event: object) => spawned[0]!.stdout.emit("data", line(event as never));
-  const draft = (id: string, picked: string[][], other: string[]): Buffer =>
-    Buffer.from(JSON.stringify({ type: "question_draft", id, picked, other }));
-  type PeerDraft = { type: string; id?: string; name?: string; picked?: string[][]; other?: string[]; at?: number; sentAt?: number };
+  const draft = (id: string, picked: string[][], other: string[], clock: { at?: number; sentAt?: unknown } = {}): Buffer =>
+    Buffer.from(JSON.stringify({ type: "question_draft", id, picked, other, ...clock }));
+  type PeerDraft = { type: string; id?: string; name?: string; picked?: string[][]; other?: string[]; at?: number };
   const draftFrames = (socket: FakeSocket): PeerDraft[] =>
     socket.sent.map((s) => JSON.parse(s) as PeerDraft).filter((e) => e.type === "peer_question_draft");
 
@@ -2456,34 +2456,17 @@ describe("attachSocket — rascunho do cartão de pergunta em tempo real", () =>
     const laptop = fakeSocket();
     attachSocket(session, phone as never, CESAR);
     attachSocket(session, laptop as never, CESAR);
-    phone.emit("message", Buffer.from(JSON.stringify({ type: "question_draft", id: "q1", picked: [["Novo"]], other: [""], at: 2_000 })));
-    laptop.emit("message", Buffer.from(JSON.stringify({ type: "question_draft", id: "q1", picked: [["Velho"]], other: [""], at: 1_000 })));
+    phone.emit("message", draft("q1", [["Novo"]], [""], { at: 2_000 }));
+    laptop.emit("message", draft("q1", [["Velho"]], [""], { at: 1_000 }));
     expect(session.questionDrafts.get("q1")?.get("cesar")).toEqual({ picked: [["Novo"]], other: [""], at: 2_000 });
-    expect(draftFrames(laptop).at(-1)).toEqual({ type: "peer_question_draft", id: "q1", name: "cesar", picked: [["Novo"]], other: [""], at: 2_000, sentAt: expect.any(Number) });
+    expect(draftFrames(laptop).at(-1)).toEqual({ type: "peer_question_draft", id: "q1", name: "cesar", picked: [["Novo"]], other: [""], at: 2_000 });
     await questionDraftsSettled(CARD);
     expect((await loadQuestionDrafts(CARD)).get("q1")?.get("cesar")?.picked).toEqual([["Novo"]]);
   });
 
-  it("o relógio adiantado de um aparelho não trava o clique feito depois em outro", () => {
-    const session = ensure();
-    const phone = fakeSocket();
-    const laptop = fakeSocket();
-    attachSocket(session, phone as never, CESAR);
-    attachSocket(session, laptop as never, CESAR);
-    const phoneClock = Date.now() + 60 * 60 * 1000;
-    phone.emit("message", Buffer.from(JSON.stringify({ type: "question_draft", id: "q1", picked: [["Do celular"]], other: [""], at: phoneClock, sentAt: phoneClock })));
-    const framesBeforeClick = draftFrames(laptop).length;
-    const laptopClock = Date.now() + 10;
-    laptop.emit("message", Buffer.from(JSON.stringify({ type: "question_draft", id: "q1", picked: [["Do computador"]], other: [""], at: laptopClock, sentAt: laptopClock })));
-    expect(session.questionDrafts.get("q1")?.get("cesar")?.picked).toEqual([["Do computador"]]);
-    expect(draftFrames(laptop)).toHaveLength(framesBeforeClick);
-  });
-
-  describe("a demora da rede não decide qual rascunho é o mais novo", () => {
-    const T = 1_800_000_000_000;
-    const HOUR = 60 * 60 * 1000;
-    const draftAt = (picked: string, at: number, sentAt: number): Buffer =>
-      Buffer.from(JSON.stringify({ type: "question_draft", id: "q1", picked: [[picked]], other: [""], at, sentAt }));
+  describe("o relógio de cada aparelho e a demora da rede não decidem qual rascunho é o mais novo", () => {
+    const FIXED_NOW_MS = 1_800_000_000_000;
+    const HOUR_MS = 60 * 60 * 1000;
     const receiveAt = (socket: FakeSocket, frame: Buffer, receivedAt: number): void => {
       vi.setSystemTime(receivedAt);
       socket.emit("message", frame);
@@ -2493,15 +2476,30 @@ describe("attachSocket — rascunho do cartão de pergunta em tempo real", () =>
     beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"] }); });
     afterEach(() => { vi.useRealTimers(); });
 
+    it("o relógio adiantado de um aparelho não trava o clique feito depois em outro", () => {
+      const session = ensure();
+      const phone = fakeSocket();
+      const laptop = fakeSocket();
+      attachSocket(session, phone as never, CESAR);
+      attachSocket(session, laptop as never, CESAR);
+      const phoneClock = FIXED_NOW_MS + HOUR_MS;
+      receiveAt(phone, draft("q1", [["Do celular"]], [""], { at: phoneClock, sentAt: phoneClock }), FIXED_NOW_MS);
+      const framesBeforeClick = draftFrames(laptop).length;
+      receiveAt(laptop, draft("q1", [["Do computador"]], [""], { at: FIXED_NOW_MS + 10, sentAt: FIXED_NOW_MS + 10 }), FIXED_NOW_MS + 10);
+      expect(storedDraft(session)?.picked).toEqual([["Do computador"]]);
+      expect(draftFrames(laptop)).toHaveLength(framesBeforeClick);
+    });
+
     it.each([
       { case: "relógios certos", deviceClockAhead: 0 },
-      { case: "relógio do aparelho uma hora adiantado", deviceClockAhead: HOUR },
+      { case: "relógio do aparelho uma hora adiantado", deviceClockAhead: HOUR_MS },
     ])("dois toques seguidos no mesmo aparelho: o segundo fica, mesmo chegando com menos demora que o primeiro ($case)", ({ deviceClockAhead }) => {
       const session = ensure();
       const phone = fakeSocket();
       attachSocket(session, phone as never, CESAR);
-      receiveAt(phone, draftAt("Primeiro", T + deviceClockAhead, T + deviceClockAhead), T + 300);
-      receiveAt(phone, draftAt("Segundo", T + deviceClockAhead + 50, T + deviceClockAhead + 150), T + 301);
+      const deviceNow = FIXED_NOW_MS + deviceClockAhead;
+      receiveAt(phone, draft("q1", [["Primeiro"]], [""], { at: deviceNow, sentAt: deviceNow }), FIXED_NOW_MS + 300);
+      receiveAt(phone, draft("q1", [["Segundo"]], [""], { at: deviceNow + 50, sentAt: deviceNow + 150 }), FIXED_NOW_MS + 301);
       expect(storedDraft(session)?.picked).toEqual([["Segundo"]]);
     });
 
@@ -2509,8 +2507,38 @@ describe("attachSocket — rascunho do cartão de pergunta em tempo real", () =>
       const session = ensure();
       const phone = fakeSocket();
       attachSocket(session, phone as never, CESAR);
-      receiveAt(phone, draftAt("A", T, T), T + 200);
-      expect(storedDraft(session)?.at).toBe(T);
+      receiveAt(phone, draft("q1", [["A"]], [""], { at: FIXED_NOW_MS, sentAt: FIXED_NOW_MS }), FIXED_NOW_MS + 200);
+      expect(storedDraft(session)?.at).toBe(FIXED_NOW_MS);
+    });
+
+    it("a hora guardada fica no relógio do servidor", () => {
+      const session = ensure();
+      const phone = fakeSocket();
+      attachSocket(session, phone as never, CESAR);
+      receiveAt(phone, draft("q1", [["A"]], [""], { at: 5_000, sentAt: 6_000 }), FIXED_NOW_MS);
+      expect(storedDraft(session)?.at).toBe(FIXED_NOW_MS - 1_000);
+    });
+
+    it("o deslocamento sai do primeiro quadro que traz a hora do envio, mesmo que outro sem ela tenha chegado antes", () => {
+      const session = ensure();
+      const phone = fakeSocket();
+      attachSocket(session, phone as never, CESAR);
+      receiveAt(phone, draft("q1", [["A"]], [""], { at: FIXED_NOW_MS - 20 }), FIXED_NOW_MS);
+      receiveAt(phone, draft("q1", [["B"]], [""], { at: 5_000, sentAt: 6_000 }), FIXED_NOW_MS + 100);
+      receiveAt(phone, draft("q1", [["C"]], [""], { at: 7_000, sentAt: 7_000 }), FIXED_NOW_MS + 5_000);
+      expect(storedDraft(session)).toMatchObject({ picked: [["C"]], at: FIXED_NOW_MS + 1_100 });
+    });
+
+    it("cada conexão mede o seu relógio: a aba que volta depois de cair mede de novo", () => {
+      const session = ensure();
+      const before = fakeSocket();
+      attachSocket(session, before as never, CESAR);
+      receiveAt(before, draft("q1", [["Antes"]], [""], { at: 5_000, sentAt: 5_000 }), FIXED_NOW_MS);
+      before.emit("close");
+      const after = fakeSocket();
+      attachSocket(session, after as never, CESAR);
+      receiveAt(after, draft("q1", [["Depois"]], [""], { at: FIXED_NOW_MS + 100, sentAt: FIXED_NOW_MS + 100 }), FIXED_NOW_MS + 100);
+      expect(storedDraft(session)).toEqual({ picked: [["Depois"]], other: [""], at: FIXED_NOW_MS + 100 });
     });
 
     it.each([
@@ -2521,32 +2549,29 @@ describe("attachSocket — rascunho do cartão de pergunta em tempo real", () =>
       const session = ensure();
       const phone = fakeSocket();
       attachSocket(session, phone as never, CESAR);
-      vi.setSystemTime(T);
-      phone.emit("message", Buffer.from(JSON.stringify({ type: "question_draft", id: "q1", picked: [["A"]], other: [""], at: T - 10, sentAt })));
-      expect(storedDraft(session)?.at).toBe(T - 10);
+      receiveAt(phone, draft("q1", [["A"]], [""], { at: FIXED_NOW_MS - 10, sentAt }), FIXED_NOW_MS);
+      expect(storedDraft(session)?.at).toBe(FIXED_NOW_MS - 10);
     });
 
     it("hora de envio que levaria a marcação para antes de 1970 descarta a hora, sem travar o rascunho", () => {
       const session = ensure();
       const phone = fakeSocket();
       attachSocket(session, phone as never, CESAR);
-      receiveAt(phone, draftAt("A", 5_000, 1e15), T);
+      receiveAt(phone, draft("q1", [["A"]], [""], { at: 5_000, sentAt: 1e15 }), FIXED_NOW_MS);
       expect(storedDraft(session)).toEqual({ picked: [["A"]], other: [""] });
     });
-  });
 
-  it("a hora do rascunho vai às outras abas com a hora do servidor no envio", () => {
-    const session = ensure();
-    const phone = fakeSocket();
-    const laptop = fakeSocket();
-    attachSocket(session, phone as never, CESAR);
-    attachSocket(session, laptop as never, CESAR);
-    const before = Date.now();
-    phone.emit("message", Buffer.from(JSON.stringify({ type: "question_draft", id: "q1", picked: [["A"]], other: [""], at: 5_000, sentAt: 6_000 })));
-    const frame = draftFrames(laptop).at(-1);
-    expect(frame?.sentAt).toBeGreaterThanOrEqual(before);
-    expect(frame?.at).toBeGreaterThanOrEqual(before - 1_000);
-    expect(frame?.at).toBeLessThanOrEqual(Date.now() - 1_000);
+    it("hora de envio que levaria a marcação para depois da chegada não grava hora no futuro, e o toque seguinte de outra aba vale", () => {
+      const session = ensure();
+      const forged = fakeSocket();
+      const laptop = fakeSocket();
+      attachSocket(session, forged as never, CESAR);
+      attachSocket(session, laptop as never, CESAR);
+      receiveAt(forged, draft("q1", [["A"]], [""], { at: FIXED_NOW_MS, sentAt: 1 }), FIXED_NOW_MS);
+      expect(storedDraft(session)?.at).toBe(FIXED_NOW_MS);
+      receiveAt(laptop, draft("q1", [["B"]], [""], { at: FIXED_NOW_MS + 10, sentAt: FIXED_NOW_MS + 10 }), FIXED_NOW_MS + 10);
+      expect(storedDraft(session)?.picked).toEqual([["B"]]);
+    });
   });
 
   it("a pergunta encerrada sai do disco também", async () => {

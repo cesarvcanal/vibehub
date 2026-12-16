@@ -9,6 +9,7 @@ import { HISTORY_REPLAY_LIMIT, appendHistory, appendHistoryReported, clearHistor
 import { clearInflightMarker, inflightPreview, writeInflightMarker, type InflightBackground, type InflightMarker } from "./inflight.js";
 import { forgetDriverKeys, noteDriverEventFor, onOutsideTurn } from "./mirror.js";
 import { dropOldest } from "./insertionOrder.js";
+import { asInstant } from "./fields.js";
 import { loadQuestionDrafts, saveQuestionDrafts, type StoredQuestionDraft } from "./questionDrafts.js";
 import { createLineReader } from "../../utils/lineReader.js";
 import { writeCardCatalog } from "./catalog.js";
@@ -622,7 +623,7 @@ function draftIsLive(session: DriverSession, id: string, name: string): boolean 
 function peerQuestionDraftFrame(id: string, name: string, draft: StoredQuestionDraft, away = false): object {
   return {
     type: "peer_question_draft", id, name, picked: draft.picked, other: draft.other,
-    ...(draft.at !== undefined ? { at: draft.at, sentAt: Date.now() } : {}),
+    ...(draft.at !== undefined ? { at: draft.at } : {}),
     ...(away ? { away: true } : {}),
   };
 }
@@ -2392,15 +2393,16 @@ export function attachSocket(
     return count;
   };
   const deviceClock: { offset: number | null } = { offset: null };
-  const draftAtOnServerClock = (draft: QuestionDraft): number | undefined => {
+  const draftAtOnServerClock = (draft: QuestionDraft, receivedAt: number): number | undefined => {
     if (draft.at === undefined) return undefined;
-    const at = draft.at + (deviceClock.offset ?? 0);
-    return Number.isFinite(at) && at > 0 ? at : undefined;
+    const at = asInstant(draft.at + (deviceClock.offset ?? 0));
+    return at === undefined ? undefined : Math.min(at, receivedAt);
   };
   const noteDraft = (draft: QuestionDraft): void => {
     if (!origin || draft.id === "") return;
-    if (deviceClock.offset === null && draft.sentAt !== undefined) deviceClock.offset = measureClockOffset(draft.sentAt, Date.now());
-    const at = draftAtOnServerClock(draft);
+    const receivedAt = Date.now();
+    if (deviceClock.offset === null && draft.sentAt !== undefined) deviceClock.offset = measureClockOffset(draft.sentAt, receivedAt);
+    const at = draftAtOnServerClock(draft, receivedAt);
     const empty = isEmptyQuestionDraft(draft);
     let byName = session.questionDrafts.get(draft.id);
     const stored = byName?.get(origin.name);

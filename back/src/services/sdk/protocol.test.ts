@@ -755,17 +755,6 @@ describe("parseQuestionDraftFrame — o rascunho efêmero do cartão de pergunta
     expect(parseQuestionDraftFrame(raw)).toMatchObject({ at: 5_000 });
     expect(parseQuestionDraftFrame(raw)?.sentAt).toBe(expected);
   });
-});
-
-describe("measureClockOffset — quanto o relógio do aparelho difere do de quem recebe", () => {
-  it.each([
-    { case: "relógios certos, com a demora da rede", sentAt: 10_000, receivedAt: 10_400, expected: 0 },
-    { case: "diferença dentro da tolerância", sentAt: 10_000, receivedAt: 10_000 + CLOCK_SKEW_TOLERANCE_MS - 1, expected: 0 },
-    { case: "relógio do aparelho uma hora adiantado", sentAt: 3_610_000, receivedAt: 10_000, expected: -3_600_000 },
-    { case: "relógio do aparelho uma hora atrasado", sentAt: 10_000, receivedAt: 3_610_000, expected: 3_600_000 },
-  ])("$case", ({ sentAt, receivedAt, expected }) => {
-    expect(measureClockOffset(sentAt, receivedAt)).toBe(expected);
-  });
 
   it("não é rascunho: outro tipo, texto solto, JSON quebrado", () => {
     expect(parseQuestionDraftFrame(`{"type":"typing","active":true}`)).toBeNull();
@@ -786,6 +775,17 @@ describe("measureClockOffset — quanto o relógio do aparelho difere do de quem
     expect(isEmptyQuestionDraft({ picked: [[], []], other: ["  ", ""] })).toBe(true);
     expect(isEmptyQuestionDraft({ picked: [["A"]], other: [""] })).toBe(false);
     expect(isEmptyQuestionDraft({ picked: [[]], other: ["x"] })).toBe(false);
+  });
+});
+
+describe("measureClockOffset — quanto o relógio do aparelho difere do de quem recebe", () => {
+  it.each([
+    { case: "relógios certos, com a demora da rede", sentAt: 10_000, receivedAt: 10_400, expected: 0 },
+    { case: "diferença dentro da tolerância", sentAt: 10_000, receivedAt: 10_000 + CLOCK_SKEW_TOLERANCE_MS - 1, expected: 0 },
+    { case: "relógio do aparelho uma hora adiantado", sentAt: 3_610_000, receivedAt: 10_000, expected: -3_600_000 },
+    { case: "relógio do aparelho uma hora atrasado", sentAt: 10_000, receivedAt: 3_610_000, expected: 3_600_000 },
+  ])("$case", ({ sentAt, receivedAt, expected }) => {
+    expect(measureClockOffset(sentAt, receivedAt)).toBe(expected);
   });
 });
 

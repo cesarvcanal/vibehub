@@ -16,6 +16,7 @@ import type { RateLimitEvent } from "./rateLimit.js";
 import type { ContextUsageEvent } from "./contextUsage.js";
 import type { AgentTaskEvent, RawTaskEvent, RawToolResultEvent } from "./toolResult.js";
 import { defusedCommandList } from "../../utils/ultraWords.js";
+import { asInstant } from "./fields.js";
 
 /* ------------------------------------------------------------------ events */
 
@@ -873,13 +874,14 @@ export function parseQuestionDraftFrame(raw: string): QuestionDraft | null {
     ? parsed.picked.slice(0, DRAFT_MAX_QUESTIONS).map((sel) => strings(sel, DRAFT_MAX_PICKS, DRAFT_MAX_LABEL).filter((l) => l !== ""))
     : [];
   const other = strings(parsed.other, DRAFT_MAX_QUESTIONS, QUESTION_DRAFT_MAX_TEXT);
-  const isEpochMs = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value > 0;
+  const at = asInstant(parsed.at);
+  const sentAt = asInstant(parsed.sentAt);
   return {
     id,
     picked,
     other,
-    ...(isEpochMs(parsed.at) ? { at: parsed.at } : {}),
-    ...(isEpochMs(parsed.sentAt) ? { sentAt: parsed.sentAt } : {}),
+    ...(at !== undefined ? { at } : {}),
+    ...(sentAt !== undefined ? { sentAt } : {}),
   };
 }
 
