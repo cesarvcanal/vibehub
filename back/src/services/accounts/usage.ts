@@ -483,7 +483,7 @@ async function readUsage(slug: string | undefined): Promise<{ result: AccountUsa
     const longLived = await resolveAccountToken(key).catch(() => undefined);
     if (longLived) {
       result = await probeViaInference(longLived, now);
-      freshMs = PROBE_FRESH_MS;
+      if (result.available) freshMs = PROBE_FRESH_MS;
     }
   }
 
@@ -526,6 +526,21 @@ async function readUsage(slug: string | undefined): Promise<{ result: AccountUsa
   });
   return { result, called: true };
 }
+
+export const usageService = {
+  forgetAccountUsage(slug: string | undefined): void {
+    const key = usageKey(slug);
+    const entry = cache.get(key);
+    if (entry) cache.set(key, { strikes: entry.strikes, blockedUntil: entry.blockedUntil, freshUntil: 0, ...(entry.good ? { good: entry.good } : {}) });
+    unrenewable.delete(profileDirFor(slug));
+  },
+
+  async hasLiveLogin(slug: string | undefined): Promise<boolean> {
+    const { stdout } = await hostExecutor().runScript(buildReadCredentialsScript(config.runner.container, profileDirFor(slug)), { timeoutMs: 15_000 });
+    const login = parseLogin(stdout);
+    return login !== undefined && (login.expiresAt === null || login.expiresAt > Date.now() + EXPIRY_MARGIN_MS);
+  },
+};
 
 /** Usage of one account (a missing slug = the runner's default profile). */
 export async function accountUsage(slug: string | undefined): Promise<AccountUsage> {

@@ -443,6 +443,19 @@ describe("accountUsage", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
+  it("a probe that FAILS (vault token revoked) is read again the next minute, not held for PROBE_FRESH_MS", async () => {
+    const { usage } = await fresh(EXPIRED_CREDENTIALS);
+    await storeLongLived("tech");
+    fetchMock.mockResolvedValue(response(401, { error: { type: "authentication_error" } }));
+    expect((await usage.accountUsage("tech")).error).toBe("unauthorized");
+
+    runScript.mockResolvedValue({ stdout: credentials(), stderr: "" });
+    fetchMock.mockResolvedValue(response(200, USAGE_BODY));
+    const now = Date.now();
+    vi.spyOn(Date, "now").mockReturnValue(now + usage.FRESH_MS + 1);
+    expect((await usage.accountUsage("tech")).sevenDay?.utilization).toBe(12);
+  });
+
   it("a probe answer with no plan headers is classified like any failure", async () => {
     const { usage } = await fresh(MCP_ONLY_CREDENTIALS);
     await storeLongLived("tech");
@@ -554,6 +567,52 @@ describe("rate limiting", () => {
     expect(result).toMatchObject({ available: false, error: "rate_limited" });
     expect(result.fiveHour).toBeUndefined();
     expect(result.retryAt).toBeGreaterThan(Date.now());
+  });
+});
+
+describe("usageService — a login just concluded", () => {
+  it("forgetAccountUsage drops the account's reading: the next read uses the new login at once", async () => {
+    const { usage } = await fresh(MCP_ONLY_CREDENTIALS);
+    expect((await usage.accountUsage("tech")).error).toBe("no_credentials");
+    runScript.mockResolvedValue({ stdout: credentials(), stderr: "" });
+
+    usage.usageService.forgetAccountUsage("tech");
+    expect((await usage.accountUsage("tech")).sevenDay?.utilization).toBe(12);
+  });
+
+  it("forgetAccountUsage leaves the other accounts' readings in cache", async () => {
+    const { usage } = await fresh();
+    await usage.accountUsage("albert");
+    usage.usageService.forgetAccountUsage("tech");
+    await usage.accountUsage("albert");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("forgetAccountUsage keeps the rate-limit back-off: the endpoint throttles the caller, not the account", async () => {
+    const { usage } = await fresh();
+    fetchMock.mockResolvedValue(response(429, { error: { type: "rate_limit_error" } }));
+    await usage.accountUsage("tech");
+    const calls = fetchMock.mock.calls.length;
+    usage.usageService.forgetAccountUsage("tech");
+    expect((await usage.accountUsage("tech")).error).toBe("rate_limited");
+    expect(fetchMock).toHaveBeenCalledTimes(calls);
+  });
+
+  it.each([
+    ["a login valid for hours", () => credentials(), true],
+    ["an expired login", () => EXPIRED_CREDENTIALS, false],
+    ["a profile with only a setup-token", () => MCP_ONLY_CREDENTIALS, false],
+    ["no credential file", () => "", false],
+  ])("hasLiveLogin: %s", async (_label, stdout, expected) => {
+    const { usage } = await fresh(stdout());
+    expect(await usage.usageService.hasLiveLogin("tech")).toBe(expected);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("hasLiveLogin with the runner down throws: unknown is not 'logged out'", async () => {
+    const { usage } = await fresh();
+    runScript.mockRejectedValue(new Error("docker: no such container"));
+    await expect(usage.usageService.hasLiveLogin("tech")).rejects.toThrow();
   });
 });
 
