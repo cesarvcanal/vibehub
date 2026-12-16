@@ -612,7 +612,7 @@ function draftIsLive(session: DriverSession, id: string, name: string): boolean 
 function peerQuestionDraftFrame(id: string, name: string, draft: StoredQuestionDraft, away = false): object {
   return {
     type: "peer_question_draft", id, name, picked: draft.picked, other: draft.other,
-    ...(draft.at !== undefined ? { at: draft.at } : {}),
+    ...(draft.at !== undefined ? { at: draft.at, sentAt: Date.now() } : {}),
     ...(away ? { away: true } : {}),
   };
 }

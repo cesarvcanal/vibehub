@@ -2458,9 +2458,37 @@ describe("attachSocket — rascunho do cartão de pergunta em tempo real", () =>
     phone.emit("message", Buffer.from(JSON.stringify({ type: "question_draft", id: "q1", picked: [["Novo"]], other: [""], at: 2_000 })));
     laptop.emit("message", Buffer.from(JSON.stringify({ type: "question_draft", id: "q1", picked: [["Velho"]], other: [""], at: 1_000 })));
     expect(session.questionDrafts.get("q1")?.get("cesar")).toEqual({ picked: [["Novo"]], other: [""], at: 2_000 });
-    expect(draftFrames(laptop).at(-1)).toEqual({ type: "peer_question_draft", id: "q1", name: "cesar", picked: [["Novo"]], other: [""], at: 2_000 });
+    expect(draftFrames(laptop).at(-1)).toEqual({ type: "peer_question_draft", id: "q1", name: "cesar", picked: [["Novo"]], other: [""], at: 2_000, sentAt: expect.any(Number) });
     await questionDraftsSettled(CARD);
     expect((await loadQuestionDrafts(CARD)).get("q1")?.get("cesar")?.picked).toEqual([["Novo"]]);
+  });
+
+  it("o relógio adiantado de um aparelho não trava o clique feito depois em outro", () => {
+    const session = ensure();
+    const phone = fakeSocket();
+    const laptop = fakeSocket();
+    attachSocket(session, phone as never, CESAR);
+    attachSocket(session, laptop as never, CESAR);
+    const phoneClock = Date.now() + 60 * 60 * 1000;
+    phone.emit("message", Buffer.from(JSON.stringify({ type: "question_draft", id: "q1", picked: [["Do celular"]], other: [""], at: phoneClock, sentAt: phoneClock })));
+    const framesBeforeClick = draftFrames(laptop).length;
+    const laptopClock = Date.now() + 10;
+    laptop.emit("message", Buffer.from(JSON.stringify({ type: "question_draft", id: "q1", picked: [["Do computador"]], other: [""], at: laptopClock, sentAt: laptopClock })));
+    expect(session.questionDrafts.get("q1")?.get("cesar")?.picked).toEqual([["Do computador"]]);
+    expect(draftFrames(laptop)).toHaveLength(framesBeforeClick);
+  });
+
+  it("a hora do rascunho vai às outras abas com a hora do servidor no envio", () => {
+    const session = ensure();
+    const phone = fakeSocket();
+    const laptop = fakeSocket();
+    attachSocket(session, phone as never, CESAR);
+    attachSocket(session, laptop as never, CESAR);
+    const before = Date.now();
+    phone.emit("message", Buffer.from(JSON.stringify({ type: "question_draft", id: "q1", picked: [["A"]], other: [""], at: 5_000, sentAt: 6_000 })));
+    const frame = laptop.sent.map((s) => JSON.parse(s) as { type: string; at: number; sentAt: number }).find((e) => e.type === "peer_question_draft");
+    expect(frame?.sentAt).toBeGreaterThanOrEqual(before);
+    expect(frame && frame.sentAt - frame.at).toBeGreaterThanOrEqual(1_000);
   });
 
   it("a pergunta encerrada sai do disco também", async () => {

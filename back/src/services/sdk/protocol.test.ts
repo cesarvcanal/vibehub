@@ -743,6 +743,14 @@ describe("parseQuestionDraftFrame — o rascunho efêmero do cartão de pergunta
     expect(parseQuestionDraftFrame(`{"type":"question_draft","id":"q1","picked":[],"other":[],"at":-1}`)).not.toHaveProperty("at");
   });
 
+  it.each([
+    { case: "relógio do aparelho uma hora adiantado", at: 3_605_000, sentAt: 3_610_000, receivedAt: 10_000, expected: 5_000 },
+    { case: "relógio do aparelho uma hora atrasado", at: 5_000, sentAt: 10_000, receivedAt: 3_610_000, expected: 3_605_000 },
+  ])("o horário da mudança passa para o relógio do servidor pelo horário do envio: $case", ({ at, sentAt, receivedAt, expected }) => {
+    const raw = JSON.stringify({ type: "question_draft", id: "q1", picked: [], other: [], at, sentAt });
+    expect(parseQuestionDraftFrame(raw, receivedAt)?.at).toBe(expected);
+  });
+
   it("não é rascunho: outro tipo, texto solto, JSON quebrado", () => {
     expect(parseQuestionDraftFrame(`{"type":"typing","active":true}`)).toBeNull();
     expect(parseQuestionDraftFrame("question_draft")).toBeNull();
