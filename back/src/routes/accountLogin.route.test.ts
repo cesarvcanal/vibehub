@@ -85,10 +85,22 @@ describe("POST /api/accounts/:slug/login/confirm", () => {
     expect(res.json()).toEqual({ error: "could not read the account login in the runner" });
   });
 
-  it("falha que não é do runner (o quadro de cards ilegível) não vira o 502 de runner fora do ar", async () => {
+  it.each([
+    { scenario: "a Anthropic limitando consultas", answer: async () => ({ ok: false, status: 429, json: async () => ({ error: { type: "rate_limit_error" } }), headers: new Headers() }) },
+    { scenario: "a Anthropic fora do alcance", answer: async () => { throw new TypeError("fetch failed"); } },
+  ])("$scenario responde 503 'não deu para conferir', nunca 'deslogado'", async ({ answer }) => {
+    const { owner, confirm } = await boot(async () => ({ stdout: LIVE_LOGIN, stderr: "" }));
+    vi.stubGlobal("fetch", vi.fn(answer));
+    const res = await confirm("mussa", owner);
+    expect(res.statusCode).toBe(503);
+    expect(res.json()).toEqual({ error: "could not check the account login with Anthropic right now" });
+  });
+
+  it("falha que não é do runner nem da Anthropic responde 500 no formato do projeto, sem a mensagem interna", async () => {
     const { owner, confirm } = await boot(async () => ({ stdout: LIVE_LOGIN, stderr: "" }), { boardReadFails: true });
     const res = await confirm("mussa", owner);
     expect(res.statusCode).toBe(500);
-    expect(JSON.stringify(res.json())).not.toContain("could not read the account login in the runner");
+    expect(res.json()).toEqual({ error: "could not confirm the account login" });
+    expect(res.body).not.toContain("board.json");
   });
 });

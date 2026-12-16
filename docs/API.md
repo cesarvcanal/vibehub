@@ -282,7 +282,7 @@ through the card whose browser saw it — another card's capture id is a 404 on 
 | POST | `/api/accounts/:slug/token` | `{ token }` — long-lived Claude token, stored in the vault, planted in every runner profile |
 | DELETE | `/api/accounts/:slug/token` | |
 | WS | `/api/accounts/:slug/login-terminal` | interactive `claude /login` terminal for that profile (`default` = the built-in one) — writes the refreshable credentials the usage meter reads |
-| POST | `/api/accounts/:slug/login/confirm` | owner — `{ loggedIn }`: `true` when the profile's login is valid and the usage endpoint accepts it; then the account's usage is re-read and the lost-login warning of its live cards is cleared. 400 bad slug, 404 unknown account, 502 runner unreachable |
+| POST | `/api/accounts/:slug/login/confirm` | owner — `{ loggedIn }`: `true` when the profile's login is valid and the usage endpoint accepts it; then the account's usage is re-read and the lost-login warning of its live cards is cleared. `false` when there is no valid login or Anthropic refuses its token. 400 bad slug, 404 unknown account, 502 runner unreachable, 503 Anthropic rate-limiting or unreachable (the login could not be checked), 500 anything else |
 | GET | `/api/mcps` | `{ mcps: Mcp[] }` — `{ id, name, kind: "stdio"\|"http"\|"sse", command?, args?, url?, envKeys?, headerKeys? }` |
 | POST | `/api/mcps` | `{ name, kind, command?, args?, url?, envKeys?, headerKeys? }` — names only; values go in one at a time |
 | GET | `/api/mcps/secrets` | `{ byMcp: { [mcpId]: { [name]: boolean } } }` — which declared secrets already have a value |

@@ -3,7 +3,7 @@ import { requireOwner } from "../auth/session.js";
 import { hostExecutor, shQuote } from "../runtime/host.js";
 import { config } from "../config/env.js";
 import { accountRegistry, assertAccountSlug } from "../services/board/registry.js";
-import { RunnerUnreachableError } from "../services/accounts/usage.js";
+import { LoginCheckUnavailableError, RunnerUnreachableError } from "../services/accounts/usage.js";
 import { profileDirFor, DEFAULT_ACCOUNT_SLUG } from "../services/accounts/profiles.js";
 import { firstRunSeedCommand } from "../services/accounts/firstRun.js";
 import { resolvedClaudeCommand } from "../services/accounts/claudeCli.js";
@@ -72,9 +72,12 @@ export async function accountLoginRoutes(app: FastifyInstance): Promise<void> {
     try {
       return await reply.send(await accountLoginService.confirmLogin(slug));
     } catch (err) {
-      if (!(err instanceof RunnerUnreachableError)) throw err;
-      logger.warn({ action: "account.login.confirm", account: slug }, err.message);
-      return await reply.code(502).send({ error: err.message });
+      if (err instanceof RunnerUnreachableError || err instanceof LoginCheckUnavailableError) {
+        logger.warn({ action: "account.login.confirm", account: slug }, err.message);
+        return await reply.code(err instanceof RunnerUnreachableError ? 502 : 503).send({ error: err.message });
+      }
+      logger.error({ action: "account.login.confirm", account: slug, err }, "login confirm failed");
+      return await reply.code(500).send({ error: "could not confirm the account login" });
     }
   });
 }
