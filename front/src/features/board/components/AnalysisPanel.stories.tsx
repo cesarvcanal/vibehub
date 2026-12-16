@@ -4,7 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { AnalysisPanel } from "@/features/board/components/AnalysisPanel";
 import { cardAnalysisConversationKey, cardAnalysisKey } from "@/features/board/lib/analysis";
 import {
-  ANALYSIS_DIMENSIONS, type AnalysisConversation, type AnalysisFinding, type AnalysisReadModel, type AnalysisReport,
+  LEGACY_ANALYSIS_DIMENSIONS, type AnalysisConversation, type AnalysisFinding, type AnalysisReadModel, type AnalysisReport,
   type AnalysisTimelineEntry, type AnalysisTimelineEvent, type CardAnalysisResponse,
 } from "@/api/types";
 
@@ -227,7 +227,7 @@ export const FrotaIndisponivel: Story = {
       report({ stage: "fleet_unavailable", dimensions: [], findings: [], refutedCount: 0, unavailableReason: "a ferramenta Workflow não existe neste CLI" }),
       "not_apt",
       { correctness: "not_run", security: "not_run", performance: "not_run", contracts: "not_run", tests: "not_run", repoRules: "not_run" },
-      [...ANALYSIS_DIMENSIONS],
+      [...LEGACY_ANALYSIS_DIMENSIONS],
     ),
   },
 };

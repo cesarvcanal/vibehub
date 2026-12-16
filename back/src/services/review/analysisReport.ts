@@ -1,7 +1,7 @@
 import { getCard, openAnalysisCards, updateCard, type Card, type CardPr } from "../board/registry.js";
 import { recordMessage } from "../events/cardEvents.js";
 import {
-  ANALYSIS_DIMENSIONS, reportRound, type AnalysisFinding, type AnalysisReport, type AnalysisRoundRequest, type AnalysisStage,
+  reportRound, type AnalysisFinding, type AnalysisReport, type AnalysisRoundRequest, type AnalysisStage,
   type DimensionRun,
 } from "./analysisModel.js";
 import { clearAnalysisRoundRequest, getAnalysis, saveAnalysis } from "./analysisStore.js";
@@ -12,7 +12,7 @@ export interface AnalysisReportInput {
   summary: string;
   dimensions: DimensionRun[];
   findings: AnalysisFinding[];
-  refutedCount: number;
+  refutedCount?: number;
   unavailableReason?: string;
   round?: number;
   sinceSha?: string;
@@ -23,8 +23,10 @@ type AnalysisWithAskedRound = AnalysisReport & { nextRound: AnalysisRoundRequest
 
 function stageMessage(report: AnalysisReport): string {
   switch (report.stage) {
-    case "analysed":
-      return `Análise do PR #${report.prNumber}: ${report.findings.length} achados confirmados, ${report.refutedCount} derrubados na verificação.`;
+    case "analysed": {
+      const confirmedText = `Análise do PR #${report.prNumber}: ${report.findings.length} achados confirmados`;
+      return report.refutedCount === undefined ? `${confirmedText}.` : `${confirmedText}, ${report.refutedCount} derrubados na verificação.`;
+    }
     case "done":
       return `Análise do PR #${report.prNumber} concluída: ${report.summary}`;
     case "fleet_unavailable":
@@ -43,7 +45,8 @@ function findChangedFromSavedReport(saved: AnalysisReport, report: AnalysisRepor
   const addedFindings = report.findings
     .filter((finding) => !savedFindingIds.has(finding.id))
     .map((finding) => `achado ${finding.id}`);
-  const changedDimensions = ANALYSIS_DIMENSIONS
+  const recordedDimensionKeys = new Set([...saved.dimensions, ...report.dimensions].map((dimension) => dimension.key));
+  const changedDimensions = [...recordedDimensionKeys]
     .filter((key) => {
       const savedDimension = saved.dimensions.find((dimension) => dimension.key === key);
       const resentDimension = report.dimensions.find((dimension) => dimension.key === key);
@@ -184,7 +187,7 @@ export async function recordAnalysisReport(cardId: string, input: AnalysisReport
     summary: input.summary,
     dimensions: input.dimensions,
     findings: input.findings,
-    refutedCount: input.refutedCount,
+    ...(input.refutedCount === undefined ? {} : { refutedCount: input.refutedCount }),
     ...(input.unavailableReason ? { unavailableReason: input.unavailableReason } : {}),
     ...(input.round === undefined ? {} : { round: input.round }),
     ...(input.sinceSha ? { sinceSha: input.sinceSha.toLowerCase() } : {}),

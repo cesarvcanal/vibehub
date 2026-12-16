@@ -1,8 +1,9 @@
 import type { Finding, FindingSeverity } from "./model.js";
 import type { DeliverReason } from "../maestro/deliver.js";
 
-export const ANALYSIS_DIMENSIONS = ["correctness", "security", "performance", "contracts", "tests", "repoRules"] as const;
-export type AnalysisDimension = (typeof ANALYSIS_DIMENSIONS)[number];
+export const ANALYSIS_DIMENSIONS = ["codeReview", "simplify"] as const;
+export const LEGACY_ANALYSIS_DIMENSIONS = ["correctness", "security", "performance", "contracts", "tests", "repoRules"] as const;
+export type AnalysisDimension = (typeof ANALYSIS_DIMENSIONS)[number] | (typeof LEGACY_ANALYSIS_DIMENSIONS)[number];
 
 export const ANALYSIS_STAGES = ["analysed", "done", "fleet_unavailable"] as const;
 export type AnalysisStage = (typeof ANALYSIS_STAGES)[number];
@@ -52,7 +53,7 @@ export interface AnalysisReport {
   summary: string;
   dimensions: DimensionRun[];
   findings: AnalysisFinding[];
-  refutedCount: number;
+  refutedCount?: number;
   unavailableReason?: string;
   updatedAt: number;
   round?: number;
@@ -149,8 +150,14 @@ export function dimensionHealth(report: AnalysisReport, key: AnalysisDimension):
   return hasOpenImprovementOrQuestion || hasUnverifiedFindings(run) ? "attention" : "ok";
 }
 
+export function expectedDimensions(report: AnalysisReport): readonly AnalysisDimension[] {
+  const legacyKeys: readonly AnalysisDimension[] = LEGACY_ANALYSIS_DIMENSIONS;
+  const recordedByLegacyFleet = report.dimensions.some((run) => legacyKeys.includes(run.key));
+  return recordedByLegacyFleet ? LEGACY_ANALYSIS_DIMENSIONS : ANALYSIS_DIMENSIONS;
+}
+
 export function uncheckedDimensions(report: AnalysisReport): AnalysisDimension[] {
-  return ANALYSIS_DIMENSIONS.filter((key) => {
+  return expectedDimensions(report).filter((key) => {
     const run = report.dimensions.find((dimension) => dimension.key === key);
     return !isDimensionAccountedFor(run) || hasUnverifiedFindings(run);
   });

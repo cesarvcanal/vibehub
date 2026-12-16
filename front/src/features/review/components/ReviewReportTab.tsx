@@ -1,4 +1,4 @@
-import { ANALYSIS_DIMENSIONS, type Finding, type FindingSeverity, type Review, type ReviewFleetRun } from "@/api/types";
+import { LEGACY_ANALYSIS_DIMENSIONS, type Finding, type FindingSeverity, type Review, type ReviewFleetRun } from "@/api/types";
 import { BADGE_TEXT, Badge } from "@/components/ui/badge";
 import { HEALTH_TONE } from "@/features/board/components/AnalysisPanel";
 import { Markdown } from "@/features/board/components/ChatView";
@@ -91,7 +91,7 @@ function DimensionGrid({ runs }: { runs: ReviewFleetRun[] }) {
   const readings = readDimensionReadings(runs);
   return (
     <ul className="grid grid-cols-2 gap-1.5">
-      {ANALYSIS_DIMENSIONS.map((dimension) => {
+      {LEGACY_ANALYSIS_DIMENSIONS.map((dimension) => {
         const { health, confirmed } = readings[dimension];
         const healthText = t(`analysis.health.${health}`);
         return (

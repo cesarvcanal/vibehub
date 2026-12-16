@@ -3,7 +3,7 @@ import { CircleCheck, CirclePause, GitMerge, Loader2, MessageCircleQuestion, Rot
 import { Badge, BADGE_TEXT, type BadgeTone } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
-  ANALYSIS_DIMENSIONS, type AnalysisFinding, type AnalysisReadModel, type AnalysisReport, type AnalysisSeverity, type AnalysisVerdict,
+  type AnalysisFinding, type AnalysisReadModel, type AnalysisReport, type AnalysisSeverity, type AnalysisVerdict,
   type DimensionHealth,
 } from "@/api/types";
 import { AnalysisPreviousRounds } from "@/features/review/components/AnalysisPreviousRounds";
@@ -245,9 +245,10 @@ function AnalysisBody({ read }: { read: AnalysisReadModel }) {
     { key: "analysis.count.fixed", n: analysis.findings.filter((finding) => finding.status === "fixed").length },
     { key: "analysis.count.questions", n: openFindings.filter((finding) => finding.severity === "question").length },
     { key: "analysis.count.suggestions", n: openFindings.filter((finding) => finding.severity === "suggestion").length },
-    { key: "analysis.count.refuted", n: analysis.refutedCount },
+    ...(analysis.refutedCount === undefined ? [] : [{ key: "analysis.count.refuted", n: analysis.refutedCount }]),
   ];
   const visibleCounts = counts.filter((count) => count.n > 0);
+  const judgedDimensions = Object.entries(read.health).flatMap(([dimension, health]) => (health === undefined ? [] : [{ dimension, health }]));
   const findingGroups = SEVERITY_ORDER
     .map((severity) => ({ severity, findings: analysis.findings.filter((finding) => finding.severity === severity) }))
     .filter((group) => group.findings.length > 0);
@@ -264,8 +265,7 @@ function AnalysisBody({ read }: { read: AnalysisReadModel }) {
         </div>
       ) : null}
       <ul aria-label={t("analysis.dimensions.title")} className="grid grid-cols-2 gap-1.5">
-        {ANALYSIS_DIMENSIONS.map((dimension) => {
-          const health = read.health[dimension];
+        {judgedDimensions.map(({ dimension, health }) => {
           const reason = analysis.dimensions.find((run) => run.key === dimension)?.reason;
           return (
             <li key={dimension} className="flex flex-col gap-0.5 rounded-md border border-border/60 bg-background/40 px-2 py-1.5">

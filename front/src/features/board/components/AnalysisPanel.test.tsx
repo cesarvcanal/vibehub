@@ -5,7 +5,7 @@ import { apiReject, renderApp, setupState } from "@/test/render";
 import { AnalysisPanel } from "./AnalysisPanel";
 import { LANGUAGE_KEY, setLanguage } from "@/i18n";
 import {
-  ANALYSIS_DIMENSIONS, type AnalysisConversation, type AnalysisConversationResponse, type AnalysisFinding, type AnalysisReadModel,
+  LEGACY_ANALYSIS_DIMENSIONS, type AnalysisConversation, type AnalysisConversationResponse, type AnalysisFinding, type AnalysisReadModel,
   type AnalysisReport, type AnalysisTimelineEntry, type AnalysisTimelineEvent, type CardAnalysisResponse,
 } from "@/api/types";
 import type { CardState, CardStateKind } from "@/features/board/lib/board";
@@ -107,6 +107,22 @@ describe("painel da análise de PR", () => {
     expect(within(dimensions).getByText("o diff só toca configuração")).toBeInTheDocument();
   });
 
+  it("análise pelo /code-review e pelo /simplify mostra as duas fontes que o servidor julgou, sem contagem de derrubados", async () => {
+    const { refutedCount: _refutedCount, ...reportWithoutRefutedCount } = doneReport({
+      dimensions: [{ key: "codeReview", status: "ran" }, { key: "simplify", status: "not_run", reason: "o /simplify não rodou" }],
+      findings: [{ ...doneReport().findings[0]!, dimension: "codeReview" }],
+    });
+    await renderReportTab({
+      ...readModel(reportWithoutRefutedCount, "not_apt", {}, ["simplify"]), health: { codeReview: "ok", simplify: "not_run" },
+    });
+    const dimensions = await screen.findByRole("list", { name: "Dimensões revisadas" });
+    const dimensionNames = within(dimensions).getAllByRole("listitem").map((item) => within(item).getAllByText(/./)[0]!.textContent);
+    expect(dimensionNames).toEqual(["Revisão de código", "Simplificação"]);
+    expect(within(dimensions).getByText("o /simplify não rodou")).toBeInTheDocument();
+    expect(screen.getByText("Revisão de código", { selector: "article span" })).toBeInTheDocument();
+    expect(screen.queryByText(/derrubad/)).not.toBeInTheDocument();
+  });
+
   it("o resumo em tópicos aparece como lista, com o código marcado", async () => {
     renderPanel(readModel(doneReport({ summary: "- troca a senha pelo `sso`\n- sessão expira com o token" }), "not_apt"));
     await screen.findByRole("heading", { name: "Análise do PR #312" });
@@ -181,7 +197,7 @@ describe("painel da análise de PR", () => {
       doneReport({ stage: "fleet_unavailable", unavailableReason: "the Workflow tool is not available", findings: [], dimensions: [] }),
       "not_apt",
       { correctness: "not_run", security: "not_run", performance: "not_run", contracts: "not_run", tests: "not_run", repoRules: "not_run" },
-      [...ANALYSIS_DIMENSIONS],
+      [...LEGACY_ANALYSIS_DIMENSIONS],
     ));
     expect(await screen.findByText("A frota de agentes não rodou neste card")).toBeInTheDocument();
     expect(screen.getByText("the Workflow tool is not available")).toBeInTheDocument();
@@ -200,7 +216,7 @@ describe("painel da análise de PR", () => {
       "Cada dimensão que o PR toca recebe aqui o veredito dos agentes. Enquanto isso, acompanhe a frota ao vivo na aba Conversa.",
     )).toBeInTheDocument();
     const dimensionNames = within(pending).getAllByRole("listitem").map((item) => item.textContent);
-    expect(dimensionNames).toEqual(["Correção", "Segurança", "Performance", "Contratos", "Testes", "Regras do repo"]);
+    expect(dimensionNames).toEqual(["Revisão de código", "Simplificação"]);
   });
 
   it.each<[string, CardStateKind]>([["parado", "paused"], ["concluído", "done"]])(

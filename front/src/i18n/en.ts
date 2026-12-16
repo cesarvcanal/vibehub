@@ -1652,6 +1652,8 @@ export const en: Record<string, string> = {
   "analysis.count.refuted.one": "1 refuted by verification",
   "analysis.count.refuted.other": "{n} refuted by verification",
   "analysis.dimensions.title": "Dimensions reviewed",
+  "analysis.dimension.codeReview": "Code review",
+  "analysis.dimension.simplify": "Simplification",
   "analysis.dimension.correctness": "Correctness",
   "analysis.dimension.security": "Security",
   "analysis.dimension.performance": "Performance",

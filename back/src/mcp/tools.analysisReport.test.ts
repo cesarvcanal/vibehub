@@ -4,7 +4,7 @@ import { analysisReportInput } from "./tools.js";
 const SHA = "c".repeat(40);
 const base = { card: "card-1", headSha: SHA, deliveredSha: "d".repeat(40), stage: "analysed", summary: "ok", refutedCount: 0, dimensions: [], findings: [] };
 const blocking = {
-  id: "f1", severity: "blocking", title: "t", problem: "p", fix: "x", dimension: "correctness", status: "open",
+  id: "f1", severity: "blocking", title: "t", problem: "p", fix: "x", dimension: "codeReview", status: "open",
   proof: { kind: "scenario", ref: "a.ts:3" }, scope: "pr",
 };
 const recommendation = { choice: "fix", reason: "O erro aparece para quem usa a tela." };
@@ -125,7 +125,23 @@ describe("entrada da vibehub_analysis_report", () => {
     expect(analysisReportInput.safeParse({ ...base, stage: "done", findings: [finding] }).success).toBe(false);
   });
   it("a dimensão leva quantos achados a frota não verificou", () => {
-    const dimensions = [{ key: "tests", status: "ran", unverifiedCount: 2, reason: "2 achados sem veredito" }];
+    const dimensions = [{ key: "codeReview", status: "ran", unverifiedCount: 2, reason: "2 achados sem veredito" }];
     expect(analysisReportInput.parse({ ...base, dimensions }).dimensions[0]).toMatchObject({ unverifiedCount: 2 });
+  });
+  it("o relatório registra o /code-review e o /simplify, sem a contagem de derrubados", () => {
+    const { refutedCount: _refutedCount, ...withoutRefutedCount } = base;
+    const dimensions = [{ key: "codeReview", status: "ran" }, { key: "simplify", status: "ran" }];
+    const parsed = analysisReportInput.parse({ ...withoutRefutedCount, dimensions });
+    expect(parsed.dimensions.map((dimension) => dimension.key)).toEqual(["codeReview", "simplify"]);
+    expect(parsed).not.toHaveProperty("refutedCount");
+  });
+  it("dimensão da frota antiga é recusada num relatório novo", () => {
+    const parsed = analysisReportInput.safeParse({ ...base, dimensions: [{ key: "security", status: "ran" }] });
+    expect(parsed.success).toBe(false);
+    expect(JSON.stringify(parsed.error?.issues.map((issue) => issue.path))).toContain("key");
+  });
+  it("achado herdado de uma análise antiga volta com a dimensão que ela gravou: o done reenvia o achado como está", () => {
+    const inherited = { ...blocking, id: "r1-f1", fromRound: 1, dimension: "security" };
+    expect(analysisReportInput.parse({ ...base, stage: "done", findings: [inherited] }).findings[0]).toMatchObject({ dimension: "security" });
   });
 });

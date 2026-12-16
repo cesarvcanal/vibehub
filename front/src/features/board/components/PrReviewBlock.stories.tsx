@@ -4,7 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { PrReviewBlock } from "@/features/board/components/PrReviewBlock";
 import { cardAnalysisKey } from "@/features/board/lib/analysis";
 import {
-  ANALYSIS_DIMENSIONS, type AnalysisFinding, type AnalysisReadModel, type AnalysisReport, type CardAnalysisResponse, type CardPr,
+  LEGACY_ANALYSIS_DIMENSIONS, type AnalysisFinding, type AnalysisReadModel, type AnalysisReport, type CardAnalysisResponse, type CardPr,
 } from "@/api/types";
 
 /** The PR line above the composer, in every state its review can be in while the PR is open (a merged one leaves). */
@@ -54,7 +54,7 @@ const fixedFinding: AnalysisFinding = { ...openFinding, status: "fixed", commit:
 
 const analysisReport = (over: Partial<AnalysisReport> = {}): AnalysisReport => ({
   cardId: "c1", prUrl: PR.url, prNumber: PR.number, analysedSha: "b".repeat(40), stage: "done", summary: "s", refutedCount: 2, updatedAt: 1,
-  dimensions: ANALYSIS_DIMENSIONS.map((key) => ({ key, status: "ran" as const })),
+  dimensions: LEGACY_ANALYSIS_DIMENSIONS.map((key) => ({ key, status: "ran" as const })),
   findings: [fixedFinding],
   ...over,
 });
@@ -91,7 +91,7 @@ export const AnaliseMergeBarrado = analysisStory("Análise · apta, último merg
   lastMergeRefusal: { cardId: "c1", analysedSha: analysisReport().analysedSha, reason: "gate", by: "mussa", at: 1 },
 });
 export const AnaliseNaoAptaSemConferencia = analysisStory("Análise · não apta, dimensão sem conferência", {
-  analysis: analysisReport({ dimensions: ANALYSIS_DIMENSIONS.map((key) => ({ key, status: key === "security" ? "not_run" as const : "ran" as const })) }),
+  analysis: analysisReport({ dimensions: LEGACY_ANALYSIS_DIMENSIONS.map((key) => ({ key, status: key === "security" ? "not_run" as const : "ran" as const })) }),
   health: { ...healthOk, security: "not_run" },
   verdict: "not_apt",
   uncheckedDimensions: ["security"],
@@ -105,7 +105,7 @@ export const AnaliseFrotaIndisponivel = analysisStory("Análise · frota indispo
   analysis: analysisReport({ stage: "fleet_unavailable", dimensions: [], findings: [], refutedCount: 0, unavailableReason: "sem Workflow" }),
   health: { correctness: "not_run", security: "not_run", performance: "not_run", contracts: "not_run", tests: "not_run", repoRules: "not_run" },
   verdict: "not_apt",
-  uncheckedDimensions: [...ANALYSIS_DIMENSIONS],
+  uncheckedDimensions: [...LEGACY_ANALYSIS_DIMENSIONS],
   previousRounds: [],
   canRequestRound: false,
   canMerge: false,

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { ANALYSIS_DIMENSIONS, ANALYSIS_SEVERITIES } from "./analysisModel.js";
+import { ANALYSIS_SEVERITIES, LEGACY_ANALYSIS_DIMENSIONS } from "./analysisModel.js";
 import { PR_ANALYSIS_WORKFLOW_PATH, buildPlantPrAnalysisWorkflowScript, readPrAnalysisWorkflowSource } from "./analysisWorkflow.js";
 import { analysisFindingFields, analysisReportInput } from "../../mcp/tools.js";
 
@@ -58,14 +58,14 @@ const confirmOneFindingUpToJudge: AgentFake = async (_prompt, opts) => {
 };
 
 describe("frota da análise de PR", () => {
-  it("as dimensões da frota são as do modelo do servidor: uma só no modelo nunca rodaria, uma só no script o zod recusaria", async () => {
+  it("as dimensões da frota são as antigas do modelo do servidor, as que as análises gravadas por ela trazem", async () => {
     const { calls } = await runFleet(async (_prompt, opts) => (opts.phase === "Contexto" ? brief(ALL_APPLY) : { findings: [] }));
     const briefSchema = calls.find((call) => call.opts.phase === "Contexto")!.opts.schema as {
       properties: { dimensions: { items: { properties: { key: { enum: string[] } } } } };
     };
-    expect(briefSchema.properties.dimensions.items.properties.key.enum).toEqual([...ANALYSIS_DIMENSIONS]);
+    expect(briefSchema.properties.dimensions.items.properties.key.enum).toEqual([...LEGACY_ANALYSIS_DIMENSIONS]);
     const reviewedKeys = calls.filter((call) => call.opts.phase === "Revisão").map((call) => call.opts.label?.replace("revisão: ", ""));
-    expect(reviewedKeys.sort()).toEqual([...ANALYSIS_DIMENSIONS].sort());
+    expect(reviewedKeys.sort()).toEqual([...LEGACY_ANALYSIS_DIMENSIONS].sort());
   });
 
   it("as severidades e os tipos de prova da frota são os da ferramenta do relatório: um valor só no script o zod recusaria no passo 3", async () => {

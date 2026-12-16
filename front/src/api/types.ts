@@ -929,8 +929,9 @@ export interface Finding {
   requested?: { by: string; at: number };
 }
 
-export const ANALYSIS_DIMENSIONS = ["correctness", "security", "performance", "contracts", "tests", "repoRules"] as const;
-export type AnalysisDimension = (typeof ANALYSIS_DIMENSIONS)[number];
+export const ANALYSIS_DIMENSIONS = ["codeReview", "simplify"] as const;
+export const LEGACY_ANALYSIS_DIMENSIONS = ["correctness", "security", "performance", "contracts", "tests", "repoRules"] as const;
+export type AnalysisDimension = (typeof ANALYSIS_DIMENSIONS)[number] | (typeof LEGACY_ANALYSIS_DIMENSIONS)[number];
 export type AnalysisStage = "analysed" | "done" | "fleet_unavailable";
 export type AnalysisSeverity = Exclude<FindingSeverity, "refuted">;
 export type DimensionHealth = "ok" | "attention" | "problem" | "not_run" | "skipped";
@@ -963,7 +964,7 @@ export interface AnalysisReport {
   summary: string;
   dimensions: DimensionRun[];
   findings: AnalysisFinding[];
-  refutedCount: number;
+  refutedCount?: number;
   unavailableReason?: string;
   updatedAt: number;
   round?: number;
@@ -985,7 +986,7 @@ export interface AnalysisReadModel {
   analysis: AnalysisReport;
   previousRounds: AnalysisPreviousRound[];
   canRequestRound: boolean;
-  health: Record<AnalysisDimension, DimensionHealth>;
+  health: Partial<Record<AnalysisDimension, DimensionHealth>>;
   verdict: AnalysisVerdict;
   uncheckedDimensions: AnalysisDimension[];
   canMerge: boolean;

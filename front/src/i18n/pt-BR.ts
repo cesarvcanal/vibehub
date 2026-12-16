@@ -1664,6 +1664,8 @@ export const ptBR: Record<string, string> = {
   "analysis.count.refuted.one": "1 derrubado na verificação",
   "analysis.count.refuted.other": "{n} derrubados na verificação",
   "analysis.dimensions.title": "Dimensões revisadas",
+  "analysis.dimension.codeReview": "Revisão de código",
+  "analysis.dimension.simplify": "Simplificação",
   "analysis.dimension.correctness": "Correção",
   "analysis.dimension.security": "Segurança",
   "analysis.dimension.performance": "Performance",

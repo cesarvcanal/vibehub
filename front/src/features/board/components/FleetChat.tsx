@@ -1,6 +1,9 @@
 import * as React from "react";
-import { AlertCircle, BookCheck, Bot, Braces, Bug, ChevronRight, Combine, FlaskConical, Gauge, Scale, ShieldCheck, Telescope, type LucideIcon } from "lucide-react";
-import { ANALYSIS_DIMENSIONS, type AnalysisDimension } from "@/api/types";
+import {
+  AlertCircle, BookCheck, Bot, Braces, Bug, ChevronRight, Combine, FlaskConical, Gauge, Scale, SearchCode, ShieldCheck, Telescope, WandSparkles,
+  type LucideIcon,
+} from "lucide-react";
+import { LEGACY_ANALYSIS_DIMENSIONS, type AnalysisDimension } from "@/api/types";
 import { Markdown } from "@/features/board/components/ChatView";
 import { TypingDots } from "@/features/board/components/PeerTypingIndicator";
 import {
@@ -24,6 +27,8 @@ const TONE_STYLE: Record<AgentTone, { icon: LucideIcon; solid: string; outline: 
   context: { icon: Telescope, solid: "bg-teal-400", outline: "border-teal-400 text-teal-300", name: "text-teal-300" },
   consolidation: { icon: Combine, solid: "bg-cyan-400", outline: "border-cyan-400 text-cyan-300", name: "text-cyan-300" },
   judge: { icon: Scale, solid: "bg-amber-400", outline: "border-amber-400 text-amber-300", name: "text-amber-300" },
+  codeReview: { icon: SearchCode, solid: "bg-sky-400", outline: "border-sky-400 text-sky-300", name: "text-sky-300" },
+  simplify: { icon: WandSparkles, solid: "bg-violet-400", outline: "border-violet-400 text-violet-300", name: "text-violet-300" },
   correctness: { icon: Bug, solid: "bg-sky-400", outline: "border-sky-400 text-sky-300", name: "text-sky-300" },
   security: { icon: ShieldCheck, solid: "bg-rose-400", outline: "border-rose-400 text-rose-300", name: "text-rose-300" },
   performance: { icon: Gauge, solid: "bg-orange-400", outline: "border-orange-400 text-orange-300", name: "text-orange-300" },
@@ -140,7 +145,7 @@ export function ToneAvatar({ tone, isVerification, className, gatherIndex }: {
   );
 }
 
-const FLEET_LINEUP: readonly AgentTone[] = ["context", ...ANALYSIS_DIMENSIONS, "judge"];
+const FLEET_LINEUP: readonly AgentTone[] = ["context", ...LEGACY_ANALYSIS_DIMENSIONS, "judge"];
 
 const GATHER_STAGGER_MS = 220;
 

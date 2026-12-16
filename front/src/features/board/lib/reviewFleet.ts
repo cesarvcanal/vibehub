@@ -1,4 +1,4 @@
-import { ANALYSIS_DIMENSIONS, type AnalysisDimension, type Review, type ReviewFleetRun } from "@/api/types";
+import { LEGACY_ANALYSIS_DIMENSIONS, type AnalysisDimension, type Review, type ReviewFleetRun } from "@/api/types";
 import { formatAgentResult } from "@/features/board/lib/sdkChat";
 
 export type AgentReading =
@@ -83,7 +83,7 @@ export type AgentRole =
 const ROLE_PREFIXES = [["revisão:", "review"], ["verificação:", "verification"]] as const;
 
 function asDimension(text: string): AnalysisDimension | undefined {
-  return (ANALYSIS_DIMENSIONS as readonly string[]).includes(text) ? (text as AnalysisDimension) : undefined;
+  return (LEGACY_ANALYSIS_DIMENSIONS as readonly string[]).includes(text) ? (text as AnalysisDimension) : undefined;
 }
 
 export function agentRole(label: string): AgentRole {

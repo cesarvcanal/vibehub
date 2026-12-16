@@ -23,7 +23,7 @@ import { startReviewByAgent } from "../services/review/start.js";
 import { recordAnalysisReport } from "../services/review/analysisReport.js";
 import { requestAnalysisRound } from "../services/review/analysis.js";
 import {
-  ANALYSIS_DIMENSIONS, ANALYSIS_SEVERITIES, ANALYSIS_STAGES, ANALYSIS_STEP_KINDS, DIMENSION_RUN_STATUSES, RECHECK_OUTCOMES,
+  ANALYSIS_DIMENSIONS, ANALYSIS_SEVERITIES, ANALYSIS_STAGES, ANALYSIS_STEP_KINDS, DIMENSION_RUN_STATUSES, LEGACY_ANALYSIS_DIMENSIONS, RECHECK_OUTCOMES,
   type AnalysisFinding, type AnalysisStepInput,
 } from "../services/review/analysisModel.js";
 import { recordAnalysisStep } from "../services/review/analysisTimeline.js";
@@ -156,12 +156,11 @@ export const reviewFinding = z.object({
   }
 });
 
-const analysisDimension = z.enum(ANALYSIS_DIMENSIONS);
-
 export const analysisFindingFields = z.object({
   id: z.string().min(1).max(20).describe("the id the fleet gave (f1, f2, ...)"),
   severity: z.enum(ANALYSIS_SEVERITIES),
-  dimension: analysisDimension,
+  dimension: z.enum([...ANALYSIS_DIMENSIONS, ...LEGACY_ANALYSIS_DIMENSIONS])
+    .describe("codeReview or simplify: the source that found it; an inherited finding keeps the dimension the stored report has"),
   ...findingFields,
   proof: findingProof.optional().describe("required for blocking"),
   fromRound: z.number().int().min(1).optional()
@@ -223,14 +222,14 @@ const analysisReportFields = z.object({
   stage: z.enum(ANALYSIS_STAGES),
   summary: z.string().min(1).max(1000),
   dimensions: z.array(z.object({
-    key: analysisDimension,
+    key: z.enum(ANALYSIS_DIMENSIONS),
     status: z.enum(DIMENSION_RUN_STATUSES),
     reason: z.string().max(500).optional(),
     unverifiedCount: z.number().int().min(1).optional()
       .describe("findings the fleet did not check (above the cap or without a verdict), exactly as the fleet returned it"),
   })).max(ANALYSIS_DIMENSIONS.length),
   findings: z.array(analysisFinding).max(100),
-  refutedCount: z.number().int().min(0),
+  refutedCount: z.number().int().min(0).optional(),
   unavailableReason: z.string().max(1000).optional(),
   round: z.number().int().min(1).optional().describe("the round the server asked for (round 2+); round 1 omits it"),
   sinceSha: z.string().regex(HEAD_SHA_RE, "the full sha the fleet started from").optional()

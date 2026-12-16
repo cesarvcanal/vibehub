@@ -38,12 +38,12 @@ const DELIVERED_SHA = "d".repeat(40);
 
 const input = (over: Partial<AnalysisReportInput> = {}): AnalysisReportInput => ({
   headSha: SHA, stage: "analysed", summary: "2 achados", refutedCount: 3,
-  dimensions: [{ key: "correctness", status: "ran" }], findings: [],
+  dimensions: [{ key: "codeReview", status: "ran" }], findings: [],
   ...(over.stage === "done" ? { deliveredSha: DELIVERED_SHA } : {}), ...over,
 });
 
 const blockingFinding = {
-  id: "f1", severity: "blocking" as const, title: "t", problem: "p", fix: "x", dimension: "correctness" as const, status: "open" as const,
+  id: "f1", severity: "blocking" as const, title: "t", problem: "p", fix: "x", dimension: "codeReview" as const, status: "open" as const,
   proof: { kind: "scenario" as const, ref: "a.ts:1" },
 };
 
@@ -146,21 +146,21 @@ describe("relatório da análise pela ferramenta do card", () => {
 
   it("relatório done que perde o unverifiedCount do analysed é recusado; o mesmo done com ele é gravado", async () => {
     const { analysisCard, reportService, store } = await load();
-    const dimensionsWithUnverifiedTests = [{ key: "tests" as const, status: "ran" as const, unverifiedCount: 3, reason: "3 achados acima do teto" }];
-    await reportService.recordAnalysisReport(analysisCard.id, input({ dimensions: dimensionsWithUnverifiedTests }));
-    await expect(reportService.recordAnalysisReport(analysisCard.id, input({ stage: "done", dimensions: [{ key: "tests", status: "ran" }] })))
-      .rejects.toThrow(/tests/);
-    await reportService.recordAnalysisReport(analysisCard.id, input({ stage: "done", dimensions: dimensionsWithUnverifiedTests }));
+    const dimensionsWithUnverifiedReview = [{ key: "codeReview" as const, status: "ran" as const, unverifiedCount: 3, reason: "3 achados acima do teto" }];
+    await reportService.recordAnalysisReport(analysisCard.id, input({ dimensions: dimensionsWithUnverifiedReview }));
+    await expect(reportService.recordAnalysisReport(analysisCard.id, input({ stage: "done", dimensions: [{ key: "codeReview", status: "ran" }] })))
+      .rejects.toThrow(/codeReview/);
+    await reportService.recordAnalysisReport(analysisCard.id, input({ stage: "done", dimensions: dimensionsWithUnverifiedReview }));
     expect((await store.getAnalysis(analysisCard.id))?.stage).toBe("done");
   });
 
   it.each([
     ["rebaixa a severity de um achado", { findings: [{ ...blockingFinding, severity: "suggestion" as const }] }, /f1/],
-    ["muda a dimensão de um achado", { findings: [{ ...blockingFinding, dimension: "tests" as const }] }, /f1/],
-    ["troca o estado de uma dimensão", { dimensions: [{ key: "security" as const, status: "skipped" as const, reason: "x" }] }, /security/],
+    ["muda a dimensão de um achado", { findings: [{ ...blockingFinding, dimension: "simplify" as const }] }, /f1/],
+    ["troca o estado de uma dimensão", { dimensions: [{ key: "simplify" as const, status: "skipped" as const, reason: "x" }] }, /simplify/],
   ])("relatório done que %s do analysed é recusado: o veredito não sai do que o card reescreve", async (_case, doneOver, named) => {
     const { analysisCard, reportService } = await load();
-    const dimensions = [{ key: "correctness" as const, status: "ran" as const }, { key: "security" as const, status: "not_run" as const, reason: "sem resposta" }];
+    const dimensions = [{ key: "codeReview" as const, status: "ran" as const }, { key: "simplify" as const, status: "not_run" as const, reason: "sem resposta" }];
     await reportService.recordAnalysisReport(analysisCard.id, input({ dimensions, findings: [blockingFinding] }));
     await expect(reportService.recordAnalysisReport(analysisCard.id, input({ stage: "done", dimensions, findings: [blockingFinding], ...doneOver })))
       .rejects.toThrow(named);
@@ -171,7 +171,24 @@ describe("relatório da análise pela ferramenta do card", () => {
     await reportService.recordAnalysisReport(analysisCard.id, input());
     const everyDimensionRan = ANALYSIS_DIMENSIONS.map((key) => ({ key, status: "ran" as const }));
     await expect(reportService.recordAnalysisReport(analysisCard.id, input({ stage: "done", dimensions: everyDimensionRan })))
-      .rejects.toThrow(/security/);
+      .rejects.toThrow(/simplify/);
+  });
+
+  it("done de uma análise começada com as dimensões antigas que troca o estado de uma delas é recusado", async () => {
+    const { analysisCard, reportService } = await load();
+    const legacyDimensions = [{ key: "correctness" as const, status: "ran" as const }, { key: "security" as const, status: "not_run" as const, reason: "sem resposta" }];
+    await reportService.recordAnalysisReport(analysisCard.id, input({ dimensions: legacyDimensions }));
+    const securitySkipped = [legacyDimensions[0]!, { key: "security" as const, status: "skipped" as const, reason: "x" }];
+    await expect(reportService.recordAnalysisReport(analysisCard.id, input({ stage: "done", dimensions: securitySkipped })))
+      .rejects.toThrow(/dimensão security/);
+  });
+
+  it("analysed sem a contagem de derrubados avisa no card só os achados confirmados", async () => {
+    const { analysisCard, reportService, events } = await load();
+    const { refutedCount: _refutedCount, ...withoutRefutedCount } = input({ findings: [blockingFinding] });
+    await reportService.recordAnalysisReport(analysisCard.id, withoutRefutedCount);
+    const cardMessage = (await events.eventsAfter(0)).events.find((event) => event.cardId === analysisCard.id && event.kind === "message");
+    expect(cardMessage?.text).toBe("Análise do PR #7: 1 achados confirmados.");
   });
 
   it("segundo relatório analysed é recusado: o que a frota gravou não some por um analysed novo", async () => {
