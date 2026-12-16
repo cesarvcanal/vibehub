@@ -614,13 +614,55 @@ describe("usageService — a login just concluded", () => {
     expect(await usage.usageService.confirmLiveLogin("tech")).toBe(false);
   });
 
-  it("confirmLiveLogin: while the endpoint backs us off it cannot confirm, and does not earn another 429", async () => {
+  it("confirmLiveLogin: while the endpoint backs us off it says it could not check (not 'logged out'), and does not earn another 429", async () => {
     const { usage } = await fresh();
     fetchMock.mockResolvedValue(response(429, { error: { type: "rate_limit_error" } }));
     await usage.accountUsage("tech");
     const calls = fetchMock.mock.calls.length;
-    expect(await usage.usageService.confirmLiveLogin("tech")).toBe(false);
+    await expect(usage.usageService.confirmLiveLogin("tech")).rejects.toBeInstanceOf(usage.LoginCheckUnavailableError);
     expect(fetchMock).toHaveBeenCalledTimes(calls);
+  });
+
+  it("confirmLiveLogin: a 429 on the check itself says it could not check, and the back-off it earns holds the next read", async () => {
+    const { usage } = await fresh();
+    fetchMock.mockResolvedValue(response(429, { error: { type: "rate_limit_error" } }));
+    await expect(usage.usageService.confirmLiveLogin("tech")).rejects.toBeInstanceOf(usage.LoginCheckUnavailableError);
+    expect((await usage.accountUsage("tech")).error).toBe("rate_limited");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("confirmLiveLogin: the endpoint unreachable says it could not check, not 'logged out'", async () => {
+    const { usage } = await fresh();
+    fetchMock.mockRejectedValue(new TypeError("fetch failed"));
+    await expect(usage.usageService.confirmLiveLogin("tech")).rejects.toBeInstanceOf(usage.LoginCheckUnavailableError);
+  });
+
+  it("confirmLiveLogin: a refused login leaves the account's cached reading as it was, with no new read", async () => {
+    const { usage } = await fresh();
+    await usage.accountUsage("tech");
+    fetchMock.mockResolvedValue(response(401, { error: { type: "authentication_error" } }));
+    expect(await usage.usageService.confirmLiveLogin("tech")).toBe(false);
+    const execs = runScript.mock.calls.length;
+    const calls = fetchMock.mock.calls.length;
+
+    expect((await usage.accountUsage("tech")).sevenDay?.utilization).toBe(12);
+    expect(runScript).toHaveBeenCalledTimes(execs);
+    expect(fetchMock).toHaveBeenCalledTimes(calls);
+  });
+
+  it("confirmLiveLogin: of two checks at once, the one that answers last does not overwrite the reading already saved", async () => {
+    const { usage } = await fresh();
+    const firstCheck: { answer?: (value: ReturnType<typeof response>) => void } = {};
+    fetchMock.mockImplementationOnce(() => new Promise((resolve) => { firstCheck.answer = resolve; }));
+    fetchMock.mockResolvedValueOnce(response(200, { seven_day: { utilization: 20, resets_at: null } }));
+
+    const first = usage.usageService.confirmLiveLogin("tech");
+    await vi.waitFor(() => expect(firstCheck.answer).toBeDefined());
+    expect(await usage.usageService.confirmLiveLogin("tech")).toBe(true);
+    firstCheck.answer?.(response(200, { seven_day: { utilization: 10, resets_at: null } }));
+    expect(await first).toBe(true);
+
+    expect((await usage.accountUsage("tech")).sevenDay?.utilization).toBe(20);
   });
 
   it.each([
