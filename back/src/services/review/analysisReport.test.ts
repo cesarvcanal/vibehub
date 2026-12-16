@@ -195,6 +195,15 @@ describe("relatório da análise pela ferramenta do card", () => {
     expect(analysisVerdict((await store.getAnalysis(analysisCard.id))!)).toBe("apt");
   });
 
+  it("done não promove o code review que não rodou no analysed: só a simplificação roda depois dele", async () => {
+    const { analysisCard, reportService } = await load();
+    const reviewNotRun = [{ key: "codeReview" as const, status: "not_run" as const, reason: "sem resposta" }, { key: "simplify" as const, status: "not_run" as const, reason: "roda depois das correções" }];
+    await reportService.recordAnalysisReport(analysisCard.id, input({ dimensions: reviewNotRun }));
+    const everyDimensionRan = ANALYSIS_DIMENSIONS.map((key) => ({ key, status: "ran" as const }));
+    await expect(reportService.recordAnalysisReport(analysisCard.id, input({ stage: "done", dimensions: everyDimensionRan })))
+      .rejects.toThrow(/dimensão codeReview/);
+  });
+
   it("done não volta uma dimensão que rodou para não rodada", async () => {
     const { analysisCard, reportService } = await load();
     const everyDimensionRan = ANALYSIS_DIMENSIONS.map((key) => ({ key, status: "ran" as const }));
