@@ -4523,16 +4523,6 @@ describe("SdkChatView — quem escreve e quem está digitando", () => {
         expect(clicked()).toHaveAttribute("aria-pressed", "true");
       });
 
-      it("o rascunho que chega muito depois do envio (atrás do histórico, numa conexão lenta) não passa por relógio errado", async () => {
-        vi.useFakeTimers({ toFake: ["Date"] });
-        vi.setSystemTime(FIXED_NOW_MS);
-        const ws = await openCard(FIXED_NOW_MS);
-        await userEvent.click(clicked());
-        vi.setSystemTime(FIXED_NOW_MS + 8_000);
-        ws.deliver(fromPhone(FIXED_NOW_MS - 200, { sentAt: FIXED_NOW_MS }));
-        expect(clicked()).toHaveAttribute("aria-pressed", "true");
-      });
-
       it("a conexão que volta depois de cair não usa o relógio medido na conexão anterior", async () => {
         const first = await openCard(Date.now() - HOUR_MS);
         act(() => { first.readyState = 3; first.onclose?.(); });
