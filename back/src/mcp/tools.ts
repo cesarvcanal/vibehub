@@ -91,9 +91,6 @@ function requireScopeAndRecommendation(
       message: "recommendation is required for question, suggestion and every outside finding: { choice: fix | leave, reason }",
     });
   }
-  if (finding.recommendation && (COMMIT_SHA_IN_TEXT.test(finding.recommendation.reason) || FINDING_ID_IN_TEXT.test(finding.recommendation.reason))) {
-    ctx.addIssue({ code: "custom", path: ["recommendation", "reason"], message: `recommendation.reason ${PLAIN_TEXT_MESSAGE}` });
-  }
 }
 
 function requireExplainedFinding(finding: { severity: string; problem?: string; fix?: string }, ctx: z.RefinementCtx): void {
@@ -117,12 +114,19 @@ const PLAIN_TEXT_MESSAGE =
   "is read by a person deciding from the panel, without the code: no commit sha and no finding id (f12) here; " +
   "say what the person sees (the screen, the PR, the test that fails) in plain Portuguese, and keep shas and ids in fix and proof";
 
-function requirePlainFindingText(finding: { severity: string; title: string; problem?: string }, ctx: z.RefinementCtx): void {
+function requirePlainFindingText(
+  finding: { severity: string; title: string; problem?: string; recommendation?: { reason: string } },
+  ctx: z.RefinementCtx,
+): void {
   if (finding.severity === "refuted") return;
-  const textsForPerson = { title: finding.title, problem: finding.problem ?? "" };
-  for (const [field, text] of Object.entries(textsForPerson)) {
+  const textsForPerson: { path: string[]; text: string }[] = [
+    { path: ["title"], text: finding.title },
+    { path: ["problem"], text: finding.problem ?? "" },
+    ...(finding.recommendation ? [{ path: ["recommendation", "reason"], text: finding.recommendation.reason }] : []),
+  ];
+  for (const { path, text } of textsForPerson) {
     if (COMMIT_SHA_IN_TEXT.test(text) || FINDING_ID_IN_TEXT.test(text)) {
-      ctx.addIssue({ code: "custom", path: [field], message: `${field} ${PLAIN_TEXT_MESSAGE}` });
+      ctx.addIssue({ code: "custom", path, message: `${path.join(".")} ${PLAIN_TEXT_MESSAGE}` });
     }
   }
 }
@@ -190,6 +194,7 @@ export const analysisFinding = z.discriminatedUnion("status", [
 ]).superRefine((finding, ctx) => {
   requireExplainedFinding(finding, ctx);
   requireScopeAndRecommendation(finding, ctx);
+  requirePlainFindingText(finding, ctx);
   if (finding.status === "fixed" && !readFixedBy(finding)) {
     ctx.addIssue({ code: "custom", path: ["commit"], message: FIXED_WITHOUT_ONE_FIX });
   }

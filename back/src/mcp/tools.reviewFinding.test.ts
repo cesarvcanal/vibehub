@@ -101,6 +101,11 @@ describe("reviewFinding — o achado chega explicado ou é recusado na porta da 
       expect(reviewFinding.safeParse(finding).success).toBe(true);
     });
 
+    it("a mensagem do scope ausente cita o campo", () => {
+      const parsed = reviewFinding.safeParse({ ...base, severity: "blocking", scope: undefined });
+      expect(parsed.error?.issues.map((issue) => issue.message).join(" ")).toMatch(/scope is required/);
+    });
+
     it("scope e recomendação chegam intactos ao resultado", () => {
       const parsed = reviewFinding.parse({ ...outside, recommendation: { choice: "leave", reason: "Fora do PR." } });
       expect(parsed).toMatchObject({ scope: "outside", recommendation: { choice: "leave", reason: "Fora do PR." } });
