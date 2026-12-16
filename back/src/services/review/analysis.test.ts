@@ -192,39 +192,13 @@ describe("startAnalysis", () => {
     expect((await registry.getCard(card.id))?.actorUserId).toBe(mussa.id);
   });
 
-  it("o script da frota chega ao runner antes do prompt, pelo próprio pedido: não depende de o chat do card ser o SDK", async () => {
+  it("abrir a análise não grava script de frota no runner", async () => {
     const { analysis, project } = await load();
-    const delivered: string[] = [];
-    runScriptOnHost.mockImplementation(async (script: string) => {
-      if (script.includes("/root/.vibehub-workflows/pr-analysis.js")) delivered.push("script da frota");
-      return { stdout: "", stderr: "" };
-    });
-    sendToTerminal.mockImplementationOnce(async (cardId: string) => {
-      delivered.push("prompt");
-      return { sent: true, cardId, title: "", project: "" };
-    });
     const { prompt } = await analysis.startAnalysis({ projectId: project.id, prNumber: 7, requester: albert, reviewerUserId: mussa.id });
     await prompt;
-    expect(delivered).toEqual(["script da frota", "prompt"]);
-  });
-
-  it("se o script da frota não chega ao runner, o prompt não sai e o card vai para concluído com o motivo", async () => {
-    const { analysis, registry, project } = await load();
-    runScriptOnHost.mockImplementation(async (script: string) => {
-      if (script.includes("/root/.vibehub-workflows/pr-analysis.js")) throw new Error("runner fora do ar");
-      return { stdout: "", stderr: "" };
-    });
-    const events = await import("../events/cardEvents.js");
-    const heard: import("../events/cardEvents.js").CardEvent[] = [];
-    const stop = events.onCardEvent((e) => void heard.push(e));
-    const { card, prompt } = await analysis.startAnalysis({ projectId: project.id, prNumber: 7, requester: albert, reviewerUserId: mussa.id });
-    await prompt;
-    stop();
-    expect(sendToTerminal).not.toHaveBeenCalled();
-    expect((await registry.getCard(card.id))?.column).toBe("done");
-    expect(heard.find((e) => e.cardId === card.id && e.kind === "message")).toMatchObject({
-      messageType: "error", text: expect.stringMatching(/PR #7 não começou.*runner fora do ar/),
-    });
+    const fleetScripts = runScriptOnHost.mock.calls.filter(([script]) => script.includes(".vibehub-workflows/"));
+    expect(fleetScripts).toEqual([]);
+    expect(sendToTerminal).toHaveBeenCalledTimes(1);
   });
 
   it("repetir a mesma PR devolve o card que já existe, sem outro prompt", async () => {

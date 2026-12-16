@@ -267,13 +267,12 @@ describe("installCardSdkDriver — uma instalação por vez (single-flight)", ()
     expect(script.indexOf(SDK_DRIVER_PATH)).toBeLessThan(script.indexOf("npm install"));
   });
 
-  it("o connect do chat abre só os docker exec do driver e do SDK: o script da análise de PR não viaja em todo card", async () => {
+  it("o connect do chat abre só os docker exec do driver e do SDK", async () => {
     const run = installCardSdkDriver();
     await drain();
     await run;
     const script = String(runScript.mock.calls[0]![0]);
     expect(script.match(/docker exec -i/g)).toHaveLength(2);
-    expect(script).not.toContain("pr-analysis.js");
   });
 
   it("o exec único leva o orçamento dos DOIS passos (antes cada um tinha o seu EXEC_TIMEOUT_MS)", async () => {

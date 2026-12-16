@@ -606,7 +606,6 @@ describe("revisão de PR pelo /code-review da Anthropic, com cada decisão em tr
     const text = analysisPrompt(analysisInput);
     expect(text).toContain('Rode a skill /code-review pela ferramenta Skill, com args "high origin/dev...HEAD --fix"');
     expect(text).not.toContain("Workflow(");
-    expect(text).not.toContain("pr-analysis.js");
   });
 
   it.each([

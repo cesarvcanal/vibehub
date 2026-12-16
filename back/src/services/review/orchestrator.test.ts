@@ -26,9 +26,6 @@ import { writeInflightOwnerHeartbeat } from "../../testkit/inflightOwner.js";
 let dir = "";
 /** The order of what happened at the boundary: `actor:<user>:<card>`, `resume:<card>`, `send:<card>`. */
 const calls: string[] = [];
-const plant = vi.fn(async () => {
-  calls.push("plant");
-});
 const fleetRead = vi.fn<(cardId: string) => Promise<unknown[]>>(async () => []);
 let sendFailure: Error | null = null;
 const failingSend: { cardId: string | null; error: Error } = { cardId: null, error: new Error("paused") };
@@ -136,10 +133,6 @@ async function load() {
   vi.doMock("../sdk/manager.js", async () => ({
     ...(await vi.importActual<typeof import("../sdk/manager.js")>("../sdk/manager.js")),
     readCardFleet: fleetRead,
-  }));
-  vi.doMock("./analysisWorkflow.js", async () => ({
-    ...(await vi.importActual<typeof import("./analysisWorkflow.js")>("./analysisWorkflow.js")),
-    plantPrAnalysisWorkflow: plant,
   }));
   vi.doMock("./merge.js", async () => ({
     ...(await vi.importActual<typeof import("./merge.js")>("./merge.js")),
@@ -329,7 +322,7 @@ describe("iniciar a revisão", () => {
     // round 1 goes to the reviewer's card, with the reviewer as actor before the text
     expect(send).toHaveBeenCalledTimes(1);
     expect(send.mock.calls[0]![0]).toBe(reviewer!.id);
-    expect(calls).toEqual(["plant", `actor:u-revisor:${reviewer!.id}`, `send:${reviewer!.id}`]);
+    expect(calls).toEqual([`actor:u-revisor:${reviewer!.id}`, `send:${reviewer!.id}`]);
     const text = lastText();
     for (const piece of [
       'skill "code-review"', "PR #7", PR.url, review.id, "rodada 1 de 3", `reset --hard origin/${PR.branch}`,
@@ -1148,7 +1141,7 @@ describe("resposta do autor", () => {
     });
     expect(after).toMatchObject({ round: 2, phase: "reviewing", lastRespondRound: 1, nudges: 0, reviewedSha: SHA1 });
     expect(after.findings[0]).toMatchObject({ id: "f1", status: "fixed", commit: "c0ffee1", authorReply: "token removido, teste novo" });
-    expect(calls).toEqual(["plant", `actor:u-revisor:${review.reviewerCardId}`, `send:${review.reviewerCardId}`]);
+    expect(calls).toEqual([`actor:u-revisor:${review.reviewerCardId}`, `send:${review.reviewerCardId}`]);
     const text = lastText();
     for (const piece of [
       `reset --hard origin/${PR.branch}`, SHA1, "rodada 2 de 3", "f1", "token removido", "c0ffee1",
@@ -1963,7 +1956,7 @@ describe("merge humano: push depois do pronto e mergeado", () => {
     // it is the reviewer's turn again: the turn ending without a submit is demanded again
     expect(after.lastSubmitRound).toBe(1);
     // through the same path as the relay: reviewer as actor, then the text of round 2's delta
-    expect(calls).toEqual(["plant", `actor:u-revisor:${review.reviewerCardId}`, `send:${review.reviewerCardId}`]);
+    expect(calls).toEqual([`actor:u-revisor:${review.reviewerCardId}`, `send:${review.reviewerCardId}`]);
     const text = lastText();
     for (const piece of ["rodada 2 de 3", `git diff ${SHA1}..HEAD`, "vibehub_review_submit", "push depois do pronto"]) {
       expect(text).toContain(piece);
@@ -2061,7 +2054,7 @@ describe("push do autor depois do pronto (a IA do autor mexeu no PR)", () => {
       // the reviewer gets the delta since the approved commit, saying it was the author who pushed
       await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
       expect(send.mock.calls[0]![0]).toBe(review.reviewerCardId);
-      expect(calls).toEqual(["plant", `actor:u-revisor:${review.reviewerCardId}`, `send:${review.reviewerCardId}`]);
+      expect(calls).toEqual([`actor:u-revisor:${review.reviewerCardId}`, `send:${review.reviewerCardId}`]);
       for (const piece of ["O autor empurrou commits no PR #7", "rodada 2 de 3", `git diff ${SHA1}..HEAD`, "vibehub_review_submit"]) {
         expect(lastText()).toContain(piece);
       }

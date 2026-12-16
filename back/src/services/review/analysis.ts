@@ -23,7 +23,6 @@ import {
   clearAnalysisRoundRequest, getAnalysis, getAnalysisRoles, saveAnalysisRoles, saveAnalysisRoundRequest,
 } from "./analysisStore.js";
 import { readPrSeen } from "./analysisMerge.js";
-import { plantPrAnalysisWorkflow } from "./analysisWorkflow.js";
 import { analysisPrompt } from "./prompts.js";
 import { activeReviewForPr } from "./store.js";
 import { announcePullsChanged, prClaimHolder } from "./prClaims.js";
@@ -255,8 +254,7 @@ export async function startAnalysis(input: {
       throw err;
     }
     announcePullsChanged(input.projectId);
-    const prompt = plantPrAnalysisWorkflow()
-      .then(() => deliverAnalysisPrompt(card, pull, reviewerUser, coauthorTrailer))
+    const prompt = deliverAnalysisPrompt(card, pull, reviewerUser, coauthorTrailer)
       .catch((err: unknown) => concludeUnstartedAnalysis(card, pull.number, (err as Error).message));
     return { card, created: true, prompt };
   });

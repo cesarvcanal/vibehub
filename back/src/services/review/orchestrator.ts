@@ -24,7 +24,6 @@ import {
   type MergeGate, type MergeGateRetry,
 } from "./model.js";
 import { findActiveAnalysisCard } from "./analysisReport.js";
-import { plantPrAnalysisWorkflow } from "./analysisWorkflow.js";
 import { readCardFleet } from "../sdk/manager.js";
 import { stopInFlight } from "../sdk/workflowProbe.js";
 import { INFLIGHT_OWNER, isInflightOwnerAlive } from "../sdk/inflight.js";
@@ -346,7 +345,6 @@ async function relayReview(
   }
   try {
     if (side === "author" && opts.unpause) await unpauseAuthor(r);
-    if (side === "reviewer" && r.phase === "reviewing") await plantPrAnalysisWorkflow();
     await sendToTerminal(cardId, text, {
       by: `review:${r.id}`,
       origin: REVIEW_ORIGIN,
