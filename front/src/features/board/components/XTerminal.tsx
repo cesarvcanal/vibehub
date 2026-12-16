@@ -14,6 +14,7 @@ import {
 } from "@/features/board/lib/terminalZoom";
 import { ArrowDown, Minus, Plus } from "lucide-react";
 import { useT } from "@/i18n";
+import { keyboardUtils } from "@/utils/keyboard.util";
 
 /**
  * A live terminal: an xterm bound to a vibehub websocket.
@@ -289,6 +290,7 @@ export const XTerminal = React.forwardRef<XTerminalHandle, XTerminalProps>(funct
       scrollback: 10_000,
       // Truecolor: never re-tint what the agent printed. See note 4 at the top.
       minimumContrastRatio: 1,
+      rightClickSelectsWord: false,
       theme: THEME,
     });
     termRef.current = term;
@@ -411,6 +413,8 @@ export const XTerminal = React.forwardRef<XTerminalHandle, XTerminalProps>(funct
         zoom(action);
         return false;
       }
+
+      if (keyboardUtils.isPasteShortcut(event)) return false;
 
       const sequence = shiftEnterSequence(event);
       if (sequence !== null) {

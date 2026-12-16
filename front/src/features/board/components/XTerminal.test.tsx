@@ -406,6 +406,27 @@ describe("XTerminal — Cmd+C", () => {
   });
 });
 
+describe("XTerminal — colar", () => {
+  it.each([
+    ["Ctrl+V", { key: "v", ctrlKey: true }],
+    ["Ctrl+Shift+V", { key: "V", ctrlKey: true, shiftKey: true }],
+  ])("%s cola pelo navegador em vez de mandar ^V ao terminal", async (_label, keys) => {
+    render(<XTerminal wsPath="/api/accounts/tech/login-terminal" />);
+    const ws = await socket();
+    ws.accept();
+    const event = new KeyboardEvent("keydown", { ...keys, cancelable: true });
+
+    expect(term().keyHandler?.(event)).toBe(false);
+    expect(event.defaultPrevented).toBe(false);
+    expect(ws.sent).not.toContain("\x16");
+  });
+
+  it("o botão direito não seleciona a palavra, que a cópia automática poria por cima do código copiado", () => {
+    render(<XTerminal wsPath="/api/accounts/tech/login-terminal" />);
+    expect(term().options.rightClickSelectsWord).toBe(false);
+  });
+});
+
 describe("XTerminal — the websocket", () => {
   it("connects to the path it was given and reports the states", async () => {
     const onStatus = vi.fn();
