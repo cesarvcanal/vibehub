@@ -50,7 +50,9 @@ function findChangedFromSavedReport(saved: AnalysisReport, report: AnalysisRepor
     .filter((key) => {
       const savedDimension = saved.dimensions.find((dimension) => dimension.key === key);
       const resentDimension = report.dimensions.find((dimension) => dimension.key === key);
-      return resentDimension?.status !== savedDimension?.status || resentDimension?.unverifiedCount !== savedDimension?.unverifiedCount;
+      const finishedPendingStep = savedDimension?.status === "not_run" && resentDimension !== undefined && resentDimension.status !== "not_run";
+      const statusChanged = resentDimension?.status !== savedDimension?.status && !finishedPendingStep;
+      return statusChanged || resentDimension?.unverifiedCount !== savedDimension?.unverifiedCount;
     })
     .map((key) => `dimensão ${key}`);
   return [...changedFindings, ...addedFindings, ...changedDimensions];

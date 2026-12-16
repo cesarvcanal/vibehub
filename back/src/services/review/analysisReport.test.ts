@@ -172,13 +172,36 @@ describe("relatório da análise pela ferramenta do card", () => {
   it.each([
     ["rebaixa a severity de um achado", { findings: [{ ...blockingFinding, severity: "suggestion" as const }] }, /f1/],
     ["muda a dimensão de um achado", { findings: [{ ...blockingFinding, dimension: "simplify" as const }] }, /f1/],
-    ["troca o estado de uma dimensão", { dimensions: [{ key: "simplify" as const, status: "skipped" as const, reason: "x" }] }, /simplify/],
+    ["troca o estado de uma dimensão que rodou", {
+      dimensions: [{ key: "codeReview" as const, status: "skipped" as const, reason: "x" }, { key: "simplify" as const, status: "not_run" as const, reason: "sem resposta" }],
+    }, /codeReview/],
   ])("relatório done que %s do analysed é recusado: o veredito não sai do que o card reescreve", async (_case, doneOver, named) => {
     const { analysisCard, reportService } = await load();
     const dimensions = [{ key: "codeReview" as const, status: "ran" as const }, { key: "simplify" as const, status: "not_run" as const, reason: "sem resposta" }];
     await reportService.recordAnalysisReport(analysisCard.id, input({ dimensions, findings: [blockingFinding] }));
     await expect(reportService.recordAnalysisReport(analysisCard.id, input({ stage: "done", dimensions, findings: [blockingFinding], ...doneOver })))
       .rejects.toThrow(named);
+  });
+
+  it.each([
+    ["ran", "ran" as const],
+    ["skipped", "skipped" as const],
+  ])("done conclui a simplificação que ainda não tinha rodado no analysed (%s)", async (_case, simplifyStatus) => {
+    const { analysisCard, reportService, store } = await load();
+    const pendingSimplify = [{ key: "codeReview" as const, status: "ran" as const }, { key: "simplify" as const, status: "not_run" as const, reason: "roda depois das correções" }];
+    await reportService.recordAnalysisReport(analysisCard.id, input({ dimensions: pendingSimplify }));
+    const finishedSimplify = [{ key: "codeReview" as const, status: "ran" as const }, { key: "simplify" as const, status: simplifyStatus }];
+    await reportService.recordAnalysisReport(analysisCard.id, input({ stage: "done", dimensions: finishedSimplify }));
+    expect(analysisVerdict((await store.getAnalysis(analysisCard.id))!)).toBe("apt");
+  });
+
+  it("done não volta uma dimensão que rodou para não rodada", async () => {
+    const { analysisCard, reportService } = await load();
+    const everyDimensionRan = ANALYSIS_DIMENSIONS.map((key) => ({ key, status: "ran" as const }));
+    await reportService.recordAnalysisReport(analysisCard.id, input({ dimensions: everyDimensionRan }));
+    const simplifyUndone = [{ key: "codeReview" as const, status: "ran" as const }, { key: "simplify" as const, status: "not_run" as const, reason: "x" }];
+    await expect(reportService.recordAnalysisReport(analysisCard.id, input({ stage: "done", dimensions: simplifyUndone })))
+      .rejects.toThrow(/simplify/);
   });
 
   it("relatório done que acrescenta como ran uma dimensão ausente do analysed é recusado: ausente conta como não rodou", async () => {
@@ -193,9 +216,9 @@ describe("relatório da análise pela ferramenta do card", () => {
     const { analysisCard, reportService, store } = await load();
     const legacyDimensions = [{ key: "correctness" as const, status: "ran" as const }, { key: "security" as const, status: "not_run" as const, reason: "sem resposta" }];
     await saveAnalysedBeforeDeploy(store, analysisCard.id, { dimensions: legacyDimensions, findings: [] });
-    const securitySkipped = [legacyDimensions[0]!, { key: "security" as const, status: "skipped" as const, reason: "x" }];
-    await expect(reportService.recordAnalysisReport(analysisCard.id, input({ stage: "done", dimensions: securitySkipped })))
-      .rejects.toThrow(/dimensão security/);
+    const correctnessSkipped = [{ key: "correctness" as const, status: "skipped" as const, reason: "x" }, legacyDimensions[1]!];
+    await expect(reportService.recordAnalysisReport(analysisCard.id, input({ stage: "done", dimensions: correctnessSkipped })))
+      .rejects.toThrow(/dimensão correctness/);
   });
 
   it("análise com o analysed das 6 dimensões antigas, gravado antes do deploy, fecha o done com as mesmas dimensões", async () => {
