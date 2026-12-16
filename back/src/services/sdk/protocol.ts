@@ -843,6 +843,7 @@ export interface QuestionDraft {
   picked: string[][];
   other: string[];
   at?: number;
+  sentAt?: number;
 }
 
 /** AskUserQuestion sends up to 4 questions per card; slack for whatever comes later. */
@@ -851,7 +852,14 @@ const DRAFT_MAX_PICKS = 32;
 const DRAFT_MAX_LABEL = 500;
 export const QUESTION_DRAFT_MAX_TEXT = 4_000;
 
-export function parseQuestionDraftFrame(raw: string, receivedAt: number = Date.now()): QuestionDraft | null {
+export const CLOCK_SKEW_TOLERANCE_MS = 5_000;
+
+export function measureClockOffset(sentAt: number, receivedAt: number): number {
+  const offset = receivedAt - sentAt;
+  return Math.abs(offset) < CLOCK_SKEW_TOLERANCE_MS ? 0 : offset;
+}
+
+export function parseQuestionDraftFrame(raw: string): QuestionDraft | null {
   const trimmed = raw.trim();
   if (!trimmed.startsWith("{")) return null;
   type DraftFrame = { type?: unknown; id?: unknown; picked?: unknown; other?: unknown; at?: unknown; sentAt?: unknown };
@@ -870,10 +878,14 @@ export function parseQuestionDraftFrame(raw: string, receivedAt: number = Date.n
     ? parsed.picked.slice(0, DRAFT_MAX_QUESTIONS).map((sel) => strings(sel, DRAFT_MAX_PICKS, DRAFT_MAX_LABEL).filter((l) => l !== ""))
     : [];
   const other = strings(parsed.other, DRAFT_MAX_QUESTIONS, QUESTION_DRAFT_MAX_TEXT);
-  const deviceAt = typeof parsed.at === "number" && Number.isFinite(parsed.at) && parsed.at > 0 ? parsed.at : undefined;
-  const deviceClockOffset = typeof parsed.sentAt === "number" && Number.isFinite(parsed.sentAt) ? receivedAt - parsed.sentAt : 0;
-  const at = deviceAt === undefined ? undefined : deviceAt + deviceClockOffset;
-  return { id, picked, other, ...(at !== undefined ? { at } : {}) };
+  const isEpochMs = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value > 0;
+  return {
+    id,
+    picked,
+    other,
+    ...(isEpochMs(parsed.at) ? { at: parsed.at } : {}),
+    ...(isEpochMs(parsed.sentAt) ? { sentAt: parsed.sentAt } : {}),
+  };
 }
 
 /** Nothing ticked, nothing written: the draft goes away (the person undid everything). PURE. */

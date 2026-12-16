@@ -23,7 +23,7 @@ import { readCardChanges, readCardFileDiff } from "../maestro/changes.js";
 import { mergeTaskEvent, taskSnapshot, toolResultEvent, type AgentTaskEvent, type RawTaskEvent, type RawToolResultEvent } from "./toolResult.js";
 import { isHarnessFiller } from "../chat/chat.js";
 import {
-  NOTE_CONVERSATION_CLEARED, appendStoppedTasksNotice, buildLateAnswerText, buildOrphanAnswerText, mergePeerAnswers, buildSupersedeText, interruptNote, normalizeSlashCommands, withBtwCommand, parseDriverLine, parseSdkClientFrame, parseTypingFrame, parseVoiceCallFrame, parseQueuedNoteFrame, parseQuestionDraftFrame, isEmptyQuestionDraft, parseWorkflowFeedFrame, parseDetailFrame, encodeControl,
+  NOTE_CONVERSATION_CLEARED, appendStoppedTasksNotice, buildLateAnswerText, buildOrphanAnswerText, mergePeerAnswers, buildSupersedeText, interruptNote, normalizeSlashCommands, withBtwCommand, parseDriverLine, parseSdkClientFrame, parseTypingFrame, parseVoiceCallFrame, parseQueuedNoteFrame, parseQuestionDraftFrame, isEmptyQuestionDraft, measureClockOffset, parseWorkflowFeedFrame, parseDetailFrame, encodeControl,
   type AccountAccessLossEvent, type BackgroundTaskInfo, type CatalogEvent, type DriverControl, type DriverEvent, type EffortAckEvent, type QuestionAnswerControl, type QuestionDraft, type RunningCommandAgentEvent, type StopHow, type UserQuestionItem,
   type WorkflowFeedEvent, type WorkflowFeedRequest, type DetailRequest, type ResultEvent,
 } from "./protocol.js";
@@ -2379,18 +2379,26 @@ export function attachSocket(
     if (byName.size === 0) session.draftLive.delete(id);
     return count;
   };
+  const deviceClock: { offset: number | null } = { offset: null };
+  const draftAtOnServerClock = (draft: QuestionDraft): number | undefined => {
+    if (draft.at === undefined) return undefined;
+    const at = draft.at + (deviceClock.offset ?? 0);
+    return Number.isFinite(at) && at > 0 ? at : undefined;
+  };
   const noteDraft = (draft: QuestionDraft): void => {
     if (!origin || draft.id === "") return;
+    if (deviceClock.offset === null && draft.sentAt !== undefined) deviceClock.offset = measureClockOffset(draft.sentAt, Date.now());
+    const at = draftAtOnServerClock(draft);
     const empty = isEmptyQuestionDraft(draft);
     let byName = session.questionDrafts.get(draft.id);
     const stored = byName?.get(origin.name);
     // THE NEWEST WINS: a tab that comes back with an older draft (the laptop after the phone)
     // does not erase what the person did elsewhere — it gets the new version back.
-    if (stored?.at !== undefined && draft.at !== undefined && draft.at < stored.at) {
+    if (stored?.at !== undefined && at !== undefined && at < stored.at) {
       sendFrame(socket, peerQuestionDraftFrame(draft.id, origin.name, stored));
       return;
     }
-    const next: StoredQuestionDraft = { picked: draft.picked, other: draft.other, ...(draft.at !== undefined ? { at: draft.at } : {}) };
+    const next: StoredQuestionDraft = { picked: draft.picked, other: draft.other, ...(at !== undefined ? { at } : {}) };
     if (empty) {
       if (draftedHere.delete(draft.id)) countLive(draft.id, origin.name, -1);
       if (!byName?.has(origin.name)) return;

@@ -2478,6 +2478,62 @@ describe("attachSocket — rascunho do cartão de pergunta em tempo real", () =>
     expect(draftFrames(laptop)).toHaveLength(framesBeforeClick);
   });
 
+  describe("a demora da rede não decide qual rascunho é o mais novo", () => {
+    const T = 1_800_000_000_000;
+    const HOUR = 60 * 60 * 1000;
+    const draftAt = (picked: string, at: number, sentAt: number): Buffer =>
+      Buffer.from(JSON.stringify({ type: "question_draft", id: "q1", picked: [[picked]], other: [""], at, sentAt }));
+    const receiveAt = (socket: FakeSocket, frame: Buffer, receivedAt: number): void => {
+      vi.setSystemTime(receivedAt);
+      socket.emit("message", frame);
+    };
+    const storedDraft = (session: ReturnType<typeof ensure>) => session.questionDrafts.get("q1")?.get("cesar");
+
+    beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"] }); });
+    afterEach(() => { vi.useRealTimers(); });
+
+    it.each([
+      { case: "relógios certos", deviceClockAhead: 0 },
+      { case: "relógio do aparelho uma hora adiantado", deviceClockAhead: HOUR },
+    ])("dois toques seguidos no mesmo aparelho: o segundo fica, mesmo chegando com menos demora que o primeiro ($case)", ({ deviceClockAhead }) => {
+      const session = ensure();
+      const phone = fakeSocket();
+      attachSocket(session, phone as never, CESAR);
+      receiveAt(phone, draftAt("Primeiro", T + deviceClockAhead, T + deviceClockAhead), T + 300);
+      receiveAt(phone, draftAt("Segundo", T + deviceClockAhead + 50, T + deviceClockAhead + 150), T + 301);
+      expect(storedDraft(session)?.picked).toEqual([["Segundo"]]);
+    });
+
+    it("com os relógios certos, a hora guardada é a do toque, sem a demora da rede", () => {
+      const session = ensure();
+      const phone = fakeSocket();
+      attachSocket(session, phone as never, CESAR);
+      receiveAt(phone, draftAt("A", T, T), T + 200);
+      expect(storedDraft(session)?.at).toBe(T);
+    });
+
+    it.each([
+      { case: "hora de envio negativa", sentAt: -1e308 },
+      { case: "hora de envio zero", sentAt: 0 },
+      { case: "hora de envio em texto", sentAt: "ontem" },
+    ])("hora de envio inválida não mexe na hora da marcação ($case)", ({ sentAt }) => {
+      const session = ensure();
+      const phone = fakeSocket();
+      attachSocket(session, phone as never, CESAR);
+      vi.setSystemTime(T);
+      phone.emit("message", Buffer.from(JSON.stringify({ type: "question_draft", id: "q1", picked: [["A"]], other: [""], at: T - 10, sentAt })));
+      expect(storedDraft(session)?.at).toBe(T - 10);
+    });
+
+    it("hora de envio que levaria a marcação para antes de 1970 descarta a hora, sem travar o rascunho", () => {
+      const session = ensure();
+      const phone = fakeSocket();
+      attachSocket(session, phone as never, CESAR);
+      receiveAt(phone, draftAt("A", 5_000, 1e15), T);
+      expect(storedDraft(session)).toEqual({ picked: [["A"]], other: [""] });
+    });
+  });
+
   it("a hora do rascunho vai às outras abas com a hora do servidor no envio", () => {
     const session = ensure();
     const phone = fakeSocket();
