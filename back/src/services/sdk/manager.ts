@@ -403,6 +403,16 @@ export function hasDriverSession(cardId: string): boolean {
   return liveDriverSession(cardId) !== null;
 }
 
+export const sdkManager = {
+  restoreAccountLogin(cardId: string): boolean {
+    const session = liveDriverSession(cardId);
+    if (session?.accountAccessLoss !== "login_failed") return false;
+    session.accountAccessLoss = null;
+    broadcast(session, { type: "login_restored" });
+    return true;
+  },
+};
+
 /** The card's LIVE driver, or null — never spawns one. */
 export function liveDriverSession(cardId: string): DriverSession | null {
   const session = sessions.get(cardId);
@@ -857,7 +867,8 @@ function applyDriverEvent(session: DriverSession, event: DriverEvent): void {
   const accountAccessLoss = event.type === "login_failed" || event.type === "subscription_disabled" ? event.type : null;
   if (accountAccessLoss) session.accountAccessLoss = accountAccessLoss;
   if (accountAccessLoss || event.type === "usage_limited") session.accountRefusedTurn = true;
-  const accountAccessRestored = event.type === "result" && session.accountAccessLoss !== null && !event.isError && event.subtype !== "aborted";
+  const accountAnswered = event.type === "tool_use" || (event.type === "result" && !event.isError && event.subtype !== "aborted");
+  const accountAccessRestored = accountAnswered && session.accountAccessLoss !== null;
   if (accountAccessRestored) session.accountAccessLoss = null;
   if (event.type === "result" && !event.isError && event.subtype !== "aborted") session.usageLimit = undefined;
   if (event.type === "usage_limited") {
