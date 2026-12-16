@@ -12,6 +12,8 @@ import type { MergeGate, SubmittedFinding } from "./model.js";
 import type { PrReview } from "../maestro/deliver.js";
 import type { LogLine } from "../../utils/logger.js";
 import { writeInflightOwnerHeartbeat } from "../../testkit/inflightOwner.js";
+import { fakeDriverChild } from "../../testkit/fakeDriverChild.js";
+import { mockHostExecutor } from "../../testkit/fakeHost.js";
 
 /**
  * PR REVIEW ORCHESTRATOR — the reviewer <-> author relay. The board, the reviews store and the event log
@@ -329,6 +331,31 @@ describe("iniciar a revisão", () => {
       origin: { kind: "system", name: "revisão de PR" },
     });
     expect(review.log.length).toBeGreaterThan(0);
+  });
+
+  it("entregar a rodada com o chat do card revisor vivo não manda ao runner nenhuma sondagem da frota", async () => {
+    const hostScripts: string[] = [];
+    mockHostExecutor(async (script) => {
+      hostScripts.push(script);
+      return { stdout: "[]", stderr: "" };
+    });
+    onTestFinished(() => { vi.doUnmock("../../runtime/host.js"); });
+    const o = await load();
+    const { review } = await started(o);
+    const manager = await import("../sdk/manager.js");
+    const driver = fakeDriverChild();
+    manager.setDriverSpawnerForTesting(() => driver as never);
+    onTestFinished(() => {
+      manager.resetSdkSessionsForTesting();
+      manager.setDriverSpawnerForTesting(null);
+    });
+    manager.ensureDriverSession({
+      cardId: review.reviewerCardId, label: "revisor", command: { file: "docker", args: ["exec"] }, transcriptDir: "/root/.claude/projects/p",
+    });
+    driver.stdout.emit("data", Buffer.from(`${JSON.stringify({ type: "session", sessionId: "s1" })}\n`));
+    const after = await o.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [BLOCKER], headSha: SHA1, summary: "r1" });
+    expect(after).toMatchObject({ phase: "fixing", lastSubmitRound: 1 });
+    expect(hostScripts.filter((script) => script.includes("subagents/workflows"))).toHaveLength(0);
   });
 
   it("os textos do revisor mandam chamar a ferramenta mesmo se o gh pr review falhar", async () => {
