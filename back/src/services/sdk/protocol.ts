@@ -16,6 +16,7 @@ import type { RateLimitEvent } from "./rateLimit.js";
 import type { ContextUsageEvent } from "./contextUsage.js";
 import type { AgentTaskEvent, RawTaskEvent, RawToolResultEvent } from "./toolResult.js";
 import { defusedCommandList } from "../../utils/ultraWords.js";
+import { asInstant } from "./fields.js";
 
 /* ------------------------------------------------------------------ events */
 
@@ -837,8 +838,8 @@ export interface QuestionDraft {
   id: string;
   picked: string[][];
   other: string[];
-  /** When the person made the change (epoch ms, the browser's clock): between two versions, the newest wins. */
   at?: number;
+  sentAt?: number;
 }
 
 /** AskUserQuestion sends up to 4 questions per card; slack for whatever comes later. */
@@ -847,16 +848,25 @@ const DRAFT_MAX_PICKS = 32;
 const DRAFT_MAX_LABEL = 500;
 export const QUESTION_DRAFT_MAX_TEXT = 4_000;
 
+export const CLOCK_SKEW_TOLERANCE_MS = 5_000;
+
+export function measureClockOffset(sentAt: number, receivedAt: number): number {
+  const offset = receivedAt - sentAt;
+  return Math.abs(offset) < CLOCK_SKEW_TOLERANCE_MS ? 0 : offset;
+}
+
 export function parseQuestionDraftFrame(raw: string): QuestionDraft | null {
   const trimmed = raw.trim();
   if (!trimmed.startsWith("{")) return null;
-  let parsed: { type?: unknown; id?: unknown; picked?: unknown; other?: unknown; at?: unknown };
-  try {
-    parsed = JSON.parse(trimmed) as typeof parsed;
-  } catch {
-    return null;
-  }
-  if (parsed.type !== "question_draft") return null;
+  type DraftFrame = { type?: unknown; id?: unknown; picked?: unknown; other?: unknown; at?: unknown; sentAt?: unknown };
+  const parsed = ((): DraftFrame | null => {
+    try {
+      return JSON.parse(trimmed) as DraftFrame;
+    } catch {
+      return null;
+    }
+  })();
+  if (parsed?.type !== "question_draft") return null;
   const id = typeof parsed.id === "string" && parsed.id.length <= 200 ? parsed.id : "";
   const strings = (value: unknown, max: number, len: number): string[] =>
     Array.isArray(value) ? value.slice(0, max).map((v) => (typeof v === "string" ? v.slice(0, len) : "")) : [];
@@ -864,8 +874,15 @@ export function parseQuestionDraftFrame(raw: string): QuestionDraft | null {
     ? parsed.picked.slice(0, DRAFT_MAX_QUESTIONS).map((sel) => strings(sel, DRAFT_MAX_PICKS, DRAFT_MAX_LABEL).filter((l) => l !== ""))
     : [];
   const other = strings(parsed.other, DRAFT_MAX_QUESTIONS, QUESTION_DRAFT_MAX_TEXT);
-  const at = typeof parsed.at === "number" && Number.isFinite(parsed.at) && parsed.at > 0 ? parsed.at : undefined;
-  return { id, picked, other, ...(at !== undefined ? { at } : {}) };
+  const at = asInstant(parsed.at);
+  const sentAt = asInstant(parsed.sentAt);
+  return {
+    id,
+    picked,
+    other,
+    ...(at !== undefined ? { at } : {}),
+    ...(sentAt !== undefined ? { sentAt } : {}),
+  };
 }
 
 /** Nothing ticked, nothing written: the draft goes away (the person undid everything). PURE. */

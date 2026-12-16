@@ -9,6 +9,7 @@ import { HISTORY_REPLAY_LIMIT, appendHistory, appendHistoryReported, clearHistor
 import { clearInflightMarker, inflightPreview, writeInflightMarker, type InflightBackground, type InflightMarker } from "./inflight.js";
 import { forgetDriverKeys, noteDriverEventFor, onOutsideTurn } from "./mirror.js";
 import { dropOldest } from "./insertionOrder.js";
+import { asInstant } from "./fields.js";
 import { loadQuestionDrafts, saveQuestionDrafts, type StoredQuestionDraft } from "./questionDrafts.js";
 import { createLineReader } from "../../utils/lineReader.js";
 import { writeCardCatalog } from "./catalog.js";
@@ -23,7 +24,7 @@ import { readCardChanges, readCardFileDiff } from "../maestro/changes.js";
 import { mergeTaskEvent, taskSnapshot, toolResultEvent, type AgentTaskEvent, type RawTaskEvent, type RawToolResultEvent } from "./toolResult.js";
 import { isHarnessFiller } from "../chat/chat.js";
 import {
-  NOTE_CONVERSATION_CLEARED, appendStoppedTasksNotice, buildLateAnswerText, buildOrphanAnswerText, mergePeerAnswers, buildSupersedeText, interruptNote, normalizeSlashCommands, withBtwCommand, parseDriverLine, parseSdkClientFrame, parseTypingFrame, parseVoiceCallFrame, parseQueuedNoteFrame, parseQuestionDraftFrame, isEmptyQuestionDraft, parseWorkflowFeedFrame, parseDetailFrame, encodeControl,
+  NOTE_CONVERSATION_CLEARED, appendStoppedTasksNotice, buildLateAnswerText, buildOrphanAnswerText, mergePeerAnswers, buildSupersedeText, interruptNote, normalizeSlashCommands, withBtwCommand, parseDriverLine, parseSdkClientFrame, parseTypingFrame, parseVoiceCallFrame, parseQueuedNoteFrame, parseQuestionDraftFrame, isEmptyQuestionDraft, measureClockOffset, parseWorkflowFeedFrame, parseDetailFrame, encodeControl,
   type AccountAccessLossEvent, type BackgroundTaskInfo, type CatalogEvent, type DriverControl, type DriverEvent, type EffortAckEvent, type QuestionAnswerControl, type QuestionDraft, type RunningCommandAgentEvent, type StopHow, type UserQuestionItem,
   type WorkflowFeedEvent, type WorkflowFeedRequest, type DetailRequest, type ResultEvent,
 } from "./protocol.js";
@@ -2264,7 +2265,7 @@ export interface AttachOpts {
  */
 export function attachSocket(
   session: DriverSession, socket: WebSocket, origin?: MessageOrigin, opts: AttachOpts = {},
-): (raw: string) => void {
+): (raw: string, receivedAt: number) => void {
   // A socket that is no longer OPEN already fired (or is about to fire) its `close` — before the
   // listener below exists. Attached, it would never be detached: `sockets` never empties, the idle
   // stop never arms, `isCardChatInUse` vetoes the hibernation forever and the ping interval leaks.
@@ -2391,18 +2392,26 @@ export function attachSocket(
     if (byName.size === 0) session.draftLive.delete(id);
     return count;
   };
-  const noteDraft = (draft: QuestionDraft): void => {
+  const deviceClock: { offset: number | null } = { offset: null };
+  const draftAtOnServerClock = (draft: QuestionDraft, receivedAt: number): number | undefined => {
+    if (draft.at === undefined) return undefined;
+    const at = asInstant(draft.at + (deviceClock.offset ?? 0));
+    return at === undefined ? undefined : Math.min(at, receivedAt);
+  };
+  const noteDraft = (draft: QuestionDraft, receivedAt: number): void => {
     if (!origin || draft.id === "") return;
+    if (deviceClock.offset === null && draft.sentAt !== undefined) deviceClock.offset = measureClockOffset(draft.sentAt, receivedAt);
+    const at = draftAtOnServerClock(draft, receivedAt);
     const empty = isEmptyQuestionDraft(draft);
     let byName = session.questionDrafts.get(draft.id);
     const stored = byName?.get(origin.name);
     // THE NEWEST WINS: a tab that comes back with an older draft (the laptop after the phone)
     // does not erase what the person did elsewhere — it gets the new version back.
-    if (stored?.at !== undefined && draft.at !== undefined && draft.at < stored.at) {
+    if (stored?.at !== undefined && at !== undefined && at < stored.at) {
       sendFrame(socket, peerQuestionDraftFrame(draft.id, origin.name, stored));
       return;
     }
-    const next: StoredQuestionDraft = { picked: draft.picked, other: draft.other, ...(draft.at !== undefined ? { at: draft.at } : {}) };
+    const next: StoredQuestionDraft = { picked: draft.picked, other: draft.other, ...(at !== undefined ? { at } : {}) };
     if (empty) {
       if (draftedHere.delete(draft.id)) countLive(draft.id, origin.name, -1);
       if (!byName?.has(origin.name)) return;
@@ -2462,7 +2471,7 @@ export function attachSocket(
   /** The tail of this socket's held frames; null = nothing held, frames go straight through. */
   let held: Promise<void> | null = null;
 
-  const funnel = (text: string): void => {
+  const funnel = (text: string, receivedAt: number): void => {
     const typing = parseTypingFrame(text);
     if (typing !== null) {
       noteTyping(typing);
@@ -2480,7 +2489,7 @@ export function attachSocket(
     }
     const draft = parseQuestionDraftFrame(text);
     if (draft !== null) {
-      noteDraft(draft);
+      noteDraft(draft, receivedAt);
       return;
     }
     // A workflow subagent's feed: on demand, only for this tab — neither driver nor history.
@@ -2511,7 +2520,7 @@ export function attachSocket(
       if (held === next) held = null;
     });
   };
-  socket.on("message", (raw: Buffer) => funnel(raw.toString()));
+  socket.on("message", (raw: Buffer) => funnel(raw.toString(), Date.now()));
 
   const detach = (): void => {
     clearInterval(keepalive);

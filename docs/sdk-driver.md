@@ -221,7 +221,7 @@ Four more frames are parsed separately and never reach the driver or the history
 
 ```jsonc
 { "type": "typing", "active": bool }                                          // parseTypingFrame
-{ "type": "question_draft", "id": "…", "picked": [["…"]], "other": ["…"], "at"?: ms } // parseQuestionDraftFrame
+{ "type": "question_draft", "id": "…", "picked": [["…"]], "other": ["…"], "at"?: ms, "sentAt"?: ms } // parseQuestionDraftFrame
 { "type": "workflow_feed", "runId": "…", "agentId": "…" }                      // parseWorkflowFeedFrame
 { "type": "detail", "req": "tool"|"agent"|"changes"|"file", "id"?: "…", "path"?: "…", "nonce"?: "…" } // parseDetailFrame
 ```
@@ -237,8 +237,19 @@ Frames only the back produces (typed in `manager.ts`, `history.ts` and `toolResu
 `protocol.ts`): `user_ack { cid }`, `user_nack { cid, reason: "driver-gone"|"history-write-failed" }`,
 `system_note { text, at }`, `user { text, at, from? }` and `message_edited { originalText, first?, at }`
 (relayed from another tab, and in the replay), `peer_typing { name, active }`,
-`peer_question_draft { id, name, picked, other }`, `voice_turn` (replay), and the answer to a
-`detail` request `{ type: "detail", req, id?, path?, nonce?, data?, error? }`.
+`peer_question_draft { id, name, picked, other, at?, away? }`, `server_clock { sentAt }` (the very first
+frame of the connection, before the replay), `voice_turn` (replay), and the answer to a `detail` request
+`{ type: "detail", req, id?, path?, nonce?, data?, error? }`.
+
+Question-draft times: `at` is when the person made the change; `sentAt` is the sender's clock when the
+frame left. Each side measures the other's clock offset once per connection (`receivedAt - sentAt`, taken
+as zero below `CLOCK_SKEW_TOLERANCE_MS`, which is network delay rather than a wrong clock) and converts
+every `at` of that connection with it before comparing. The back measures on the first `question_draft`
+carrying `sentAt`, against the time the frame reached the socket (a frame buffered during the setup keeps
+its own arrival time), and stores `at` on its own clock, never later than that arrival. The browser
+measures on `server_clock`, sent before the replay so a long history does not count as clock difference,
+and compares `peer_question_draft` times on its own clock. A tab or a back without these fields (from
+before them) compares the times as they came.
 
 Session state (`catalog`, `background_tasks`, `rate_limit`, `context_usage`, `login_failed`, the
 running compaction, subagent states, the latest `workflow_progress`) is never written to the history;

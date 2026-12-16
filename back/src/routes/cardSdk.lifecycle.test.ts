@@ -32,6 +32,7 @@ const h = vi.hoisted(() => ({
   noticeStreams: [] as { cardId: string; viewerIsOwner: boolean; stopped: boolean }[],
   cardRemoved: false,
   installCalls: 0,
+  history: [] as object[],
 }));
 
 // The route reads the author with `requestUser` (the user the gate already resolved); with no gate here, nobody.
@@ -87,11 +88,16 @@ vi.mock("../services/sdk/history.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../services/sdk/history.js")>();
   return {
     ...actual,
-    readHistory: () => Promise.resolve([]),
+    readHistory: () => Promise.resolve(h.history),
     appendHistory: () => Promise.resolve(),
     onExternalMessage: () => { h.externalSubscriptions += 1; return () => { h.externalSubscriptions -= 1; }; },
   };
 });
+vi.mock("../services/sdk/questionDrafts.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../services/sdk/questionDrafts.js")>()),
+  loadQuestionDrafts: () => Promise.resolve(new Map()),
+  saveQuestionDrafts: () => Promise.resolve(),
+}));
 vi.mock("../services/chat/provenance.js", async (importOriginal) => ({
   originOfUser: (await importOriginal<typeof import("../services/chat/provenance.js")>()).originOfUser,
   primeProvenance: () => Promise.resolve(),
@@ -178,6 +184,7 @@ beforeEach(() => {
   h.noticeStreams = [];
   h.cardRemoved = false;
   h.installCalls = 0;
+  h.history = [];
   let resolve: () => void = () => undefined;
   const promise = new Promise<void>((r) => { resolve = r; });
   h.install = { promise, resolve };
@@ -225,6 +232,49 @@ describe("/api/cards/:id/sdk — a aba que fecha no meio do setup", () => {
     expect(isCardChatInUse(CARD)).toBe(false);
     expect(h.acquireCalls).toBe(0);
     expect(h.externalSubscriptions).toBe(0);
+  });
+});
+
+describe("/api/cards/:id/sdk — a hora do servidor", () => {
+  it("é o primeiro quadro da conexão, antes do histórico, para a tela medir o relógio sem a demora do replay", async () => {
+    h.history = [{ type: "user", text: "conversa antiga", at: 1_000 }];
+    const handler = await captureHandler();
+    const socket = fakeSocket();
+    h.install?.resolve();
+    const before = Date.now();
+    await handler(socket as unknown as WebSocket, { params: { id: CARD } });
+    const frames = socket.sent.map((frame) => JSON.parse(frame) as { type: string; sentAt?: number; text?: string });
+
+    expect(frames[0]?.type).toBe("server_clock");
+    expect(frames[0]?.sentAt).toBeGreaterThanOrEqual(before);
+    expect(frames.findIndex((frame) => frame.text === "conversa antiga")).toBeGreaterThan(0);
+  });
+});
+
+describe("/api/cards/:id/sdk — o rascunho guardado durante o setup", () => {
+  afterEach(() => { vi.useRealTimers(); });
+
+  it("com os relógios certos, o setup demorado não vira diferença de relógio: a hora guardada é a do toque", async () => {
+    const FIXED_NOW_MS = 1_800_000_000_000;
+    const SLOW_SETUP_MS = 8_000;
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(FIXED_NOW_MS);
+    const handler = await captureHandler();
+    const reconnectingTab = fakeSocket();
+    const setup = handler(reconnectingTab as unknown as WebSocket, { params: { id: CARD } });
+    reconnectingTab.emit("message", Buffer.from(JSON.stringify({
+      type: "question_draft", id: "q1", picked: [["A"]], other: [""], at: FIXED_NOW_MS, sentAt: FIXED_NOW_MS,
+    })));
+    vi.setSystemTime(FIXED_NOW_MS + SLOW_SETUP_MS);
+    h.install?.resolve();
+    await setup;
+    const observerTab = fakeSocket();
+    await handler(observerTab as unknown as WebSocket, { params: { id: CARD } });
+    const relayedDraft = observerTab.sent
+      .map((frame) => JSON.parse(frame) as { type: string; at?: number })
+      .find((frame) => frame.type === "peer_question_draft");
+
+    expect(relayedDraft?.at).toBe(FIXED_NOW_MS);
   });
 });
 
