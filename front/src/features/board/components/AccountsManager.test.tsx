@@ -3,7 +3,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { AccountsManager } from "@/features/board/components/AccountsManager";
 import { renderApp, testQueryClient } from "@/test/render";
-import { get, patch } from "@/lib/api";
+import { get, patch, post } from "@/lib/api";
 import { ACCOUNT_TOKENS_KEY, ACCOUNT_USAGE_KEY } from "@/features/board/api";
 import { toast } from "sonner";
 
@@ -117,6 +117,7 @@ describe("AccountsManager — signing a profile in", () => {
 
   it("re-reads the tokens AND the usage on close, so the bars light up right there", async () => {
     const user = userEvent.setup();
+    vi.mocked(post).mockResolvedValue({ loggedIn: true });
     const { client } = await openDialog(user);
     const invalidate = vi.spyOn(client, "invalidateQueries");
 

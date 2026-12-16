@@ -66,7 +66,19 @@ describe("AccountLoginDialog — fechar depois do /login", () => {
     await waitFor(() => expect(usageInvalidated()).toEqual([true, true]));
   });
 
-  it("confirmação que falha avisa na tela e relê o uso mesmo assim", async () => {
+  it("fechar sem login concluído não relê o uso: o back não mudou nada", async () => {
+    const user = userEvent.setup();
+    vi.mocked(post).mockResolvedValue({ loggedIn: false });
+    const { usageInvalidated } = openWithCachedUsage();
+    await screen.findByTestId("xterm");
+
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(post).toHaveBeenCalledWith("/accounts/tech/login/confirm"));
+    await Promise.resolve();
+    expect(usageInvalidated()).toEqual([false, false]);
+  });
+
+  it("confirmação que falha avisa na tela e não relê o uso", async () => {
     const user = userEvent.setup();
     vi.mocked(post).mockRejectedValue(new Error("could not read the account login in the runner"));
     const { usageInvalidated } = openWithCachedUsage();
@@ -74,6 +86,6 @@ describe("AccountLoginDialog — fechar depois do /login", () => {
 
     await user.keyboard("{Escape}");
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Could not check the Tech login. If the chat still says the login was lost, send a message: the first answer clears the warning."));
-    expect(usageInvalidated()).toEqual([true, true]);
+    expect(usageInvalidated()).toEqual([false, false]);
   });
 });
