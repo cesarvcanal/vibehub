@@ -406,6 +406,7 @@ export const XTerminal = React.forwardRef<XTerminalHandle, XTerminalProps>(funct
     //   zoom (Cmd/Ctrl +/−/0) — otherwise the BROWSER zooms and the fit goes with it;
     //   Shift/Alt+Enter — a newline in the prompt instead of a submit;
     //   Cmd+C with a selection — copy without sending ^C to the pty (Ctrl+C still interrupts).
+    const isMac = keyboardUtils.isMacPlatform(navigator.platform);
     const onKey = (event: KeyboardEvent): boolean => {
       const action = zoomActionFromKey(event);
       if (action) {
@@ -414,7 +415,7 @@ export const XTerminal = React.forwardRef<XTerminalHandle, XTerminalProps>(funct
         return false;
       }
 
-      if (keyboardUtils.isPasteShortcut(event)) return false;
+      if (keyboardUtils.isPasteShortcut(event, isMac)) return false;
 
       const sequence = shiftEnterSequence(event);
       if (sequence !== null) {

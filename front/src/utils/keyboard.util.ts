@@ -1,6 +1,10 @@
 export const keyboardUtils = {
-  isPasteShortcut(event: KeyboardEvent): boolean {
+  isMacPlatform(platform: string): boolean {
+    return /mac/i.test(platform);
+  },
+
+  isPasteShortcut(event: KeyboardEvent, isMac: boolean): boolean {
     const isV = event.key === "v" || event.key === "V";
-    return isV && event.ctrlKey && !event.metaKey && !event.altKey;
+    return !isMac && isV && event.ctrlKey && !event.metaKey && !event.altKey;
   },
 };

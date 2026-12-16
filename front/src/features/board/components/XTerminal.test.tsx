@@ -410,15 +410,19 @@ describe("XTerminal — colar", () => {
   it.each([
     ["Ctrl+V", { key: "v", ctrlKey: true }],
     ["Ctrl+Shift+V", { key: "V", ctrlKey: true, shiftKey: true }],
-  ])("%s cola pelo navegador em vez de mandar ^V ao terminal", async (_label, keys) => {
+  ])("%s cola pelo navegador em vez de mandar ^V ao terminal", (_label, keys) => {
+    vi.stubGlobal("navigator", { ...navigator, platform: "Win32" });
     render(<XTerminal wsPath="/api/accounts/tech/login-terminal" />);
-    const ws = await socket();
-    ws.accept();
     const event = new KeyboardEvent("keydown", { ...keys, cancelable: true });
 
     expect(term().keyHandler?.(event)).toBe(false);
     expect(event.defaultPrevented).toBe(false);
-    expect(ws.sent).not.toContain("\x16");
+  });
+
+  it("no Mac, Ctrl+V continua indo ao programa do terminal: quem cola é o Cmd+V", () => {
+    vi.stubGlobal("navigator", { ...navigator, platform: "MacIntel" });
+    render(<XTerminal wsPath="/api/accounts/tech/login-terminal" />);
+    expect(term().keyHandler?.(new KeyboardEvent("keydown", { key: "v", ctrlKey: true, cancelable: true }))).toBe(true);
   });
 
   it("o botão direito não seleciona a palavra, que a cópia automática poria por cima do código copiado", () => {
