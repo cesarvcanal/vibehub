@@ -42,7 +42,7 @@ import { PreviewChip, PreviewMenu } from "@/features/board/components/PreviewMen
 import { TerminalComposer } from "@/features/board/components/TerminalComposer";
 import { CardOutbox } from "@/features/board/components/CardOutbox";
 import { SdkQueueTray } from "@/features/board/components/SdkQueueTray";
-import { PrReviewBlocks } from "@/features/board/components/PrReviewBlock";
+import { PrReviewBlocks } from "@/features/review/components/PrReviewBlock.component";
 import { ReviewColumn } from "@/features/board/components/ReviewColumn";
 import { ReviewPanel } from "@/features/board/components/ReviewPanel";
 import { AnalysisPanel } from "@/features/board/components/AnalysisPanel";

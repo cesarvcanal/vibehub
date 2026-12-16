@@ -1,6 +1,6 @@
 import * as React from "react";
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { PrReviewBlock } from "@/features/board/components/PrReviewBlock";
+import { PrReviewBlock } from "@/features/review/components/PrReviewBlock.component";
 import { ReviewPanelView, type ReviewPanelViewProps } from "@/features/board/components/ReviewPanelView";
 import * as Panel from "@/features/board/components/ReviewPanelView.stories";
 import type { CardPr } from "@/api/types";
