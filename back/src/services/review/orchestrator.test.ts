@@ -26,7 +26,6 @@ import { writeInflightOwnerHeartbeat } from "../../testkit/inflightOwner.js";
 let dir = "";
 /** The order of what happened at the boundary: `actor:<user>:<card>`, `resume:<card>`, `send:<card>`. */
 const calls: string[] = [];
-const fleetRead = vi.fn<(cardId: string) => Promise<unknown[]>>(async () => []);
 let sendFailure: Error | null = null;
 const failingSend: { cardId: string | null; error: Error } = { cardId: null, error: new Error("paused") };
 const injected = {
@@ -129,10 +128,6 @@ async function load() {
     afterPrMerged: afterMerged,
     gateAtCommit: gateSpy,
     setPrPeople: prPeople,
-  }));
-  vi.doMock("../sdk/manager.js", async () => ({
-    ...(await vi.importActual<typeof import("../sdk/manager.js")>("../sdk/manager.js")),
-    readCardFleet: fleetRead,
   }));
   vi.doMock("./merge.js", async () => ({
     ...(await vi.importActual<typeof import("./merge.js")>("./merge.js")),
@@ -334,69 +329,6 @@ describe("iniciar a revisão", () => {
       origin: { kind: "system", name: "revisão de PR" },
     });
     expect(review.log.length).toBeGreaterThan(0);
-  });
-
-  it("a rodada entregue guarda a frota que a produziu, terminada, para o painel mostrar depois que o card do revisor dormir", async () => {
-    const o = await load();
-    const { review } = await started(o);
-    const run = {
-      runId: "wf_abc12", name: "vibehub-pr-analysis", phases: ["Revisão"], total: 2, done: 1, at: 5, finished: false,
-      agents: [
-        { id: "a01f", label: "revisão: correctness", phase: "Revisão", model: "claude-sonnet-5-5", status: "done", result: "{}", toolCount: 3 },
-        { id: "a02f", label: "juiz", phase: "Julgamento", model: "claude-opus-5-5", status: "running", toolCount: 0 },
-      ],
-    };
-    fleetRead.mockResolvedValueOnce([run]);
-    const after = await o.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [BLOCKER], headSha: SHA1, summary: "r1" });
-    expect(fleetRead).toHaveBeenCalledWith(review.reviewerCardId);
-    expect(after.fleet).toEqual([{
-      round: 1,
-      runs: [{
-        runId: "wf_abc12", name: "vibehub-pr-analysis", phases: ["Revisão"], total: 2, done: 1, at: 5, finished: true,
-        agents: [
-          { id: "a01f", label: "revisão: correctness", phase: "Revisão", model: "claude-sonnet-5-5", modelLabel: "Sonnet 5.5", status: "done", result: "{}" },
-          { id: "a02f", label: "juiz", phase: "Julgamento", model: "claude-opus-5-5", modelLabel: "Opus 5.5", status: "stopped" },
-        ],
-      }],
-    }]);
-  });
-
-  it("a frota gravada guarda só o que o histórico desenha, sem a atividade crua dos agentes", async () => {
-    const o = await load();
-    const { review } = await started(o);
-    fleetRead.mockResolvedValueOnce([{
-      runId: "wf_abc12", name: "vibehub-pr-analysis", phases: ["Revisão"], total: 1, done: 0, at: 5, startedAt: 1, finished: false,
-      agents: [{
-        id: "a01f", label: "revisão: correctness", phase: "Revisão", status: "running", toolCount: 7, toolCountPartial: true,
-        startedAt: 1, lastAt: 4, activity: { kind: "tool", tool: "Bash", target: "cat .env" },
-      }],
-    }]);
-    const after = await o.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [BLOCKER], headSha: SHA1, summary: "r1" });
-    expect(after.fleet?.[0]?.runs[0]?.agents[0]).toEqual({ id: "a01f", label: "revisão: correctness", phase: "Revisão", status: "stopped" });
-    expect(after.fleet?.[0]?.runs[0]).not.toHaveProperty("startedAt");
-  });
-
-  it("a execução já gravada numa rodada anterior não entra de novo na frota da rodada seguinte", async () => {
-    const o = await load();
-    const { author, review } = await started(o);
-    const runOf = (runId: string) => ({ runId, name: "vibehub-pr-analysis", phases: [], total: 0, done: 0, at: 1, finished: true, agents: [] });
-    fleetRead.mockResolvedValueOnce([runOf("wf_A")]);
-    await o.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [BLOCKER], headSha: SHA1, summary: "r1" });
-    await o.orch.submitAuthorResponse(author.id, { round: 1, items: [{ id: "f1", status: "fixed", commit: "c1", reply: "feito" }], headSha: SHA2 });
-    fleetRead.mockResolvedValueOnce([runOf("wf_B"), runOf("wf_A")]);
-    const after = await o.orch.submitReviewerRound(review.reviewerCardId, {
-      round: 2, findings: [], verdicts: [{ id: "f1", status: "fixed" }], headSha: SHA2, summary: "r2",
-    });
-    expect(after.fleet?.map((entry) => [entry.round, entry.runs.map((run) => run.runId)])).toEqual([[1, ["wf_A"]], [2, ["wf_B"]]]);
-  });
-
-  it("frota que não dá para ler não segura a rodada: ela é registrada sem o retrato", async () => {
-    const o = await load();
-    const { review } = await started(o);
-    fleetRead.mockRejectedValueOnce(new Error("runner down"));
-    const after = await o.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [BLOCKER], headSha: SHA1, summary: "r1" });
-    expect(after).toMatchObject({ phase: "fixing", lastSubmitRound: 1 });
-    expect(after.fleet).toBeUndefined();
   });
 
   it("os textos do revisor mandam chamar a ferramenta mesmo se o gh pr review falhar", async () => {

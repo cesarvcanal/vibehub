@@ -20,12 +20,10 @@ import {
   actionableForAuthor, MAX_ROUNDS, MERGE_GATE_AUTO_RETRIES, MERGE_GATE_NOT_RUN_RETRIES, mergeGateFailedOnReviewedSha, mergeGateSelfHealing, applyAuthorResponses, applyReviewerVerdicts, autoMergeEligible, cardsToConclude, waivedText, type ReviewOrders, blockingOpen, normalizeSubmittedFindings, pendingImprovements, pendingQuestions, roundOfMaxText,
   isOpen, isReviewClosed, phaseAfterReviewerRound, reopensOnNewHead, IMPASSE_ROUNDS, type HeadMovedCause, type HeadMovedFrom,
   type AuthorAnswerStatus, type Finding, type FindingStatus, type IgnoredAnswer, type IgnoredAnswerReason, type Review, type ReviewEvent, type ReviewEventItem,
-  fleetRunForReaders, type ReviewFleetRun, type SubmittedFinding, readDistinctHubCardId, readReviewNewsSince, type ReviewNews,
+  type SubmittedFinding, readDistinctHubCardId, readReviewNewsSince, type ReviewNews,
   type MergeGate, type MergeGateRetry,
 } from "./model.js";
 import { findActiveAnalysisCard } from "./analysisReport.js";
-import { readCardFleet } from "../sdk/manager.js";
-import { stopInFlight } from "../sdk/workflowProbe.js";
 import { INFLIGHT_OWNER, isInflightOwnerAlive } from "../sdk/inflight.js";
 import {
   activeReviewForPr, getReview, insertReview, listOpenReviews, listReviewsForCards, listReviewsWaitingUsageLimit, mutateReview, reviewByReviewerCard,
@@ -940,15 +938,6 @@ export async function startReview(input: {
 
 /* ------------------------------------------------------------------ revisor */
 
-async function readRoundFleet(review: Review): Promise<ReviewFleetRun[]> {
-  try {
-    return (await readCardFleet(review.reviewerCardId)).map((run) => ({ ...fleetRunForReaders({ ...run, agents: stopInFlight(run.agents) }), finished: true }));
-  } catch (err) {
-    logger.warn({ review: review.id, detail: (err as Error).message }, "PR review could not read the reviewer's fleet for the history");
-    return [];
-  }
-}
-
 /**
  * The reviewer's round (`vibehub_review_submit`). Only the review's reviewer card calls it; a round that is
  * not the current one, or already submitted, returns the review with no effect. Findings go through the model
@@ -984,15 +973,11 @@ export async function submitReviewerRound(
     );
   }
 
-  const [fleetRuns, githubReviewId] = await Promise.all([readRoundFleet(review), readGithubReviewId(review, headSha)]);
+  const githubReviewId = await readGithubReviewId(review, headSha);
   let landed = false as boolean;
   const after = await mutateReview(review.id, (r) => {
     // Again, inside the queue: another submit of the same round may have landed between the read and here.
     if (!fresh(r)) return;
-    const earlierRounds = (r.fleet ?? []).filter((entry) => entry.round !== r.round);
-    const recordedRunIds = new Set(earlierRounds.flatMap((entry) => entry.runs.map((run) => run.runId)));
-    const roundRuns = fleetRuns.filter((run) => !recordedRunIds.has(run.runId));
-    if (roundRuns.length > 0) r.fleet = [...earlierRounds, { round: r.round, runs: roundRuns }];
     // The AI's verdict never undoes a human. Accepted risk and human withdrawal are final: any verdict
     // on them is ignored. A human block (block/keep) is only protected from `dropped` (the AI does not
     // withdraw what a human ordered blocked); `open` and `fixed` count, because the reviewer has to be
