@@ -20,10 +20,14 @@ describe("listDecisionChoices — a caixa 'Sua decisão' no formato da pergunta 
     ]);
   });
 
-  it("dúvida com respostas cujo revisor recomenda deixar como está: só o deixar como está sai recomendado", () => {
+  it("dúvida com respostas cujo revisor recomenda deixar como está: o deixar como está vem primeiro e é o único recomendado", () => {
     const finding = doubt({ answerOptions: ["a", "b"], recommendation: { choice: "leave", reason: "custo alto" } });
-    expect(decisionChoicesRule.listDecisionChoices(finding, "pending").filter((choice) => choice.kind !== "comment" && choice.recommended))
-      .toEqual([{ key: "leave", kind: "decision", decision: "drop", recommended: true }]);
+    expect(decisionChoicesRule.listDecisionChoices(finding, "pending")).toEqual([
+      { key: "leave", kind: "decision", decision: "drop", recommended: true },
+      { key: "answer-0", kind: "answer", decision: "block", answer: "a", recommended: false },
+      { key: "answer-1", kind: "answer", decision: "block", answer: "b", recommended: false },
+      { key: "comment", kind: "comment", decision: "block" },
+    ]);
   });
 
   it.each([
@@ -75,5 +79,28 @@ describe("listSuggestionChoices — corrigir ou deixar como está, sem comentár
     ["antiga, sem recomendação", undefined, [{ key: "fix", recommended: false }, { key: "leave", recommended: false }]],
   ] as const)("sugestão que %s", (_case, recommendation, expected) => {
     expect(decisionChoicesRule.listSuggestionChoices(suggestion({ recommendation }))).toEqual(expected);
+  });
+});
+
+describe("followSuggestionRecommendations — 'Seguir as recomendações e enviar'", () => {
+  const suggestion = (id: string, recommendation?: Finding["recommendation"]): Finding => ({
+    id, severity: "suggestion", title: id, status: "open", introducedInRound: 1, recommendation,
+  });
+
+  it("sem escolha da pessoa, a recomendação decide: corrigir pede ao autor, deixar como está tira da lista", () => {
+    const suggestions = [suggestion("s-fix", { choice: "fix", reason: "r" }), suggestion("s-leave", { choice: "leave", reason: "r" })];
+    expect(decisionChoicesRule.followSuggestionRecommendations(suggestions, new Map())).toEqual({ apply: ["s-fix"], skip: ["s-leave"] });
+  });
+
+  it("a escolha da pessoa vence a recomendação", () => {
+    const suggestions = [suggestion("s1", { choice: "fix", reason: "r" }), suggestion("s2", { choice: "leave", reason: "r" })];
+    const picks = new Map([["s1", "leave"], ["s2", "fix"]] as const);
+    expect(decisionChoicesRule.followSuggestionRecommendations(suggestions, picks)).toEqual({ apply: ["s2"], skip: ["s1"] });
+  });
+
+  it("sugestão antiga, sem escolha nem recomendação, fica de fora e continua aberta", () => {
+    const suggestions = [suggestion("s-old"), suggestion("s-old-picked")];
+    const picks = new Map([["s-old-picked", "fix"]] as const);
+    expect(decisionChoicesRule.followSuggestionRecommendations(suggestions, picks)).toEqual({ apply: ["s-old-picked"], skip: [] });
   });
 });

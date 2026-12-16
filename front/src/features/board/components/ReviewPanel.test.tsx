@@ -1174,7 +1174,9 @@ describe("ReviewPanel — merge", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     merging = false;
     // An open suggestion: the merger decides while waiting for the merge.
-    const withSuggestion = review({ phase: "ready", findings: [finding({ severity: "suggestion", title: "renomear" })] });
+    const withSuggestion = review({
+      phase: "ready", findings: [finding({ severity: "suggestion", title: "renomear", recommendation: { choice: "fix", reason: "nome claro" } })],
+    });
     post.mockImplementation(async (url: string) => {
       if (url.endsWith("/merge")) throw failure(409, { error: "merge já em andamento", reason: "merging" });
       return { review: current };
@@ -1189,7 +1191,7 @@ describe("ReviewPanel — merge", () => {
     expect(await screen.findByText(/O merge já está em andamento/)).toBeInTheDocument();
 
     await user.click(screen.getByRole("tab", { name: /Achados/ }));
-    await user.click(screen.getByRole("button", { name: /Corrigir todas e enviar/ }));
+    await user.click(screen.getByRole("button", { name: /Seguir as recomendações e enviar/ }));
     await waitFor(() => expect(post).toHaveBeenCalledWith("/reviews/r1/suggestions", expect.anything()));
     await tick(3_100);
 
@@ -1481,7 +1483,7 @@ describe("ReviewPanel — dúvidas e impasse", () => {
       "Corrigir", "Deixar como está", "Outra: comente",
     ]);
     // each choice says what it does
-    expect(within(card).getByText("A IA do autor faz o que está acima e o revisor confere.")).toBeInTheDocument();
+    expect(within(card).getByText("A IA do autor corrige e o revisor confere.")).toBeInTheDocument();
     // without a choice, it does not confirm
     expect(within(card).getByRole("button", { name: "Confirmar decisão" })).toBeDisabled();
     cleanup();
@@ -1742,7 +1744,8 @@ describe("ReviewPanel — dúvidas e impasse", () => {
     expect(within(card).getAllByText("src/a.ts:9")).toHaveLength(2);
     expect(within(card).getByText(/^Por quê:/).parentElement).toHaveTextContent("Por quê: cenário src/a.ts:9soma de centavos perde precisão");
     expect(within(card).getByText(/^O que está acontecendo:/).parentElement).toHaveTextContent("O que está acontecendo: O total do pedido sai com centavos a menos.");
-    expect(within(card).getByText(/^Como resolver:/).parentElement).toHaveTextContent("Como resolver: trocar por Decimal");
+    expect(within(card).getByText(/^O que a IA vai fazer se você mandar corrigir:/).parentElement)
+      .toHaveTextContent("O que a IA vai fazer se você mandar corrigir: trocar por Decimal");
   });
 
   it("achado que espera uma pessoa diz o que a IA vai fazer, a recomendação com o motivo e se é fora do que o PR mudou", async () => {
@@ -1778,14 +1781,14 @@ describe("ReviewPanel — dúvidas e impasse", () => {
     await openFindingsTab();
     const card = cardOf("O cálculo está certo?");
     expect(within(card).queryByText("O que está acontecendo")).toBeNull();
-    expect(within(card).queryByText("Como resolver")).toBeNull();
+    expect(within(card).queryByText("O que a IA vai fazer se você mandar corrigir")).toBeNull();
   });
 });
 
 describe("ReviewPanel — sugestões: corrigir ou deixar como está", () => {
   const suggestions = [
-    finding({ id: "s1", severity: "suggestion", title: "Renomear pump" }),
-    finding({ id: "s2", severity: "suggestion", title: "Extrair helper" }),
+    finding({ id: "s1", severity: "suggestion", title: "Renomear pump", recommendation: { choice: "fix", reason: "nome diz o que faz" } }),
+    finding({ id: "s2", severity: "suggestion", title: "Extrair helper", recommendation: { choice: "fix", reason: "tira a repetição" } }),
     finding({ id: "s3", severity: "suggestion", title: "Já feita", status: "fixed" }),
   ];
   const choices = (title: string) => screen.getByRole("radiogroup", { name: `O que fazer com: ${title}` });
@@ -1796,7 +1799,7 @@ describe("ReviewPanel — sugestões: corrigir ou deixar como está", () => {
     await userEvent.click(screen.getByRole("tab", { name: /Achados/ }));
     // only the open ones have a choice
     expect(screen.getAllByRole("radiogroup", { name: /O que fazer com/ })).toHaveLength(2);
-    expect(within(choices("Renomear pump")).getByText("A IA do autor faz o que está acima e o revisor confere.")).toBeInTheDocument();
+    expect(within(choices("Renomear pump")).getByText("A IA do autor corrige e o revisor confere.")).toBeInTheDocument();
     expect(within(choices("Renomear pump")).getByText("Sai da lista; o PR segue sem essa mudança.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Escolha corrigir ou deixar como está" })).toBeDisabled();
 
@@ -1808,7 +1811,21 @@ describe("ReviewPanel — sugestões: corrigir ou deixar como está", () => {
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Enviado: 1 pro autor corrigir, 1 fora da lista"));
   });
 
-  it("clicar de novo na mesma escolha desfaz; 'Corrigir todas e enviar' manda todas as em aberto num clique", async () => {
+  it("'Seguir as recomendações e enviar' manda num clique a recomendada para corrigir ao autor e tira da lista a recomendada para deixar como está", async () => {
+    open("aut", review({
+      phase: "ready",
+      findings: [
+        finding({ id: "s-leave", severity: "suggestion", title: "Validação repetida", recommendation: { choice: "leave", reason: "custo limitado" } }),
+        finding({ id: "s-fix", severity: "suggestion", title: "Login sem limite", recommendation: { choice: "fix", reason: "brecha real" } }),
+      ],
+    }));
+    await loaded();
+    await userEvent.click(screen.getByRole("tab", { name: /Achados/ }));
+    await userEvent.click(screen.getByRole("button", { name: "Seguir as recomendações e enviar (2)" }));
+    expect(post).toHaveBeenLastCalledWith("/reviews/r1/suggestions", { apply: ["s-fix"], skip: ["s-leave"] });
+  });
+
+  it("clicar de novo na mesma escolha desfaz; 'Seguir as recomendações e enviar' manda todas as em aberto num clique", async () => {
     open("aut", review({ phase: "ready", findings: suggestions }));
     await loaded();
     await userEvent.click(screen.getByRole("tab", { name: /Achados/ }));
@@ -1816,17 +1833,17 @@ describe("ReviewPanel — sugestões: corrigir ou deixar como está", () => {
     await userEvent.click(skip);
     await userEvent.click(skip);
     expect(skip).toHaveAttribute("aria-checked", "false");
-    await userEvent.click(screen.getByRole("button", { name: "Corrigir todas e enviar (2)" }));
+    await userEvent.click(screen.getByRole("button", { name: "Seguir as recomendações e enviar (2)" }));
     expect(post).toHaveBeenLastCalledWith("/reviews/r1/suggestions", { apply: ["s1", "s2"], skip: [] });
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Enviado: 2 pro autor corrigir, 0 fora da lista"));
   });
 
-  it("'Corrigir todas e enviar' respeita as marcadas como 'Deixar como está'", async () => {
+  it("'Seguir as recomendações e enviar' respeita a escolha da pessoa no lugar da recomendação", async () => {
     open("aut", review({ phase: "ready", findings: suggestions }));
     await loaded();
     await userEvent.click(screen.getByRole("tab", { name: /Achados/ }));
     await userEvent.click(within(choices("Renomear pump")).getByRole("radio", { name: /Deixar como está/ }));
-    await userEvent.click(screen.getByRole("button", { name: "Corrigir todas e enviar (1)" }));
+    await userEvent.click(screen.getByRole("button", { name: "Seguir as recomendações e enviar (2)" }));
     expect(post).toHaveBeenLastCalledWith("/reviews/r1/suggestions", { apply: ["s2"], skip: ["s1"] });
   });
 
@@ -1842,7 +1859,7 @@ describe("ReviewPanel — sugestões: corrigir ou deixar como está", () => {
     expect(within(card).getByTestId("finding-requested")).toHaveTextContent("pedida ao autor por mussa");
     expect(within(card).getByTestId("finding-requested")).toHaveAttribute("title", "Pedida em 31/12/1969 21:00 (horário de Brasília)");
     expect(screen.queryByRole("radiogroup", { name: "O que fazer com: Renomear pump" })).toBeNull();
-    await userEvent.click(screen.getByRole("button", { name: "Corrigir todas e enviar (1)" }));
+    await userEvent.click(screen.getByRole("button", { name: "Seguir as recomendações e enviar (1)" }));
     expect(post).toHaveBeenLastCalledWith("/reviews/r1/suggestions", { apply: ["s2"], skip: [] });
   });
 
@@ -1869,18 +1886,17 @@ describe("ReviewPanel — sugestões: corrigir ou deixar como está", () => {
     await loaded();
     await userEvent.click(screen.getByRole("tab", { name: /Achados/ }));
     await userEvent.click(within(choices("Renomear pump")).getByRole("radio", { name: /Deixar como está/ }));
-    await userEvent.click(screen.getByRole("button", { name: "Corrigir todas e enviar (1)" }));
+    await userEvent.click(screen.getByRole("button", { name: "Seguir as recomendações e enviar (2)" }));
     await waitFor(() => expect(toast.error).toHaveBeenCalled());
     expect(within(choices("Renomear pump")).getByRole("radio", { name: /Deixar como está/ })).toHaveAttribute("aria-checked", "true");
   });
 
-  it("com todas marcadas 'Deixar como está', 'Corrigir todas e enviar' fica desligado", async () => {
-    open("aut", review({ phase: "ready", findings: suggestions }));
+  it("sugestões antigas, sem recomendação nem escolha, deixam 'Seguir as recomendações e enviar' desligado", async () => {
+    const oldSuggestions = suggestions.map(({ recommendation: _recommendation, ...rest }) => rest);
+    open("aut", review({ phase: "ready", findings: oldSuggestions }));
     await loaded();
     await userEvent.click(screen.getByRole("tab", { name: /Achados/ }));
-    await userEvent.click(within(choices("Renomear pump")).getByRole("radio", { name: /Deixar como está/ }));
-    await userEvent.click(within(choices("Extrair helper")).getByRole("radio", { name: /Deixar como está/ }));
-    expect(screen.getByRole("button", { name: "Corrigir todas e enviar (0)" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Seguir as recomendações e enviar (0)" })).toBeDisabled();
   });
 
   it("quem não tem papel na revisão, ou revisão encerrada, não escolhe", async () => {

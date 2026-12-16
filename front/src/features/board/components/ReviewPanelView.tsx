@@ -408,13 +408,12 @@ function FindingsList({
   onDecideSuggestions: (choice: { apply: string[]; skip: string[] }, done: () => void) => void;
 }) {
   const t = useT();
-  // What the person chose for each open suggestion: do it (the author applies it) or not (it leaves
-  // the list). One confirm sends both. A suggestion that stops being open drops out of the choice.
   const [choices, setChoices] = React.useState<Map<string, FindingRecommendation>>(() => new Map());
   // An open suggestion already sent to the author is not a choice any more: it waits for the author.
-  const openSuggestions = review.findings
-    .filter(suggestionAwaitsChoice)
-    .map((finding) => finding.id);
+  const openSuggestionFindings = review.findings.filter(suggestionAwaitsChoice);
+  const openSuggestions = openSuggestionFindings.map((finding) => finding.id);
+  const followedRecommendations = decisionChoicesRule.followSuggestionRecommendations(openSuggestionFindings, choices);
+  const followedCount = followedRecommendations.apply.length + followedRecommendations.skip.length;
   const chosen = (choice: FindingRecommendation) => openSuggestions.filter((id) => choices.get(id) === choice);
   const apply = chosen("fix");
   const skip = chosen("leave");
@@ -487,12 +486,12 @@ function FindingsList({
                   size="sm"
                   variant="outline"
                   className="h-7 px-2.5 text-xs"
-                  disabled={busy || openSuggestions.length === skip.length}
+                  disabled={busy || followedCount === 0}
                   onClick={() => {
-                    onDecideSuggestions({ apply: openSuggestions.filter((id) => !skip.includes(id)), skip }, () => setChoices(new Map()));
+                    onDecideSuggestions(followedRecommendations, () => setChoices(new Map()));
                   }}
                 >
-                  {t("review.suggestions.allApply", { n: openSuggestions.length - skip.length })}
+                  {t("review.suggestions.followRecommendations", { n: followedCount })}
                 </Button>
               </div>
             ) : null}
@@ -601,7 +600,6 @@ function FindingCard({
   const closed = !findingIsOpen(f);
   const choices = decisionChoicesRule.listDecisionChoices(f, standing);
   const deciding = choices.length > 0;
-  const fixWaitsOnPerson = f.recommendation !== undefined;
   const severityTone = FINDING_SEVERITY_TONE[f.severity];
 
   return (
@@ -658,7 +656,7 @@ function FindingCard({
       ) : null}
       {f.humanDecision === "keep" && !closed ? <p className="text-[11px] text-amber-300">{t("review.finding.kept")}</p> : null}
       {f.problem ? <FindingText label={t("review.finding.whatHappens")}>{f.problem}</FindingText> : null}
-      {f.fix ? <FindingText label={t(fixWaitsOnPerson ? "review.finding.whatAiDoes" : "review.finding.fix")}>{f.fix}</FindingText> : null}
+      {f.fix ? <FindingText label={t("review.finding.whatAiDoes")}>{f.fix}</FindingText> : null}
       {f.recommendation ? (
         <p className="break-words text-xs leading-relaxed text-muted-foreground">{decisionChoiceTextMapper.recommendationLine(f.recommendation, t)}</p>
       ) : null}

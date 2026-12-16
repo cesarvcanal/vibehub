@@ -26,7 +26,20 @@ export const decisionChoicesRule = {
       { key: `answer-${index}`, kind: "answer", decision: "block", answer, recommended: index === 0 && !reviewerRecommendsLeaving }
     ));
     const leave = fixOrLeave.filter((choice) => choice.key === "leave");
-    return [...answers, ...leave, comment];
+    return reviewerRecommendsLeaving ? [...leave, ...answers, comment] : [...answers, ...leave, comment];
+  },
+
+  followSuggestionRecommendations(
+    suggestions: Finding[], picks: ReadonlyMap<string, FindingRecommendation>,
+  ): { apply: string[]; skip: string[] } {
+    const followed = suggestions.map((suggestion) => ({
+      findingId: suggestion.id,
+      choice: picks.get(suggestion.id) ?? suggestion.recommendation?.choice,
+    }));
+    return {
+      apply: followed.filter((entry) => entry.choice === "fix").map((entry) => entry.findingId),
+      skip: followed.filter((entry) => entry.choice === "leave").map((entry) => entry.findingId),
+    };
   },
 
   listSuggestionChoices(finding: Finding): SuggestionChoice[] {

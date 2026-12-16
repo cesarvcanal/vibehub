@@ -12,6 +12,7 @@ import { chatDecisionsRule } from "@/features/review/rules/chatDecisions.rule";
 import { DECISION_ANSWER_MAX_CHARS } from "@/features/review/rules/decisionChoices.rule";
 import { decisionChoiceTextMapper } from "@/features/review/mappers/decisionChoiceText.mapper";
 import type { ChatAnswers, ChatDecision } from "@/features/review/types/chatDecision";
+import type { DecisionChoice, SuggestionChoice } from "@/features/review/types/decisionChoice";
 import { useT } from "@/i18n";
 import { apiErrorMessage } from "@/lib/apiError";
 import { useAuth } from "@/providers/auth";
@@ -125,9 +126,12 @@ function ChatDecisionQuestion({ item, canAnswer, picked, comment, onPick, onComm
 }) {
   const t = useT();
   const { finding } = item;
-  const options = item.kind === "decision"
-    ? item.choices.map((choice) => ({ key: choice.key, label: decisionChoiceTextMapper.decisionChoiceTitle(choice, t), isComment: choice.kind === "comment" }))
-    : item.choices.map((choice) => ({ key: choice.key, label: decisionChoiceTextMapper.decisionChoiceTitle(choice, t), isComment: false }));
+  const choices: (DecisionChoice | SuggestionChoice)[] = item.choices;
+  const options = choices.map((choice) => ({
+    key: choice.key,
+    label: decisionChoiceTextMapper.decisionChoiceTitle(choice, t),
+    isComment: "kind" in choice && choice.kind === "comment",
+  }));
   const hasLongAnswers = item.kind === "decision" && item.choices.some((choice) => choice.kind === "answer");
   const commentPicked = options.some((option) => option.isComment && option.key === picked);
 
