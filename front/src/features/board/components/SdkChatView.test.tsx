@@ -10,6 +10,7 @@ import { renderApp } from "@/test/render";
 import { MOBILE_QUERY } from "@/lib/useIsMobile";
 import type { SdkEvent, SdkRow } from "@/features/board/lib/sdkChat";
 import { resetLanguage, setLanguage } from "@/i18n";
+import { CLOCK_SKEW_TOLERANCE_MS } from "@/features/board/lib/peerQuestionDraft";
 import { resetReasoningTranslatorForTesting } from "@/features/board/lib/reasoningTranslation";
 import { get } from "@/lib/api";
 import { LinkifiedText, Markdown } from "@/features/board/components/ChatView";
@@ -4513,22 +4514,15 @@ describe("SdkChatView — quem escreve e quem está digitando", () => {
         expect(clicked()).toHaveAttribute("aria-pressed", "true");
       });
 
-      it("com os relógios certos, a demora da rede não faz a marcação de outro aparelho desfazer o clique feito depois aqui", async () => {
+      it.each([
+        { case: "a demora da rede", arrivalDelayMs: 400 },
+        { case: "a chegada muito depois da abertura do chat", arrivalDelayMs: CLOCK_SKEW_TOLERANCE_MS + 3_000 },
+      ])("com os relógios certos, $case não faz a marcação de outro aparelho desfazer o clique feito depois aqui", async ({ arrivalDelayMs }) => {
         vi.useFakeTimers({ toFake: ["Date"] });
         vi.setSystemTime(FIXED_NOW_MS);
         const ws = await openCard(FIXED_NOW_MS);
         await userEvent.click(clicked());
-        vi.setSystemTime(FIXED_NOW_MS + 400);
-        ws.deliver(fromPhone(FIXED_NOW_MS - 200));
-        expect(clicked()).toHaveAttribute("aria-pressed", "true");
-      });
-
-      it("com os relógios certos, a marcação de outro aparelho que chega muito depois da abertura não desfaz o clique feito depois aqui", async () => {
-        vi.useFakeTimers({ toFake: ["Date"] });
-        vi.setSystemTime(FIXED_NOW_MS);
-        const ws = await openCard(FIXED_NOW_MS);
-        await userEvent.click(clicked());
-        vi.setSystemTime(FIXED_NOW_MS + 8_000);
+        vi.setSystemTime(FIXED_NOW_MS + arrivalDelayMs);
         ws.deliver(fromPhone(FIXED_NOW_MS - 200));
         expect(clicked()).toHaveAttribute("aria-pressed", "true");
       });
