@@ -135,11 +135,6 @@ describe("entrada da vibehub_analysis_report", () => {
     expect(parsed.dimensions.map((dimension) => dimension.key)).toEqual(["codeReview", "simplify"]);
     expect(parsed).not.toHaveProperty("refutedCount");
   });
-  it("dimensão da frota antiga é recusada num relatório novo", () => {
-    const parsed = analysisReportInput.safeParse({ ...base, dimensions: [{ key: "security", status: "ran" }] });
-    expect(parsed.success).toBe(false);
-    expect(JSON.stringify(parsed.error?.issues.map((issue) => issue.path))).toContain("key");
-  });
   it("achado herdado de uma análise antiga volta com a dimensão que ela gravou: o done reenvia o achado como está", () => {
     const inherited = { ...blocking, id: "r1-f1", fromRound: 1, dimension: "security" };
     expect(analysisReportInput.parse({ ...base, stage: "done", findings: [inherited] }).findings[0]).toMatchObject({ dimension: "security" });

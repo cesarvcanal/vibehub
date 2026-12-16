@@ -222,12 +222,13 @@ const analysisReportFields = z.object({
   stage: z.enum(ANALYSIS_STAGES),
   summary: z.string().min(1).max(1000),
   dimensions: z.array(z.object({
-    key: z.enum(ANALYSIS_DIMENSIONS),
+    key: z.enum([...ANALYSIS_DIMENSIONS, ...LEGACY_ANALYSIS_DIMENSIONS])
+      .describe("codeReview and simplify; the done of an analysis whose analysed has the old keys resends them as saved"),
     status: z.enum(DIMENSION_RUN_STATUSES),
     reason: z.string().max(500).optional(),
     unverifiedCount: z.number().int().min(1).optional()
       .describe("findings the fleet did not check (above the cap or without a verdict), exactly as the fleet returned it"),
-  })).max(ANALYSIS_DIMENSIONS.length),
+  })).max(LEGACY_ANALYSIS_DIMENSIONS.length),
   findings: z.array(analysisFinding).max(100),
   refutedCount: z.number().int().min(0).optional(),
   unavailableReason: z.string().max(1000).optional(),

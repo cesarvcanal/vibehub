@@ -2,7 +2,7 @@ import { describe, it, expect, onTestFinished, vi } from "vitest";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ANALYSIS_DIMENSIONS, analysisVerdict } from "./analysisModel.js";
+import { ANALYSIS_DIMENSIONS, LEGACY_ANALYSIS_DIMENSIONS, analysisVerdict, type AnalysisReport } from "./analysisModel.js";
 import type { AnalysisReportInput } from "./analysisReport.js";
 
 vi.setConfig({ testTimeout: 30_000 });
@@ -41,6 +41,21 @@ const input = (over: Partial<AnalysisReportInput> = {}): AnalysisReportInput => 
   dimensions: [{ key: "codeReview", status: "ran" }], findings: [],
   ...(over.stage === "done" ? { deliveredSha: DELIVERED_SHA } : {}), ...over,
 });
+
+async function parseToolInput(toolArguments: Record<string, unknown>): Promise<AnalysisReportInput> {
+  const { analysisReportInput } = await import("../../mcp/tools.js");
+  const { card: _card, ...parsed } = analysisReportInput.parse({ card: "card-da-ferramenta", ...toolArguments });
+  return parsed;
+}
+
+async function saveAnalysedBeforeDeploy(
+  store: typeof import("./analysisStore.js"), cardId: string, recorded: Pick<AnalysisReport, "dimensions" | "findings">,
+): Promise<void> {
+  const report: AnalysisReport = {
+    cardId, prUrl: PR.url, prNumber: PR.number, analysedSha: SHA, stage: "analysed", summary: "s", refutedCount: 2, updatedAt: 1, ...recorded,
+  };
+  await store.saveAnalysis(cardId, () => ({ report, archiveCurrent: false }));
+}
 
 const blockingFinding = {
   id: "f1", severity: "blocking" as const, title: "t", problem: "p", fix: "x", dimension: "codeReview" as const, status: "open" as const,
@@ -175,12 +190,50 @@ describe("relatório da análise pela ferramenta do card", () => {
   });
 
   it("done de uma análise começada com as dimensões antigas que troca o estado de uma delas é recusado", async () => {
-    const { analysisCard, reportService } = await load();
+    const { analysisCard, reportService, store } = await load();
     const legacyDimensions = [{ key: "correctness" as const, status: "ran" as const }, { key: "security" as const, status: "not_run" as const, reason: "sem resposta" }];
-    await reportService.recordAnalysisReport(analysisCard.id, input({ dimensions: legacyDimensions }));
+    await saveAnalysedBeforeDeploy(store, analysisCard.id, { dimensions: legacyDimensions, findings: [] });
     const securitySkipped = [legacyDimensions[0]!, { key: "security" as const, status: "skipped" as const, reason: "x" }];
     await expect(reportService.recordAnalysisReport(analysisCard.id, input({ stage: "done", dimensions: securitySkipped })))
       .rejects.toThrow(/dimensão security/);
+  });
+
+  it("análise com o analysed das 6 dimensões antigas, gravado antes do deploy, fecha o done com as mesmas dimensões", async () => {
+    const { analysisCard, reportService, store } = await load();
+    const legacyDimensions = LEGACY_ANALYSIS_DIMENSIONS.map((key) => ({ key, status: "ran" as const }));
+    const legacyFinding = { ...blockingFinding, dimension: "security" as const };
+    await saveAnalysedBeforeDeploy(store, analysisCard.id, { dimensions: legacyDimensions, findings: [legacyFinding] });
+    const done = await parseToolInput({
+      headSha: SHA, stage: "done", deliveredSha: DELIVERED_SHA, summary: "s", refutedCount: 2,
+      dimensions: legacyDimensions, findings: [{ ...legacyFinding, scope: "pr", status: "fixed", commit: "abc1234" }],
+    });
+    await reportService.recordAnalysisReport(analysisCard.id, done);
+    const saved = (await store.getAnalysis(analysisCard.id))!;
+    expect(saved.stage).toBe("done");
+    expect(analysisVerdict(saved)).toBe("apt");
+  });
+
+  it.each([["analysed", {}], ["fleet_unavailable", { unavailableReason: "CLI antigo" }]] as const)(
+    "%s novo com dimensão antiga é recusado, e nada é gravado",
+    async (stage, over) => {
+      const { analysisCard, reportService, store } = await load();
+      const report = async () => await reportService.recordAnalysisReport(
+        analysisCard.id,
+        await parseToolInput({ headSha: SHA, stage, summary: "s", dimensions: [{ key: "security", status: "ran" }], findings: [], ...over }),
+      );
+      await expect(report()).rejects.toThrow(/dimensão security.*codeReview e simplify/);
+      expect(await store.getAnalysis(analysisCard.id)).toBeUndefined();
+    },
+  );
+
+  it("achado novo com dimensão antiga num analysed novo é recusado: ele não apareceria sob nenhuma fonte", async () => {
+    const { analysisCard, reportService, store } = await load();
+    const analysed = await parseToolInput({
+      headSha: SHA, stage: "analysed", summary: "s", dimensions: [{ key: "codeReview", status: "ran" }],
+      findings: [{ ...blockingFinding, dimension: "security", scope: "pr" }],
+    });
+    await expect(reportService.recordAnalysisReport(analysisCard.id, analysed)).rejects.toThrow(/achado f1.*security/);
+    expect(await store.getAnalysis(analysisCard.id)).toBeUndefined();
   });
 
   it("analysed sem a contagem de derrubados avisa no card só os achados confirmados", async () => {

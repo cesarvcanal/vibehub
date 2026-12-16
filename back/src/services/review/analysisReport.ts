@@ -1,7 +1,7 @@
 import { getCard, openAnalysisCards, updateCard, type Card, type CardPr } from "../board/registry.js";
 import { recordMessage } from "../events/cardEvents.js";
 import {
-  reportRound, type AnalysisFinding, type AnalysisReport, type AnalysisRoundRequest, type AnalysisStage,
+  ANALYSIS_DIMENSIONS, expectedDimensions, reportRound, type AnalysisDimension, type AnalysisFinding, type AnalysisReport, type AnalysisRoundRequest, type AnalysisStage,
   type DimensionRun,
 } from "./analysisModel.js";
 import { clearAnalysisRoundRequest, getAnalysis, saveAnalysis } from "./analysisStore.js";
@@ -54,6 +54,21 @@ function findChangedFromSavedReport(saved: AnalysisReport, report: AnalysisRepor
     })
     .map((key) => `dimensão ${key}`);
   return [...changedFindings, ...addedFindings, ...changedDimensions];
+}
+
+function assertRecordsCurrentSources(report: AnalysisReport): void {
+  if (report.stage === "done") return;
+  const legacyRun = report.dimensions.find((run) => !(ANALYSIS_DIMENSIONS as readonly AnalysisDimension[]).includes(run.key));
+  if (legacyRun) {
+    throw new Error(`dimensão ${legacyRun.key} é da frota antiga: o ${report.stage} registra só as fontes codeReview e simplify`);
+  }
+  const sources = expectedDimensions(report);
+  const foundOutsideSources = report.findings.find((finding) => finding.fromRound === undefined && !sources.includes(finding.dimension));
+  if (foundOutsideSources) {
+    throw new Error(
+      `achado ${foundOutsideSources.id} com dimensão ${foundOutsideSources.dimension}: um achado desta rodada vem de ${sources.join(" ou ")}`,
+    );
+  }
 }
 
 class FleetDidNotRunError extends Error {}
@@ -194,6 +209,7 @@ export async function recordAnalysisReport(cardId: string, input: AnalysisReport
     ...(input.stage === "done" && input.deliveredSha ? { deliveredSha: input.deliveredSha.toLowerCase() } : {}),
     updatedAt: Date.now(),
   };
+  assertRecordsCurrentSources(report);
   const stored = await saveAnalysisInRound(report);
   if (stored.stage === "fleet_unavailable") await updateCard(cardId, { column: "done" });
   await recordMessage({
