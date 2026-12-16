@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
 import { act, cleanup, configure, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderApp, setupState } from "@/test/render";
-import { PrReviewBlock, PrReviewBlocks } from "./PrReviewBlock";
+import { PrReviewBlock, PrReviewBlocks } from "@/features/review/components/PrReviewBlock.component";
 import { LANGUAGE_KEY, setLanguage } from "@/i18n";
 import {
   ANALYSIS_DIMENSIONS, type AnalysisReadModel, type CardAnalysisResponse, type CardPr, type Review, type ReviewResponse, type ReviewSummary,
