@@ -2265,7 +2265,7 @@ export interface AttachOpts {
  */
 export function attachSocket(
   session: DriverSession, socket: WebSocket, origin?: MessageOrigin, opts: AttachOpts = {},
-): (raw: string) => void {
+): (raw: string, receivedAt: number) => void {
   // A socket that is no longer OPEN already fired (or is about to fire) its `close` — before the
   // listener below exists. Attached, it would never be detached: `sockets` never empties, the idle
   // stop never arms, `isCardChatInUse` vetoes the hibernation forever and the ping interval leaks.
@@ -2398,9 +2398,8 @@ export function attachSocket(
     const at = asInstant(draft.at + (deviceClock.offset ?? 0));
     return at === undefined ? undefined : Math.min(at, receivedAt);
   };
-  const noteDraft = (draft: QuestionDraft): void => {
+  const noteDraft = (draft: QuestionDraft, receivedAt: number): void => {
     if (!origin || draft.id === "") return;
-    const receivedAt = Date.now();
     if (deviceClock.offset === null && draft.sentAt !== undefined) deviceClock.offset = measureClockOffset(draft.sentAt, receivedAt);
     const at = draftAtOnServerClock(draft, receivedAt);
     const empty = isEmptyQuestionDraft(draft);
@@ -2472,7 +2471,7 @@ export function attachSocket(
   /** The tail of this socket's held frames; null = nothing held, frames go straight through. */
   let held: Promise<void> | null = null;
 
-  const funnel = (text: string): void => {
+  const funnel = (text: string, receivedAt: number): void => {
     const typing = parseTypingFrame(text);
     if (typing !== null) {
       noteTyping(typing);
@@ -2490,7 +2489,7 @@ export function attachSocket(
     }
     const draft = parseQuestionDraftFrame(text);
     if (draft !== null) {
-      noteDraft(draft);
+      noteDraft(draft, receivedAt);
       return;
     }
     // A workflow subagent's feed: on demand, only for this tab — neither driver nor history.
@@ -2521,7 +2520,7 @@ export function attachSocket(
       if (held === next) held = null;
     });
   };
-  socket.on("message", (raw: Buffer) => funnel(raw.toString()));
+  socket.on("message", (raw: Buffer) => funnel(raw.toString(), Date.now()));
 
   const detach = (): void => {
     clearInterval(keepalive);

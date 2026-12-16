@@ -3608,7 +3608,7 @@ describe("attachSocket — beforeTurn segura a mensagem até a identidade aterri
     const feed = attachSocket(session, s1 as never, undefined, {
       beforeTurn: (raw) => (raw.includes("primeira") ? identity : undefined),
     });
-    feed(`{"type":"user","text":"primeira"}`);
+    feed(`{"type":"user","text":"primeira"}`, Date.now());
     s1.emit("message", Buffer.from(`{"type":"user","text":"segunda"}`));
     landed();
     await new Promise((r) => setTimeout(r, 20));

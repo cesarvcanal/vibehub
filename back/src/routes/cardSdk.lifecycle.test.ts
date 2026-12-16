@@ -93,6 +93,11 @@ vi.mock("../services/sdk/history.js", async (importOriginal) => {
     onExternalMessage: () => { h.externalSubscriptions += 1; return () => { h.externalSubscriptions -= 1; }; },
   };
 });
+vi.mock("../services/sdk/questionDrafts.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../services/sdk/questionDrafts.js")>()),
+  loadQuestionDrafts: () => Promise.resolve(new Map()),
+  saveQuestionDrafts: () => Promise.resolve(),
+}));
 vi.mock("../services/chat/provenance.js", async (importOriginal) => ({
   originOfUser: (await importOriginal<typeof import("../services/chat/provenance.js")>()).originOfUser,
   primeProvenance: () => Promise.resolve(),
@@ -243,6 +248,33 @@ describe("/api/cards/:id/sdk — a hora do servidor", () => {
     expect(frames[0]?.type).toBe("server_clock");
     expect(frames[0]?.sentAt).toBeGreaterThanOrEqual(before);
     expect(frames.findIndex((frame) => frame.text === "conversa antiga")).toBeGreaterThan(0);
+  });
+});
+
+describe("/api/cards/:id/sdk — o rascunho guardado durante o setup", () => {
+  afterEach(() => { vi.useRealTimers(); });
+
+  it("com os relógios certos, o setup demorado não vira diferença de relógio: a hora guardada é a do toque", async () => {
+    const FIXED_NOW_MS = 1_800_000_000_000;
+    const SLOW_SETUP_MS = 8_000;
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(FIXED_NOW_MS);
+    const handler = await captureHandler();
+    const reannouncing = fakeSocket();
+    const setup = handler(reannouncing as unknown as WebSocket, { params: { id: CARD } });
+    reannouncing.emit("message", Buffer.from(JSON.stringify({
+      type: "question_draft", id: "q1", picked: [["A"]], other: [""], at: FIXED_NOW_MS, sentAt: FIXED_NOW_MS,
+    })));
+    vi.setSystemTime(FIXED_NOW_MS + SLOW_SETUP_MS);
+    h.install?.resolve();
+    await setup;
+    const later = fakeSocket();
+    await handler(later as unknown as WebSocket, { params: { id: CARD } });
+    const relayedDraft = later.sent
+      .map((frame) => JSON.parse(frame) as { type: string; at?: number })
+      .find((frame) => frame.type === "peer_question_draft");
+
+    expect(relayedDraft?.at).toBe(FIXED_NOW_MS);
   });
 });
 
