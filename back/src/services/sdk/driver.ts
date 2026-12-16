@@ -14,6 +14,7 @@ import { CARD_ID_RE } from "../board/cardId.js";
 import { cardCdpEndpoint } from "../browser/ports.js";
 import { statusUrl } from "../../runtime/runner.js";
 import { getSettings } from "../settings/settings.js";
+import { getAnalysisRoles } from "../review/analysisStore.js";
 import type { SdkPermissionGateMode } from "./protocol.js";
 import { testWorkerExports } from "../../runtime/testWorkers.js";
 import { autoCompactExport } from "../../runtime/autoCompact.js";
@@ -145,6 +146,7 @@ export interface SdkDriverCommandOpts {
   statusUrl?: string;
   /** Gate mode for the driver's PreToolUse hook (`--permission-gate`). Default: ask-sensitive. */
   permissionGate?: SdkPermissionGateMode;
+  prReviewCard?: boolean;
 }
 
 /** http(s) URL safe to place (shQuoted) in the exec line — no quotes, spaces or control chars. */
@@ -168,6 +170,7 @@ export function buildSdkDriverCommandLine(opts: SdkDriverCommandOpts): string {
   const model = pin ? ` --model ${shQuote(pin)}` : "";
   const effort = isValidEffort(opts.effort) ? ` --effort ${shQuote(opts.effort)}` : "";
   const resume = opts.resumeSessionId ? ` --resume ${shQuote(assertSessionId(opts.resumeSessionId))}` : "";
+  const builtinCodeReview = opts.prReviewCard ? " --allow-builtin-code-review" : "";
   const gate = opts.permissionGate ? ` --permission-gate ${shQuote(opts.permissionGate)}` : "";
   // Environment the TUI session also carries, so the driver's Claude behaves like the terminal's:
   // PW_CDP_ENDPOINT points the `navegador` MCP at the card's own Chromium; VIBEHUB_CARD_ID +
@@ -201,7 +204,7 @@ export function buildSdkDriverCommandLine(opts: SdkDriverCommandOpts): string {
     // the previous one ("No conversation found with session ID") — carry it over first.
     `${carryTranscriptsCommand(opts.profileDir, shQuote(opts.cwd))}; ` +
     cardEnv +
-    `exec node ${shQuote(SDK_DRIVER_PATH)} --cwd ${shQuote(opts.cwd)}${resume}${model}${effort}${gate}`;
+    `exec node ${shQuote(SDK_DRIVER_PATH)} --cwd ${shQuote(opts.cwd)}${resume}${model}${effort}${gate}${builtinCodeReview}`;
   const argv = ["docker", "exec", "-i", opts.containerName, "bash", "-c", script];
   return argv.map(shQuote).join(" ");
 }
@@ -229,6 +232,7 @@ export async function sdkDriverCommand(project: Project, card: Card): Promise<{ 
     cardId: card.id,
     statusUrl: statusUrl(),
     permissionGate: settings.sdkPermissionMode,
+    prReviewCard: card.reviewOf !== undefined || (await getAnalysisRoles(card.id)) !== undefined,
   });
   // PIPE transport, not the pty one: over ssh `ptyCommand` adds `-tt`, and a tty between the
   // manager and the driver echoes every control line back onto the event stream, rewrites line

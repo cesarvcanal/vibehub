@@ -41,6 +41,21 @@ describe("sdkDriverCommand — o driver fala NDJSON por pipes, nunca por um tty"
   });
 });
 
+describe("sdkDriverCommand — flag do /code-review embutido", () => {
+  afterEach(() => vi.mocked(hostExecutor).mockReset());
+
+  it("o card revisor (reviewOf) abre o driver com a flag; o card comum não", async () => {
+    vi.mocked(hostExecutor).mockReturnValue({
+      pipeCommand: (line: string) => ({ file: "ssh", args: ["runner", line] }),
+    } as unknown as HostExecutor);
+    const project = { id: "p1", name: "scratch" } as unknown as Project;
+    const reviewer = { id: "card-0002", projectId: "p1", worktreeSlug: "card-0002", reviewOf: "card-0001" } as unknown as Card;
+    const author = { id: "card-0001", projectId: "p1", worktreeSlug: "card-0001" } as unknown as Card;
+    expect((await sdkDriverCommand(project, reviewer)).args.at(-1)).toContain("--allow-builtin-code-review");
+    expect((await sdkDriverCommand(project, author)).args.at(-1)).not.toContain("--allow-builtin-code-review");
+  });
+});
+
 describe("buildSdkDriverCommandLine", () => {
   const base = { containerName: "vibehub-runner", cwd: "/work/o--r-worktrees/card-1", profileDir: "/root/.claude" };
 
@@ -158,6 +173,12 @@ describe("buildSdkDriverCommandLine", () => {
 
   it("o chat nativo compacta sozinho a partir de 60% do contexto", () => {
     expect(buildSdkDriverCommandLine(base)).toContain("export CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=60; ");
+  });
+
+  it("card de revisão de PR leva a flag que libera o /code-review embutido, e os demais não", () => {
+    expect(buildSdkDriverCommandLine({ ...base, prReviewCard: true })).toContain(" --allow-builtin-code-review");
+    expect(buildSdkDriverCommandLine(base)).not.toContain("--allow-builtin-code-review");
+    expect(buildSdkDriverCommandLine({ ...base, prReviewCard: false })).not.toContain("--allow-builtin-code-review");
   });
 
   it("rejects an unsafe cdp/status URL or card id rather than passing it to the shell", () => {

@@ -402,7 +402,9 @@ Before the permission gate, in both modes, `reviewRoutingDenial` denies:
   tools the profile lacks;
 - a `Skill` call for the built-in `code-review`, telling the model to pass its args to
   `code-reviewer` instead; called from inside `code-reviewer` (the hook's `agent_type`), it tells the
-  profile to review in its own context.
+  profile to review in its own context. A PR review card (reviewer or analysis) opens the driver
+  with `--allow-builtin-code-review`, and there the skill runs unchanged, also from inside a
+  subagent; a general-purpose review dispatch stays denied.
 
 The match is on the dispatch's text, so a review named and worded otherwise ("Auditoria", "check
 the change") still runs as `general-purpose`.
