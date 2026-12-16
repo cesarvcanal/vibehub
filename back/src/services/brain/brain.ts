@@ -4,7 +4,7 @@ import { JsonStore } from "../../store/jsonStore.js";
 import { allProfiles, type McpProfile } from "../mcp/mcp.js";
 import { DEFAULT_CLAUDE_DIR } from "../accounts/profiles.js";
 import { logger } from "../../utils/logger.js";
-import type { Card } from "../board/registry.js";
+import { cardRegistry, type Card } from "../board/registry.js";
 
 /**
  * THE BRAIN — the global instructions every card's terminal starts with. One markdown document,
@@ -236,7 +236,7 @@ export function baseBranchNotice(base: string): string {
 export function brainTextForCard(
   text: string, card: Pick<Card, "base" | "locked" | "pushBranch" | "reviewOf">,
 ): string {
-  if (card.pushBranch !== undefined || card.reviewOf !== undefined) return text;
+  if (cardRegistry.isCutFromPrBranch(card)) return text;
   const notice = card.locked === true ? lockedCardNotice(card.base) : baseBranchNotice(card.base);
   return text.trim() ? `${notice}\n\n${text}` : notice;
 }

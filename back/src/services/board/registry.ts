@@ -2019,6 +2019,12 @@ export function openAnalysisCards(cards: Card[], prUrl: string): Card[] {
   return cards.filter((card) => card.pushBranch !== undefined && card.column !== "done" && (card.prs ?? []).some((pr) => pr.url === prUrl));
 }
 
+export const cardRegistry = {
+  isCutFromPrBranch(card: Pick<Card, "pushBranch" | "reviewOf">): boolean {
+    return card.pushBranch !== undefined || card.reviewOf !== undefined;
+  },
+};
+
 export interface UpdateCardInput {
   title?: string;
   column?: BoardColumn;

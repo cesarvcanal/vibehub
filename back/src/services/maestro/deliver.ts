@@ -1,7 +1,7 @@
 import { hostExecutor, shQuote, assertSafeRemotePath } from "../../runtime/host.js";
 import { config } from "../../config/env.js";
 import {
-  getCard, getCardWithProject, getProject, listCards, assertBranchName, listGithubConnections, recordCardPr, markCardPrMerged, type Card, type Project,
+  cardRegistry, getCard, getCardWithProject, getProject, listCards, assertBranchName, listGithubConnections, recordCardPr, markCardPrMerged, type Card, type Project,
 } from "../board/registry.js";
 import { cardWorkPaths, cardBranch, provisionMissingWorktree } from "../board/workspace.js";
 import { tokenFor } from "../github/client.js";
@@ -901,14 +901,12 @@ export async function afterPrMerged(
   const project = card && await getProject(card.projectId);
   if (!card || !project) return "kept";
   const projectCards = await listCards(project.id);
-  const isCutFromAPr = (projectCard: Card) => projectCard.pushBranch !== undefined || projectCard.reviewOf !== undefined;
+  const cardsOnTheirOwnBase = projectCards.filter((projectCard) => !cardRegistry.isCutFromPrBranch(projectCard));
   const fixedBranches = new Set([
     project.baseBranch,
-    ...projectCards.flatMap((projectCard) => [
-      isCutFromAPr(projectCard) ? undefined : projectCard.base,
-      projectCard.branch,
-      ...(projectCard.prs ?? []).map((pr) => pr.base),
-    ]),
+    ...cardsOnTheirOwnBase.map((projectCard) => projectCard.base),
+    ...projectCards.map((projectCard) => projectCard.branch),
+    ...projectCards.flatMap((projectCard) => (projectCard.prs ?? []).map((pr) => pr.base)),
   ]);
   if (fixedBranches.has(branch)) return "kept";
   return await deleteMergedBranch(cardId, prUrl, branch, connectionId);
