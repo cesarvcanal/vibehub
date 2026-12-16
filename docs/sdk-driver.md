@@ -237,15 +237,18 @@ Frames only the back produces (typed in `manager.ts`, `history.ts` and `toolResu
 `protocol.ts`): `user_ack { cid }`, `user_nack { cid, reason: "driver-gone"|"history-write-failed" }`,
 `system_note { text, at }`, `user { text, at, from? }` and `message_edited { originalText, first?, at }`
 (relayed from another tab, and in the replay), `peer_typing { name, active }`,
-`peer_question_draft { id, name, picked, other, at?, sentAt?, away? }`, `voice_turn` (replay), and the answer to a
-`detail` request `{ type: "detail", req, id?, path?, nonce?, data?, error? }`.
+`peer_question_draft { id, name, picked, other, at?, away? }`, `server_clock { sentAt }` (the very first
+frame of the connection, before the replay), `voice_turn` (replay), and the answer to a `detail` request
+`{ type: "detail", req, id?, path?, nonce?, data?, error? }`.
 
-Question-draft times: `at` is when the person made the change and `sentAt` is the sender's clock when
-the frame left. Each side measures its clock offset once per connection, from the first frame that
-carries `sentAt` (`receivedAt - sentAt`, taken as zero below `CLOCK_SKEW_TOLERANCE_MS`, which is network
-delay rather than a wrong clock), and converts every `at` of that connection with it before comparing:
-the back stores `at` on its own clock, the browser compares it on the browser's clock. A frame without
-`sentAt` (a tab or a back from before this field) is compared as it came.
+Question-draft times: `at` is when the person made the change; `sentAt` is the sender's clock when the
+frame left. Each side measures the other's clock offset once per connection (`receivedAt - sentAt`, taken
+as zero below `CLOCK_SKEW_TOLERANCE_MS`, which is network delay rather than a wrong clock) and converts
+every `at` of that connection with it before comparing. The back measures on the first `question_draft`
+carrying `sentAt` and stores `at` on its own clock, never later than the frame's arrival. The browser
+measures on `server_clock`, sent before the replay so a long history does not count as clock difference,
+and compares `peer_question_draft` times on its own clock. A tab or a back without these fields (from
+before them) compares the times as they came.
 
 Session state (`catalog`, `background_tasks`, `rate_limit`, `context_usage`, `login_failed`, the
 running compaction, subagent states, the latest `workflow_progress`) is never written to the history;
