@@ -514,7 +514,9 @@ async function readUsage(slug: string | undefined): Promise<{ result: AccountUsa
   }
 
   if (result.error === "rate_limited") {
-    const { strikes, blockedUntil } = usageService.nextBackoff(key, entry.strikes, now);
+    const strikes = entry.strikes + 1;
+    const blockedUntil = now + backoffMs(strikes);
+    logger.warn({ action: "account.usage", account: key, strikes, blockedUntil }, "usage endpoint rate-limited");
     // Throttled with nothing to show — every deploy empties this cache, so the first poll after one
     // used to paint "sem leitura" for the whole back-off. The inference headers are not throttled
     // with the endpoint. The login's own token comes first: it carries `user:inference` and is the
@@ -569,28 +571,17 @@ export const usageService = {
     if (!login || !usageService.isLiveLogin(login, Date.now())) return false;
     const key = usageKey(slug);
     const now = Date.now();
-    const entry = cache.get(key) ?? { freshUntil: 0, strikes: 0, blockedUntil: 0 };
-    if (now < entry.blockedUntil) throw new LoginCheckUnavailableError();
+    const backedOff = now < (cache.get(key)?.blockedUntil ?? 0);
+    if (backedOff) throw new LoginCheckUnavailableError();
     const generation = usageService.readingGeneration(key);
     const reading = await callUsageEndpoint(login.accessToken, now);
     if (reading.error === "unauthorized") return false;
-    if (reading.error === "rate_limited") {
-      usageService.saveReading(key, generation, { ...entry, freshUntil: 0, ...usageService.nextBackoff(key, entry.strikes, now) });
-      throw new LoginCheckUnavailableError();
-    }
     if (!reading.available) throw new LoginCheckUnavailableError();
     const newerReadingSaved = usageService.readingGeneration(key) !== generation;
     if (newerReadingSaved) return true;
     usageService.forgetAccountUsage(slug);
     usageService.saveReading(key, usageService.readingGeneration(key), { good: reading, last: reading, freshUntil: now + FRESH_MS, strikes: 0, blockedUntil: 0 });
     return true;
-  },
-
-  nextBackoff(key: string, strikesSoFar: number, now: number): { strikes: number; blockedUntil: number } {
-    const strikes = strikesSoFar + 1;
-    const blockedUntil = now + backoffMs(strikes);
-    logger.warn({ action: "account.usage", account: key, strikes, blockedUntil }, "usage endpoint rate-limited");
-    return { strikes, blockedUntil };
   },
 
   isLiveLogin(login: InteractiveLogin, now: number): boolean {

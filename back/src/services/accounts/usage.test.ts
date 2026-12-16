@@ -623,17 +623,34 @@ describe("usageService — a login just concluded", () => {
     expect(fetchMock).toHaveBeenCalledTimes(calls);
   });
 
-  it("confirmLiveLogin: a 429 on the check itself says it could not check, and the back-off it earns holds the next read", async () => {
+  it("confirmLiveLogin: a 429 on the check itself says it could not check, and the next read still gets the numbers off the probe", async () => {
     const { usage } = await fresh();
-    fetchMock.mockResolvedValue(response(429, { error: { type: "rate_limit_error" } }));
+    fetchMock.mockImplementation(async (url: string) =>
+      url === usage.USAGE_URL ? response(429, { error: { type: "rate_limit_error" } }) : response(200, {}, PLAN_HEADERS));
     await expect(usage.usageService.confirmLiveLogin("tech")).rejects.toBeInstanceOf(usage.LoginCheckUnavailableError);
-    expect((await usage.accountUsage("tech")).error).toBe("rate_limited");
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect((await usage.accountUsage("tech")).sevenDay?.utilization).toBe(40);
   });
 
-  it("confirmLiveLogin: the endpoint unreachable says it could not check, not 'logged out'", async () => {
+  it("confirmLiveLogin: a 429 on the check does not erase the reading the meter saved while the check was waiting", async () => {
     const { usage } = await fresh();
-    fetchMock.mockRejectedValue(new TypeError("fetch failed"));
+    const check: { answer?: (value: ReturnType<typeof response>) => void } = {};
+    fetchMock.mockImplementationOnce(() => new Promise((resolve) => { check.answer = resolve; }));
+    const confirming = usage.usageService.confirmLiveLogin("tech");
+    await vi.waitFor(() => expect(check.answer).toBeDefined());
+    expect((await usage.accountUsage("tech")).sevenDay?.utilization).toBe(12);
+
+    check.answer?.(response(429, { error: { type: "rate_limit_error" } }));
+    await expect(confirming).rejects.toBeInstanceOf(usage.LoginCheckUnavailableError);
+    expect((await usage.accountUsage("tech")).sevenDay?.utilization).toBe(12);
+  });
+
+  it.each([
+    ["the network fails", () => Promise.reject(new TypeError("fetch failed"))],
+    ["Anthropic answers 500", () => Promise.resolve(response(500, { error: { type: "api_error" } }))],
+    ["Anthropic answers 200 with no usage windows", () => Promise.resolve(response(200, { unexpected: true }))],
+  ])("confirmLiveLogin: when %s it says it could not check, not 'logged out'", async (_label, answer) => {
+    const { usage } = await fresh();
+    fetchMock.mockImplementation(answer);
     await expect(usage.usageService.confirmLiveLogin("tech")).rejects.toBeInstanceOf(usage.LoginCheckUnavailableError);
   });
 
