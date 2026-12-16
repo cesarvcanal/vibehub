@@ -1698,7 +1698,7 @@ describe("pedir ao autor aplicar as sugestões escolhidas", () => {
     calls.length = 0;
     const after = await o.orch.requestSuggestions(review.id, ["f1", "f2"], "mussa");
     expect(calls).toEqual([`actor:u-autor:${author.id}`, `send:${author.id}`]);
-    for (const piece of ["nome de variável confuso", "extrair helper", "mover pra lib", "vibehub_review_respond", "wontfix", `git push origin HEAD:${PR.branch}`, "mussa"]) {
+    for (const piece of ["nome de variável confuso", "extrair helper", "mover pra lib", "vibehub_review_respond", "contested", `git push origin HEAD:${PR.branch}`, "mussa"]) {
       expect(lastText()).toContain(piece);
     }
     expect(lastText()).not.toContain("trocar lib");
