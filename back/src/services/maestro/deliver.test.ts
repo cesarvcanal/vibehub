@@ -83,6 +83,22 @@ async function makeCard(repoFullName?: string) {
   return { deliver, registry, project: p, card: c };
 }
 
+type FixedBranchSeed = Awaited<ReturnType<typeof makeCard>>;
+
+async function writeFakeGhLoggingTo(prefix: string, caseLines: string[]): Promise<{ root: string; PATH: string }> {
+  const root = await mkdtemp(join(tmpdir(), prefix));
+  onTestFinished(() => rm(root, { recursive: true, force: true }));
+  await mkdir(join(root, "bin"));
+  await writeFile(join(root, "bin", "gh"), [
+    "#!/bin/bash",
+    `echo "gh $*" >> '${root}/log'`,
+    'case "$*" in',
+    ...caseLines,
+    "esac",
+  ].join("\n"), { mode: 0o755 });
+  return { root, PATH: `${join(root, "bin")}:${await pathWithFakeDocker()}` };
+}
+
 describe("buildPushAndPrScript", () => {
   it("carries the token over stdin, NEVER in a docker exec argv line", async () => {
     const { deliver } = await load();
@@ -1224,20 +1240,12 @@ describe("buildResolvePrScript executado de verdade (gh falso): o só-merge acha
 
   async function runResolve({ open = "", merged = "", mergedError = "" }) {
     const { deliver } = await load();
-    const root = await mkdtemp(join(tmpdir(), "vibehub-resolve-"));
-    onTestFinished(() => rm(root, { recursive: true, force: true }));
-    await mkdir(join(root, "bin"));
-    await writeFile(join(root, "bin", "gh"), [
-      "#!/bin/bash",
-      'echo "gh $*" >> "$ROOT/log"',
-      'case "$*" in',
+    const { root, PATH } = await writeFakeGhLoggingTo("vibehub-resolve-", [
       '  *"--state open"*) printf "%s" "$FAKE_OPEN" ;;',
       '  *"--state merged"*) [ -z "$FAKE_MERGED_ERROR" ] || { echo "$FAKE_MERGED_ERROR" >&2; exit 1; }; printf "%s" "$FAKE_MERGED" ;;',
-      "esac",
-    ].join("\n"), { mode: 0o755 });
+    ]);
     const script = deliver.buildResolvePrScript("vibehub-runner", TOKEN, root, "card/x", "dev");
-    const PATH = `${join(root, "bin")}:${await pathWithFakeDocker()}`;
-    const env = { PATH, ROOT: root, FAKE_OPEN: open, FAKE_MERGED: merged, FAKE_MERGED_ERROR: mergedError };
+    const env = { PATH, FAKE_OPEN: open, FAKE_MERGED: merged, FAKE_MERGED_ERROR: mergedError };
     const stdout = execFileSync("bash", ["-c", script], { env, encoding: "utf8" });
     const log = await readFile(join(root, "log"), "utf8");
     return { log, parsed: deliver.parseResolvePr(stdout, REVIEWED) };
@@ -1650,12 +1658,7 @@ describe("leituras e marcações do PR pela URL num card que ainda não abriu (s
 
   async function cardWithoutWorktreeAndFakeGh() {
     const made = await makeCard();
-    const root = await mkdtemp(join(tmpdir(), "vibehub-pr-by-url-"));
-    onTestFinished(() => rm(root, { recursive: true, force: true }));
-    await mkdir(join(root, "bin"));
-    await writeFile(join(root, "bin", "gh"), [
-      "#!/bin/bash",
-      'case "$*" in',
+    const { PATH } = await writeFakeGhLoggingTo("vibehub-pr-by-url-", [
       `  "pr view ${PR} --json state,headRefOid,mergeable"*) echo "OPEN ${HEAD} MERGEABLE" ;;`,
       `  "api repos/acme/repo/pulls/7/reviews --paginate"*) ;;`,
       `  "pr edit ${PR} --add-assignee"*) ;;`,
@@ -1666,9 +1669,7 @@ describe("leituras e marcações do PR pela URL num card que ainda não abriu (s
       `  "api repos/acme/repo/compare/main...${HEAD} "*) echo '${side([PR_COMMIT, BASE_MERGE], ["src/auth.ts"])}' ;;`,
       `  "api repos/acme/repo/compare/${REVIEWED}...${HEAD} "*) echo '${side([BASE_MERGE], ["src/billing.ts"])}' ;;`,
       "  *) echo \"gh falso não conhece: $*\"; exit 1 ;;",
-      "esac",
-    ].join("\n"), { mode: 0o755 });
-    const PATH = `${join(root, "bin")}:${await pathWithFakeDocker()}`;
+    ]);
     runScript.mockImplementation(async (script: string) => ({
       stdout: execFileSync("bash", ["-c", script], { env: { PATH }, encoding: "utf8" }),
       stderr: "",
