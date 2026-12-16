@@ -901,6 +901,9 @@ export interface FindingProof {
   detail?: string;
 }
 
+export type FindingScope = "pr" | "outside";
+export type FindingRecommendation = "fix" | "leave";
+
 export interface Finding {
   id: string;
   severity: FindingSeverity;
@@ -911,6 +914,8 @@ export interface Finding {
   line?: number;
   proof?: FindingProof;
   fix?: string;
+  scope?: FindingScope;
+  recommendation?: { choice: FindingRecommendation; reason: string };
   status: FindingStatus;
   introducedInRound: number;
   introducedAtSha?: string;
@@ -931,7 +936,7 @@ export type AnalysisSeverity = Exclude<FindingSeverity, "refuted">;
 export type DimensionHealth = "ok" | "attention" | "problem" | "not_run" | "skipped";
 export type AnalysisVerdict = "apt" | "not_apt" | "pending";
 
-export type AnalysisFinding = Pick<Finding, "id" | "title" | "problem" | "file" | "line" | "proof" | "fix"> & {
+export type AnalysisFinding = Pick<Finding, "id" | "title" | "problem" | "file" | "line" | "proof" | "fix" | "scope" | "recommendation"> & {
   severity: AnalysisSeverity;
   dimension: AnalysisDimension;
   fromRound?: number;

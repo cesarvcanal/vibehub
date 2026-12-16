@@ -17,7 +17,7 @@ import { moveCards, AGENT_MOVABLE_COLUMNS, MOVE_BATCH_MAX } from "./cardMove.js"
 import {
   submitReviewerRound, submitAuthorResponse, reviewToolAnswer, readAuthorAnswerOutcome, listStandingFindingsForAuthor, readReviewsSinceAuthorAnswer, HEAD_SHA_RE,
 } from "../services/review/orchestrator.js";
-import { MAX_ROUNDS, cardsToConclude } from "../services/review/model.js";
+import { FINDING_RECOMMENDATIONS, FINDING_SCOPES, MAX_ROUNDS, cardsToConclude } from "../services/review/model.js";
 import { attachPrs } from "../services/review/attach.js";
 import { startReviewByAgent } from "../services/review/start.js";
 import { recordAnalysisReport } from "../services/review/analysisReport.js";
@@ -67,7 +67,34 @@ const findingFields = {
   line: z.number().int().positive().optional(),
   fix: z.string().max(2000).optional()
     .describe("how to solve it, concretely: what to change and where, enough for the author to apply without guessing"),
+  scope: z.enum(FINDING_SCOPES).optional()
+    .describe("required unless refuted. pr = inside what the PR changed (lines it adds or alters) | outside = old code or elsewhere, not written by the PR"),
+  recommendation: z.object({
+    choice: z.enum(FINDING_RECOMMENDATIONS).describe("fix = worth fixing | leave = better left as it is"),
+    reason: z.string().trim().min(1).max(300).describe("why, in plain Portuguese for the person deciding: no commit sha, no finding id"),
+  }).optional()
+    .describe("required for question, for suggestion and for every scope=outside finding"),
 };
+
+function requireScopeAndRecommendation(
+  finding: { severity: string; scope?: string; recommendation?: { choice: string; reason: string } },
+  ctx: z.RefinementCtx,
+): void {
+  if (finding.severity === "refuted") return;
+  if (!finding.scope) {
+    ctx.addIssue({ code: "custom", path: ["scope"], message: "scope is required: pr (inside what the PR changed) or outside (old code or elsewhere)" });
+  }
+  const needsRecommendation = finding.severity === "question" || finding.severity === "suggestion" || finding.scope === "outside";
+  if (needsRecommendation && !finding.recommendation) {
+    ctx.addIssue({
+      code: "custom", path: ["recommendation"],
+      message: "recommendation is required for question, suggestion and every outside finding: { choice: fix | leave, reason }",
+    });
+  }
+  if (finding.recommendation && (COMMIT_SHA_IN_TEXT.test(finding.recommendation.reason) || FINDING_ID_IN_TEXT.test(finding.recommendation.reason))) {
+    ctx.addIssue({ code: "custom", path: ["recommendation", "reason"], message: `recommendation.reason ${PLAIN_TEXT_MESSAGE}` });
+  }
+}
 
 function requireExplainedFinding(finding: { severity: string; problem?: string; fix?: string }, ctx: z.RefinementCtx): void {
   // The person decides from the panel, without the code: a finding with only a title is refused here,
@@ -116,6 +143,7 @@ export const reviewFinding = z.object({
     .describe("round 2+: the current round, ONLY for a bug the author's own fix created"),
 }).superRefine((finding, ctx) => {
   requireExplainedFinding(finding, ctx);
+  requireScopeAndRecommendation(finding, ctx);
   requirePlainFindingText(finding, ctx);
   if (finding.severity === "question" && !finding.answerOptions) {
     ctx.addIssue({
@@ -161,6 +189,7 @@ export const analysisFinding = z.discriminatedUnion("status", [
   }),
 ]).superRefine((finding, ctx) => {
   requireExplainedFinding(finding, ctx);
+  requireScopeAndRecommendation(finding, ctx);
   if (finding.status === "fixed" && !readFixedBy(finding)) {
     ctx.addIssue({ code: "custom", path: ["commit"], message: FIXED_WITHOUT_ONE_FIX });
   }

@@ -39,6 +39,11 @@ export interface FindingProof {
   detail?: string;
 }
 
+export const FINDING_SCOPES = ["pr", "outside"] as const;
+export type FindingScope = (typeof FINDING_SCOPES)[number];
+export const FINDING_RECOMMENDATIONS = ["fix", "leave"] as const;
+export type FindingRecommendation = (typeof FINDING_RECOMMENDATIONS)[number];
+
 export interface Finding {
   id: string;
   severity: FindingSeverity;
@@ -52,6 +57,8 @@ export interface Finding {
   line?: number;
   proof?: FindingProof;
   fix?: string;
+  scope?: FindingScope;
+  recommendation?: { choice: FindingRecommendation; reason: string };
   status: FindingStatus;
   introducedInRound: number;
   introducedAtSha?: string;
@@ -298,6 +305,8 @@ export function normalizeSubmittedFindings(input: SubmittedFinding[], round: num
     if (item.line !== undefined) finding.line = item.line;
     if (item.proof !== undefined) finding.proof = item.proof;
     if (item.fix !== undefined) finding.fix = item.fix;
+    if (item.scope !== undefined) finding.scope = item.scope;
+    if (item.recommendation !== undefined) finding.recommendation = item.recommendation;
     if (severity === "question" && item.answerOptions !== undefined) finding.answerOptions = item.answerOptions;
     out.push(finding);
   }

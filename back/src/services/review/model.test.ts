@@ -76,6 +76,15 @@ describe("normalizeSubmittedFindings", () => {
     expect(pendingQuestions([f]).map((x) => x.id)).toEqual(["f1"]);
   });
 
+  it("guarda scope e recomendação vindos da IA, e a review antiga sem os dois fica igual", () => {
+    const recommendation = { choice: "leave" as const, reason: "Fora do que o PR mexeu." };
+    const [withBoth] = normalizeSubmittedFindings([{ severity: "suggestion", title: "t", scope: "outside", recommendation }], 1, []);
+    expect(withBoth).toMatchObject({ scope: "outside", recommendation });
+    const [old] = normalizeSubmittedFindings([{ severity: "suggestion", title: "t" }], 1, []);
+    expect(old).not.toHaveProperty("scope");
+    expect(old).not.toHaveProperty("recommendation");
+  });
+
   it("copia file, line, proof e fix", () => {
     const proof = { kind: "rule" as const, ref: "r", detail: "d" };
     const [f] = normalizeSubmittedFindings(
