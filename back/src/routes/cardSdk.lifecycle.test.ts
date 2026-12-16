@@ -260,17 +260,17 @@ describe("/api/cards/:id/sdk — o rascunho guardado durante o setup", () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(FIXED_NOW_MS);
     const handler = await captureHandler();
-    const reannouncing = fakeSocket();
-    const setup = handler(reannouncing as unknown as WebSocket, { params: { id: CARD } });
-    reannouncing.emit("message", Buffer.from(JSON.stringify({
+    const reconnectingTab = fakeSocket();
+    const setup = handler(reconnectingTab as unknown as WebSocket, { params: { id: CARD } });
+    reconnectingTab.emit("message", Buffer.from(JSON.stringify({
       type: "question_draft", id: "q1", picked: [["A"]], other: [""], at: FIXED_NOW_MS, sentAt: FIXED_NOW_MS,
     })));
     vi.setSystemTime(FIXED_NOW_MS + SLOW_SETUP_MS);
     h.install?.resolve();
     await setup;
-    const later = fakeSocket();
-    await handler(later as unknown as WebSocket, { params: { id: CARD } });
-    const relayedDraft = later.sent
+    const observerTab = fakeSocket();
+    await handler(observerTab as unknown as WebSocket, { params: { id: CARD } });
+    const relayedDraft = observerTab.sent
       .map((frame) => JSON.parse(frame) as { type: string; at?: number })
       .find((frame) => frame.type === "peer_question_draft");
 
