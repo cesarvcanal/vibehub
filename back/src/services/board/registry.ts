@@ -2026,9 +2026,10 @@ export const cardRegistry = {
 
   async listBranchesInUse(project: Project): Promise<Set<string>> {
     const doc = await store.load();
-    const sameRepoProjects = project.repoFullName === undefined
+    const repoName = project.repoFullName?.toLowerCase();
+    const sameRepoProjects = repoName === undefined
       ? [project]
-      : doc.projects.filter((candidate) => candidate.repoFullName === project.repoFullName);
+      : doc.projects.filter((candidate) => candidate.repoFullName?.toLowerCase() === repoName);
     const sameRepoProjectIds = new Set(sameRepoProjects.map((candidate) => candidate.id));
     const openCards = doc.cards.filter((card) => sameRepoProjectIds.has(card.projectId) && card.column !== "done");
     const cardsOnTheirOwnBase = openCards.filter((card) => !cardRegistry.isAnalysisOrReviewerCard(card));

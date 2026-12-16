@@ -83,7 +83,7 @@ async function makeCard(repoFullName?: string) {
   return { deliver, registry, project: p, card: c };
 }
 
-type FixedBranchSeed = Awaited<ReturnType<typeof makeCard>>;
+type CardSeed = Awaited<ReturnType<typeof makeCard>>;
 
 async function writeFakeGhLoggingTo(prefix: string, caseLines: string[]): Promise<{ root: string; PATH: string }> {
   const root = await mkdtemp(join(tmpdir(), prefix));
@@ -1097,6 +1097,25 @@ describe("deliver no modo só-merge (botão de merge da revisão de PR)", () => 
     expect((await registry.getCard(card.id))?.prs?.[0]?.mergedAt).toBeTypeOf("number");
   });
 
+  it("mergeOnly do card de análise com o PR já mergeado no commit revisado marca o PR e apaga a branch do PR analisado", async () => {
+    const { deliver, registry, project } = await makeCard();
+    const analysis = await registry.createAnalysisCard({ projectId: project.id, accountSlug: undefined, prBranch: "feat-7", title: "Análise PR #7" });
+    wire();
+    await deliver.deliver(analysis.id, { branch: "dev", pushOnly: true });
+    runScript.mockClear();
+    wireMergeOnly(REVIEWED, { resolve: `__VIBEHUB_DELIVER__ merged_pr ${PR} ${REVIEWED}\n__VIBEHUB_DELIVER__ error nopr\n` });
+    const resolveOrMerge = runScript.getMockImplementation()!;
+    runScript.mockImplementation(async (script: string) => (script.includes("git/refs/heads/")
+      ? { stdout: "__VIBEHUB_DELIVER__ branch deleted\n", stderr: "" }
+      : await resolveOrMerge(script)));
+    const out = await deliver.deliver(analysis.id, { branch: "dev", authorized: true, mergeOnly: true, expectedHeadSha: REVIEWED });
+    expect(out).toMatchObject({ merged: true, alreadyMerged: true, headBranch: "deleted" });
+    const deleteScript = scripts().find((script) => script.includes("git/refs/heads/"));
+    expect(deleteScript).toContain("git/refs/heads/feat-7");
+    expect(deleteScript).toContain("--base 'feat-7' --state open");
+    expect((await registry.getCard(analysis.id))?.prs?.[0]?.mergedAt).toBeTypeOf("number");
+  });
+
   it("mergeOnly com um PR antigo da mesma branch mergeado em outro commit continua pr_failed, sem merge", async () => {
     const { deliver, card } = await makeCard();
     const oldPr = "https://github.com/acme/repo/pull/3";
@@ -1206,6 +1225,7 @@ describe("a branch do card sai do GitHub depois do merge (o trabalho já está n
     expect(out).toMatchObject({ merged: true, cardBranch: "feat-7", headBranch: "deleted" });
     expect(deleteScript()).toContain("git/refs/heads/feat-7");
     expect(deleteScript()).toContain("--base 'feat-7' --state open");
+    expect((await registry.getCard(analysis.id))?.prs?.[0]?.mergedAt).toBeTypeOf("number");
   });
 
   it("a conferência do PR mergeado fora do painel, que roda na leitura, não apaga a branch do PR analisado", async () => {
@@ -1217,10 +1237,10 @@ describe("a branch do card sai do GitHub depois do merge (o trabalho já está n
   });
 
   it.each([
-    ["que só o card revisor do PR usa como base", (seed: FixedBranchSeed) => seed.registry.createReviewerCard({
+    ["que só o card revisor do PR usa como base", (seed: CardSeed) => seed.registry.createReviewerCard({
       authorCard: seed.card, reviewerAccountSlug: undefined, prBranch: "feat-7", title: "Revisão PR #7",
     })],
-    ["que só um card concluído usava como base", async (seed: FixedBranchSeed) => {
+    ["que só um card concluído usava como base", async (seed: CardSeed) => {
       const done = await seed.registry.createCard({ projectId: seed.project.id, title: "antigo" }, { base: "feat-7" });
       await seed.registry.updateCard(done.id, { column: "done" });
     }],
@@ -1234,18 +1254,21 @@ describe("a branch do card sai do GitHub depois do merge (o trabalho já está n
 
   it.each([
     ["a base do projeto", "dev", async () => undefined],
-    ["a base de outro card do projeto", "release", async (seed: FixedBranchSeed) => {
+    ["a base de outro card do projeto", "release", async (seed: CardSeed) => {
       await seed.registry.createCard({ projectId: seed.project.id, title: "da release" }, { base: "release" });
     }],
-    ["a branch de outro card aberto (o card de correção do PR)", "feature-longa", async (seed: FixedBranchSeed) => {
+    ["a branch de outro card aberto (o card de correção do PR)", "feature-longa", async (seed: CardSeed) => {
       const fixCard = await seed.registry.createCard({ projectId: seed.project.id, title: "correção" });
       await seed.registry.updateCard(fixCard.id, { branch: "feature-longa" });
     }],
-    ["o destino de um PR registrado num card", "hotfix-x", async (seed: FixedBranchSeed) => {
+    ["o destino de um PR registrado num card", "hotfix-x", async (seed: CardSeed) => {
       await seed.registry.recordCardPr(seed.card.id, { number: 9, url: "https://github.com/acme/repo/pull/9", base: "hotfix-x", branch: "card/y" });
     }],
-    ["a base de outro projeto do mesmo repositório", "staging", async (seed: FixedBranchSeed) => {
+    ["a base de outro projeto do mesmo repositório", "staging", async (seed: CardSeed) => {
       await seed.registry.createProject({ name: "staging", repoFullName: "acme/repo", baseBranch: "staging" });
+    }],
+    ["a base de outro projeto do mesmo repositório cadastrado com outras maiúsculas", "staging", async (seed: CardSeed) => {
+      await seed.registry.createProject({ name: "staging", repoFullName: "Acme/Repo", baseBranch: "staging" });
     }],
   ])("branch do PR analisado que é %s fica, sem script nenhum", async (_case, prBranch, seedFixedBranch) => {
     const seed = await makeCard("acme/repo");
@@ -1255,6 +1278,7 @@ describe("a branch do card sai do GitHub depois do merge (o trabalho já está n
     const out = await seed.deliver.deliver(analysis.id, { branch: "prod", authorized: true, confirmTarget: true });
     expect(out).toMatchObject({ merged: true, headBranch: "kept" });
     expect(deleteScript()).toBeUndefined();
+    expect((await seed.registry.getCard(analysis.id))?.prs?.[0]?.mergedAt).toBeTypeOf("number");
   });
 
   it("falha ao apagar não desfaz o merge: volta merged, com a branch marcada como falha", async () => {
