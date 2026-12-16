@@ -8,6 +8,8 @@ import { firstRunSeedCommand } from "../services/accounts/firstRun.js";
 import { resolvedClaudeCommand } from "../services/accounts/claudeCli.js";
 import { bridgePty, spawnTerminalPty } from "./session.js";
 import { logger } from "../utils/logger.js";
+import { accountLoginService } from "../services/accounts/accountLogin.service.js";
+import { sendError } from "./httpError.js";
 
 /**
  * INTERACTIVE ACCOUNT LOGIN, from the screen.
@@ -58,4 +60,19 @@ export async function accountLoginRoutes(app: FastifyInstance): Promise<void> {
       bridgePty(socket, term, `login-${raw}`);
     },
   );
+
+  app.post<{ Params: { slug: string } }>("/api/accounts/:slug/login/confirm", { preHandler: requireOwner }, async (req, reply) => {
+    const slug = req.params.slug;
+    try {
+      await accountLoginService.assertKnownAccount(slug);
+    } catch (err) {
+      return await sendError(reply, err);
+    }
+    try {
+      return await reply.send(await accountLoginService.confirmLogin(slug));
+    } catch (err) {
+      logger.warn({ action: "account.login.confirm", account: slug, detail: (err as Error).message }, "could not read the account login in the runner");
+      return await reply.code(502).send({ error: "could not read the account login in the runner" });
+    }
+  });
 }

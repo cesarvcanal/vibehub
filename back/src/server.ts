@@ -25,7 +25,7 @@ import { oauthRoutes } from "./routes/oauth.js";
 import { credentialsRoutes } from "./routes/credentials.js";
 import { cardSessionRoutes } from "./routes/cardSession.js";
 import { chatRoutes } from "./routes/chat.js";
-import { accountLoginRoutes } from "./routes/accountLogin.js";
+import { accountLoginRoutes } from "./routes/accountLogin.route.js";
 import { previewRoutes, installPreviewUpgrade } from "./routes/preview.js";
 import { trackSessionSockets } from "./auth/sessionSockets.js";
 import { cardSdkRoutes } from "./routes/cardSdk.js";
