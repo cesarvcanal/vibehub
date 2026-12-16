@@ -201,6 +201,7 @@ describe("painel da análise de PR", () => {
     ));
     expect(await screen.findByText("A análise não rodou neste card")).toBeInTheDocument();
     expect(screen.getByText("the Workflow tool is not available")).toBeInTheDocument();
+    expect(screen.getByText("Nada neste PR foi revisado.")).toBeInTheDocument();
     expect(screen.getByText(
       "Leia o motivo e resolva o que ele aponta; depois, peça a análise de novo na lista de PRs do projeto.",
     )).toBeInTheDocument();
@@ -234,7 +235,7 @@ describe("painel da análise de PR", () => {
     expect(screen.queryByRole("status", { name: "O relatório sai quando a revisão terminar" })).not.toBeInTheDocument();
     expect(screen.queryByRole("list", { name: "Dimensões revisadas" })).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("tab", { name: "Conversa" }));
-    expect(await screen.findByRole("status", { name: "Carregando a conversa da frota" })).toBeInTheDocument();
+    expect(await screen.findByRole("status", { name: "Carregando a conversa" })).toBeInTheDocument();
   });
 
   it("leitura que falhou mostra o erro do servidor, nunca o esqueleto nem o painel de sem relatório", async () => {

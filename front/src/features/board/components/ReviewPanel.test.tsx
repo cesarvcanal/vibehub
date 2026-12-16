@@ -455,7 +455,7 @@ describe("ReviewPanel — o que mostra", () => {
       await loaded();
       expect(screen.getByText("O revisor roda o /code-review da Anthropic; os achados aparecem no Relatório.")).toBeInTheDocument();
       expect(screen.queryByText("Reunindo a frota de agentes")).toBeNull();
-      expect(screen.queryByRole("status", { name: "Carregando a conversa da frota" })).toBeNull();
+      expect(screen.queryByRole("status", { name: "Carregando a conversa" })).toBeNull();
       expect(get.mock.calls.filter(([url]) => String(url).includes("/review/conversation/"))).toEqual([]);
     });
   });
