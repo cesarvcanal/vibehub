@@ -7,9 +7,10 @@ import { sessionCookie } from "../testkit/sessionCookie.js";
 
 vi.setConfig({ testTimeout: 30_000 });
 
+const USAGE_BODY = { seven_day: { utilization: 12, resets_at: "2026-12-20T00:00:00Z" } };
 const LIVE_LOGIN = JSON.stringify({ claudeAiOauth: { accessToken: "sk-ant-oat-NEW", refreshToken: "rt", expiresAt: Date.now() + 8 * 3_600_000 } });
 
-async function boot(readCredentials: () => Promise<{ stdout: string; stderr: string }>) {
+async function boot(readCredentials: () => Promise<{ stdout: string; stderr: string }>, { boardReadFails = false } = {}) {
   const dataDir = mkdtempSync(join(tmpdir(), "vibehub-account-login-routes-"));
   vi.resetModules();
   const env = await import("../config/env.js");
@@ -21,10 +22,19 @@ async function boot(readCredentials: () => Promise<{ stdout: string; stderr: str
     startRunner: vi.fn(async () => undefined),
     runnerToken: vi.fn(async () => "runner-token"),
   }));
+  vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, status: 200, json: async () => USAGE_BODY, headers: new Headers() })));
+  if (boardReadFails) {
+    vi.doMock("../services/board/registry.js", async () => {
+      const actual = await vi.importActual<typeof import("../services/board/registry.js")>("../services/board/registry.js");
+      return { ...actual, listAllCards: vi.fn(async () => { throw new Error("board.json unreadable"); }) };
+    });
+  }
   const { buildServer } = await import("../server.js");
   const app = await buildServer();
   await app.ready();
   onTestFinished(async () => {
+    vi.unstubAllGlobals();
+    vi.doUnmock("../services/board/registry.js");
     await app.close();
     rmSync(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });
   });
@@ -73,5 +83,12 @@ describe("POST /api/accounts/:slug/login/confirm", () => {
     const res = await confirm("mussa", owner);
     expect(res.statusCode).toBe(502);
     expect(res.json()).toEqual({ error: "could not read the account login in the runner" });
+  });
+
+  it("falha que não é do runner (o quadro de cards ilegível) não vira o 502 de runner fora do ar", async () => {
+    const { owner, confirm } = await boot(async () => ({ stdout: LIVE_LOGIN, stderr: "" }), { boardReadFails: true });
+    const res = await confirm("mussa", owner);
+    expect(res.statusCode).toBe(500);
+    expect(JSON.stringify(res.json())).not.toContain("could not read the account login in the runner");
   });
 });

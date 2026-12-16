@@ -2,7 +2,8 @@ import type { FastifyInstance } from "fastify";
 import { requireOwner } from "../auth/session.js";
 import { hostExecutor, shQuote } from "../runtime/host.js";
 import { config } from "../config/env.js";
-import { assertAccountSlug } from "../services/board/registry.js";
+import { accountRegistry, assertAccountSlug } from "../services/board/registry.js";
+import { RunnerUnreachableError } from "../services/accounts/usage.js";
 import { profileDirFor, DEFAULT_ACCOUNT_SLUG } from "../services/accounts/profiles.js";
 import { firstRunSeedCommand } from "../services/accounts/firstRun.js";
 import { resolvedClaudeCommand } from "../services/accounts/claudeCli.js";
@@ -64,15 +65,16 @@ export async function accountLoginRoutes(app: FastifyInstance): Promise<void> {
   app.post<{ Params: { slug: string } }>("/api/accounts/:slug/login/confirm", { preHandler: requireOwner }, async (req, reply) => {
     const slug = req.params.slug;
     try {
-      await accountLoginService.assertKnownAccount(slug);
+      await accountRegistry.assertKnownAccount(slug);
     } catch (err) {
       return await sendError(reply, err);
     }
     try {
       return await reply.send(await accountLoginService.confirmLogin(slug));
     } catch (err) {
-      logger.warn({ action: "account.login.confirm", account: slug, detail: (err as Error).message }, "could not read the account login in the runner");
-      return await reply.code(502).send({ error: "could not read the account login in the runner" });
+      if (!(err instanceof RunnerUnreachableError)) throw err;
+      logger.warn({ action: "account.login.confirm", account: slug }, err.message);
+      return await reply.code(502).send({ error: err.message });
     }
   });
 }
