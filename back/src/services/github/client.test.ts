@@ -586,6 +586,96 @@ describe("readPull", () => {
   });
 });
 
+describe("githubClient.findPullByHead", () => {
+  const checkRun = (conclusion: string | null) => ({ __typename: "CheckRun", conclusion });
+  const pullNode = (over: Record<string, unknown> = {}, rollup: unknown = null) => ({
+    number: 12, title: "feat: issue 46", url: "https://github.com/octocat/hello/pull/12",
+    state: "OPEN", isDraft: false, headRefName: "fix-issue-46", baseRefName: "dev",
+    commits: { nodes: [{ commit: { statusCheckRollup: rollup } }] },
+    ...over,
+  });
+  const answer = (nodes: unknown[]) => jsonResponse({ data: { repository: { pullRequests: { nodes } } } });
+
+  async function connected() {
+    const { gh } = await fresh();
+    stubIdentity("octocat");
+    await gh.connect("personal", "ghp_token");
+    return gh;
+  }
+
+  it("acha o PR pela branch numa chamada só, com o resumo dos checks", async () => {
+    const gh = await connected();
+    const contexts = {
+      totalCount: 4,
+      nodes: [checkRun("SUCCESS"), checkRun("SKIPPED"), checkRun("FAILURE"), { __typename: "StatusContext", state: "SUCCESS" }],
+    };
+    const fetchMock = vi.fn(async () => answer([pullNode({}, { state: "FAILURE", contexts })]));
+    vi.stubGlobal("fetch", fetchMock);
+    expect(await gh.githubClient.findPullByHead("", "octocat", "hello", { head: "fix-issue-46" })).toEqual({
+      number: 12, title: "feat: issue 46", url: "https://github.com/octocat/hello/pull/12",
+      state: "open", head: "fix-issue-46", base: "dev",
+      checks: { state: "failed", passed: 3, total: 4 },
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("https://api.github.com/graphql");
+    expect(JSON.parse(String(init.body)).variables).toEqual({ owner: "octocat", repo: "hello", head: "fix-issue-46", base: null });
+  });
+
+  it("a base pedida vai para a consulta", async () => {
+    const gh = await connected();
+    const fetchMock = vi.fn(async () => answer([]));
+    vi.stubGlobal("fetch", fetchMock);
+    await gh.githubClient.findPullByHead("", "octocat", "hello", { head: "fix-issue-46", base: "dev" });
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(JSON.parse(String(init.body)).variables.base).toBe("dev");
+  });
+
+  it.each([
+    { node: { state: "OPEN", isDraft: true }, state: "draft" },
+    { node: { state: "MERGED" }, state: "merged" },
+    { node: { state: "CLOSED" }, state: "closed" },
+  ])("PR $node.state vira o estado $state", async ({ node, state }) => {
+    const gh = await connected();
+    vi.stubGlobal("fetch", vi.fn(async () => answer([pullNode(node)])));
+    expect((await gh.githubClient.findPullByHead("", "octocat", "hello", { head: "fix-issue-46" }))?.state).toBe(state);
+  });
+
+  it.each([
+    { rollup: "SUCCESS", state: "passed" },
+    { rollup: "ERROR", state: "failed" },
+    { rollup: "PENDING", state: "pending" },
+    { rollup: "EXPECTED", state: "pending" },
+  ])("checks $rollup viram $state", async ({ rollup, state }) => {
+    const gh = await connected();
+    const contexts = { totalCount: 1, nodes: [checkRun(null)] };
+    vi.stubGlobal("fetch", vi.fn(async () => answer([pullNode({}, { state: rollup, contexts })])));
+    const pull = await gh.githubClient.findPullByHead("", "octocat", "hello", { head: "fix-issue-46" });
+    expect(pull?.checks).toEqual({ state, passed: 0, total: 1 });
+  });
+
+  it("PR sem checks não traz o resumo", async () => {
+    const gh = await connected();
+    vi.stubGlobal("fetch", vi.fn(async () => answer([pullNode()])));
+    const pull = await gh.githubClient.findPullByHead("", "octocat", "hello", { head: "fix-issue-46" });
+    expect(pull).not.toHaveProperty("checks");
+  });
+
+  it("branch sem PR é null", async () => {
+    const gh = await connected();
+    vi.stubGlobal("fetch", vi.fn(async () => answer([])));
+    expect(await gh.githubClient.findPullByHead("", "octocat", "hello", { head: "fix-issue-46" })).toBeNull();
+  });
+
+  it("repositório que a conta não vê e erro do GitHub falham à vista", async () => {
+    const gh = await connected();
+    vi.stubGlobal("fetch", vi.fn(async () => jsonResponse({ data: { repository: null }, errors: [{ type: "NOT_FOUND" }] })));
+    await expect(gh.githubClient.findPullByHead("", "octocat", "hello", { head: "x" })).rejects.toThrow(/not visible/);
+    vi.stubGlobal("fetch", vi.fn(async () => jsonResponse({ message: "boom" }, { status: 502 })));
+    await expect(gh.githubClient.findPullByHead("", "octocat", "hello", { head: "x" })).rejects.toThrow(/502/);
+  });
+});
+
 describe("splitRepo", () => {
   it("splits and validates owner/repo", async () => {
     const { gh } = await fresh();
