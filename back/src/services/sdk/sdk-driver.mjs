@@ -67,8 +67,8 @@ const MODEL = argOf("--model");
 // And it CHANGES: a switch in the pill arrives as `set_effort` and goes into the live session.
 let currentEffort = argOf("--effort");
 // Mirror of `parseGateMode` in protocol.ts: anything unrecognised falls back to the STRICTER mode.
-const ALLOW_BUILTIN_CODE_REVIEW = process.argv.includes("--allow-builtin-code-review");
 const GATE_MODE = argOf("--permission-gate") === "same-as-terminal" ? "same-as-terminal" : "ask-sensitive";
+const ALLOW_BUILTIN_CODE_REVIEW = process.argv.includes("--allow-builtin-code-review");
 /* ------------------------------------------------------------- output */
 
 function emit(event) {

@@ -14,7 +14,6 @@ import { CARD_ID_RE } from "../board/cardId.js";
 import { cardCdpEndpoint } from "../browser/ports.js";
 import { statusUrl } from "../../runtime/runner.js";
 import { getSettings } from "../settings/settings.js";
-import { getAnalysisRoles } from "../review/analysisStore.js";
 import type { SdkPermissionGateMode } from "./protocol.js";
 import { testWorkerExports } from "../../runtime/testWorkers.js";
 import { autoCompactExport } from "../../runtime/autoCompact.js";
@@ -232,7 +231,7 @@ export async function sdkDriverCommand(project: Project, card: Card): Promise<{ 
     cardId: card.id,
     statusUrl: statusUrl(),
     permissionGate: settings.sdkPermissionMode,
-    prReviewCard: card.reviewOf !== undefined || (await getAnalysisRoles(card.id)) !== undefined,
+    prReviewCard: card.reviewOf !== undefined || card.pushBranch !== undefined,
   });
   // PIPE transport, not the pty one: over ssh `ptyCommand` adds `-tt`, and a tty between the
   // manager and the driver echoes every control line back onto the event stream, rewrites line

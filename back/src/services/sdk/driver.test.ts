@@ -44,15 +44,25 @@ describe("sdkDriverCommand — o driver fala NDJSON por pipes, nunca por um tty"
 describe("sdkDriverCommand — flag do /code-review embutido", () => {
   afterEach(() => vi.mocked(hostExecutor).mockReset());
 
-  it("o card revisor (reviewOf) abre o driver com a flag; o card comum não", async () => {
+  it.each([
+    ["revisor (reviewOf)", { reviewOf: "card-0001" }],
+    ["de análise (pushBranch)", { pushBranch: "review/analise-pr-12" }],
+  ])("o card %s abre o driver com a flag", async (_scenario, marker) => {
     vi.mocked(hostExecutor).mockReturnValue({
       pipeCommand: (line: string) => ({ file: "ssh", args: ["runner", line] }),
     } as unknown as HostExecutor);
     const project = { id: "p1", name: "scratch" } as unknown as Project;
-    const reviewer = { id: "card-0002", projectId: "p1", worktreeSlug: "card-0002", reviewOf: "card-0001" } as unknown as Card;
-    const author = { id: "card-0001", projectId: "p1", worktreeSlug: "card-0001" } as unknown as Card;
-    expect((await sdkDriverCommand(project, reviewer)).args.at(-1)).toContain("--allow-builtin-code-review");
-    expect((await sdkDriverCommand(project, author)).args.at(-1)).not.toContain("--allow-builtin-code-review");
+    const card = { id: "card-0002", projectId: "p1", worktreeSlug: "card-0002", ...marker } as unknown as Card;
+    expect((await sdkDriverCommand(project, card)).args.at(-1)).toContain(" --allow-builtin-code-review");
+  });
+
+  it("o card comum abre o driver sem a flag", async () => {
+    vi.mocked(hostExecutor).mockReturnValue({
+      pipeCommand: (line: string) => ({ file: "ssh", args: ["runner", line] }),
+    } as unknown as HostExecutor);
+    const project = { id: "p1", name: "scratch" } as unknown as Project;
+    const card = { id: "card-0001", projectId: "p1", worktreeSlug: "card-0001" } as unknown as Card;
+    expect((await sdkDriverCommand(project, card)).args.at(-1)).not.toContain("--allow-builtin-code-review");
   });
 });
 
