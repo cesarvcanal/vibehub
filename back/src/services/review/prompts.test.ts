@@ -81,19 +81,19 @@ describe("prompts da revisão: achado explicado", () => {
     const text = reviewerRoundPrompt(review());
     expect(text).toMatch(/title, problem,/);
     expect(text).toMatch(/- problem: o problema em português do dia a dia/);
-    expect(text).toMatch(/- fix: como resolver/);
+    expect(text).toMatch(/- fix: o que a IA vai fazer/);
   });
 
   it("o revisor escreve título e problema para quem não sabe programar: sem commit, número de achado nem termo de código", () => {
     const text = reviewerRoundPrompt(review());
     expect(text).toMatch(/Em title e problem, NUNCA: código de commit[^\n]*número de achado[^\n]*nome de função/);
-    expect(text).toMatch(/O que é técnico[^\n]*vai em file, line, proof e fix/);
+    expect(text).toMatch(/O que é técnico[^\n]*vai em file, line e proof \(o detalhe em proof\.detail\)/);
   });
 
   it("da rodada 2 em diante, o achado novo que a correção criou segue a mesma regra de escrita", () => {
     const text = reviewerDeltaPrompt({ ...review(), round: 2, reviewedSha: "a".repeat(40) });
     expect(text).toMatch(/Em title e problem, NUNCA: código de commit[^\n]*número de achado[^\n]*nome de função/);
-    expect(text).toMatch(/O que é técnico[^\n]*vai em file, line, proof e fix/);
+    expect(text).toMatch(/O que é técnico[^\n]*vai em file, line e proof \(o detalhe em proof\.detail\)/);
   });
 
   it("o autor recebe o problema e como resolver de cada sugestão pedida", () => {
@@ -159,13 +159,9 @@ describe("autonomia corretiva: bug no que o PR fez se corrige, melhoria fora do 
   });
 
   it("o autor corrige sem perguntar o que é bug, não amplia escopo, e na dúvida de intenção explica em vez de aplicar", () => {
-    for (const text of [
-      authorFixPrompt(review([suggestion])),
-      authorSuggestionsPrompt(review([suggestion]), [suggestion], { by: "cesar" }),
-    ]) {
-      expect(text).toContain("Bug ou incongruência no que o PR fez: corrija sem perguntar");
-      expect(text).toContain("dúvida sobre a intenção");
-    }
+    const text = authorFixPrompt(review([suggestion]));
+    expect(text).toContain("Bug ou incongruência no que o PR fez: corrija sem perguntar");
+    expect(text).toContain("dúvida sobre a intenção");
   });
 
   it("toda sugestão pedida precisa de resposta na mesma chamada", () => {
@@ -256,12 +252,9 @@ describe("quem age em cada achado: revisor e autor leem as mesmas classes", () =
     id: "f1", severity: "improvement", title: "tira a duplicação", status: "open", introducedInRound: 1, file: "src/a.ts", fix: "x",
   };
   const delta = { ...review([improvement]), round: 2, reviewedSha: "a".repeat(40) };
-  const texts = [
-    reviewerRoundPrompt(review()), reviewerDeltaPrompt(delta), authorFixPrompt(review([improvement])),
-    authorSuggestionsPrompt(review([improvement]), [improvement], { by: "cesar" }),
-  ];
+  const texts = [reviewerRoundPrompt(review()), reviewerDeltaPrompt(delta), authorFixPrompt(review([improvement]))];
 
-  it("o mesmo bloco de classes chega ao revisor (rodada e delta) e ao autor (correção e sugestões)", () => {
+  it("o mesmo bloco de classes chega ao revisor (rodada e delta) e ao autor que corrige a rodada", () => {
     for (const text of texts) {
       expect(text).toContain("Autonomia técnica não é autonomia de produto");
       expect(text).toMatch(/- improvement — a IA do autor aplica sozinha/);
@@ -284,15 +277,12 @@ describe("quem age em cada achado: revisor e autor leem as mesmas classes", () =
   });
 
   it("o autor corrige bug com o teste que falha sem a correção, visto vermelho antes do verde", () => {
-    for (const text of [authorFixPrompt(review([improvement])), authorSuggestionsPrompt(review([improvement]), [improvement], { by: "cesar" })]) {
-      expect(text).toContain("com commit e com um teste que falha sem a correção (o vermelho visto antes do verde)");
-    }
+    expect(authorFixPrompt(review([improvement]))).toContain("com commit e com um teste que falha sem a correção (o vermelho visto antes do verde)");
   });
 
   it("o autor não recebe ordem de recusar volta desnecessária que o revisor bloqueou por regra escrita", () => {
-    for (const text of [authorFixPrompt(review([improvement])), authorSuggestionsPrompt(review([improvement]), [improvement], { by: "cesar" })]) {
-      expect(text).toContain("- Fora do escopo, feature nova ou mudança de uma decisão intencional: não faça; responda explicando.");
-    }
+    expect(authorFixPrompt(review([improvement])))
+      .toContain("- Fora do escopo, feature nova ou mudança de uma decisão intencional: não faça; responda explicando.");
   });
 
   it("dúvida só para decisão de intenção ou produto, inclusive colisão com o que já funcionava; nunca como saída fácil", () => {
@@ -310,11 +300,11 @@ describe("quem age em cada achado: revisor e autor leem as mesmas classes", () =
     expect(text).toMatch(/Melhorias autônomas \(aplique agora, sem esperar ninguém/);
     expect(text).toContain("- f1 [improvement, aberto] tira a duplicação (src/a.ts)");
     expect(text).toMatch(/só nos arquivos que o PR já altera/);
-    expect(text).toMatch(/wontfix só em sugestão e melhoria/);
+    expect(text).toMatch(/wontfix só em melhoria/);
   });
 
-  it("o autor decide como resolver, não o que o sistema faz", () => {
-    expect(authorFixPrompt(review())).toMatch(/Você decide COMO resolver, não O QUE o sistema deve fazer/);
+  it("em bug e melhoria, o autor decide como resolver, não o que o sistema faz", () => {
+    expect(authorFixPrompt(review())).toMatch(/Em bug e melhoria, você decide COMO resolver, não O QUE o sistema deve fazer/);
   });
 
   it("no delta o revisor confere a melhoria aplicada e trata como bug novo a que saiu do escopo", () => {
@@ -633,15 +623,14 @@ describe("revisão de PR pelo /code-review da Anthropic, com cada decisão em tr
   it.each([
     ["a análise", () => analysisPrompt(analysisInput)],
     ["o revisor", () => reviewerRoundPrompt(review())],
-  ])("%s leva cada item da lista do /code-review para um finding, com o cenário de falha como prova e o Nit como sugestão", (_who, buildPrompt) => {
+  ])("%s leva cada item da lista do /code-review para um finding, com o cenário de falha e o Fix da skill na prova", (_who, buildPrompt) => {
     const text = buildPrompt();
-    expect(text).toMatch(/Failure scenario no proof, kind "scenario"/);
-    expect(text).toMatch(/o Nit vira suggestion/);
+    expect(text).toMatch(/o Failure scenario vai no proof, kind "scenario" \(ref = arquivo:linha\), e o proof\.detail leva o cenário e o Fix da skill na íntegra/);
   });
 
   it("o achado fora do PR que o --fix corrigiu é desfeito antes do commit e vira pergunta com a recomendação", () => {
     expect(analysisPrompt(analysisInput)).toMatch(
-      /Se o --fix mexeu num achado outside, desfaça só esse trecho antes de qualquer commit \(git checkout -p[^\n]*question com recommendation/,
+      /Se o --fix mexeu num achado outside, desfaça só esse trecho antes de qualquer commit, com a ferramenta Edit[^\n]*question com recommendation/,
     );
   });
 
@@ -680,6 +669,76 @@ describe("revisão de PR pelo /code-review da Anthropic, com cada decisão em tr
     const text = reviewerRoundPrompt(review());
     expect(text).toContain("Achado que você mesmo considera aceitável (a regra tolera, custo desprezível) não é achado: não reporte");
     expect(text).toMatch(/três partes[^\n]*problem = o que está acontecendo[^\n]*fix = o que a IA vai fazer[^\n]*recommendation = \{ choice/);
+  });
+});
+
+describe("revisão de PR: o que foi aplicado, o que espera uma pessoa e como desfazer", () => {
+  const analysisInput = { cardId: "card-9", prNumber: 636, prUrl: "https://github.com/acme/erp/pull/636", branch: "feat-x", base: "dev" };
+  const requested: Finding = {
+    id: "f1", severity: "suggestion", title: "t", status: "open", introducedInRound: 1, fix: "x", requested: { by: "cesar", at: 1 },
+  };
+  const unrequested: Finding = { id: "f2", severity: "suggestion", title: "u", status: "open", introducedInRound: 1, fix: "y" };
+
+  it.each([
+    ["a análise", () => analysisPrompt(analysisInput)],
+    ["a correção do autor", () => authorFixPrompt(review())],
+    ["as sugestões pedidas", () => authorSuggestionsPrompt(review([requested]), [requested], { by: "cesar" })],
+  ])("%s desfaz um trecho com a ferramenta Edit a partir do git show HEAD, nunca com git checkout -p, que sem terminal não desfaz nada", (_who, buildPrompt) => {
+    const text = buildPrompt();
+    expect(text).not.toContain("checkout -p");
+    expect(text).toContain("com a ferramenta Edit, devolvendo o texto original de git show HEAD:<arquivo>, e confira com git diff <arquivo> que o pedaço sumiu");
+  });
+
+  it("na análise, o que a skill aplicou no PR vai como corrigido, o que ela pulou espera uma pessoa sem ser aplicado, e o de fora é desfeito", () => {
+    const text = analysisPrompt(analysisInput);
+    expect(text).toMatch(/Tudo o que a skill aplicou no que o PR mudou é blocking \(bug\) ou improvement \(Nit, qualidade\) e fecha como fixed com o commit/);
+    expect(text).toMatch(/O que ela pulou[^\n]*é question ou suggestion, open, sem aplicar/);
+    expect(text).toContain("Nada aplicado fica open");
+    expect(text).not.toContain("o Nit vira suggestion");
+  });
+
+  it("o Nit do /code-review no que o PR mudou é melhoria, não sugestão", () => {
+    expect(reviewerRoundPrompt(review())).toMatch(/o Nit é improvement/);
+  });
+
+  it("a sugestão aprovada só recebe a ordem de fazer exatamente o fix: sem a liberdade de decidir como resolver", () => {
+    const text = authorSuggestionsPrompt(review([requested]), [requested], { by: "cesar" });
+    expect(text).not.toContain("decide COMO");
+    expect(text).not.toContain("Você decide");
+  });
+
+  it("a correção do autor faz as sugestões pedidas e só lista as que ninguém pediu, sem aplicá-las", () => {
+    const text = authorFixPrompt(review([requested, unrequested]));
+    expect(text).not.toContain("aplique as que valem no escopo");
+    expect(text).toMatch(/Sugestões que ninguém pediu \(não aplique: uma pessoa escolhe no painel/);
+    expect(text).toMatch(/Sugestões que uma pessoa pediu no painel \(faça exatamente o fix de cada uma/);
+    expect(text).toMatch(/- Em bug e melhoria, você decide COMO resolver/);
+  });
+
+  it("a análise escreve o achado em palavras de quem usa o sistema, com o detalhe técnico da skill na prova", () => {
+    const text = analysisPrompt(analysisInput);
+    expect(text).toMatch(/Em title e problem, NUNCA: código de commit/);
+    expect(text).toMatch(/o Fix da skill vira o fix em palavras de quem usa o sistema \(o que a IA vai fazer\)[^\n]*proof\.detail/);
+  });
+
+  it("fix tem uma definição só, e a dúvida diz a recomendada pela primeira resposta e o motivo na recommendation", () => {
+    const text = reviewerRoundPrompt(review());
+    expect(text).not.toMatch(/em qual arquivo\/função/);
+    expect(text).toMatch(/- fix: o que a IA vai fazer, numa frase concreta[^\n]*onde mudar \(arquivo, função\) vai em proof\.detail/);
+    expect(text).toMatch(/a primeira é a que você recomenda, e recommendation\.reason diz por quê; recommendation\.choice é fix se a recomendada muda o código, leave se deixa como está/);
+    expect(text).toContain("Deixar como está");
+    expect(text).not.toContain("Descartar");
+  });
+
+  it("as sugestões pedidas também terminam com o /simplify sobre o diff do PR", () => {
+    expect(authorSuggestionsPrompt(review([requested]), [requested], { by: "cesar" }))
+      .toMatch(/\/simplify[^\n]*Só vale o que mexe no código que o PR mudou[^\n]*commit próprio/);
+  });
+
+  it("o problema antigo fora do diff é scope outside, com recomendação, perguntado à pessoa", () => {
+    const text = reviewerRoundPrompt(review());
+    expect(text).not.toContain("problema antigo fora do diff)");
+    expect(text).toMatch(/Achado fora do que o PR mudou[^\n]*scope "outside" com recommendation, perguntado à pessoa/);
   });
 });
 

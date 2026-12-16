@@ -72,9 +72,10 @@ function rules(): string {
     "- Só bloqueia com prova: teste que falha, regra escrita do repo citada (arquivo e trecho), ou cenário concreto com " +
       "arquivo:linha. Bug no código deste PR (comportamento errado, falha, quebra, brecha de segurança, perda de dado, " +
       "regressão) TEM essa prova: é bloqueante e se resolve neste PR, nunca sugestão. Sugestão é só o que não é bug no " +
-      "escopo nem viola regra escrita do repo (estilo, nome ou refatoração que nenhuma regra escrita decide, melhoria opcional, " +
-      "problema antigo fora do diff): aparece, não bloqueia, não abre rodada; " +
-      "a melhoria que preserva o comportamento no código do PR é improvement, que o autor aplica sozinho.",
+      "escopo nem viola regra escrita do repo (estilo, nome ou refatoração que nenhuma regra escrita decide, melhoria opcional): " +
+      "aparece, não bloqueia, não abre rodada; " +
+      "a melhoria que preserva o comportamento no código do PR é improvement, que o autor aplica sozinho. Achado fora do que " +
+      "o PR mudou (problema antigo, outro lugar) é scope \"outside\" com recommendation, perguntado à pessoa.",
     // Measured in the transcripts of the erp-aux reviews (PRs #599, #605, #624, #627): most of the round
     // went into 5-to-10-minute commands (the whole suite, `npm ci`, `tsc --force`), one after the other.
     "- Teste por recorte: rode só os testes do que o PR tocou (o arquivo ou a pasta). A suíte inteira não roda aqui: " +
@@ -176,8 +177,8 @@ export const FINDING_TEXT_RULES = [
     "ou de variável, termo de teste ou de git (commit, describe, mock, stub, thread, hunk, HEAD, rebase). Diga o que a coisa " +
     "faz: \"o teste da tela de entrada de mercadoria\", não \"a describe do seletor\"; \"a resposta no comentário do " +
     "PR\", não \"a thread\"; \"uma mudança\", não \"um commit\". O servidor recusa title e problem com código de commit ou número de achado.",
-  "- O que é técnico (commit, arquivo:linha, nome de função, comando) vai em file, line, proof e fix, onde a IA do " +
-    "autor lê.",
+  "- O que é técnico (commit, arquivo:linha, nome de função, comando) vai em file, line e proof (o detalhe em proof.detail), " +
+    "onde a IA do autor lê.",
 ];
 
 function classification(): string {
@@ -201,11 +202,12 @@ function classification(): string {
     "- scope em todo achado, e recommendation em question, suggestion e todo outside, como acima: o servidor recusa o achado sem eles.",
     "",
     ...FINDING_TEXT_RULES,
-    "- fix: como resolver, de forma concreta: o que mudar, em qual arquivo/função e o resultado esperado — o bastante " +
-      "para a IA do autor aplicar sem adivinhar. Obrigatório em todo blocking, improvement e suggestion.",
+    "- fix: o que a IA vai fazer, numa frase concreta que a pessoa entende e com o resultado esperado; onde mudar " +
+      "(arquivo, função) vai em proof.detail. Obrigatório em todo blocking, improvement e suggestion.",
     "- answerOptions: obrigatório em question: 2 ou 3 respostas concretas para a pessoa escolher no painel, cada uma " +
-      "uma frase com o que o autor fará se ela for a escolhida; a primeira é a que você recomenda. Descartar e um " +
-      "comentário livre o painel já oferece: não os repita como opção.",
+      "uma frase com o que o autor fará se ela for a escolhida; a primeira é a que você recomenda, e recommendation.reason " +
+      "diz por quê; recommendation.choice é fix se a recomendada muda o código, leave se deixa como está. Deixar como está " +
+      "e um comentário livre o painel já oferece: não os repita como opção.",
   ].join("\n");
 }
 
@@ -244,9 +246,17 @@ const codeReviewRange = (base: string, sinceSha: string | undefined): string => 
 
 const CODE_REVIEW_OUTPUT =
   "   A saída é uma lista numerada: cada item com arquivo:linha, o defeito, Fix: e Failure scenario:; os menores começam " +
-  "com Nit. Cada item vira um finding: o defeito no problem, em palavras de quem usa o sistema; o Fix no fix; o Failure " +
-  "scenario no proof, kind \"scenario\" (ref = arquivo:linha, detail = o cenário); o Nit vira suggestion. Confira cada " +
-  "item no código antes de levar: o que não se confirma não entra.";
+  "com Nit. Cada item vira um finding: o defeito no problem, em palavras de quem usa o sistema; o Fix da skill vira o fix " +
+  "em palavras de quem usa o sistema (o que a IA vai fazer); o Failure scenario vai no proof, kind \"scenario\" " +
+  "(ref = arquivo:linha), e o proof.detail leva o cenário e o Fix da skill na íntegra (o detalhe técnico). No que o PR " +
+  "mudou, o Nit é improvement. Confira cada item no código antes de levar: o que não se confirma não entra.";
+
+const UNDO_SNIPPET =
+  "com a ferramenta Edit, devolvendo o texto original de git show HEAD:<arquivo>, e confira com git diff <arquivo> que o pedaço sumiu";
+
+const simplifyAfterFixesStep = (base: string): string =>
+  `1. Rode a skill /simplify pela ferramenta Skill sobre o diff do PR (git diff ${wholePrRange(base)}). Só vale o que ` +
+  `mexe no código que o PR mudou: desfaça o resto ${UNDO_SNIPPET}. O que ficar vai num commit próprio.`;
 
 function codeReviewScopeNote(review: Review, sinceSha: string | undefined, requestedOnPanel: boolean): string[] {
   if (sinceSha) {
@@ -406,7 +416,7 @@ const CORRECTIVE_AUTONOMY = [
   "- Melhoria autônoma (improvement): aplique sem esperar ninguém, só o que o item descreve e só nos arquivos que o PR já " +
     "altera, sem mudar regra, contrato ou comportamento. Se aplicar exigir sair disso, não aplique: wontfix com o motivo.",
   "- Fora do escopo, feature nova ou mudança de uma decisão intencional: não faça; responda explicando.",
-  "- Você decide COMO resolver, não O QUE o sistema deve fazer. Correção que exige decidir a intenção do PR, muda regra de " +
+  "- Em bug e melhoria, você decide COMO resolver, não O QUE o sistema deve fazer. Correção que exige decidir a intenção do PR, muda regra de " +
     "negócio ou comportamento esperado, ou altera algo que já funcionava e pode colidir com outra funcionalidade sem estar " +
     "claro que era a intenção: não aplique; responda com a dúvida sobre a intenção e as consequências de cada caminho, para " +
     "a pessoa decidir no painel.",
@@ -421,7 +431,9 @@ export function authorFixPrompt(
 ): string {
   const todo = r.findings.filter(actionableForAuthor);
   const waiting = pendingQuestions(r.findings);
-  const suggestions = r.findings.filter((f) => f.severity === "suggestion" && f.status === "open");
+  const openSuggestions = r.findings.filter((f) => f.severity === "suggestion" && f.status === "open");
+  const requestedSuggestions = openSuggestions.filter((f) => f.requested);
+  const unrequestedSuggestions = openSuggestions.filter((f) => !f.requested);
   const improvements = pendingImprovements(r.findings);
   return [
     header(r),
@@ -455,11 +467,17 @@ export function authorFixPrompt(
         lines(waiting, ""),
       ]
       : []),
-    ...(suggestions.length
+    ...(requestedSuggestions.length
       ? [
-        "Sugestões (não bloqueiam; aplique as que valem no escopo e responda cada uma: fixed com o commit, " +
-          "contested ou wontfix com o motivo no reply):",
-        lines(suggestions, ""),
+        "Sugestões que uma pessoa pediu no painel (faça exatamente o fix de cada uma, e nada além; responda cada uma: " +
+          "fixed com o commit, ou contested com o motivo de não dar para fazer exatamente isso):",
+        lines(requestedSuggestions, ""),
+      ]
+      : []),
+    ...(unrequestedSuggestions.length
+      ? [
+        "Sugestões que ninguém pediu (não aplique: uma pessoa escolhe no painel; elas não precisam de resposta):",
+        lines(unrequestedSuggestions, ""),
       ]
       : []),
     "",
@@ -467,8 +485,7 @@ export function authorFixPrompt(
     ...(opts.coauthorTrailer
       ? [`Em cada commit desta correção, termine a mensagem com esta linha (o crédito do co-autor no Git): ${opts.coauthorTrailer}`]
       : []),
-    `1. Rode a skill /simplify pela ferramenta Skill sobre o diff do PR (git diff ${wholePrRange(r.base)}). Só vale o que ` +
-      "mexe no código que o PR mudou: desfaça o resto (git checkout -p). O que ficar vai num commit próprio.",
+    simplifyAfterFixesStep(r.base),
     "2. Rode os testes do que você mexeu.",
     `3. Faça push na branch do PR: git push origin HEAD:${r.prBranch}`,
     "   O push desta correção é o git push acima, não o vibehub_deliver: o PR já existe. Se o push for recusado, " +
@@ -480,15 +497,14 @@ export function authorFixPrompt(
     `   review: "${r.id}"`,
     `   round: ${r.round}`,
     "   headSha: o sha do passo 5 (40 caracteres)",
-    "   items: [{ id, status: \"fixed\" | \"contested\" | \"wontfix\" (wontfix só em sugestão e melhoria), commit?, reply }]",
+    "   items: [{ id, status: \"fixed\" | \"contested\" | \"wontfix\" (wontfix só em melhoria), commit?, reply }]",
     "   Não termine o turno sem chamar essa ferramenta: é ela que devolve a vez ao revisor.",
   ].join("\n");
 }
 
 /**
- * A person chose, on the panel, reviewer suggestions for the author to apply. A suggestion does not block:
- * the author applies the ones that make sense within the scope and says why they do not apply the others
- * (`wontfix`). The push after ready sends the review back to the reviewer, who checks what came in.
+ * A person chose, on the panel, reviewer suggestions for the author to apply. The push after ready sends the
+ * review back to the reviewer, who checks what came in.
  */
 export function authorSuggestionsPrompt(r: Review, list: Finding[], opts: { by: string; coauthorTrailer?: string }): string {
   return [
@@ -497,14 +513,11 @@ export function authorSuggestionsPrompt(r: Review, list: Finding[], opts: { by: 
       "o que cada uma mostra em \"como resolver\".",
     rules(),
     "",
-    FINDING_CLASSES,
-    "",
     "Sugestões pedidas:",
     lines(list, ""),
     "",
     "Para cada uma:",
     "- Cada sugestão traz o problema e como resolver: faça exatamente o que ela mostra em \"como resolver\", e nada além.",
-    ...CORRECTIVE_AUTONOMY,
     "- Aplicou: commit, com teste do que mudou.",
     "- Não dá para fazer exatamente o que ela mostra (não funciona, piora outra coisa, já resolvida, dúvida de intenção): " +
       "não improvise outra solução; responda contested com o motivo no reply.",
@@ -513,14 +526,15 @@ export function authorSuggestionsPrompt(r: Review, list: Finding[], opts: { by: 
       : []),
     "",
     "Depois:",
-    "1. Rode os testes do que você mexeu.",
-    `2. Faça push na branch do PR: git push origin HEAD:${r.prBranch}`,
-    "3. Guarde o sha: git rev-parse HEAD",
-    `4. Chame a ferramenta MCP ${TOOL_RESPOND} com:`,
+    simplifyAfterFixesStep(r.base),
+    "2. Rode os testes do que você mexeu.",
+    `3. Faça push na branch do PR: git push origin HEAD:${r.prBranch}`,
+    "4. Guarde o sha: git rev-parse HEAD",
+    `5. Chame a ferramenta MCP ${TOOL_RESPOND} com:`,
     `   card: "${r.cardId}"   (o $VIBEHUB_CARD_ID deste terminal)`,
     `   review: "${r.id}"`,
     `   round: ${r.round}`,
-    "   headSha: o sha do passo 3 (40 caracteres)",
+    "   headSha: o sha do passo 4 (40 caracteres)",
     "   items: [{ id, status: \"fixed\" (com commit) | \"contested\" (reply com o motivo), commit?, reply }]",
     "   Responda TODAS as sugestões pedidas nesta mesma chamada: a que ficar de fora faz a ferramenta recusar a resposta.",
     "   O push faz a revisão voltar ao revisor, que confere o que entrou: é o esperado. Não mergeie por conta própria.",
@@ -792,11 +806,12 @@ export function analysisPrompt(a: AnalysisInput): string {
       "(skill \"code-review\"), e espere o resultado. A skill revisa e deixa as correções na working tree, sem commit; no " +
       "fim diz o que corrigiu e o que pulou, e por quê.",
     CODE_REVIEW_OUTPUT,
-    "   Aqui, cada finding leva id (f1, f2… na ordem da lista) e dimension \"codeReview\", e você o classifica pelo critério " +
-      "do passo 4. O que a skill pulou vira question (resolver exige decidir intenção) ou suggestion, com o motivo dela no problem.",
+    "   Aqui, cada finding leva id (f1, f2… na ordem da lista) e dimension \"codeReview\". Tudo o que a skill aplicou no que o " +
+      "PR mudou é blocking (bug) ou improvement (Nit, qualidade) e fecha como fixed com o commit (passo 5). O que ela pulou " +
+      "(ela diz no fim, com o motivo) é question ou suggestion, open, sem aplicar, com o motivo dela no problem.",
     "   Item fora do que o PR acrescentou ou alterou é scope \"outside\"; o resto, scope \"pr\". Se o --fix mexeu num achado " +
-      "outside, desfaça só esse trecho antes de qualquer commit (git checkout -p <arquivo>, aceitando só os pedaços dele) e " +
-      "leve-o como question com recommendation (leave por padrão): fora do PR, a IA só mexe se a pessoa mandar.",
+      `outside, desfaça só esse trecho antes de qualquer commit, ${UNDO_SNIPPET}, e leve-o como question com recommendation ` +
+      "(leave por padrão): fora do PR, a IA só mexe se a pessoa mandar. Nada aplicado fica open.",
     "   Se a skill parar sem resultado (o processo do Claude Code caiu, como num reinício do painel), descarte o que ela " +
       "deixou sem commit (git checkout -- .) e rode-a de novo, uma vez; se parar de novo, siga a linha do fleet_unavailable, abaixo.",
     "   Se a ferramenta Skill não tiver o code-review, for recusada ou a skill falhar com erro: chame vibehub_analysis_report com " +
@@ -811,10 +826,11 @@ export function analysisPrompt(a: AnalysisInput): string {
     "   blocking só com prova: o teste que falha, a regra escrita do repo (arquivo e trecho) ou o cenário concreto " +
       "(arquivo:linha e o caso que dá errado).",
     FINDING_CLASSES,
+    ...FINDING_TEXT_RULES,
     "5. Você é o único escritor: nenhum subagente edita arquivo. blocking e improvement: a correção do --fix já está na " +
       "working tree; commite um commit atômico por achado quando os arquivos separam, senão um commit que lista os achados. " +
       "Em bug, escreva o teste que reproduz a falha e veja falhar sem a correção (tire só a correção de uma cópia do " +
-      "arquivo), recoloque e veja passar. O que a skill não corrigiu e é blocking ou improvement, corrija você, do mesmo jeito. question: não pergunte agora e não mexa; ela fica para o passo 10, porque a pergunta para o turno " +
+      "arquivo), recoloque e veja passar. question: não pergunte agora e não mexa; ela fica para o passo 10, porque a pergunta para o turno " +
       "até a pessoa responder e os bloqueantes ficariam parados esperando. suggestion: só no resumo.",
     `   O painel mostra a correção ao vivo: antes de mexer em cada achado, chame vibehub_analysis_step com ${reportTarget}, ` +
       'kind: "fixing" e findingId; logo depois do commit dele, a mesma ferramenta com kind: "fixed", findingId e commit (o sha).',
@@ -829,7 +845,7 @@ export function analysisPrompt(a: AnalysisInput): string {
       "dois casos, se o done já foi gravado, grave de novo o relatório done (passo 8).",
     ...(a.coauthorTrailer ? [`   Em cada commit, termine a mensagem com esta linha (o crédito do coautor no Git): ${a.coauthorTrailer}`] : []),
     `6. Simplificação: com as correções commitadas, rode a skill /simplify pela ferramenta Skill sobre o diff do PR (git diff ${wholePrRange(a.base)}). ` +
-      "Só vale o que mexe no código que o PR mudou: desfaça o resto (git checkout -p). O que ficar vai num commit próprio, " +
+      `Só vale o que mexe no código que o PR mudou: desfaça o resto ${UNDO_SNIPPET}. O que ficar vai num commit próprio, ` +
       "com os testes do recorte verdes, e numa linha do summary do done (\"simplificação aplicada: …\"). Se ela não tiver " +
       "nada a mudar no código do PR, a simplificação vai como skipped no done, com o motivo no summary.",
     "   Reconferência: dispare UM subagente novo, sem o seu contexto, pelo agente ou pela skill de revisão independente que " +
