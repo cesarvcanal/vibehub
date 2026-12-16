@@ -74,7 +74,7 @@ function assertRecordsCurrentSources(report: AnalysisReport): void {
   }
 }
 
-class FleetDidNotRunError extends Error {}
+class AnalysisDidNotRunError extends Error {}
 
 function opensAskedRound(saved: AnalysisReport | undefined, report: AnalysisReport): saved is AnalysisWithAskedRound {
   return saved?.stage === "done" && saved.nextRound !== undefined && report.stage === "analysed";
@@ -82,7 +82,7 @@ function opensAskedRound(saved: AnalysisReport | undefined, report: AnalysisRepo
 
 function assertReportFollowsSaved(saved: AnalysisReport | undefined, report: AnalysisReport): void {
   if (saved?.stage === "fleet_unavailable") {
-    throw new FleetDidNotRunError("o /code-review não rodou neste card: pare; um novo pedido da PR abre outro card");
+    throw new AnalysisDidNotRunError("o /code-review não rodou neste card: pare; um novo pedido da PR abre outro card");
   }
   if (opensAskedRound(saved, report)) {
     const askedRound = saved.nextRound.round;
@@ -119,8 +119,8 @@ function assertReportFollowsSaved(saved: AnalysisReport | undefined, report: Ana
 
 export async function findActiveAnalysisCard(cards: Card[], prUrl: string): Promise<Card | undefined> {
   for (const openCard of openAnalysisCards(cards, prUrl)) {
-    const fleetDidNotRun = (await getAnalysis(openCard.id))?.stage === "fleet_unavailable";
-    if (!fleetDidNotRun) return openCard;
+    const analysisDidNotRun = (await getAnalysis(openCard.id))?.stage === "fleet_unavailable";
+    if (!analysisDidNotRun) return openCard;
   }
   return undefined;
 }
@@ -184,7 +184,7 @@ async function saveAnalysisInRound(report: AnalysisReport): Promise<AnalysisRepo
   try {
     return await saveAnalysis(report.cardId, (saved) => placeInRound(saved, report));
   } catch (err) {
-    if (err instanceof FleetDidNotRunError) await updateCard(report.cardId, { column: "done" });
+    if (err instanceof AnalysisDidNotRunError) await updateCard(report.cardId, { column: "done" });
     throw err;
   }
 }
