@@ -4499,6 +4499,19 @@ describe("SdkChatView — quem escreve e quem está digitando", () => {
       expect(screen.getByRole("button", { name: "Tipo no cadastro" })).toHaveAttribute("aria-pressed", "true");
     });
 
+    it("com os relógios certos, a demora da rede não faz a marcação de outro aparelho desfazer o clique feito depois aqui", async () => {
+      renderSdkChat();
+      const ws = await socket();
+      ws.accept();
+      await signedIn();
+      ws.deliver({ type: "ready" });
+      ws.deliver(Q);
+      await userEvent.click(screen.getByRole("button", { name: "Tipo no cadastro" }));
+      const remoteClickBeforeMine = Date.now() - 200;
+      ws.deliver({ type: "peer_question_draft", id: "q_back", name: "operator", picked: [[], ["Avisa"]], other: ["", ""], at: remoteClickBeforeMine, sentAt: Date.now() - 200 });
+      expect(screen.getByRole("button", { name: "Tipo no cadastro" })).toHaveAttribute("aria-pressed", "true");
+    });
+
     it("o rascunho sai com o horário do envio, para o servidor acertar o relógio deste aparelho", async () => {
       renderSdkChat();
       const ws = await socket();

@@ -6,6 +6,8 @@ import {
   isEmptyDraft,
   peerDraftsOf,
   readPeerQuestionDraft,
+  readServerClockOffset,
+  CLOCK_SKEW_TOLERANCE_MS,
   type QuestionDraft,
 } from "./peerQuestionDraft";
 
@@ -59,11 +61,8 @@ describe("readPeerQuestionDraft — o frame conferido", () => {
       .toEqual({ picked: [], other: [] });
   });
 
-  it.each([
-    { case: "relógio deste navegador uma hora atrasado", at: 3_605_000, sentAt: 3_610_000, receivedAt: 10_000, expected: 5_000 },
-    { case: "relógio deste navegador uma hora adiantado", at: 5_000, sentAt: 10_000, receivedAt: 3_610_000, expected: 3_605_000 },
-  ])("o horário da mudança passa para o relógio deste navegador pelo horário do envio do servidor: $case", ({ at, sentAt, receivedAt, expected }) => {
-    expect(readPeerQuestionDraft({ id: "q1", name: "albert", picked: [], other: [], at, sentAt }, receivedAt)?.draft.at).toBe(expected);
+  it("passa o horário da mudança para o relógio deste navegador pelo deslocamento da conexão", () => {
+    expect(readPeerQuestionDraft({ id: "q1", name: "albert", picked: [], other: [], at: 5_000 }, 3_600_000)?.draft.at).toBe(3_605_000);
   });
 
   it("lê o frame e descarta o que não é texto", () => {
@@ -75,6 +74,21 @@ describe("readPeerQuestionDraft — o frame conferido", () => {
   it("sem id ou sem nome não é nada", () => {
     expect(readPeerQuestionDraft({ id: "", name: "albert" })).toBeNull();
     expect(readPeerQuestionDraft({ id: "q1" })).toBeNull();
+  });
+});
+
+describe("readServerClockOffset — quanto o relógio do servidor difere do deste navegador", () => {
+  it.each([
+    { case: "relógios certos, com a demora da rede", sentAt: 10_000, receivedAt: 10_400, expected: 0 },
+    { case: "diferença dentro da tolerância", sentAt: 10_000, receivedAt: 10_000 + CLOCK_SKEW_TOLERANCE_MS - 1, expected: 0 },
+    { case: "relógio deste navegador uma hora atrasado", sentAt: 3_610_000, receivedAt: 10_000, expected: -3_600_000 },
+    { case: "relógio deste navegador uma hora adiantado", sentAt: 10_000, receivedAt: 3_610_000, expected: 3_600_000 },
+    { case: "sem hora de envio", sentAt: undefined, receivedAt: 10_000, expected: null },
+    { case: "hora de envio zero", sentAt: 0, receivedAt: 10_000, expected: null },
+    { case: "hora de envio negativa", sentAt: -1e308, receivedAt: 10_000, expected: null },
+    { case: "hora de envio em texto", sentAt: "ontem", receivedAt: 10_000, expected: null },
+  ])("$case", ({ sentAt, receivedAt, expected }) => {
+    expect(readServerClockOffset({ sentAt }, receivedAt)).toBe(expected);
   });
 });
 
