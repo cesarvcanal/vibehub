@@ -4484,32 +4484,67 @@ describe("SdkChatView — quem escreve e quem está digitando", () => {
       expect(screen.getByRole("button", { name: "Avisa" })).toHaveAttribute("aria-pressed", "true");
     });
 
-    it("com o relógio deste computador atrasado, o rascunho feito antes em outro aparelho não desfaz o clique daqui", async () => {
-      renderSdkChat();
-      const ws = await socket();
-      ws.accept();
-      await signedIn();
-      ws.deliver({ type: "ready" });
-      ws.deliver(Q);
-      const serverClock = Date.now() + 60 * 60 * 1000;
-      const fromPhone = { type: "peer_question_draft" as const, id: "q_back", name: "operator", picked: [[], ["Avisa"]], other: ["", ""], at: serverClock - 60_000, sentAt: serverClock };
-      ws.deliver({ ...fromPhone, away: true });
-      await userEvent.click(screen.getByRole("button", { name: "Tipo no cadastro" }));
-      ws.deliver(fromPhone);
-      expect(screen.getByRole("button", { name: "Tipo no cadastro" })).toHaveAttribute("aria-pressed", "true");
-    });
+    describe("o relógio do servidor, medido na abertura da conexão", () => {
+      const FIXED_NOW_MS = 1_800_000_000_000;
+      const HOUR_MS = 60 * 60 * 1000;
+      const fromPhone = (at: number, extra: Record<string, unknown> = {}) =>
+        ({ type: "peer_question_draft" as const, id: "q_back", name: "operator", picked: [[], ["Avisa"]], other: ["", ""], at, ...extra });
+      const clicked = () => screen.getByRole("button", { name: "Tipo no cadastro" });
+      async function openCard(serverClockSentAt: number): Promise<FakeSocket> {
+        renderSdkChat();
+        const ws = await socket();
+        ws.accept();
+        ws.deliver({ type: "server_clock", sentAt: serverClockSentAt });
+        await signedIn();
+        ws.deliver({ type: "ready" });
+        ws.deliver(Q);
+        return ws;
+      }
 
-    it("com os relógios certos, a demora da rede não faz a marcação de outro aparelho desfazer o clique feito depois aqui", async () => {
-      renderSdkChat();
-      const ws = await socket();
-      ws.accept();
-      await signedIn();
-      ws.deliver({ type: "ready" });
-      ws.deliver(Q);
-      await userEvent.click(screen.getByRole("button", { name: "Tipo no cadastro" }));
-      const remoteClickBeforeMine = Date.now() - 200;
-      ws.deliver({ type: "peer_question_draft", id: "q_back", name: "operator", picked: [[], ["Avisa"]], other: ["", ""], at: remoteClickBeforeMine, sentAt: Date.now() - 200 });
-      expect(screen.getByRole("button", { name: "Tipo no cadastro" })).toHaveAttribute("aria-pressed", "true");
+      afterEach(() => { vi.useRealTimers(); });
+
+      it("com o relógio deste computador atrasado, o rascunho feito antes em outro aparelho não desfaz o clique daqui", async () => {
+        vi.useFakeTimers({ toFake: ["Date"] });
+        vi.setSystemTime(FIXED_NOW_MS);
+        const ws = await openCard(FIXED_NOW_MS + HOUR_MS);
+        ws.deliver(fromPhone(FIXED_NOW_MS + HOUR_MS - 60_000, { away: true }));
+        await userEvent.click(clicked());
+        ws.deliver(fromPhone(FIXED_NOW_MS + HOUR_MS - 60_000));
+        expect(clicked()).toHaveAttribute("aria-pressed", "true");
+      });
+
+      it("com os relógios certos, a demora da rede não faz a marcação de outro aparelho desfazer o clique feito depois aqui", async () => {
+        vi.useFakeTimers({ toFake: ["Date"] });
+        vi.setSystemTime(FIXED_NOW_MS);
+        const ws = await openCard(FIXED_NOW_MS);
+        await userEvent.click(clicked());
+        vi.setSystemTime(FIXED_NOW_MS + 400);
+        ws.deliver(fromPhone(FIXED_NOW_MS - 200));
+        expect(clicked()).toHaveAttribute("aria-pressed", "true");
+      });
+
+      it("o rascunho que chega muito depois do envio (atrás do histórico, numa conexão lenta) não passa por relógio errado", async () => {
+        vi.useFakeTimers({ toFake: ["Date"] });
+        vi.setSystemTime(FIXED_NOW_MS);
+        const ws = await openCard(FIXED_NOW_MS);
+        await userEvent.click(clicked());
+        vi.setSystemTime(FIXED_NOW_MS + 8_000);
+        ws.deliver(fromPhone(FIXED_NOW_MS - 200, { sentAt: FIXED_NOW_MS }));
+        expect(clicked()).toHaveAttribute("aria-pressed", "true");
+      });
+
+      it("a conexão que volta depois de cair não usa o relógio medido na conexão anterior", async () => {
+        const first = await openCard(Date.now() - HOUR_MS);
+        act(() => { first.readyState = 3; first.onclose?.(); });
+        await waitFor(() => expect(FakeSocket.instances.length).toBe(2), { timeout: RECONNECT_MAX_MS });
+        const second = FakeSocket.instances[1] as FakeSocket;
+        second.accept();
+        second.deliver(Q);
+        second.deliver({ type: "ready" });
+        await userEvent.click(clicked());
+        second.deliver(fromPhone(Date.now() - 60_000));
+        expect(clicked()).toHaveAttribute("aria-pressed", "true");
+      });
     });
 
     it("o rascunho sai com o horário do envio, para o servidor acertar o relógio deste aparelho", async () => {

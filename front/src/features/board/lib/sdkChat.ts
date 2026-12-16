@@ -107,6 +107,7 @@ export interface SdkEvent {
     | "peer_typing"
     | "peer_queued"
     | "peer_question_draft"
+    | "server_clock"
     | "voice_turn"
     | "error"
     | "parse_error";

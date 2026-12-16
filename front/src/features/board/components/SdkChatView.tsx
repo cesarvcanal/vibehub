@@ -478,8 +478,11 @@ export function SdkChatView({
           if (typeof parsed.name === "string" && typeof parsed.text === "string") announceQueuedRef.current?.(parsed.name, parsed.text);
           return;
         }
+        if (parsed.type === "server_clock") {
+          serverClock.offset = readServerClockOffset(parsed, Date.now());
+          return;
+        }
         if (parsed.type === "peer_question_draft") {
-          if (serverClock.offset === null) serverClock.offset = readServerClockOffset(parsed, Date.now());
           const peer = readPeerQuestionDraft(parsed, serverClock.offset ?? 0);
           if (peer) setPeerDrafts((prev) => applyPeerQuestionDraft(prev, peer.id, peer.name, peer.draft));
           return;

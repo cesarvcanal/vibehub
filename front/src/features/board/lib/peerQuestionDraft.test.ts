@@ -55,9 +55,9 @@ describe("applyPeerQuestionDraft / peerDraftsOf — o que os outros estão respo
 
 describe("readPeerQuestionDraft — o frame conferido", () => {
   it("lê o horário da mudança e se a pessoa saiu (aba fechada / antes de um deploy)", () => {
-    expect(readPeerQuestionDraft({ id: "q1", name: "albert", picked: [["A"]], other: [""], at: 5, away: true })?.draft)
+    expect(readPeerQuestionDraft({ id: "q1", name: "albert", picked: [["A"]], other: [""], at: 5, away: true }, 0)?.draft)
       .toEqual({ picked: [["A"]], other: [""], at: 5, away: true });
-    expect(readPeerQuestionDraft({ id: "q1", name: "albert", picked: [], other: [], at: "x", away: "sim" })?.draft)
+    expect(readPeerQuestionDraft({ id: "q1", name: "albert", picked: [], other: [], at: "x", away: "sim" }, 0)?.draft)
       .toEqual({ picked: [], other: [] });
   });
 
@@ -65,15 +65,22 @@ describe("readPeerQuestionDraft — o frame conferido", () => {
     expect(readPeerQuestionDraft({ id: "q1", name: "albert", picked: [], other: [], at: 5_000 }, 3_600_000)?.draft.at).toBe(3_605_000);
   });
 
+  it.each([
+    { case: "deslocamento que leva a hora para antes de 1970", at: 5_000, offset: -3_600_000 },
+    { case: "hora zero", at: 0, offset: 0 },
+  ])("descarta a hora convertida que não é positiva: $case", ({ at, offset }) => {
+    expect(readPeerQuestionDraft({ id: "q1", name: "albert", picked: [["A"]], other: [""], at }, offset)?.draft).toEqual({ picked: [["A"]], other: [""] });
+  });
+
   it("lê o frame e descarta o que não é texto", () => {
-    expect(readPeerQuestionDraft({ id: "q1", name: "albert", picked: [["A", 3]], other: ["oi", null] })).toEqual({
+    expect(readPeerQuestionDraft({ id: "q1", name: "albert", picked: [["A", 3]], other: ["oi", null] }, 0)).toEqual({
       id: "q1", name: "albert", draft: { picked: [["A"]], other: ["oi"] },
     });
   });
 
   it("sem id ou sem nome não é nada", () => {
-    expect(readPeerQuestionDraft({ id: "", name: "albert" })).toBeNull();
-    expect(readPeerQuestionDraft({ id: "q1" })).toBeNull();
+    expect(readPeerQuestionDraft({ id: "", name: "albert" }, 0)).toBeNull();
+    expect(readPeerQuestionDraft({ id: "q1" }, 0)).toBeNull();
   });
 });
 

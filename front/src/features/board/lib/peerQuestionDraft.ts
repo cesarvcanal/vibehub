@@ -49,7 +49,7 @@ export function readServerClockOffset(frame: { sentAt?: unknown }, receivedAt: n
 /** The received frame, checked. `null` when the essentials are missing. PURE. */
 export function readPeerQuestionDraft(
   frame: { id?: unknown; name?: unknown; picked?: unknown; other?: unknown; at?: unknown; away?: unknown },
-  serverClockOffset = 0,
+  serverClockOffset: number,
 ): { id: string; name: string; draft: QuestionDraft } | null {
   if (typeof frame.id !== "string" || frame.id === "" || typeof frame.name !== "string" || frame.name === "") return null;
   const picked = Array.isArray(frame.picked) ? frame.picked.map(strings) : [];
