@@ -1,5 +1,6 @@
 import { secretGet, secretSet, secretDelete } from "../../secrets/vault.js";
 import { logger } from "../../utils/logger.js";
+import type { BranchPr, BranchPrChecks, BranchPrChecksState, BranchPrState } from "./branchPr.types.js";
 import {
   addGithubConnection,
   clearGithubConnections,
@@ -527,3 +528,99 @@ export function splitRepo(fullName: string): { owner: string; repo: string } {
   if (!owner || !repo || rest.length > 0) throw new Error(`invalid repository name: '${fullName}'`);
   return { owner: assertRepoPart(owner, "owner"), repo: assertRepoPart(repo, "repository") };
 }
+
+const PULL_BY_HEAD_QUERY = `query($owner: String!, $repo: String!, $head: String!, $base: String) {
+  repository(owner: $owner, name: $repo) {
+    pullRequests(headRefName: $head, baseRefName: $base, first: 1, orderBy: { field: UPDATED_AT, direction: DESC }) {
+      nodes {
+        number title url state isDraft headRefName baseRefName
+        commits(last: 1) { nodes { commit { statusCheckRollup {
+          state
+          contexts(first: 100) { totalCount nodes { __typename ... on CheckRun { conclusion } ... on StatusContext { state } } }
+        } } } }
+      }
+    }
+  }
+}`;
+
+interface GithubCheckContext { __typename: string; conclusion?: string | null; state?: string }
+
+interface GithubStatusCheckRollup { state: string; contexts: { totalCount: number; nodes: GithubCheckContext[] } }
+
+interface GithubPullNode {
+  number: number; title: string; url: string; state: string; isDraft: boolean; headRefName: string; baseRefName: string;
+  commits: { nodes: { commit: { statusCheckRollup: GithubStatusCheckRollup | null } }[] };
+}
+
+interface GithubPullByHeadAnswer { data?: { repository: { pullRequests: { nodes: GithubPullNode[] } } | null } }
+
+const PASSED_CHECK_CONCLUSIONS = new Set(["SUCCESS", "NEUTRAL", "SKIPPED"]);
+
+const CHECKS_STATE_BY_ROLLUP: Record<string, BranchPrChecksState> = {
+  SUCCESS: "passed",
+  FAILURE: "failed",
+  ERROR: "failed",
+  PENDING: "pending",
+  EXPECTED: "pending",
+};
+
+export const githubClient = {
+  async findPullByHead(
+    connectionId: string | null | undefined, owner: string, repo: string, branches: { head: string; base?: string },
+  ): Promise<BranchPr | null> {
+    const token = await tokenFor(connectionId);
+    const res = await fetch(`${API}/graphql`, {
+      method: "POST",
+      signal: AbortSignal.timeout(GITHUB_TIMEOUT_MS),
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json", "user-agent": "vibehub" },
+      body: JSON.stringify({
+        query: PULL_BY_HEAD_QUERY,
+        variables: {
+          owner: assertRepoPart(owner, "owner"),
+          repo: assertRepoPart(repo, "repository"),
+          head: branches.head,
+          base: branches.base ?? null,
+        },
+      }),
+    });
+    if (!res.ok) {
+      await res.body?.cancel();
+      throw new Error(`GitHub returned ${res.status} while looking up the branch's pull request`);
+    }
+    const answer = (await res.json()) as GithubPullByHeadAnswer;
+    const repository = answer.data?.repository;
+    if (!repository) throw new Error(`repository ${owner}/${repo} is not visible to this GitHub account`);
+    const node = repository.pullRequests.nodes[0];
+    return node ? githubClient.toBranchPr(node) : null;
+  },
+
+  toBranchPr(node: GithubPullNode): BranchPr {
+    const rollup = node.commits.nodes[0]?.commit.statusCheckRollup;
+    return {
+      number: node.number,
+      title: node.title,
+      url: node.url,
+      state: githubClient.toBranchPrState(node),
+      head: node.headRefName,
+      base: node.baseRefName,
+      ...(rollup ? { checks: githubClient.toBranchPrChecks(rollup) } : {}),
+    };
+  },
+
+  toBranchPrState(node: Pick<GithubPullNode, "state" | "isDraft">): BranchPrState {
+    switch (node.state) {
+      case "OPEN": return node.isDraft ? "draft" : "open";
+      case "MERGED": return "merged";
+      case "CLOSED": return "closed";
+      default: throw new Error(`unknown pull request state from GitHub: '${node.state}'`);
+    }
+  },
+
+  toBranchPrChecks(rollup: GithubStatusCheckRollup): BranchPrChecks {
+    const state = CHECKS_STATE_BY_ROLLUP[rollup.state];
+    if (!state) throw new Error(`unknown checks state from GitHub: '${rollup.state}'`);
+    const passedContexts = rollup.contexts.nodes.filter((context) =>
+      context.__typename === "StatusContext" ? context.state === "SUCCESS" : PASSED_CHECK_CONCLUSIONS.has(context.conclusion ?? ""));
+    return { state, passed: passedContexts.length, total: rollup.contexts.totalCount };
+  },
+};
