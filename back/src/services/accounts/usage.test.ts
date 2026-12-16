@@ -443,17 +443,15 @@ describe("accountUsage", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
-  it("a probe that FAILS (vault token revoked) is read again the next minute, not held for PROBE_FRESH_MS", async () => {
-    const { usage } = await fresh(EXPIRED_CREDENTIALS);
+  it("a probe that FAILS is held for PROBE_FRESH_MS too: a probe answered without headers still spends plan", async () => {
+    const { usage } = await fresh(MCP_ONLY_CREDENTIALS);
     await storeLongLived("tech");
-    fetchMock.mockResolvedValue(response(401, { error: { type: "authentication_error" } }));
-    expect((await usage.accountUsage("tech")).error).toBe("unauthorized");
-
-    runScript.mockResolvedValue({ stdout: credentials(), stderr: "" });
-    fetchMock.mockResolvedValue(response(200, USAGE_BODY));
+    fetchMock.mockResolvedValue(response(200, { type: "message" }));
+    expect((await usage.accountUsage("tech")).error).toBe("unreachable");
     const now = Date.now();
     vi.spyOn(Date, "now").mockReturnValue(now + usage.FRESH_MS + 1);
-    expect((await usage.accountUsage("tech")).sevenDay?.utilization).toBe(12);
+    await usage.accountUsage("tech");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it("a probe answer with no plan headers is classified like any failure", async () => {
@@ -598,21 +596,61 @@ describe("usageService — a login just concluded", () => {
     expect(fetchMock).toHaveBeenCalledTimes(calls);
   });
 
+  it("confirmLiveLogin: a login the usage endpoint accepts is confirmed, and its reading is served without reading the runner again", async () => {
+    const { usage } = await fresh(MCP_ONLY_CREDENTIALS);
+    expect((await usage.accountUsage("tech")).error).toBe("no_credentials");
+    runScript.mockResolvedValue({ stdout: credentials(), stderr: "" });
+
+    expect(await usage.usageService.confirmLiveLogin("tech")).toBe(true);
+    const execsAfterConfirm = runScript.mock.calls.length;
+    expect((await usage.accountUsage("tech")).sevenDay?.utilization).toBe(12);
+    expect(runScript).toHaveBeenCalledTimes(execsAfterConfirm);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("confirmLiveLogin: a login whose date is still valid but the endpoint refuses (revoked) is not confirmed", async () => {
+    const { usage } = await fresh();
+    fetchMock.mockResolvedValue(response(401, { error: { type: "authentication_error" } }));
+    expect(await usage.usageService.confirmLiveLogin("tech")).toBe(false);
+  });
+
+  it("confirmLiveLogin: while the endpoint backs us off it cannot confirm, and does not earn another 429", async () => {
+    const { usage } = await fresh();
+    fetchMock.mockResolvedValue(response(429, { error: { type: "rate_limit_error" } }));
+    await usage.accountUsage("tech");
+    const calls = fetchMock.mock.calls.length;
+    expect(await usage.usageService.confirmLiveLogin("tech")).toBe(false);
+    expect(fetchMock).toHaveBeenCalledTimes(calls);
+  });
+
   it.each([
-    ["a login valid for hours", () => credentials(), true],
-    ["an expired login", () => EXPIRED_CREDENTIALS, false],
-    ["a profile with only a setup-token", () => MCP_ONLY_CREDENTIALS, false],
-    ["no credential file", () => "", false],
-  ])("hasLiveLogin: %s", async (_label, stdout, expected) => {
-    const { usage } = await fresh(stdout());
-    expect(await usage.usageService.hasLiveLogin("tech")).toBe(expected);
+    ["an expired login", EXPIRED_CREDENTIALS],
+    ["a profile with only a setup-token", MCP_ONLY_CREDENTIALS],
+    ["no credential file", ""],
+  ])("confirmLiveLogin: %s is not confirmed, without calling the endpoint", async (_label, stdout) => {
+    const { usage } = await fresh(stdout);
+    expect(await usage.usageService.confirmLiveLogin("tech")).toBe(false);
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("hasLiveLogin with the runner down throws: unknown is not 'logged out'", async () => {
+  it("confirmLiveLogin with the runner down throws RunnerUnreachableError: unknown is not 'logged out'", async () => {
     const { usage } = await fresh();
     runScript.mockRejectedValue(new Error("docker: no such container"));
-    await expect(usage.usageService.hasLiveLogin("tech")).rejects.toThrow();
+    await expect(usage.usageService.confirmLiveLogin("tech")).rejects.toBeInstanceOf(usage.RunnerUnreachableError);
+  });
+
+  it("a reading started before the login was confirmed does not overwrite the new login's reading when it lands", async () => {
+    const { usage } = await fresh();
+    const oldRead: { finish?: (value: { stdout: string; stderr: string }) => void } = {};
+    runScript.mockImplementationOnce(() => new Promise((resolve) => { oldRead.finish = resolve; }));
+    const readBeforeLogin = usage.accountUsage("tech");
+    runScript.mockResolvedValue({ stdout: credentials(), stderr: "" });
+
+    expect(await usage.usageService.confirmLiveLogin("tech")).toBe(true);
+    oldRead.finish?.({ stdout: MCP_ONLY_CREDENTIALS, stderr: "" });
+    expect((await readBeforeLogin).error).toBe("no_credentials");
+
+    expect((await usage.accountUsage("tech")).sevenDay?.utilization).toBe(12);
   });
 });
 

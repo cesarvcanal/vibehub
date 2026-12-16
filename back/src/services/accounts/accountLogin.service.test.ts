@@ -74,6 +74,16 @@ describe("accountLoginService.confirmLogin — o login refeito no modal", () => 
     expect(defaultCard.restoredFrames()).toHaveLength(1);
   });
 
+  it("login com data válida que a Anthropic recusa (revogado) deixa a faixa como está", async () => {
+    const { accountLoginService, credentialsInRunner, openChatWithLostLogin } = await boot();
+    const mussaCard = await openChatWithLostLogin("mussa");
+    credentialsInRunner.stdout = LIVE_LOGIN;
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: false, status: 401, json: async () => ({ error: { type: "authentication_error" } }), headers: new Headers() })));
+
+    expect(await accountLoginService.confirmLogin("mussa")).toEqual({ loggedIn: false });
+    expect(mussaCard.restoredFrames()).toHaveLength(0);
+  });
+
   it("login que não foi concluído deixa a faixa como está", async () => {
     const { accountLoginService, openChatWithLostLogin } = await boot();
     const mussaCard = await openChatWithLostLogin("mussa");

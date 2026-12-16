@@ -91,6 +91,8 @@ const REQUEST_TIMEOUT_MS = 10_000;
 /** A token expiring within one call's time is renewed too: it would die on the way. */
 const EXPIRY_MARGIN_MS = REQUEST_TIMEOUT_MS;
 
+const READ_CREDENTIALS_TIMEOUT_MS = 15_000;
+
 /** One metered window as the UI needs it: how much is gone, and when it comes back. */
 export interface UsageWindow {
   /** 0..100. Clamped — a bad payload must not paint a bar off the end of the row. */
@@ -148,6 +150,15 @@ const inflight = new Map<string, Promise<{ result: AccountUsage; called: boolean
  * holds a different login, renewing again would only spend a CLI exec per poll on the same answer.
  */
 const unrenewable = new Map<string, number>();
+
+const readingGenerations = new Map<string, number>();
+
+export class RunnerUnreachableError extends Error {
+  constructor() {
+    super("could not read the account login in the runner");
+    this.name = "RunnerUnreachableError";
+  }
+}
 
 /** Drops every cached reading. TEST SEAM, and what a token change would call. */
 export function resetUsageCache(): void {
@@ -358,7 +369,7 @@ async function readLogin(script: string, timeoutMs: number): Promise<{ login?: I
  * says what is wrong) and is not tried again for that same login.
  */
 async function readFreshAccessToken(profileDir: string, now: number): Promise<{ token?: string; runnerDown: boolean }> {
-  const { login, runnerDown } = await readLogin(buildReadCredentialsScript(config.runner.container, profileDir), 15_000);
+  const { login, runnerDown } = await readLogin(buildReadCredentialsScript(config.runner.container, profileDir), READ_CREDENTIALS_TIMEOUT_MS);
   if (!login || usageService.isLiveLogin(login, now) || unrenewable.get(profileDir) === login.expiresAt) {
     return { token: login?.accessToken, runnerDown };
   }
@@ -451,7 +462,9 @@ function usageFor(slug: string | undefined): Promise<{ result: AccountUsage; cal
   const key = usageKey(slug);
   const pending = inflight.get(key);
   if (pending) return pending;
-  const read = readUsage(slug).finally(() => inflight.delete(key));
+  const read: Promise<{ result: AccountUsage; called: boolean }> = readUsage(slug).finally(() => {
+    if (inflight.get(key) === read) inflight.delete(key);
+  });
   inflight.set(key, read);
   return read;
 }
@@ -460,6 +473,7 @@ async function readUsage(slug: string | undefined): Promise<{ result: AccountUsa
   const key = usageKey(slug);
   const now = Date.now();
   const entry = cache.get(key) ?? { freshUntil: 0, strikes: 0, blockedUntil: 0 };
+  const generation = usageService.readingGeneration(key);
 
   // Still fresh: hand back exactly what was decided last time, without touching runner or network.
   if (entry.last && now < entry.freshUntil) return { result: entry.last, called: false };
@@ -482,13 +496,13 @@ async function readUsage(slug: string | undefined): Promise<{ result: AccountUsa
     const longLived = await resolveAccountToken(key).catch(() => undefined);
     if (longLived) {
       result = await probeViaInference(longLived, now);
-      if (result.available) freshMs = PROBE_FRESH_MS;
+      freshMs = PROBE_FRESH_MS;
     }
   }
 
   if (!result) {
     result = failed(runnerDown ? "unreachable" : "no_credentials", now);
-    cache.set(key, { ...entry, last: result, freshUntil: now + FRESH_MS, strikes: 0, blockedUntil: 0 });
+    usageService.saveReading(key, generation, { ...entry, last: result, freshUntil: now + FRESH_MS, strikes: 0, blockedUntil: 0 });
     return { result, called: false };
   }
 
@@ -507,16 +521,16 @@ async function readUsage(slug: string | undefined): Promise<{ result: AccountUsa
         if (longLived) probed = await probeViaInference(longLived, now);
       }
       if (probed.available) {
-        cache.set(key, { good: probed, last: probed, freshUntil: now + PROBE_FRESH_MS, strikes, blockedUntil });
+        usageService.saveReading(key, generation, { good: probed, last: probed, freshUntil: now + PROBE_FRESH_MS, strikes, blockedUntil });
         return { result: probed, called: true };
       }
     }
     const served = entry.good ? stale(entry.good, "rate_limited", blockedUntil) : { ...result, retryAt: blockedUntil };
-    cache.set(key, { ...entry, last: served, freshUntil: 0, strikes, blockedUntil });
+    usageService.saveReading(key, generation, { ...entry, last: served, freshUntil: 0, strikes, blockedUntil });
     return { result: served, called: true };
   }
 
-  cache.set(key, {
+  usageService.saveReading(key, generation, {
     good: result.available ? result : entry.good,
     last: result,
     freshUntil: now + freshMs,
@@ -527,17 +541,36 @@ async function readUsage(slug: string | undefined): Promise<{ result: AccountUsa
 }
 
 export const usageService = {
+  readingGeneration(key: string): number {
+    return readingGenerations.get(key) ?? 0;
+  },
+
+  saveReading(key: string, generation: number, entry: CacheEntry): void {
+    if (usageService.readingGeneration(key) === generation) cache.set(key, entry);
+  },
+
   forgetAccountUsage(slug: string | undefined): void {
     const key = usageKey(slug);
+    readingGenerations.set(key, usageService.readingGeneration(key) + 1);
+    inflight.delete(key);
     const entry = cache.get(key);
     if (entry) cache.set(key, { ...entry, freshUntil: 0 });
     unrenewable.delete(profileDirFor(slug));
   },
 
-  async hasLiveLogin(slug: string | undefined): Promise<boolean> {
-    const { stdout } = await hostExecutor().runScript(buildReadCredentialsScript(config.runner.container, profileDirFor(slug)), { timeoutMs: 15_000 });
-    const login = parseLogin(stdout);
-    return login !== undefined && usageService.isLiveLogin(login, Date.now());
+  async confirmLiveLogin(slug: string | undefined): Promise<boolean> {
+    const { login, runnerDown } = await readLogin(buildReadCredentialsScript(config.runner.container, profileDirFor(slug)), READ_CREDENTIALS_TIMEOUT_MS);
+    if (runnerDown) throw new RunnerUnreachableError();
+    if (!login || !usageService.isLiveLogin(login, Date.now())) return false;
+    usageService.forgetAccountUsage(slug);
+    const key = usageKey(slug);
+    const now = Date.now();
+    const backedOff = now < (cache.get(key)?.blockedUntil ?? 0);
+    if (backedOff) return false;
+    const reading = await callUsageEndpoint(login.accessToken, now);
+    if (!reading.available) return false;
+    usageService.saveReading(key, usageService.readingGeneration(key), { good: reading, last: reading, freshUntil: now + FRESH_MS, strikes: 0, blockedUntil: 0 });
+    return true;
   },
 
   isLiveLogin(login: InteractiveLogin, now: number): boolean {
