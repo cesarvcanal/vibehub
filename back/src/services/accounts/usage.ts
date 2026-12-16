@@ -359,14 +359,13 @@ async function readLogin(script: string, timeoutMs: number): Promise<{ login?: I
  */
 async function readFreshAccessToken(profileDir: string, now: number): Promise<{ token?: string; runnerDown: boolean }> {
   const { login, runnerDown } = await readLogin(buildReadCredentialsScript(config.runner.container, profileDir), 15_000);
-  const live = (l: InteractiveLogin) => l.expiresAt === null || l.expiresAt > now + EXPIRY_MARGIN_MS;
-  if (!login || live(login) || unrenewable.get(profileDir) === login.expiresAt) {
+  if (!login || usageService.isLiveLogin(login, now) || unrenewable.get(profileDir) === login.expiresAt) {
     return { token: login?.accessToken, runnerDown };
   }
   // The read above already proved the runner is up: an exec that fails here is the CLI hanging or
   // erroring, i.e. a failed RENEWAL — the vault fallback still gets its turn.
   const renewal = await readLogin(buildRenewLoginScript(config.runner.container, profileDir), RENEW_TIMEOUT_MS);
-  if (renewal.login && live(renewal.login)) {
+  if (renewal.login && usageService.isLiveLogin(renewal.login, now)) {
     unrenewable.delete(profileDir);
     return { token: renewal.login.accessToken, runnerDown: false };
   }
@@ -531,14 +530,18 @@ export const usageService = {
   forgetAccountUsage(slug: string | undefined): void {
     const key = usageKey(slug);
     const entry = cache.get(key);
-    if (entry) cache.set(key, { strikes: entry.strikes, blockedUntil: entry.blockedUntil, freshUntil: 0, ...(entry.good ? { good: entry.good } : {}) });
+    if (entry) cache.set(key, { ...entry, freshUntil: 0 });
     unrenewable.delete(profileDirFor(slug));
   },
 
   async hasLiveLogin(slug: string | undefined): Promise<boolean> {
     const { stdout } = await hostExecutor().runScript(buildReadCredentialsScript(config.runner.container, profileDirFor(slug)), { timeoutMs: 15_000 });
     const login = parseLogin(stdout);
-    return login !== undefined && (login.expiresAt === null || login.expiresAt > Date.now() + EXPIRY_MARGIN_MS);
+    return login !== undefined && usageService.isLiveLogin(login, Date.now());
+  },
+
+  isLiveLogin(login: InteractiveLogin, now: number): boolean {
+    return login.expiresAt === null || login.expiresAt > now + EXPIRY_MARGIN_MS;
   },
 };
 
