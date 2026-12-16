@@ -257,8 +257,8 @@ export function CardTerminalView({
    * the navigation that just opened it.
    */
   const seenInList = React.useRef(false);
-  const goneRef = React.useRef({ onBack, onClose });
-  goneRef.current = { onBack, onClose };
+  const goneRef = React.useRef({ onBack, onClose, active });
+  goneRef.current = { onBack, onClose, active };
   const present = cards?.some((c) => c.id === cardId);
   React.useEffect(() => {
     if (present === undefined) return;
@@ -267,7 +267,7 @@ export function CardTerminalView({
       return;
     }
     if (!seenInList.current) return;
-    goneRef.current.onBack();
+    if (goneRef.current.active) goneRef.current.onBack();
     goneRef.current.onClose?.();
   }, [present]);
 
