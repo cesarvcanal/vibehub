@@ -556,15 +556,20 @@ describe("CardTerminalView — behind another card", () => {
     localStorage.clear();
   });
 
-  it("gets out of the way when its card is deleted somewhere else", async () => {
-    // The pane outlives the screen that opened it, so it has to notice the deletion itself — the
-    // worktree and the session are gone, and reconnecting to them forever is the alternative.
+  it.each([
+    { scene: "o card na tela, apagado, volta ao board do projeto e sai do deck", active: true, leavesCard: true },
+    {
+      scene: "um card escondido atrás de outro, apagado, só sai do deck sem tirar ninguém do card que está na tela",
+      active: false,
+      leavesCard: false,
+    },
+  ])("$scene", async ({ active, leavesCard }) => {
     const onBack = vi.fn();
     const onClose = vi.fn();
     const client = testQueryClient();
     client.setQueryData(cardsKey(project.id), [card({ openedAt: 10 })]);
     renderApp(
-      <CardTerminalView project={project} cardId="c1" active={false} onBack={onBack} onClose={onClose} />,
+      <CardTerminalView project={project} cardId="c1" active={active} onBack={onBack} onClose={onClose} />,
       { queryClient: client },
     );
     await screen.findByTestId("xterm");
@@ -573,7 +578,7 @@ describe("CardTerminalView — behind another card", () => {
     client.setQueryData(cardsKey(project.id), []);
 
     await waitFor(() => expect(onClose).toHaveBeenCalled());
-    expect(onBack).toHaveBeenCalled();
+    expect(onBack).toHaveBeenCalledTimes(leavesCard ? 1 : 0);
   });
 
   it("keeps its terminal attached but leaves the tab title to the card on screen", async () => {
