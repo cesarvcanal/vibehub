@@ -74,6 +74,8 @@ export type DeliverReason =
   | "no_verify_script"
   | "merge_queued";
 
+export type MergedBranchOutcome = "deleted" | "kept" | "failed";
+
 export interface DeliverResult {
   /** URL of the PR — present once (b) resolved one, whether or not it was later merged. */
   prUrl?: string;
@@ -88,12 +90,7 @@ export interface DeliverResult {
   locked?: true;
   /** Gate/git output when there is something to show (redacted, tail). */
   output?: string;
-  /**
-   * After a merge, what became of the card's branch on GitHub: `deleted` (the work is in the base
-   * now), `kept` (another open PR still comes from it, or it is the repo's default branch — deleting
-   * it would close that PR), or `failed` (the merge stands; the branch is just still there).
-   */
-  headBranch?: "deleted" | "kept" | "failed";
+  headBranch?: MergedBranchOutcome;
   alreadyMerged?: true;
   queuedSha?: string;
 }
@@ -137,7 +134,7 @@ function dockerBashScript(containerName: string, body: string[]): string {
 
 /**
  * Bash line run right before the push: when `branch` no longer exists on the remote, drop the local
- * `origin/<branch>`. A merge deletes the card's branch on GitHub ({@link afterPrMerged}), but the
+ * `origin/<branch>`. A merge deletes the PR's branch on GitHub ({@link deliverService.afterDeliveryMerged}), but the
  * worktree keeps its remote-tracking ref at the old head; `--force-with-lease` leases against that
  * ref, finds nothing on the remote and refuses with "stale info" — so a card that goes on working
  * after its PR merged could never push again. `ls-remote --exit-code` answers 2 only for "no such
@@ -717,9 +714,9 @@ export async function readPrInfo(cardId: string, ref: number | string): Promise<
 const oneLineOf = (s: string): string => s.replace(/\s+/g, " ").trim().slice(0, 200);
 
 /** Parses the branch deletion. PURE. */
-export function parseDeleteBranch(stdout: string): "deleted" | "kept" | "failed" {
-  const m = new RegExp(`${MARKER} branch (deleted|kept)\\b`).exec(stdout);
-  return m ? (m[1] as "deleted" | "kept") : "failed";
+export function parseDeleteBranch(stdout: string): MergedBranchOutcome {
+  const outcomeMarker = new RegExp(`${MARKER} branch (deleted|kept)\\b`).exec(stdout);
+  return outcomeMarker ? (outcomeMarker[1] as "deleted" | "kept") : "failed";
 }
 
 /** A GitHub login: letters, digits and single hyphens, up to 39 characters. */
@@ -836,8 +833,6 @@ async function rememberPr(card: Card, prUrl: string, base: string, branch: strin
   }
 }
 
-type MergedBranchOutcome = "deleted" | "kept" | "failed";
-
 export const deliverService = {
   buildDeleteBranchScript(
     containerName: string, token: string, prUrl: string, branch: string, opts: { keepTargetOfOpenPr: boolean },
@@ -873,7 +868,8 @@ export const deliverService = {
   ): Promise<MergedBranchOutcome> {
     const out = await runCardGhScript(
       cardId, "delete the merged branch",
-      (c) => deliverService.buildDeleteBranchScript(c.container, c.token, prUrl, branch, opts), opts.connectionId,
+      (runnerAccess) => deliverService.buildDeleteBranchScript(runnerAccess.container, runnerAccess.token, prUrl, branch, opts),
+      opts.connectionId,
     );
     if (!out) return "failed";
     const result = parseDeleteBranch(out.stdout);
