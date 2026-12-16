@@ -83,6 +83,22 @@ async function makeCard(repoFullName?: string) {
   return { deliver, registry, project: p, card: c };
 }
 
+type CardSeed = Awaited<ReturnType<typeof makeCard>>;
+
+async function writeFakeGhLoggingTo(prefix: string, caseLines: string[]): Promise<{ root: string; PATH: string }> {
+  const root = await mkdtemp(join(tmpdir(), prefix));
+  onTestFinished(() => rm(root, { recursive: true, force: true }));
+  await mkdir(join(root, "bin"));
+  await writeFile(join(root, "bin", "gh"), [
+    "#!/bin/bash",
+    `echo "gh $*" >> '${root}/log'`,
+    'case "$*" in',
+    ...caseLines,
+    "esac",
+  ].join("\n"), { mode: 0o755 });
+  return { root, PATH: `${join(root, "bin")}:${await pathWithFakeDocker()}` };
+}
+
 describe("buildPushAndPrScript", () => {
   it("carries the token over stdin, NEVER in a docker exec argv line", async () => {
     const { deliver } = await load();
@@ -1081,6 +1097,25 @@ describe("deliver no modo só-merge (botão de merge da revisão de PR)", () => 
     expect((await registry.getCard(card.id))?.prs?.[0]?.mergedAt).toBeTypeOf("number");
   });
 
+  it("mergeOnly do card de análise com o PR já mergeado no commit revisado marca o PR e apaga a branch do PR analisado", async () => {
+    const { deliver, registry, project } = await makeCard();
+    const analysis = await registry.createAnalysisCard({ projectId: project.id, accountSlug: undefined, prBranch: "feat-7", title: "Análise PR #7" });
+    wire();
+    await deliver.deliver(analysis.id, { branch: "dev", pushOnly: true });
+    runScript.mockClear();
+    wireMergeOnly(REVIEWED, { resolve: `__VIBEHUB_DELIVER__ merged_pr ${PR} ${REVIEWED}\n__VIBEHUB_DELIVER__ error nopr\n` });
+    const resolveOrMerge = runScript.getMockImplementation()!;
+    runScript.mockImplementation(async (script: string) => (script.includes("git/refs/heads/")
+      ? { stdout: "__VIBEHUB_DELIVER__ branch deleted\n", stderr: "" }
+      : await resolveOrMerge(script)));
+    const out = await deliver.deliver(analysis.id, { branch: "dev", authorized: true, mergeOnly: true, expectedHeadSha: REVIEWED });
+    expect(out).toMatchObject({ merged: true, alreadyMerged: true, headBranch: "deleted" });
+    const deleteScript = scripts().find((script) => script.includes("git/refs/heads/"));
+    expect(deleteScript).toContain("git/refs/heads/feat-7");
+    expect(deleteScript).toContain("--base 'feat-7' --state open");
+    expect((await registry.getCard(analysis.id))?.prs?.[0]?.mergedAt).toBeTypeOf("number");
+  });
+
   it("mergeOnly com um PR antigo da mesma branch mergeado em outro commit continua pr_failed, sem merge", async () => {
     const { deliver, card } = await makeCard();
     const oldPr = "https://github.com/acme/repo/pull/3";
@@ -1165,13 +1200,85 @@ describe("a branch do card sai do GitHub depois do merge (o trabalho já está n
     expect(await deliver.deliver(card.id, { branch: "dev", authorized: true })).toMatchObject({ merged: true, headBranch: "kept" });
   });
 
-  it("branch que uma pessoa nomeou (não é a card/<slug> do vibehub, ex.: dev) nunca é apagada", async () => {
+  it("branch que uma pessoa nomeou (não é a card/<slug> do vibehub) nunca é apagada", async () => {
     const { deliver, registry, card } = await makeCard();
-    await registry.updateCard(card.id, { branch: "dev" });
+    await registry.updateCard(card.id, { branch: "feature-longa" });
     wireDelete("__VIBEHUB_DELIVER__ branch deleted");
-    const out = await deliver.deliver(card.id, { branch: "prod", authorized: true });
-    expect(out).toMatchObject({ merged: true, headBranch: "kept", cardBranch: "dev" });
+    const out = await deliver.deliver(card.id, { branch: "dev", authorized: true });
+    expect(out).toMatchObject({ merged: true, headBranch: "kept", cardBranch: "feature-longa" });
     expect(deleteScript()).toBeUndefined();
+  });
+
+  it("a branch card/<slug> do card sai mesmo com outro card empilhado nela: o GitHub leva o PR de cima para a base", async () => {
+    const { deliver, registry, project, card } = await makeCard();
+    await registry.createCard({ projectId: project.id, title: "empilhado" }, { base: `card/${card.worktreeSlug}` });
+    wireDelete("__VIBEHUB_DELIVER__ branch deleted");
+    expect(await deliver.deliver(card.id, { branch: "dev", authorized: true })).toMatchObject({ merged: true, headBranch: "deleted" });
+    expect(deleteScript()).not.toContain("--base");
+  });
+
+  it("merge de um card de análise apaga a branch do PR analisado, que não é a card/<slug> dele", async () => {
+    const { deliver, registry, project } = await makeCard();
+    const analysis = await registry.createAnalysisCard({ projectId: project.id, accountSlug: undefined, prBranch: "feat-7", title: "Análise PR #7" });
+    wireDelete("__VIBEHUB_DELIVER__ branch deleted");
+    const out = await deliver.deliver(analysis.id, { branch: "dev", authorized: true });
+    expect(out).toMatchObject({ merged: true, cardBranch: "feat-7", headBranch: "deleted" });
+    expect(deleteScript()).toContain("git/refs/heads/feat-7");
+    expect(deleteScript()).toContain("--base 'feat-7' --state open");
+    expect((await registry.getCard(analysis.id))?.prs?.[0]?.mergedAt).toBeTypeOf("number");
+  });
+
+  it("a conferência do PR mergeado fora do painel, que roda na leitura, não apaga a branch do PR analisado", async () => {
+    const { deliver, registry, project } = await makeCard();
+    const analysis = await registry.createAnalysisCard({ projectId: project.id, accountSlug: undefined, prBranch: "feat-7", title: "Análise PR #7" });
+    wireDelete("__VIBEHUB_DELIVER__ branch deleted");
+    expect(await deliver.deliverService.afterPrMerged(analysis.id, PR, "dev", "feat-7")).toBe("kept");
+    expect(deleteScript()).toBeUndefined();
+  });
+
+  it.each([
+    ["que só o card revisor do PR usa como base", (seed: CardSeed) => seed.registry.createReviewerCard({
+      authorCard: seed.card, reviewerAccountSlug: undefined, prBranch: "feat-7", title: "Revisão PR #7",
+    })],
+    ["que só um card concluído usava como base", async (seed: CardSeed) => {
+      const done = await seed.registry.createCard({ projectId: seed.project.id, title: "antigo" }, { base: "feat-7" });
+      await seed.registry.updateCard(done.id, { column: "done" });
+    }],
+  ])("branch do PR analisado %s é apagada", async (_case, seedCard) => {
+    const seed = await makeCard("acme/repo");
+    await seedCard(seed);
+    const analysis = await seed.registry.createAnalysisCard({ projectId: seed.project.id, accountSlug: undefined, prBranch: "feat-7", title: "Análise PR #7" });
+    wireDelete("__VIBEHUB_DELIVER__ branch deleted");
+    expect(await seed.deliver.deliver(analysis.id, { branch: "dev", authorized: true })).toMatchObject({ merged: true, headBranch: "deleted" });
+  });
+
+  it.each([
+    ["a base do projeto", "dev", async () => undefined],
+    ["a base de outro card do projeto", "release", async (seed: CardSeed) => {
+      await seed.registry.createCard({ projectId: seed.project.id, title: "da release" }, { base: "release" });
+    }],
+    ["a branch de outro card aberto (o card de correção do PR)", "feature-longa", async (seed: CardSeed) => {
+      const fixCard = await seed.registry.createCard({ projectId: seed.project.id, title: "correção" });
+      await seed.registry.updateCard(fixCard.id, { branch: "feature-longa" });
+    }],
+    ["o destino de um PR registrado num card", "hotfix-x", async (seed: CardSeed) => {
+      await seed.registry.recordCardPr(seed.card.id, { number: 9, url: "https://github.com/acme/repo/pull/9", base: "hotfix-x", branch: "card/y" });
+    }],
+    ["a base de outro projeto do mesmo repositório", "staging", async (seed: CardSeed) => {
+      await seed.registry.createProject({ name: "staging", repoFullName: "acme/repo", baseBranch: "staging" });
+    }],
+    ["a base de outro projeto do mesmo repositório cadastrado com outras maiúsculas", "staging", async (seed: CardSeed) => {
+      await seed.registry.createProject({ name: "staging", repoFullName: "Acme/Repo", baseBranch: "staging" });
+    }],
+  ])("branch do PR analisado que é %s fica, sem script nenhum", async (_case, prBranch, seedFixedBranch) => {
+    const seed = await makeCard("acme/repo");
+    await seedFixedBranch(seed);
+    const analysis = await seed.registry.createAnalysisCard({ projectId: seed.project.id, accountSlug: undefined, prBranch, title: "Análise PR #7" });
+    wireDelete("__VIBEHUB_DELIVER__ branch deleted");
+    const out = await seed.deliver.deliver(analysis.id, { branch: "prod", authorized: true, confirmTarget: true });
+    expect(out).toMatchObject({ merged: true, headBranch: "kept" });
+    expect(deleteScript()).toBeUndefined();
+    expect((await seed.registry.getCard(analysis.id))?.prs?.[0]?.mergedAt).toBeTypeOf("number");
   });
 
   it("falha ao apagar não desfaz o merge: volta merged, com a branch marcada como falha", async () => {
@@ -1195,20 +1302,12 @@ describe("buildResolvePrScript executado de verdade (gh falso): o só-merge acha
 
   async function runResolve({ open = "", merged = "", mergedError = "" }) {
     const { deliver } = await load();
-    const root = await mkdtemp(join(tmpdir(), "vibehub-resolve-"));
-    onTestFinished(() => rm(root, { recursive: true, force: true }));
-    await mkdir(join(root, "bin"));
-    await writeFile(join(root, "bin", "gh"), [
-      "#!/bin/bash",
-      'echo "gh $*" >> "$ROOT/log"',
-      'case "$*" in',
+    const { root, PATH } = await writeFakeGhLoggingTo("vibehub-resolve-", [
       '  *"--state open"*) printf "%s" "$FAKE_OPEN" ;;',
       '  *"--state merged"*) [ -z "$FAKE_MERGED_ERROR" ] || { echo "$FAKE_MERGED_ERROR" >&2; exit 1; }; printf "%s" "$FAKE_MERGED" ;;',
-      "esac",
-    ].join("\n"), { mode: 0o755 });
+    ]);
     const script = deliver.buildResolvePrScript("vibehub-runner", TOKEN, root, "card/x", "dev");
-    const PATH = `${join(root, "bin")}:${await pathWithFakeDocker()}`;
-    const env = { PATH, ROOT: root, FAKE_OPEN: open, FAKE_MERGED: merged, FAKE_MERGED_ERROR: mergedError };
+    const env = { PATH, FAKE_OPEN: open, FAKE_MERGED: merged, FAKE_MERGED_ERROR: mergedError };
     const stdout = execFileSync("bash", ["-c", script], { env, encoding: "utf8" });
     const log = await readFile(join(root, "log"), "utf8");
     return { log, parsed: deliver.parseResolvePr(stdout, REVIEWED) };
@@ -1241,14 +1340,34 @@ describe("buildResolvePrScript executado de verdade (gh falso): o só-merge acha
 describe("buildDeleteBranchScript / parseDeleteBranch", () => {
   it("guarda a branch padrão e a que ainda tem PR aberto; apaga pela API com o token do stdin", async () => {
     const { deliver } = await load();
-    const script = deliver.buildDeleteBranchScript("vibehub-runner", TOKEN, PR, "card/the-fix-ab12");
+    const script = deliver.deliverService.buildDeleteBranchScript("vibehub-runner", TOKEN, PR, "card/the-fix-ab12", { keepTargetOfOpenPr: false });
     expect(script).toContain("defaultBranchRef");
     // unable to read the default branch, it deletes nothing (the guard must not fail open)
     expect(script).toContain('if [ -z "$DEF" ]; then');
     expect(script).toContain("gh pr list --repo 'acme/repo' --head 'card/the-fix-ab12' --state open");
     expect(script).toContain("gh api -X DELETE 'repos/acme/repo/git/refs/heads/card/the-fix-ab12'");
     for (const line of script.split("\n").filter((l) => l.startsWith("docker exec"))) expect(line).not.toContain(TOKEN);
-    expect(() => deliver.buildDeleteBranchScript("vibehub-runner", TOKEN, "https://example.com/x", "b")).toThrow(/PR/);
+    expect(() => deliver.deliverService.buildDeleteBranchScript("vibehub-runner", TOKEN, "https://example.com/x", "b", { keepTargetOfOpenPr: false }))
+      .toThrow(/PR/);
+  });
+
+  it.each([
+    ["sem PR aberto saindo dela nem entrando nela, é apagada", true, '  *"--base feat-7"*) echo 0 ;;', "deleted"],
+    ["com outro PR aberto saindo dela, fica", true, '  *"--head feat-7"*) echo 1 ;;', "kept"],
+    ["destino de um PR aberto (uma branch fixa como a dev), fica", true, '  *"--base feat-7"*) echo 2 ;;', "kept"],
+    ["sem ler os PRs que entram nela, falha e não apaga", true, '  *"--base feat-7"*) echo "HTTP 502" >&2; exit 1 ;;', "failed"],
+    ["branch card/<slug> com PR aberto entrando nela é apagada (o GitHub leva esse PR para a base)", false, '  *"--base feat-7"*) echo 2 ;;', "deleted"],
+  ])("executado de verdade (gh falso): %s", async (_case, keepTargetOfOpenPr, openPrsLine, expected) => {
+    const { deliver } = await load();
+    const { root, PATH } = await writeFakeGhLoggingTo("vibehub-delete-branch-", [
+      '  "repo view"*) echo main ;;',
+      openPrsLine,
+      '  "pr list"*) echo 0 ;;',
+    ]);
+    const script = deliver.deliverService.buildDeleteBranchScript("vibehub-runner", TOKEN, PR, "feat-7", { keepTargetOfOpenPr });
+    const stdout = execFileSync("bash", ["-c", script], { env: { PATH }, encoding: "utf8" });
+    expect(deliver.parseDeleteBranch(stdout)).toBe(expected);
+    expect((await readFile(join(root, "log"), "utf8")).includes("api -X DELETE repos/acme/repo/git/refs/heads/feat-7")).toBe(expected === "deleted");
   });
 
   it("lê o resultado: apagada, mantida ou falha (uma branch que já não existe conta como apagada)", async () => {
@@ -1594,12 +1713,7 @@ describe("leituras e marcações do PR pela URL num card que ainda não abriu (s
 
   async function cardWithoutWorktreeAndFakeGh() {
     const made = await makeCard();
-    const root = await mkdtemp(join(tmpdir(), "vibehub-pr-by-url-"));
-    onTestFinished(() => rm(root, { recursive: true, force: true }));
-    await mkdir(join(root, "bin"));
-    await writeFile(join(root, "bin", "gh"), [
-      "#!/bin/bash",
-      'case "$*" in',
+    const { PATH } = await writeFakeGhLoggingTo("vibehub-pr-by-url-", [
       `  "pr view ${PR} --json state,headRefOid,mergeable"*) echo "OPEN ${HEAD} MERGEABLE" ;;`,
       `  "api repos/acme/repo/pulls/7/reviews --paginate"*) ;;`,
       `  "pr edit ${PR} --add-assignee"*) ;;`,
@@ -1610,9 +1724,7 @@ describe("leituras e marcações do PR pela URL num card que ainda não abriu (s
       `  "api repos/acme/repo/compare/main...${HEAD} "*) echo '${side([PR_COMMIT, BASE_MERGE], ["src/auth.ts"])}' ;;`,
       `  "api repos/acme/repo/compare/${REVIEWED}...${HEAD} "*) echo '${side([BASE_MERGE], ["src/billing.ts"])}' ;;`,
       "  *) echo \"gh falso não conhece: $*\"; exit 1 ;;",
-      "esac",
-    ].join("\n"), { mode: 0o755 });
-    const PATH = `${join(root, "bin")}:${await pathWithFakeDocker()}`;
+    ]);
     runScript.mockImplementation(async (script: string) => ({
       stdout: execFileSync("bash", ["-c", script], { env: { PATH }, encoding: "utf8" }),
       stderr: "",
@@ -1629,7 +1741,7 @@ describe("leituras e marcações do PR pela URL num card que ainda não abriu (s
     ["marca o assignee do PR", (deliver: Deliver, cardId: string) => deliver.setPrPeople(cardId, PR, { assignee: "wellesley-mussolini" }), { assignee: "ok" }],
     ["lê as reviews do PR", (deliver: Deliver, cardId: string) => deliver.readPrApproval(cardId, PR, HEAD), false],
     ["compara o diff do PR entre dois commits", (deliver: Deliver, cardId: string) => deliver.readPrDiffUnchanged(cardId, PR, "main", REVIEWED, HEAD), true],
-    ["apaga a branch do PR mergeado", (deliver: Deliver, cardId: string) => deliver.deleteMergedBranch(cardId, PR, "card/the-fix-ab12"), "deleted"],
+    ["apaga a branch do PR mergeado", (deliver: Deliver, cardId: string) => deliver.deliverService.deleteMergedBranch(cardId, PR, "card/the-fix-ab12", { keepTargetOfOpenPr: false }), "deleted"],
   ])("%s mesmo sem a worktree do card", async (_what, run, expected) => {
     const { deliver, card } = await cardWithoutWorktreeAndFakeGh();
     expect(await run(deliver, card.id)).toEqual(expected);
