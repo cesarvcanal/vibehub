@@ -587,7 +587,7 @@ describe("readPull", () => {
 });
 
 describe("githubClient.findPullByHead", () => {
-  const checkRun = (conclusion: string | null, status = "COMPLETED") => ({ __typename: "CheckRun", status, conclusion });
+  const checkRun = (conclusion: string | null) => ({ __typename: "CheckRun", conclusion });
   const pullNode = (over: Record<string, unknown> = {}, rollup: unknown = null) => ({
     number: 12, title: "feat: issue 46", url: "https://github.com/octocat/hello/pull/12",
     state: "OPEN", isDraft: false, headRefName: "fix-issue-46", baseRefName: "dev",
@@ -648,7 +648,7 @@ describe("githubClient.findPullByHead", () => {
     { rollup: "EXPECTED", state: "pending" },
   ])("checks $rollup viram $state", async ({ rollup, state }) => {
     const gh = await connected();
-    const contexts = { totalCount: 1, nodes: [checkRun(null, "IN_PROGRESS")] };
+    const contexts = { totalCount: 1, nodes: [checkRun(null)] };
     vi.stubGlobal("fetch", vi.fn(async () => answer([pullNode({}, { state: rollup, contexts })])));
     const pull = await gh.githubClient.findPullByHead("", "octocat", "hello", { head: "fix-issue-46" });
     expect(pull?.checks).toEqual({ state, passed: 0, total: 1 });
