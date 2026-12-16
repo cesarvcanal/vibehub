@@ -299,10 +299,19 @@ describe("MCP server instructions (the maestro persona)", () => {
     expect(description).toContain("`fix`");
   });
 
-  it("a vibehub_review_submit manda a rodada 1 vir da frota do Workflow, como o prompt do revisor, e o /code-review só quando ela falha", () => {
-    const description = cardToolDescription("vibehub_review_submit");
-    expect(description).not.toContain("findings` from /code-review");
-    expect(description).toContain("the Workflow fleet the round prompt runs (/code-review only when it fails)");
+  it("a vibehub_review_submit manda a rodada 1 vir do /code-review que o prompt do revisor roda", () => {
+    expect(cardToolDescription("vibehub_review_submit")).toContain("Round 1: `findings` from the /code-review the round prompt runs");
+  });
+
+  it.each(["vibehub_review_submit", "vibehub_analysis_report", "vibehub_analysis_round"])(
+    "a %s não fala mais da frota do Workflow, que saiu da revisão de PR",
+    (toolName) => {
+      expect(cardToolDescription(toolName)).not.toMatch(/\bfleet\b|Workflow/i);
+    },
+  );
+
+  it("a vibehub_analysis_report manda o fleet_unavailable só quando o /code-review não rodou", () => {
+    expect(cardToolDescription("vibehub_analysis_report")).toContain("`fleet_unavailable` (with `unavailableReason`) only when /code-review could not run");
   });
 
   it("a vibehub_deliver deixa o detalhe da revisão com a vibehub_review_start e cabe com folga no limite", () => {

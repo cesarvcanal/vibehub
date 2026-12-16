@@ -157,7 +157,7 @@ export const reviewFinding = z.object({
 });
 
 export const analysisFindingFields = z.object({
-  id: z.string().min(1).max(20).describe("the id the fleet gave (f1, f2, ...)"),
+  id: z.string().min(1).max(20).describe("the finding id (f1, f2, ...), the same in every stage"),
   severity: z.enum(ANALYSIS_SEVERITIES),
   dimension: z.enum([...ANALYSIS_DIMENSIONS, ...LEGACY_ANALYSIS_DIMENSIONS])
     .describe("codeReview or simplify: the source that found it; an inherited finding keeps the dimension the stored report has"),
@@ -227,14 +227,14 @@ const analysisReportFields = z.object({
     status: z.enum(DIMENSION_RUN_STATUSES),
     reason: z.string().max(500).optional(),
     unverifiedCount: z.number().int().min(1).optional()
-      .describe("findings the fleet did not check (above the cap or without a verdict), exactly as the fleet returned it"),
+      .describe("findings left unchecked (above the cap or without a verdict), exactly as the source returned it"),
   })).max(LEGACY_ANALYSIS_DIMENSIONS.length),
   findings: z.array(analysisFinding).max(100),
   refutedCount: z.number().int().min(0).optional(),
   unavailableReason: z.string().max(1000).optional(),
   round: z.number().int().min(1).optional().describe("the round the server asked for (round 2+); round 1 omits it"),
-  sinceSha: z.string().regex(HEAD_SHA_RE, "the full sha the fleet started from").optional()
-    .describe("round 2+: the sinceSha the fleet actually used; omit when it read the whole PR"),
+  sinceSha: z.string().regex(HEAD_SHA_RE, "the full sha the round started from").optional()
+    .describe("round 2+: the sinceSha /code-review actually read from; omit when it read the whole PR"),
   deliveredSha: z.string().regex(HEAD_SHA_RE, "the full sha of the head you delivered").optional()
     .describe("required on `done`: git rev-parse HEAD after your last vibehub_deliver (the analysed sha when no commit was delivered)"),
 });
@@ -249,7 +249,7 @@ export const analysisReportInput = analysisReportFields.superRefine((report, ctx
   const findingIds = report.findings.map((finding) => finding.id);
   const repeatedIds = findingIds.filter((id, index) => findingIds.indexOf(id) !== index);
   if (repeatedIds.length > 0) {
-    ctx.addIssue({ code: "custom", path: ["findings"], message: `each finding keeps the fleet's own id, once: repeated ${[...new Set(repeatedIds)].join(", ")}` });
+    ctx.addIssue({ code: "custom", path: ["findings"], message: `each finding keeps its own id, once: repeated ${[...new Set(repeatedIds)].join(", ")}` });
   }
 });
 
@@ -795,8 +795,8 @@ export function registerMaestroTools(server: McpServer, actor: string): void {
       description:
         "PR REVIEW, reviewer side: hand back the round you were asked to review, structured. Only the " +
         "reviewer card of that review may call it (`card` = YOUR OWN $VIBEHUB_CARD_ID); the round prompt " +
-        "you received names the review, the round and this card. Round 1: `findings` from the Workflow fleet the " +
-        "round prompt runs (/code-review only when it fails). " +
+        "you received names the review, the round and this card. Round 1: `findings` from the /code-review the " +
+        "round prompt runs. " +
         "Round 2+: `verdicts` on the closed list (fixed | open | dropped — accepting the author's " +
         "contestation is dropped; accepting a risk is a human decision) and new findings ONLY for a bug the " +
         "fix itself created (`introducedInRound` = the round). A blocking finding needs `proof` " +
@@ -907,14 +907,14 @@ export function registerMaestroTools(server: McpServer, actor: string): void {
       description:
         "PR ANALYSIS: record this analysis card's structured report, which the vibehub panel shows. Only the analysis " +
         "card may call it (`card` = YOUR OWN $VIBEHUB_CARD_ID). Order: `fleet_unavailable` (with `unavailableReason`) " +
-        "only when the Workflow could not run and nothing was recorded yet; `analysed` ONCE, right after the fleet's " +
-        "judgment; `done` at the end with the SAME headSha, dimensions and findings as `analysed` (same severity and " +
+        "only when /code-review could not run and nothing was recorded yet; `analysed` ONCE, right after your " +
+        "judgment of the /code-review result; `done` at the end with the SAME headSha, dimensions and findings as `analysed` (same severity and " +
         "dimension), changing only each finding's status (fixed + commit, fixed + prDescriptionChange when the fix was " +
         "only in the PR description, decided + decision (a question the person " +
         "answered without asking for a change), or open), plus `deliveredSha` (git rev-parse HEAD after your last " +
         "vibehub_deliver); after the person answers, or after any fix delivered later, `done` is sent again. In a new " +
-        "round (vibehub_analysis_round), `analysed` carries `round` and the `sinceSha` the fleet used. Out of " +
-        "order or a rewritten fleet " +
+        "round (vibehub_analysis_round), `analysed` carries `round` and the `sinceSha` /code-review read from. " +
+        "Dimensions: codeReview and simplify; `refutedCount` is optional. Out of order or a rewritten " +
         "result is refused. Returns the stored report, or { error } saying what to fix.",
       inputSchema: analysisReportFields.shape,
     },
@@ -937,7 +937,7 @@ export function registerMaestroTools(server: McpServer, actor: string): void {
         "\"nova rodada\"). Only the analysis card calls it (`card` = YOUR OWN $VIBEHUB_CARD_ID). The server checks that " +
         "the round can start (concluded, PR still open, new commits since the last round, no PR review running) and " +
         "returns { round, sinceSha?, prompt }: follow `prompt` in this same turn, step by step, as a fresh analysis — " +
-        "the fleet reads only what changed since `sinceSha` (the whole PR when it is absent). Asking again while the " +
+        "/code-review reads only what changed since `sinceSha` (the whole PR when it is absent). Asking again while the " +
         "round has not started returns the same prompt. Returns { error } with the reason when the round cannot start.",
       inputSchema: { card: z.string().describe("your own card id — the $VIBEHUB_CARD_ID of this analysis terminal") },
     },
