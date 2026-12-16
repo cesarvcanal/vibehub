@@ -27,6 +27,8 @@ import {
   RESUME_REENGAGE_TEXT,
   NOTE_RESUME_STALLED,
   onDriverCrashWithWork,
+  onAccountTurnOutcome,
+  type AccountTurnOutcome,
   sendAgentTurn,
   resetSdkSessionsForTesting,
   setDriverSpawnerForTesting,
@@ -3308,6 +3310,23 @@ describe.each([
     const late = fakeSocket();
     attachSocket(session, late as never);
     expect(accessLossFrames(late)).toEqual([]);
+  });
+
+  const refusalReason = accessLossType === "login_failed" ? "login" : "subscription_disabled";
+  it.each([
+    { origin: "do agente principal", toolUse: { type: "tool_use", id: "t1", name: "Bash", input: {} } },
+    { origin: "de um ajudante", toolUse: { type: "tool_use", id: "t1", name: "Bash", input: {}, parentToolUseId: "agent-1" } },
+  ])("turno recusado que ainda recebe uma ferramenta $origin continua recusado pela conta no fim (com erro ou interrompido)", ({ toolUse }) => {
+    const outcomes: AccountTurnOutcome[] = [];
+    onTestFinished(onAccountTurnOutcome((_cardId, outcome) => outcomes.push(outcome)));
+    ensure();
+    spawned[0]!.stdout.emit("data", line({ type: accessLossType }));
+    spawned[0]!.stdout.emit("data", line(toolUse));
+    spawned[0]!.stdout.emit("data", line({ type: "result", subtype: "error_during_execution", isError: true, sessionId: "s1" }));
+    spawned[0]!.stdout.emit("data", line({ type: accessLossType }));
+    spawned[0]!.stdout.emit("data", line(toolUse));
+    spawned[0]!.stdout.emit("data", line({ type: "result", subtype: "aborted", isError: false, sessionId: "s1" }));
+    expect(outcomes).toEqual([{ kind: "refused", reason: refusalReason }, { kind: "refused", reason: refusalReason }]);
   });
 
   it("sem a conta recusada, um turno bom não manda aviso nenhum", () => {

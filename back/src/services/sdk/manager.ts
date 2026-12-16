@@ -146,6 +146,7 @@ export interface DriverSession {
    */
   rateLimits: Map<string, RateLimitInfo>;
   accountAccessLoss: AccountAccessLossEvent["type"] | null;
+  turnAccessLoss: AccountAccessLossEvent["type"] | null;
   accountRefusedTurn: boolean;
   fleetViewedAt?: number;
   usageLimit?: CardUsageLimit;
@@ -855,7 +856,10 @@ function applyDriverEvent(session: DriverSession, event: DriverEvent): void {
     maybeScheduleIdleStop(session);
   }
   const accountAccessLoss = event.type === "login_failed" || event.type === "subscription_disabled" ? event.type : null;
-  if (accountAccessLoss) session.accountAccessLoss = accountAccessLoss;
+  if (accountAccessLoss) {
+    session.accountAccessLoss = accountAccessLoss;
+    session.turnAccessLoss = accountAccessLoss;
+  }
   if (accountAccessLoss || event.type === "usage_limited") session.accountRefusedTurn = true;
   const succeededTurn = event.type === "result" && !event.isError && event.subtype !== "aborted";
   const modelAnsweredForAccount = succeededTurn || event.type === "tool_use";
@@ -920,8 +924,9 @@ function applyDriverEvent(session: DriverSession, event: DriverEvent): void {
     // Before the marker and the dot: the new scheduled attempt keeps both as a turn in flight.
     noteApiOutcome(session, event);
     logFailedTurn(session, event);
-    noteAccountOutcome(session, event);
+    noteAccountOutcome(session, succeededTurn);
     session.accountRefusedTurn = false;
+    session.turnAccessLoss = null;
     // The last turn in flight CLOSED: the durable marker comes off — unless work goes on in the
     // background (a task, a scheduled wake-up), which a deploy would kill just the same: then it
     // stays, now saying what is running (see `syncInflightMarker`).
@@ -1273,6 +1278,7 @@ export function ensureDriverSession(opts: EnsureDriverOpts): DriverSession {
     tasks: new Map(),
     rateLimits: new Map(),
     accountAccessLoss: null,
+    turnAccessLoss: null,
     accountRefusedTurn: false,
     rewinds: [],
     idleTimer: null,
@@ -1959,19 +1965,19 @@ export function onAccountTurnOutcome(listener: AccountOutcomeListener): () => vo
   return () => { accountOutcomeListeners.delete(listener); };
 }
 
-function accountTurnOutcome(session: DriverSession, event: ResultEvent): AccountTurnOutcome | null {
-  if (!event.isError && event.subtype !== "aborted") return { kind: "answered" };
+function accountTurnOutcome(session: DriverSession, succeededTurn: boolean): AccountTurnOutcome | null {
+  if (succeededTurn) return { kind: "answered" };
   if (!session.accountRefusedTurn) return null;
   if (session.usageLimit) {
     const renewsAt = session.usageLimit.resetsAt;
     return { kind: "refused", reason: "usage_limit", ...(renewsAt !== undefined ? { renewsAt } : {}) };
   }
-  if (session.accountAccessLoss === "subscription_disabled") return { kind: "refused", reason: "subscription_disabled" };
-  return session.accountAccessLoss === "login_failed" ? { kind: "refused", reason: "login" } : null;
+  if (session.turnAccessLoss === "subscription_disabled") return { kind: "refused", reason: "subscription_disabled" };
+  return session.turnAccessLoss === "login_failed" ? { kind: "refused", reason: "login" } : null;
 }
 
-function noteAccountOutcome(session: DriverSession, event: ResultEvent): void {
-  const outcome = accountTurnOutcome(session, event);
+function noteAccountOutcome(session: DriverSession, succeededTurn: boolean): void {
+  const outcome = accountTurnOutcome(session, succeededTurn);
   if (!outcome) return;
   for (const listener of accountOutcomeListeners) listener(session.cardId, outcome, session);
 }
