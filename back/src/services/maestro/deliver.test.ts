@@ -1174,6 +1174,35 @@ describe("a branch do card sai do GitHub depois do merge (o trabalho já está n
     expect(deleteScript()).toBeUndefined();
   });
 
+  it("merge de um card de análise apaga a branch do PR analisado, que não é a card/<slug> dele", async () => {
+    const { deliver, registry, project } = await makeCard();
+    const analysis = await registry.createAnalysisCard({ projectId: project.id, accountSlug: undefined, prBranch: "feat-7", title: "Análise PR #7" });
+    wireDelete("__VIBEHUB_DELIVER__ branch deleted");
+    const out = await deliver.deliver(analysis.id, { branch: "dev", authorized: true });
+    expect(out).toMatchObject({ merged: true, cardBranch: "feat-7", headBranch: "deleted" });
+    expect(deleteScript()).toContain("git/refs/heads/feat-7");
+  });
+
+  it("o card revisor, cortado da branch do PR, não a torna fixa: o merge ainda a apaga", async () => {
+    const { deliver, registry, card } = await makeCard();
+    await registry.createReviewerCard({ authorCard: card, reviewerAccountSlug: undefined, prBranch: `card/${card.worktreeSlug}`, title: "Revisão PR #7" });
+    wireDelete("__VIBEHUB_DELIVER__ branch deleted");
+    expect(await deliver.deliver(card.id, { branch: "dev", authorized: true })).toMatchObject({ merged: true, headBranch: "deleted" });
+  });
+
+  it.each([
+    ["a base do projeto", "dev"],
+    ["a base de outro card do projeto", "release"],
+  ])("branch do PR que é %s fica, sem script nenhum", async (_case, prBranch) => {
+    const { deliver, registry, project } = await makeCard();
+    await registry.createCard({ projectId: project.id, title: "da release" }, { base: "release" });
+    const analysis = await registry.createAnalysisCard({ projectId: project.id, accountSlug: undefined, prBranch, title: "Análise PR #7" });
+    wireDelete("__VIBEHUB_DELIVER__ branch deleted");
+    const out = await deliver.deliver(analysis.id, { branch: "prod", authorized: true, confirmTarget: true });
+    expect(out).toMatchObject({ merged: true, headBranch: "kept" });
+    expect(deleteScript()).toBeUndefined();
+  });
+
   it("falha ao apagar não desfaz o merge: volta merged, com a branch marcada como falha", async () => {
     const { deliver, card } = await makeCard();
     wireDelete("boom\n__VIBEHUB_DELIVER__ branch error delete");

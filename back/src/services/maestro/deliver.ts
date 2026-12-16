@@ -883,9 +883,6 @@ async function rememberPr(card: Card, prUrl: string, base: string, branch: strin
  * (made by hand, outside the panel):
  *  - the card's PR is marked merged, so the chat stops offering a review of it and the review refuses
  *    to start one;
- *  - the PR's branch leaves GitHub ({@link deleteMergedBranch}: the work is in the base now) — but
- *    ONLY the branch vibehub itself made for the card (`card/<slug>`). A branch a person named (a
- *    card patched to work on `dev`, say) is somebody's long-lived branch, never deleted from here.
  * Best-effort like {@link rememberPr}: the merge is DONE, and a note about it that could not be
  * written must not turn it into a failure. Returns what became of the branch.
  */
@@ -901,7 +898,19 @@ export async function afterPrMerged(
     }
   }
   const card = await getCard(cardId);
-  if (!card || branch !== `card/${card.worktreeSlug}`) return "kept";
+  const project = card && await getProject(card.projectId);
+  if (!card || !project) return "kept";
+  const projectCards = await listCards(project.id);
+  const isCutFromAPr = (projectCard: Card) => projectCard.pushBranch !== undefined || projectCard.reviewOf !== undefined;
+  const fixedBranches = new Set([
+    project.baseBranch,
+    ...projectCards.flatMap((projectCard) => [
+      isCutFromAPr(projectCard) ? undefined : projectCard.base,
+      projectCard.branch,
+      ...(projectCard.prs ?? []).map((pr) => pr.base),
+    ]),
+  ]);
+  if (fixedBranches.has(branch)) return "kept";
   return await deleteMergedBranch(cardId, prUrl, branch, connectionId);
 }
 
