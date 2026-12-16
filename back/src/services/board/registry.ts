@@ -2020,8 +2020,24 @@ export function openAnalysisCards(cards: Card[], prUrl: string): Card[] {
 }
 
 export const cardRegistry = {
-  isCutFromPrBranch(card: Pick<Card, "pushBranch" | "reviewOf">): boolean {
+  isAnalysisOrReviewerCard(card: Pick<Card, "pushBranch" | "reviewOf">): boolean {
     return card.pushBranch !== undefined || card.reviewOf !== undefined;
+  },
+
+  async listBranchesInUse(project: Project): Promise<Set<string>> {
+    const doc = await store.load();
+    const sameRepoProjects = project.repoFullName === undefined
+      ? [project]
+      : doc.projects.filter((candidate) => candidate.repoFullName === project.repoFullName);
+    const sameRepoProjectIds = new Set(sameRepoProjects.map((candidate) => candidate.id));
+    const openCards = doc.cards.filter((card) => sameRepoProjectIds.has(card.projectId) && card.column !== "done");
+    const cardsOnTheirOwnBase = openCards.filter((card) => !cardRegistry.isAnalysisOrReviewerCard(card));
+    return new Set([
+      ...sameRepoProjects.map((candidate) => candidate.baseBranch),
+      ...cardsOnTheirOwnBase.map((card) => card.base),
+      ...openCards.flatMap((card) => (card.branch === undefined ? [] : [card.branch])),
+      ...openCards.flatMap((card) => (card.prs ?? []).map((pr) => pr.base)),
+    ]);
   },
 };
 

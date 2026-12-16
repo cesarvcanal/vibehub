@@ -10,7 +10,7 @@ import { findUser } from "../../auth/users.js";
 import { cardLevel } from "../../auth/access.js";
 import { cardAccountSlug, getUserGit, linkedAccountSlug } from "../../auth/userGit.js";
 import { AsleepCardRefusal, sendToTerminal, SEND_READY_WAIT_MS } from "../maestro/maestro.js";
-import { afterPrMerged, gateAtCommit, readPrApproval, readPrDiffUnchanged, readPrReviews, readPrState, setPrPeople } from "../maestro/deliver.js";
+import { deliverService, gateAtCommit, readPrApproval, readPrDiffUnchanged, readPrReviews, readPrState, setPrPeople } from "../maestro/deliver.js";
 import type { GateResult } from "../maestro/verify.js";
 import type { MessageOrigin } from "../chat/provenance.js";
 import { eventsAfter, onCardEvent, recordMessage, type CardEvent, type Severity } from "../events/cardEvents.js";
@@ -1606,7 +1606,7 @@ export async function syncReviewWithGithub(reviewId: string, by = "conferência 
   if (!pr || merging.has(r.id)) return r;
   if (pr.state === "MERGED") {
     const after = await markReviewMerged(r.id, "GitHub", { outsidePanel: { headSha: pr.headSha } });
-    await afterPrMerged(r.cardId, r.prUrl, r.base, r.prBranch);
+    await deliverService.afterPrMerged(r.cardId, r.prUrl, r.base, r.prBranch);
     return after;
   }
   if (pr.state === "CLOSED") {

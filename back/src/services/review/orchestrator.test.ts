@@ -122,17 +122,20 @@ async function load() {
     ...(await vi.importActual<typeof import("../board/workspace.js")>("../board/workspace.js")),
     resumeCard: resume,
   }));
-  vi.doMock("../maestro/deliver.js", async () => ({
-    ...(await vi.importActual<typeof import("../maestro/deliver.js")>("../maestro/deliver.js")),
-    deliver: deliverSpy,
-    readPrState: prHead,
-    readPrDiffUnchanged: prDiffUnchanged,
-    readPrApproval: prApproval,
-    readPrReviews: prReviews,
-    afterPrMerged: afterMerged,
-    gateAtCommit: gateSpy,
-    setPrPeople: prPeople,
-  }));
+  vi.doMock("../maestro/deliver.js", async () => {
+    const actual = await vi.importActual<typeof import("../maestro/deliver.js")>("../maestro/deliver.js");
+    return {
+      ...actual,
+      deliver: deliverSpy,
+      readPrState: prHead,
+      readPrDiffUnchanged: prDiffUnchanged,
+      readPrApproval: prApproval,
+      readPrReviews: prReviews,
+      deliverService: { ...actual.deliverService, afterPrMerged: afterMerged },
+      gateAtCommit: gateSpy,
+      setPrPeople: prPeople,
+    };
+  });
   vi.doMock("../sdk/manager.js", async () => ({
     ...(await vi.importActual<typeof import("../sdk/manager.js")>("../sdk/manager.js")),
     readCardFleet: fleetRead,

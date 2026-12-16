@@ -236,7 +236,7 @@ export function baseBranchNotice(base: string): string {
 export function brainTextForCard(
   text: string, card: Pick<Card, "base" | "locked" | "pushBranch" | "reviewOf">,
 ): string {
-  if (cardRegistry.isCutFromPrBranch(card)) return text;
+  if (cardRegistry.isAnalysisOrReviewerCard(card)) return text;
   const notice = card.locked === true ? lockedCardNotice(card.base) : baseBranchNotice(card.base);
   return text.trim() ? `${notice}\n\n${text}` : notice;
 }
