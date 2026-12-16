@@ -7,9 +7,9 @@ import { ChoiceOption } from "@/components/ChoiceOption";
 import { Button } from "@/components/ui/button";
 import { reviewActions } from "@/features/board/lib/review";
 import { reviewApi } from "@/features/review/api";
-import { SUGGESTION_APPLY, SUGGESTION_SKIP, listChatDecisions, readChatAnswers } from "@/features/review/lib/chatDecisions";
-import { DECISION_ANSWER_MAX_CHARS } from "@/features/review/lib/decisionChoices";
-import { decisionChoiceTitle } from "@/features/review/lib/decisionChoiceText";
+import { SUGGESTION_APPLY, SUGGESTION_SKIP, chatDecisionsRule } from "@/features/review/rules/chatDecisions.rule";
+import { DECISION_ANSWER_MAX_CHARS } from "@/features/review/rules/decisionChoices.rule";
+import { decisionChoiceTextMapper } from "@/features/review/mappers/decisionChoiceText.mapper";
 import type { ChatAnswers, ChatDecision } from "@/features/review/types/chatDecision";
 import { useT } from "@/i18n";
 import { apiErrorMessage } from "@/lib/apiError";
@@ -44,13 +44,13 @@ export function ReviewDecisionsCard({ review, onReviewChanged, onReread }: {
   const t = useT();
   const { user, isOwner } = useAuth();
   const actions = reviewActions(review, user ? { id: user.id, isOwner } : null);
-  const { batch, total } = listChatDecisions(review);
+  const { batch, total } = chatDecisionsRule.listChatDecisions(review);
   const [picks, setPicks] = React.useState<Record<string, string>>({});
   const [comments, setComments] = React.useState<Record<string, string>>({});
   const [expanded, setExpanded] = React.useState(true);
   const canAnswer = (item: ChatDecision): boolean => (item.kind === "decision" ? actions.decide : actions.request);
   const answerable = batch.filter(canAnswer);
-  const answers = readChatAnswers(answerable, picks, comments);
+  const answers = chatDecisionsRule.readChatAnswers(answerable, picks, comments);
   const answerCount = answers.decisions.length + answers.apply.length + answers.skip.length;
 
   const send = useMutation({
@@ -125,7 +125,7 @@ function ChatDecisionQuestion({ item, canAnswer, picked, comment, onPick, onComm
   const t = useT();
   const { finding } = item;
   const options = item.kind === "decision"
-    ? item.choices.map((choice) => ({ key: choice.key, label: decisionChoiceTitle(choice, t), isComment: choice.kind === "comment" }))
+    ? item.choices.map((choice) => ({ key: choice.key, label: decisionChoiceTextMapper.decisionChoiceTitle(choice, t), isComment: choice.kind === "comment" }))
     : [
       { key: SUGGESTION_APPLY, label: `${t("review.suggestions.apply.title")} ${t("review.choice.recommended")}`, isComment: false },
       { key: SUGGESTION_SKIP, label: t("review.suggestions.skip.title"), isComment: false },

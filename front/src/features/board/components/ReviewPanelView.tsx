@@ -17,8 +17,8 @@ import {
 import { formatResetAt } from "@/features/board/lib/planUsage";
 import { t as translate, useT } from "@/i18n";
 import { cn } from "@/lib/utils";
-import { DECISION_ANSWER_MAX_CHARS, listDecisionChoices } from "@/features/review/lib/decisionChoices";
-import { decisionChoiceDescription, decisionChoiceTitle } from "@/features/review/lib/decisionChoiceText";
+import { DECISION_ANSWER_MAX_CHARS, decisionChoicesRule } from "@/features/review/rules/decisionChoices.rule";
+import { decisionChoiceTextMapper } from "@/features/review/mappers/decisionChoiceText.mapper";
 import { findingAwaitsAuthor, findingAwaitsPeople } from "@/features/review/lib/findingAwaitsAuthor";
 import { readDecisionStanding, suggestionAwaitsChoice } from "@/features/review/lib/decisionStanding";
 import type { DecisionChoice, DecisionStanding } from "@/features/review/types/decisionChoice";
@@ -613,7 +613,7 @@ function FindingCard({
   ].filter((r): r is { who: "author" | "reviewer"; text: string } => r !== null);
   const refuted = f.severity === "refuted";
   const closed = !findingIsOpen(f);
-  const choices = listDecisionChoices(f, standing);
+  const choices = decisionChoicesRule.listDecisionChoices(f, standing);
   const deciding = choices.length > 0;
   const severityTone = FINDING_SEVERITY_TONE[f.severity];
 
@@ -777,8 +777,8 @@ function DecisionBox({
               className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-sky-400"
             />
             <span className="min-w-0">
-              <span data-choice-title className="block break-words text-xs font-medium">{decisionChoiceTitle(choice, t)}</span>
-              <span className="block text-[11px] text-muted-foreground">{decisionChoiceDescription(choice, t)}</span>
+              <span data-choice-title className="block break-words text-xs font-medium">{decisionChoiceTextMapper.decisionChoiceTitle(choice, t)}</span>
+              <span className="block text-[11px] text-muted-foreground">{decisionChoiceTextMapper.decisionChoiceDescription(choice, t)}</span>
             </span>
           </label>
         ))}
