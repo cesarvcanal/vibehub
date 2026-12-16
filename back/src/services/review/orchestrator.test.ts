@@ -331,7 +331,7 @@ describe("iniciar a revisão", () => {
     expect(calls).toEqual(["plant", `actor:u-revisor:${reviewer!.id}`, `send:${reviewer!.id}`]);
     const text = lastText();
     for (const piece of [
-      "/root/.vibehub-workflows/pr-analysis.js", "PR #7", PR.url, review.id, "rodada 1 de 3", `reset --hard origin/${PR.branch}`,
+      'skill "code-review"', "PR #7", PR.url, review.id, "rodada 1 de 3", `reset --hard origin/${PR.branch}`,
       "git rev-parse HEAD", "--request-changes", "--comment", "vibehub_review_submit", `card: "${reviewer!.id}"`,
       "Não mergeie o PR por conta própria", "teste que falha", "question",
     ]) expect(text).toContain(piece);
@@ -1884,7 +1884,7 @@ describe("tentar de novo e cancelar", () => {
     expect(after).toMatchObject({ phase: "reviewing", round: 1, nudges: 0 });
     expect(send).toHaveBeenCalledTimes(1);
     expect(send.mock.calls[0]![0]).toBe(review.reviewerCardId);
-    expect(lastText()).toContain("/root/.vibehub-workflows/pr-analysis.js");
+    expect(lastText()).toContain('skill "code-review"');
 
     // the reviewer's round landed and only a question was left: it is the human's turn, who decides on the panel
     const waiting = await o.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [QUESTION], headSha: SHA1, summary: "uma dúvida" });
@@ -1907,7 +1907,7 @@ describe("tentar de novo e cancelar", () => {
     const after = await o.orch.retryReview(review.id, "u-revisor");
     expect(after).toMatchObject({ phase: "reviewing", round: 1 });
     expect(send.mock.calls[0]![0]).toBe(review.reviewerCardId);
-    expect(lastText()).toContain("/root/.vibehub-workflows/pr-analysis.js");
+    expect(lastText()).toContain('skill "code-review"');
 
     await o.store.mutateReview(review.id, (r) => {
       r.phase = "impasse";
@@ -2685,7 +2685,7 @@ describe("falha de entrega e fim de turno sem ferramenta", () => {
       expect(send.mock.calls[0]![0]).toBe(review.reviewerCardId);
       expect(lastText()).toMatch(/sem chamar/);
       expect(lastText()).toContain("vibehub_review_submit");
-      expect(lastText()).toContain("/root/.vibehub-workflows/pr-analysis.js");
+      expect(lastText()).toContain('skill "code-review"');
       expect((await o.store.getReview(review.id))?.nudges).toBe(1);
 
       // again: impasse "IA não respondeu", with no more sends
@@ -4504,8 +4504,8 @@ describe("Rodar os agentes de novo: rodada pedida no painel", () => {
     expect(after).toMatchObject({ phase: "reviewing", round: 2, fullFleetRound: 2, lastSubmitRound: 1 });
     expect(after.approvePending).toBeUndefined();
     expect(readOrdersSentTo(review.reviewerCardId)).toHaveLength(1);
-    expect(lastText()).toContain("a frota lê o PR inteiro");
-    expect(lastText()).not.toContain("sinceSha");
+    expect(lastText()).toContain("a skill lê o PR inteiro");
+    expect(lastText()).toContain(`args "high origin/${PR.base}...HEAD"`);
     expect(after.log.at(-1)).toMatchObject({ who: "human", by: "merger" });
   });
 
@@ -4585,7 +4585,7 @@ describe("Rodar os agentes de novo: rodada pedida no painel", () => {
     await o.orch.submitReviewerRound(review.reviewerCardId, { round: 4, findings: [], headSha: SHA1, summary: "nada novo" });
     send.mockClear();
     await o.orch.reopenAfterHeadMoved(review.id, "autor", { cause: "push", headSha: SHA2 });
-    expect(lastText()).toContain("sinceSha");
+    expect(lastText()).toContain(`args "high ${SHA1}..HEAD"`);
     expect(lastText()).not.toContain("pedida no painel");
   });
 
@@ -4603,8 +4603,8 @@ describe("Rodar os agentes de novo: rodada pedida no painel", () => {
     const after = await o.orch.requestFleetRound(review.id, "merger");
     expect(after).toMatchObject({ phase: "reviewing", round: 2, fullFleetRound: 2, lastSubmitRound: 1 });
     expect(readOrdersSentTo(review.reviewerCardId)).toHaveLength(1);
-    expect(lastText()).toContain("a frota lê o PR inteiro");
-    expect(lastText()).not.toContain("sinceSha");
+    expect(lastText()).toContain("a skill lê o PR inteiro");
+    expect(lastText()).toContain(`args "high origin/${PR.base}...HEAD"`);
   });
 
   it("na rodada 1 que o revisor nunca entregou, o pedido é o da primeira rodada, não o de revisar outra vez", async () => {

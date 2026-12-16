@@ -1,7 +1,6 @@
 import { verifyCommandLine } from "../maestro/verify.js";
 import { clipLine } from "../../utils/clipLine.js";
 import { defuseUltraWords } from "../../utils/ultraWords.js";
-import { PR_ANALYSIS_WORKFLOW_PATH } from "./analysisWorkflow.js";
 import {
   actionableForAuthor, autoMergeEligible, waivedText, IMPASSE_ROUNDS, MAX_ROUNDS, MERGE_GATE_AUTO_RETRIES, MERGE_GATE_NOT_RUN_RETRIES, pendingImprovements, pendingQuestions, roundOfMaxText, type Finding,
   type FindingStatus, type HeadMovedCause, type HeadMovedFrom, type MergeGateRetry, type Review, type ReviewNews,
@@ -146,16 +145,25 @@ const FINDING_CLASSES = [
     "mudar regra de negócio ou o comportamento esperado; mudar arquitetura ou estrutura de forma relevante; fugir de uma " +
     "convenção do repo que nenhuma regra escrita decide; caminhos razoáveis com impactos diferentes e nenhum tecnicamente evidente; ou o PR altera algo " +
     "que já funcionava sem deixar claro que era a intenção, ou pode colidir com uma funcionalidade existente. Em problem, " +
-    "o conflito; em fix, as alternativas e o que cada uma causa. Dúvida não é saída fácil: erro comprovado com uma solução " +
+    "o conflito; em fix, o que a IA vai fazer se a pessoa mandar corrigir; as alternativas vão em answerOptions. Dúvida não é saída fácil: erro comprovado com uma solução " +
     "coerente com o que foi pedido é blocking.",
   "- suggestion — opcional, uma pessoa escolhe no painel: o que não é preciso para corrigir nada e não justifica mudança " +
-    "automática (estilo, nome ou refatoração que nenhuma regra escrita decide, o que fica fora do escopo do PR, problema " +
-    "antigo fora do diff).",
+    "automática (estilo, nome ou refatoração que nenhuma regra escrita decide).",
+  "- scope, em todo achado: \"pr\" quando o defeito está no que o PR acrescentou ou alterou; \"outside\" quando está em " +
+    "código antigo ou em outro lugar. Achado outside nunca é blocking nem improvement, porque a IA não mexe sozinha fora do " +
+    "que o PR mudou: ele aparece como question ou suggestion, para uma pessoa decidir, com recommendation leave por padrão.",
+  "- Achado que você mesmo considera aceitável (a regra tolera, custo desprezível) não é achado: não reporte. Por isso " +
+    "nenhum achado do PR leva recommendation leave.",
+  "- Todo achado que espera uma pessoa (question, suggestion e todo outside) se lê em três partes, sem abrir o código: " +
+    "problem = o que está acontecendo, como quem usa o sistema vê; fix = o que a IA vai fazer se a pessoa mandar corrigir, " +
+    "numa frase concreta; recommendation = { choice: \"fix\" | \"leave\", reason: o motivo numa frase, sem código de commit " +
+    "nem número de achado }. O motivo concorda com a escolha: motivo que diz que pode ficar é leave.",
   "Os exemplos ilustram o critério; não são uma lista fechada.",
 ].join("\n");
 
 const FINDING_FIELDS =
-  "findings: [{ severity: \"blocking\" | \"improvement\" | \"suggestion\" | \"question\" | \"refuted\", title, problem, file?, line?, " +
+  "findings: [{ severity: \"blocking\" | \"improvement\" | \"suggestion\" | \"question\" | \"refuted\", title, problem, " +
+  "scope: \"pr\" | \"outside\", recommendation?: { choice: \"fix\" | \"leave\", reason }, file?, line?, " +
   "proof?: { kind: \"failing_test\" | \"rule\" | \"scenario\", ref, detail? }, fix, answerOptions? }]";
 
 export const FINDING_TEXT_RULES = [
@@ -182,14 +190,15 @@ function classification(): string {
       "escrita do repo, ex. CLAUDE.md, com o trecho em detail) ou scenario (ref = arquivo:linha, detail = o cenário concreto " +
       "que quebra, inclusive funcionalidade que já existia). Bloqueante sem prova vira sugestão no servidor.",
     "- suggestion: SÓ o que não é bug no escopo do PR nem viola regra escrita do repo: estilo, nome, legibilidade ou " +
-      "refatoração que nenhuma regra escrita decide, melhoria opcional, o que fica fora do escopo do PR, ou problema que já " +
-      "existia fora do que o PR mexe. Bug ou incongruência " +
+      "refatoração que nenhuma regra escrita decide, ou melhoria opcional; o que está fora do que o PR mudou leva scope " +
+      "outside, como acima. Bug ou incongruência " +
       "no que o PR fez não é sugestão: é blocking com proof.kind = scenario (ref = arquivo:linha, detail = o caso que dá " +
       "errado). Na dúvida entre os dois, e o defeito é real e alcançável, é blocking.",
     "- improvement: o autor aplica na rodada seguinte e você confere; na última rodada ela fica só registrada. Nunca segura o merge.",
     "- question: fica esperando decisão: o revisor humano decide no painel, ou o autor resolve/explica e você confere na " +
       "rodada seguinte. O ciclo segue com o resto.",
-    "- refuted: achado que a verificação derrubou (fica só no histórico).",
+    "- refuted: achado que você conferiu no código e derrubou (fica só no histórico).",
+    "- scope em todo achado, e recommendation em question, suggestion e todo outside, como acima: o servidor recusa o achado sem eles.",
     "",
     ...FINDING_TEXT_RULES,
     "- fix: como resolver, de forma concreta: o que mudar, em qual arquivo/função e o resultado esperado — o bastante " +
@@ -230,44 +239,40 @@ function reviewerIdentity(): string {
   return "Você é o REVISOR deste PR. Não escreva no código do autor: não faça commit, não faça push. vibehub_deliver aqui só serve para o merge por ordem (regras abaixo).";
 }
 
-const FLEET_RESUME_STEP =
-  "   Se a frota parar sem resultado (o aviso de que ela ficou sem registro de conclusão: o processo do Claude Code caiu, " +
-  `como num reinício do painel), relance uma vez: Workflow({ scriptPath: "${PR_ANALYSIS_WORKFLOW_PATH}", args: o mesmo, ` +
-  'resumeFromRunId: "<runId do lançamento>" }); os agentes que já terminaram voltam do cache.';
+const wholePrRange = (base: string): string => `origin/${base}...HEAD`;
+const codeReviewRange = (base: string, sinceSha: string | undefined): string => (sinceSha ? `${sinceSha}..HEAD` : wholePrRange(base));
 
-function fleetScopeNote(sinceSha: string | undefined, requestedOnPanel: boolean): string[] {
+const CODE_REVIEW_OUTPUT =
+  "   A saída é uma lista numerada: cada item com arquivo:linha, o defeito, Fix: e Failure scenario:; os menores começam " +
+  "com Nit. Cada item vira um finding: o defeito no problem, em palavras de quem usa o sistema; o Fix no fix; o Failure " +
+  "scenario no proof, kind \"scenario\" (ref = arquivo:linha, detail = o cenário); o Nit vira suggestion. Confira cada " +
+  "item no código antes de levar: o que não se confirma não entra.";
+
+function codeReviewScopeNote(review: Review, sinceSha: string | undefined, requestedOnPanel: boolean): string[] {
   if (sinceSha) {
     return [
-      `   O sinceSha faz a frota ler só o que mudou desde a rodada anterior. Antes, rode git rev-list --merges ${sinceSha}..HEAD: ` +
-        "se sair algum commit (o autor fez merge da base), tire o sinceSha do args, porque esse diff traria o código da base, e a frota lê o PR inteiro.",
+      `   O range ${sinceSha}..HEAD faz a skill ler só o que mudou desde a rodada anterior. Antes, rode git rev-list --merges ${sinceSha}..HEAD: ` +
+        `se sair algum commit (o autor fez merge da base), troque o range por ${wholePrRange(review.base)}, porque esse diff traria o código da base, e a skill lê o PR inteiro.`,
     ];
   }
   if (requestedOnPanel) {
-    return ["   Esta rodada foi pedida no painel (Rodar os agentes de novo): a frota lê o PR inteiro, não só o que mudou."];
+    return ["   Esta rodada foi pedida no painel (Rodar os agentes de novo): a skill lê o PR inteiro, não só o que mudou."];
   }
   return [];
 }
 
-function fleetStep(review: Review): string[] {
+function codeReviewStep(review: Review): string[] {
   const requestedOnPanel = review.fullFleetRound === review.round;
   const readsWholePr = review.round === 1 || requestedOnPanel;
   const sinceSha = readsWholePr ? undefined : review.reviewedSha;
-  const workflowArgs = JSON.stringify({
-    prNumber: review.prNumber, branch: review.prBranch, base: review.base, headSha: "<sha do passo 1>",
-    ...(sinceSha ? { sinceSha } : {}),
-  });
   return [
-    "2. Rode a frota de agentes da revisão com a ferramenta Workflow (este pedido é explícito: rode o workflow):",
-    `   Workflow({ scriptPath: "${PR_ANALYSIS_WORKFLOW_PATH}", args: ${workflowArgs} })`,
-    ...fleetScopeNote(sinceSha, requestedOnPanel),
-    "   O args vai como objeto JSON, com o sha do passo 1 no headSha. A frota roda em segundo plano: especialistas por " +
-      "dimensão, um verificador que tenta derrubar cada achado e um juiz. Espere a notificação de que ela terminou antes " +
-      "de seguir; a revisão acompanha a frota e não conta esse intervalo como turno sem resposta. O resultado é " +
-      "{ summary, dimensions, findings, refutedCount }, com cada finding já verificado e classificado pelo juiz.",
-    "   Se a frota recusar o args (erro \"args inválido\"), corrija o args e rode de novo, uma vez.",
-    FLEET_RESUME_STEP,
-    "   Se a ferramenta Workflow não existir ou a frota falhar de novo, rode " +
-      `/code-review high no PR #${review.prNumber} no lugar dela e diga no summary que a frota falhou e por quê.`,
+    `2. Rode a skill /code-review high pela ferramenta Skill: skill "code-review", args "high ${codeReviewRange(review.base, sinceSha)}". ` +
+      "Você só lê: sem a opção de corrigir, a skill só aponta, e espere o resultado dela antes de seguir.",
+    ...codeReviewScopeNote(review, sinceSha, requestedOnPanel),
+    CODE_REVIEW_OUTPUT,
+    "   Se a skill parar sem resultado (o processo do Claude Code caiu, como num reinício do painel), rode-a de novo, uma vez.",
+    "   Se a ferramenta Skill não tiver o code-review, ou a skill falhar de novo, revise o diff você mesmo e diga no " +
+      "summary que o /code-review falhou e por quê.",
   ];
 }
 
@@ -280,8 +285,8 @@ export function reviewerRoundPrompt(r: Review): string {
     "1. Ponha o worktree na cabeça do PR:",
     `   git fetch origin && git reset --hard origin/${r.prBranch}`,
     "   e guarde o sha: git rev-parse HEAD",
-    ...fleetStep(r),
-    `3. ${classification()} A classificação do juiz é o ponto de partida: confira e mude só com motivo.`,
+    ...codeReviewStep(r),
+    `3. ${classification()} A skill não classifica: a severidade e o scope de cada item são seus, por esse critério.`,
     "4. Publique a rodada no GitHub, na sua conta, com a lista (severidade, arquivo:linha, problema, prova, como resolver):",
     `   - com algum blocking: gh pr review ${r.prNumber} --request-changes --body "<lista>"`,
     `   - sem blocking: gh pr review ${r.prNumber} --comment --body "<lista>"`,
@@ -329,12 +334,12 @@ export function reviewerDeltaPrompt(r: Review): string {
     "1. Ponha o worktree na cabeça do PR:",
     `   git fetch origin && git reset --hard origin/${r.prBranch}`,
     "   e guarde o sha: git rev-parse HEAD",
-    ...fleetStep(r),
+    ...codeReviewStep(r),
     ...(requestedOnPanel
-      ? ["   Nesta rodada, use o resultado da frota para conferir cada item da lista abaixo e para achar o que ainda não foi achado, em qualquer ponto do PR."]
+      ? ["   Nesta rodada, use o resultado do /code-review para conferir cada item da lista abaixo e para achar o que ainda não foi achado, em qualquer ponto do PR."]
       : [
-        `   Nesta rodada, use o resultado da frota para conferir a lista fechada e achar bug que a correção criou, olhando o que mudou desde a rodada anterior: ${since}`,
-        "   Confira cada item da lista fechada contra esse diff, contra a frota e contra a resposta do autor.",
+        `   Nesta rodada, use o resultado do /code-review para conferir a lista fechada e achar bug que a correção criou, olhando o que mudou desde a rodada anterior: ${since}`,
+        "   Confira cada item da lista fechada contra esse diff, contra o /code-review e contra a resposta do autor.",
       ]),
     `3. ${requestedOnPanel ? "Lista da revisão" : "Lista fechada"} (dê um veredito para cada item):`,
     lines(judged, "nenhum item em aberto"),
@@ -431,6 +436,8 @@ export function authorFixPrompt(
     "Para cada item da lista fechada:",
     "- Bug dentro do escopo do PR (inclusive criado pela sua correção): corrija com commit e com teste que prove a correção.",
     "- Discorda: conteste só com prova (teste, regra escrita do repo, cenário com arquivo:linha). Contestação sem prova volta aberta.",
+    "- Sugestão ou dúvida que uma pessoa mandou corrigir no painel: faça exatamente o fix mostrado (ou a resposta de quem " +
+      "decidiu), e nada além; se não der para fazer exatamente isso, não improvise: responda contested com o motivo.",
     ...CORRECTIVE_AUTONOMY,
     "",
     "Lista fechada (responda cada um):",
@@ -460,17 +467,19 @@ export function authorFixPrompt(
     ...(opts.coauthorTrailer
       ? [`Em cada commit desta correção, termine a mensagem com esta linha (o crédito do co-autor no Git): ${opts.coauthorTrailer}`]
       : []),
-    "1. Rode os testes do que você mexeu.",
-    `2. Faça push na branch do PR: git push origin HEAD:${r.prBranch}`,
+    `1. Rode a skill /simplify pela ferramenta Skill sobre o diff do PR (git diff ${wholePrRange(r.base)}). Só vale o que ` +
+      "mexe no código que o PR mudou: desfaça o resto (git checkout -p). O que ficar vai num commit próprio.",
+    "2. Rode os testes do que você mexeu.",
+    `3. Faça push na branch do PR: git push origin HEAD:${r.prBranch}`,
     "   O push desta correção é o git push acima, não o vibehub_deliver: o PR já existe. Se o push for recusado, " +
       `responda com o erro no reply e chame ${TOOL_RESPOND} mesmo assim.`,
-    `3. Responda cada achado no PR: gh pr comment ${r.prNumber} --body "<id>: corrigido em <commit> / contestado porque <prova>"`,
-    "4. Guarde o sha: git rev-parse HEAD",
-    `5. No fim, chame a ferramenta MCP ${TOOL_RESPOND} com:`,
+    `4. Responda cada achado no PR: gh pr comment ${r.prNumber} --body "<id>: corrigido em <commit> / contestado porque <prova>"`,
+    "5. Guarde o sha: git rev-parse HEAD",
+    `6. No fim, chame a ferramenta MCP ${TOOL_RESPOND} com:`,
     `   card: "${r.cardId}"   (o $VIBEHUB_CARD_ID deste terminal)`,
     `   review: "${r.id}"`,
     `   round: ${r.round}`,
-    "   headSha: o sha do passo 4 (40 caracteres)",
+    "   headSha: o sha do passo 5 (40 caracteres)",
     "   items: [{ id, status: \"fixed\" | \"contested\" | \"wontfix\" (wontfix só em sugestão e melhoria), commit?, reply }]",
     "   Não termine o turno sem chamar essa ferramenta: é ela que devolve a vez ao revisor.",
   ].join("\n");
@@ -484,8 +493,8 @@ export function authorFixPrompt(
 export function authorSuggestionsPrompt(r: Review, list: Finding[], opts: { by: string; coauthorTrailer?: string }): string {
   return [
     header(r),
-    `${opts.by} pediu, no painel da revisão, que você aplique estas sugestões do revisor neste PR. Sugestão não bloqueia: ` +
-      "aplique as que fazem sentido no escopo do PR; a que não fizer sentido, não aplique e diga por quê.",
+    `${opts.by} pediu, no painel da revisão, que você aplique estas sugestões do revisor neste PR: a pessoa leu e aprovou ` +
+      "o que cada uma mostra em \"como resolver\".",
     rules(),
     "",
     FINDING_CLASSES,
@@ -494,10 +503,11 @@ export function authorSuggestionsPrompt(r: Review, list: Finding[], opts: { by: 
     lines(list, ""),
     "",
     "Para cada uma:",
-    "- Cada sugestão traz o problema e como resolver: siga a proposta, ou resolva o mesmo problema de outro jeito melhor.",
+    "- Cada sugestão traz o problema e como resolver: faça exatamente o que ela mostra em \"como resolver\", e nada além.",
     ...CORRECTIVE_AUTONOMY,
     "- Aplicou: commit, com teste do que mudou.",
-    "- Não vai aplicar (fora do escopo, piora outra coisa, já resolvida, dúvida de intenção): explique no reply.",
+    "- Não dá para fazer exatamente o que ela mostra (não funciona, piora outra coisa, já resolvida, dúvida de intenção): " +
+      "não improvise outra solução; responda contested com o motivo no reply.",
     ...(opts.coauthorTrailer
       ? [`Em cada commit, termine a mensagem com esta linha (o crédito do co-autor no Git): ${opts.coauthorTrailer}`]
       : []),
@@ -511,7 +521,7 @@ export function authorSuggestionsPrompt(r: Review, list: Finding[], opts: { by: 
     `   review: "${r.id}"`,
     `   round: ${r.round}`,
     "   headSha: o sha do passo 3 (40 caracteres)",
-    "   items: [{ id, status: \"fixed\" (com commit) | \"wontfix\" (reply com o motivo), commit?, reply }]",
+    "   items: [{ id, status: \"fixed\" (com commit) | \"contested\" (reply com o motivo), commit?, reply }]",
     "   Responda TODAS as sugestões pedidas nesta mesma chamada: a que ficar de fora faz a ferramenta recusar a resposta.",
     "   O push faz a revisão voltar ao revisor, que confere o que entrou: é o esperado. Não mergeie por conta própria.",
   ].join("\n");
@@ -732,22 +742,22 @@ function inheritedFindingLine(finding: AnalysisFinding): string {
 
 function roundOpeningLines(a: AnalysisInput & { round: number }): string[] {
   const scope = a.sinceSha
-    ? `A frota lê só o que mudou desde ${a.sinceSha}, o commit que a rodada anterior entregou.`
-    : "A frota lê o PR inteiro desta vez.";
+    ? `O /code-review lê só o que mudou desde ${a.sinceSha}, o commit que a rodada anterior entregou.`
+    : "O /code-review lê o PR inteiro desta vez.";
   return [`Esta é a rodada ${a.round}: a rodada anterior deste card já foi concluída e o PR recebeu commits depois dela. ${scope}`];
 }
 
 function sinceShaCheckLine(a: AnalysisInput & { sinceSha: string }): string {
   return `   Confira se o ponto de partida ainda vale: git rev-list --merges ${a.sinceSha}..origin/${a.branch} e ` +
     `git merge-base --is-ancestor ${a.sinceSha} origin/${a.branch}. Se o primeiro listar algum commit (merge da base) ou o ` +
-    "segundo falhar (histórico reescrito), tire o sinceSha do args e do relatório: a frota lê o PR inteiro.";
+    `segundo falhar (histórico reescrito), troque o range por ${wholePrRange(a.base)} e tire o sinceSha do relatório: a skill lê o PR inteiro.`;
 }
 
 function inheritedLines(inherited: AnalysisFinding[]): string[] {
   if (inherited.length === 0) return [];
   return [
     "   A rodada anterior deixou estes achados abertos; o servidor os junta ao relatório com os mesmos ids. Trate-os como os " +
-      "da frota (blocking: corrija; question: pergunte no passo 10), sempre pelo id:",
+      "do /code-review (blocking: corrija; question: pergunte no passo 10), sempre pelo id:",
     ...inherited.map(inheritedFindingLine),
   ];
 }
@@ -756,21 +766,16 @@ function inheritedLines(inherited: AnalysisFinding[]): string[] {
  * PR ANALYSIS — the text that starts an analysis card (`createAnalysisCard`). One card both reviews and
  * fixes, on the PR itself: by the time a PR is opened its author has finished, so whoever finds a clear
  * failure fixes it at once instead of sending a report to another developer (César and Albert,
- * 2026-11-16). The cut between fixing and asking is the review's own ({@link FINDING_CLASSES}), and the
- * reading is done by the agent fleet of `prAnalysis.workflow.js`, run through the Workflow tool: specialists
- * in parallel, a verifier that tries to refute each finding, a judge. The card itself is the only writer.
+ * 2026-11-16). The cut between fixing and asking is the review's own ({@link FINDING_CLASSES}).
  *
  * The card has none of the author's context on purpose (agnostic): only the PR and the repo's rules.
  * It merges only when the person tells it to, and it never rewrites the PR's title or body — they are the author's. PURE.
  */
 export function analysisPrompt(a: AnalysisInput): string {
-  const workflowArgs = JSON.stringify({
-    prNumber: a.prNumber, branch: a.branch, base: a.base, headSha: "<sha do passo 1>", ...(a.sinceSha ? { sinceSha: a.sinceSha } : {}),
-  });
   const reportTarget = `card: "${a.cardId}"`;
   const laterRound = a.round !== undefined && a.round > 1 ? { ...a, round: a.round } : undefined;
   const roundTag = laterRound ? `rodada ${laterRound.round} · ` : "";
-  const roundReportFields = laterRound ? `round: ${laterRound.round}, ${a.sinceSha ? "sinceSha (o que a frota usou), " : ""}` : "";
+  const roundReportFields = laterRound ? `round: ${laterRound.round}, ${a.sinceSha ? "sinceSha (o ponto de partida que a skill usou), " : ""}` : "";
   const reviewBody = laterRound ? `Rodada ${laterRound.round}: <resumo>` : "<resumo>";
   return [
     `[vibehub · análise de PR] ${roundTag}PR #${a.prNumber} (${a.prUrl}) · branch ${a.branch} -> ${a.base}.`,
@@ -783,27 +788,33 @@ export function analysisPrompt(a: AnalysisInput): string {
     ...(a.sinceSha ? [sinceShaCheckLine({ ...a, sinceSha: a.sinceSha })] : []),
     "   Leia o AGENTS.md (e o CLAUDE.md, se houver) da raiz: é contra eles que o código é julgado e corrigido.",
     `   ${REPO_WORKFLOW_STEPS}`,
-    "2. Rode a frota de agentes da análise com a ferramenta Workflow (este pedido é explícito: rode o workflow):",
-    `   Workflow({ scriptPath: "${PR_ANALYSIS_WORKFLOW_PATH}", args: ${workflowArgs} })`,
-    "   O args vai como objeto JSON, com o sha do passo 1 no headSha. A frota lê o diff, revisa em paralelo por " +
-      "dimensão, tenta derrubar cada achado, e um juiz classifica. Espere o resultado: { summary, dimensions, findings, refutedCount }.",
-    "   Se a frota recusar o args (erro \"args inválido\"), o engano é seu: corrija o args e rode a frota de novo, uma vez; " +
-      "se falhar de novo, siga a linha do fleet_unavailable, abaixo.",
-    `${FLEET_RESUME_STEP} Se parar de novo, siga a linha do fleet_unavailable, abaixo.`,
-    "   Se a ferramenta Workflow não existir, for recusada ou a frota falhar com erro: chame vibehub_analysis_report com " +
+    `2. Rode a skill /code-review pela ferramenta Skill, com args "high ${codeReviewRange(a.base, a.sinceSha)} --fix" ` +
+      "(skill \"code-review\"), e espere o resultado. A skill revisa e deixa as correções na working tree, sem commit; no " +
+      "fim diz o que corrigiu e o que pulou, e por quê.",
+    CODE_REVIEW_OUTPUT,
+    "   Aqui, cada finding leva id (f1, f2… na ordem da lista) e dimension \"codeReview\", e você o classifica pelo critério " +
+      "do passo 4. O que a skill pulou vira question (resolver exige decidir intenção) ou suggestion, com o motivo dela no problem.",
+    "   Item fora do que o PR acrescentou ou alterou é scope \"outside\"; o resto, scope \"pr\". Se o --fix mexeu num achado " +
+      "outside, desfaça só esse trecho antes de qualquer commit (git checkout -p <arquivo>, aceitando só os pedaços dele) e " +
+      "leve-o como question com recommendation (leave por padrão): fora do PR, a IA só mexe se a pessoa mandar.",
+    "   Se a skill parar sem resultado (o processo do Claude Code caiu, como num reinício do painel), descarte o que ela " +
+      "deixou sem commit (git checkout -- .) e rode-a de novo, uma vez; se parar de novo, siga a linha do fleet_unavailable, abaixo.",
+    "   Se a ferramenta Skill não tiver o code-review, for recusada ou a skill falhar com erro: chame vibehub_analysis_report com " +
       `${reportTarget}, headSha, stage: "fleet_unavailable", summary e unavailableReason com o erro, diga o motivo no chat ` +
-      "e pare. Não rode a análise sozinho no lugar da frota.",
-    `3. Chame vibehub_analysis_report com ${reportTarget}, headSha (passo 1), stage: "analysed", ${roundReportFields}summary, dimensions, ` +
-      "refutedCount e os findings do juiz, cada um com status: \"open\", uma vez só (o servidor recusa um segundo analysed). " +
+      "e pare. Não rode a análise sozinho no lugar da skill.",
+    `3. Chame vibehub_analysis_report com ${reportTarget}, headSha (passo 1), stage: "analysed", ${roundReportFields}summary, ` +
+      'dimensions: [{ key: "codeReview", status: "ran" }, { key: "simplify", status: "not_run", reason: "roda depois das correções" }] ' +
+      "e os findings do passo 2, cada um com status: \"open\", uma vez só (o servidor recusa um segundo analysed). " +
       "O painel do vibehub mostra a partir daí.",
     ...inheritedLines(a.inherited ?? []),
-    "4. O juiz já classificou; quem age em cada achado é você, por este critério:",
+    "4. Quem age em cada achado é você, por este critério:",
     "   blocking só com prova: o teste que falha, a regra escrita do repo (arquivo e trecho) ou o cenário concreto " +
       "(arquivo:linha e o caso que dá errado).",
     FINDING_CLASSES,
-    "5. Você é o único escritor: nenhum subagente edita arquivo. blocking e improvement: corrija agora, um commit " +
-      "atômico por achado. Em bug, escreva antes o teste que reproduz a falha, veja falhar pelo motivo certo, corrija e " +
-      "veja passar. question: não pergunte agora e não mexa; ela fica para o passo 10, porque a pergunta para o turno " +
+    "5. Você é o único escritor: nenhum subagente edita arquivo. blocking e improvement: a correção do --fix já está na " +
+      "working tree; commite um commit atômico por achado quando os arquivos separam, senão um commit que lista os achados. " +
+      "Em bug, escreva o teste que reproduz a falha e veja falhar sem a correção (tire só a correção de uma cópia do " +
+      "arquivo), recoloque e veja passar. O que a skill não corrigiu e é blocking ou improvement, corrija você, do mesmo jeito. question: não pergunte agora e não mexa; ela fica para o passo 10, porque a pergunta para o turno " +
       "até a pessoa responder e os bloqueantes ficariam parados esperando. suggestion: só no resumo.",
     `   O painel mostra a correção ao vivo: antes de mexer em cada achado, chame vibehub_analysis_step com ${reportTarget}, ` +
       'kind: "fixing" e findingId; logo depois do commit dele, a mesma ferramenta com kind: "fixed", findingId e commit (o sha).',
@@ -817,7 +828,11 @@ export function analysisPrompt(a: AnalysisInput): string {
       "marque fixed com o commit; se não pede, marque com status \"decided\" e decision (a decisão dela, numa frase). Nos " +
       "dois casos, se o done já foi gravado, grave de novo o relatório done (passo 8).",
     ...(a.coauthorTrailer ? [`   Em cada commit, termine a mensagem com esta linha (o crédito do coautor no Git): ${a.coauthorTrailer}`] : []),
-    "6. Reconferência: dispare UM subagente novo, sem o seu contexto, pelo agente ou pela skill de revisão independente que " +
+    `6. Simplificação: com as correções commitadas, rode a skill /simplify pela ferramenta Skill sobre o diff do PR (git diff ${wholePrRange(a.base)}). ` +
+      "Só vale o que mexe no código que o PR mudou: desfaça o resto (git checkout -p). O que ficar vai num commit próprio, " +
+      "com os testes do recorte verdes, e numa linha do summary do done (\"simplificação aplicada: …\"). Se ela não tiver " +
+      "nada a mudar no código do PR, a simplificação vai como skipped no done, com o motivo no summary.",
+    "   Reconferência: dispare UM subagente novo, sem o seu contexto, pelo agente ou pela skill de revisão independente que " +
       "o repositório indica, para revisar só git diff <sha analisado>..HEAD, " +
       "procurando bug que a própria correção criou. Achado com prova: corrija do mesmo jeito (uma volta a mais, só uma). " +
       `Ao fim, chame vibehub_analysis_step com ${reportTarget}, kind: "recheck" e outcome: "clean", ou "found" com a note do que achou.`,
@@ -831,7 +846,8 @@ export function analysisPrompt(a: AnalysisInput): string {
       "resposta diz o motivo quando recusa (PR em revisão, gate vermelho, PR que andou). Nunca mergeie pelo gh nem pela API.",
     `8. Chame vibehub_analysis_report de novo, com stage: "done": o mesmo headSha do passo 1 (não o das correções), ` +
       "deliveredSha (git rev-parse HEAD depois do último vibehub_deliver; o sha do passo 1 se nenhum commit foi entregue), " +
-      "as mesmas dimensions do passo 3, inclusive o unverifiedCount, e os mesmos findings, cada um com status " +
+      "as dimensions do passo 3 com o codeReview igual e o simplify no estado do passo 6 (ran, ou skipped com o motivo no summary), " +
+      "e os mesmos findings, cada um com status " +
       "\"fixed\" e o commit, \"fixed\" e prDescriptionChange (o que mudou na descrição do PR, numa frase, quando a " +
       "correção foi só nela), \"decided\" com a decision (question que a pessoa já respondeu sem pedir mudança) ou " +
       "\"open\" (question ainda sem resposta, suggestion e o que não corrigiu, com o motivo no summary). O selo do painel " +
@@ -845,6 +861,8 @@ export function analysisPrompt(a: AnalysisInput): string {
       "comentário com linha fora do diff), leve esse achado para o resumo e publique de novo; um rascunho PENDING que " +
       "sobrar se apaga antes (gh api .../reviews/<id> --method DELETE). O mesmo resumo, curto, no chat deste card.",
     "10. Pergunte as questions ainda abertas, todas numa chamada só da AskUserQuestion (uma pergunta por question, até 4 " +
-      "por chamada), cada uma com o conflito e as alternativas; com mais de 4, as seguintes vão na chamada seguinte.",
+      "por chamada), cada uma nas três partes do passo 4: o que está acontecendo, o que a IA vai fazer se a pessoa mandar " +
+      "corrigir e a recomendação com o motivo; as opções são Corrigir e Deixar como está, a recomendada primeiro, com " +
+      "(recomendado) no rótulo. Com mais de 4, as seguintes vão na chamada seguinte.",
   ].join("\n");
 }
