@@ -3326,20 +3326,23 @@ describe.each([
   });
 
   const refusalReason = accessLossType === "login_failed" ? "login" : "subscription_disabled";
+  const mainAgentToolUse = { type: "tool_use", id: "t1", name: "Bash", input: {} };
+  const helperToolUse = { ...mainAgentToolUse, parentToolUseId: "agent-1" };
+  const failedResult = { type: "result", subtype: "error_during_execution", isError: true, sessionId: "s1" };
+  const abortedResult = { type: "result", subtype: "aborted", isError: false, sessionId: "s1" };
   it.each([
-    { origin: "do agente principal", toolUse: { type: "tool_use", id: "t1", name: "Bash", input: {} } },
-    { origin: "de um ajudante", toolUse: { type: "tool_use", id: "t1", name: "Bash", input: {}, parentToolUseId: "agent-1" } },
-  ])("turno recusado que ainda recebe uma ferramenta $origin continua recusado pela conta no fim (com erro ou interrompido)", ({ toolUse }) => {
+    { origin: "do agente principal", ending: "com erro", toolUse: mainAgentToolUse, result: failedResult },
+    { origin: "do agente principal", ending: "interrompido", toolUse: mainAgentToolUse, result: abortedResult },
+    { origin: "de um ajudante", ending: "com erro", toolUse: helperToolUse, result: failedResult },
+    { origin: "de um ajudante", ending: "interrompido", toolUse: helperToolUse, result: abortedResult },
+  ])("turno recusado que ainda recebe uma ferramenta $origin e termina $ending continua recusado pela conta", ({ toolUse, result }) => {
     const outcomes: AccountTurnOutcome[] = [];
     onTestFinished(onAccountTurnOutcome((_cardId, outcome) => outcomes.push(outcome)));
     ensure();
     spawned[0]!.stdout.emit("data", line({ type: accessLossType }));
     spawned[0]!.stdout.emit("data", line(toolUse));
-    spawned[0]!.stdout.emit("data", line({ type: "result", subtype: "error_during_execution", isError: true, sessionId: "s1" }));
-    spawned[0]!.stdout.emit("data", line({ type: accessLossType }));
-    spawned[0]!.stdout.emit("data", line(toolUse));
-    spawned[0]!.stdout.emit("data", line({ type: "result", subtype: "aborted", isError: false, sessionId: "s1" }));
-    expect(outcomes).toEqual([{ kind: "refused", reason: refusalReason }, { kind: "refused", reason: refusalReason }]);
+    spawned[0]!.stdout.emit("data", line(result));
+    expect(outcomes).toEqual([{ kind: "refused", reason: refusalReason }]);
   });
 
   it("sem a conta recusada, um turno bom não manda aviso nenhum", () => {
