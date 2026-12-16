@@ -1667,7 +1667,6 @@ export const en: Record<string, string> = {
   "analysis.group.question": "Questions",
   "analysis.group.suggestion": "Suggestions",
   "analysis.finding.proof": "Proof",
-  "analysis.finding.fix": "How to fix",
   "analysis.finding.fixedIn": "fixed in {commit}",
   "analysis.finding.fixedInDescription": "fixed in the PR description: {change}",
   "analysis.finding.decided": "decided: {decision}",

@@ -154,6 +154,30 @@ describe("painel da análise de PR", () => {
     expect(screen.queryByRole("region", { name: "Sugestões" })).not.toBeInTheDocument();
   });
 
+  it("achado fora do PR mostra a etiqueta, o que está acontecendo, o que a IA fará e a recomendação", async () => {
+    const outside: AnalysisFinding = {
+      id: "f9", severity: "question", dimension: "security", status: "open",
+      title: "Conta local continua aceitando senha?", problem: "Pode ser a intenção ou uma brecha.",
+      fix: "Restringir a senha local ao dono.", scope: "outside",
+      recommendation: { choice: "leave", reason: "o código já existia antes do PR." },
+    };
+    await renderReportTab(readModel(doneReport({ findings: [outside] }), "not_apt"));
+    const questions = await screen.findByRole("region", { name: "Dúvidas" });
+    expect(within(questions).getByText("Fora do que o PR mudou")).toBeInTheDocument();
+    expect(within(questions).getByText("O que está acontecendo")).toBeInTheDocument();
+    expect(within(questions).getByText("O que a IA vai fazer se você mandar corrigir")).toBeInTheDocument();
+    expect(within(questions).getByText("Restringir a senha local ao dono.")).toBeInTheDocument();
+    expect(within(questions).getByText("Recomendação: Deixar como está. o código já existia antes do PR.")).toBeInTheDocument();
+    expect(within(questions).queryByText("Como resolver")).not.toBeInTheDocument();
+  });
+
+  it("achado antigo, sem escopo nem recomendação, não mostra etiqueta nem linha de recomendação", async () => {
+    await renderReportTab(readModel(doneReport(), "not_apt"));
+    const questions = await screen.findByRole("region", { name: "Dúvidas" });
+    expect(within(questions).queryByText("Fora do que o PR mudou")).not.toBeInTheDocument();
+    expect(within(questions).queryByText(/^Recomendação:/)).not.toBeInTheDocument();
+  });
+
   it("bloqueante corrigido só na descrição do PR diz o que mudou no texto, no lugar do commit", async () => {
     const descriptionFix: AnalysisFinding = {
       id: "f2", severity: "blocking", dimension: "repoRules", status: "fixed",
