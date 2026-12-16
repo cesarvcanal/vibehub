@@ -222,6 +222,7 @@ const BLOCKER: SubmittedFinding = {
   proof: { kind: "failing_test", ref: "src/auth.test.ts:12" },
   problem: "o token da sessão sai inteiro no log de login",
   fix: "tirar o token do logger.info",
+  scope: "pr",
 };
 const SUGGESTION: SubmittedFinding = { severity: "suggestion", title: "nome de variável confuso" };
 const QUESTION: SubmittedFinding = { severity: "question", title: "a sessão expira no meio do checkout?" };
@@ -648,7 +649,7 @@ describe("PR anexado: a correção roda no card da branch do PR, ou num card de 
     await o.registry.recordCardPr(analysis.id, PR);
     const reportService = await import("./analysisReport.js");
     await reportService.recordAnalysisReport(analysis.id, {
-      headSha: "a".repeat(40), stage: "analysed", summary: "sem achados", dimensions: [{ key: "correctness", status: "ran" }], findings: [],
+      headSha: "a".repeat(40), stage: "analysed", summary: "sem achados", dimensions: [{ key: "codeReview", status: "ran" }], findings: [],
       refutedCount: 0,
     });
     await expect(o.orch.startReview(base)).rejects.toThrow(/analise_ativa/);
@@ -3099,7 +3100,7 @@ describe("falha de entrega e fim de turno sem ferramenta", () => {
 describe("melhoria autônoma: o autor aplica sem esperar ninguém", () => {
   const IMPROVEMENT: SubmittedFinding = {
     severity: "improvement", title: "laço duplicado no login", file: "src/auth.ts", line: 30,
-    problem: "o mesmo laço aparece duas vezes", fix: "extrair para uma função no mesmo arquivo",
+    problem: "o mesmo laço aparece duas vezes", fix: "extrair para uma função no mesmo arquivo", scope: "pr",
   };
 
   it("rodada só com melhoria vai direto ao autor, sem dúvida nem aviso a ninguém", async () => {

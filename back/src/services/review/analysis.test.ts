@@ -5,6 +5,7 @@ import { join } from "node:path";
 import type { OpenPull } from "../github/client.js";
 import type { PublicUser } from "../../auth/users.js";
 import type { SendOpts } from "../maestro/maestro.js";
+import { ANALYSIS_DIMENSIONS } from "./analysisModel.js";
 
 /**
  * PR ANALYSIS — the board is REAL (temporary directory); what leaves the process is mocked at the
@@ -288,7 +289,7 @@ describe("startAnalysis", () => {
     await first.prompt;
     const reportService = await import("./analysisReport.js");
     await reportService.recordAnalysisReport(first.card.id, {
-      headSha: "a".repeat(40), stage: "analysed", summary: "sem achados", dimensions: [{ key: "correctness", status: "ran" }], findings: [],
+      headSha: "a".repeat(40), stage: "analysed", summary: "sem achados", dimensions: [{ key: "codeReview", status: "ran" }], findings: [],
       refutedCount: 0,
     });
     const listed = await analysis.listProjectPulls(project.id, albert);
@@ -416,11 +417,10 @@ describe("startAnalysis", () => {
 describe("rodada nova da análise", () => {
   const ANALYSED_SHA = "a".repeat(40);
   const DELIVERED_SHA = "d".repeat(40);
-  const everyDimension = ["correctness", "security", "performance", "contracts", "tests", "repoRules"]
-    .map((key) => ({ key: key as "correctness", status: "ran" as const }));
+  const everyDimension = ANALYSIS_DIMENSIONS.map((key) => ({ key, status: "ran" as const }));
   const openBlocking = {
-    id: "f1", severity: "blocking" as const, title: "corrida no merge", problem: "p", fix: "x", dimension: "correctness" as const,
-    status: "open" as const, proof: { kind: "scenario" as const, ref: "a.ts:1" },
+    id: "f1", severity: "blocking" as const, title: "corrida no merge", problem: "p", fix: "x", dimension: "codeReview" as const,
+    scope: "pr" as const, status: "open" as const, proof: { kind: "scenario" as const, ref: "a.ts:1" },
   };
 
   async function loadWithRound1Done(opts: {
@@ -469,7 +469,7 @@ describe("rodada nova da análise", () => {
     expect(asked.request).toMatchObject({ round: 2, sinceSha: DELIVERED_SHA, requestedBy: "albert" });
     expect((await store.getAnalysis(card.id))?.nextRound).toEqual(asked.request);
     expect(asked.prompt).toContain("rodada 2");
-    expect(asked.prompt).toContain(`"sinceSha":"${DELIVERED_SHA}"`);
+    expect(asked.prompt).toContain(`args "high ${DELIVERED_SHA}..HEAD --fix"`);
     expect(asked.prompt).toContain("r1-f1 · blocking · corrida no merge");
   });
 
