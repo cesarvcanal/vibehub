@@ -730,6 +730,18 @@ describe("revisão de PR: o que foi aplicado, o que espera uma pessoa e como des
     expect(text).not.toContain("Descartar");
   });
 
+  it("sugestão que ninguém pediu não é aplicada nem quando é bug: volta como contested dizendo que é bug", () => {
+    const text = authorFixPrompt(review([unrequested]));
+    expect(text).not.toContain("mesmo que tenha vindo como sugestão");
+    expect(text).toMatch(/Sugestões que ninguém pediu[^\n]*se uma delas é um bug de verdade, não corrija: responda contested explicando que é bug/);
+  });
+
+  it("o motivo de a skill ter pulado um item vai em palavras de quem usa o sistema, com o técnico na prova", () => {
+    expect(analysisPrompt(analysisInput)).toContain(
+      "com o motivo dela em palavras de quem usa o sistema no problem; o técnico em proof.detail",
+    );
+  });
+
   it("as sugestões pedidas também terminam com o /simplify sobre o diff do PR", () => {
     expect(authorSuggestionsPrompt(review([requested]), [requested], { by: "cesar" }))
       .toMatch(/\/simplify[^\n]*Só vale o que mexe no código que o PR mudou[^\n]*commit próprio/);

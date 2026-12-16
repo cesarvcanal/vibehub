@@ -412,7 +412,7 @@ const REPO_WORKFLOW_STEPS =
  */
 const CORRECTIVE_AUTONOMY = [
   "- Bug ou incongruência no que o PR fez: corrija sem perguntar, com commit e com um teste que falha sem a correção (o " +
-    "vermelho visto antes do verde), mesmo que tenha vindo como sugestão.",
+    "vermelho visto antes do verde).",
   "- Melhoria autônoma (improvement): aplique sem esperar ninguém, só o que o item descreve e só nos arquivos que o PR já " +
     "altera, sem mudar regra, contrato ou comportamento. Se aplicar exigir sair disso, não aplique: wontfix com o motivo.",
   "- Fora do escopo, feature nova ou mudança de uma decisão intencional: não faça; responda explicando.",
@@ -476,7 +476,8 @@ export function authorFixPrompt(
       : []),
     ...(unrequestedSuggestions.length
       ? [
-        "Sugestões que ninguém pediu (não aplique: uma pessoa escolhe no painel; elas não precisam de resposta):",
+        "Sugestões que ninguém pediu (não aplique: uma pessoa escolhe no painel; elas não precisam de resposta, mas se uma " +
+          "delas é um bug de verdade, não corrija: responda contested explicando que é bug):",
         lines(unrequestedSuggestions, ""),
       ]
       : []),
@@ -502,10 +503,6 @@ export function authorFixPrompt(
   ].join("\n");
 }
 
-/**
- * A person chose, on the panel, reviewer suggestions for the author to apply. The push after ready sends the
- * review back to the reviewer, who checks what came in.
- */
 export function authorSuggestionsPrompt(r: Review, list: Finding[], opts: { by: string; coauthorTrailer?: string }): string {
   return [
     header(r),
@@ -808,7 +805,8 @@ export function analysisPrompt(a: AnalysisInput): string {
     CODE_REVIEW_OUTPUT,
     "   Aqui, cada finding leva id (f1, f2… na ordem da lista) e dimension \"codeReview\". Tudo o que a skill aplicou no que o " +
       "PR mudou é blocking (bug) ou improvement (Nit, qualidade) e fecha como fixed com o commit (passo 5). O que ela pulou " +
-      "(ela diz no fim, com o motivo) é question ou suggestion, open, sem aplicar, com o motivo dela no problem.",
+      "(ela diz no fim, com o motivo) é question ou suggestion, open, sem aplicar, " +
+      "com o motivo dela em palavras de quem usa o sistema no problem; o técnico em proof.detail.",
     "   Item fora do que o PR acrescentou ou alterou é scope \"outside\"; o resto, scope \"pr\". Se o --fix mexeu num achado " +
       `outside, desfaça só esse trecho antes de qualquer commit, ${UNDO_SNIPPET}, e leve-o como question com recommendation ` +
       "(leave por padrão): fora do PR, a IA só mexe se a pessoa mandar. Nada aplicado fica open.",
