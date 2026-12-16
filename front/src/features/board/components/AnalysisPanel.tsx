@@ -8,6 +8,7 @@ import {
 } from "@/api/types";
 import { AnalysisPreviousRounds } from "@/features/review/components/AnalysisPreviousRounds";
 import { AnalysisRoundRequest } from "@/features/review/components/AnalysisRoundRequest";
+import { useAnalysisConversation } from "@/features/review/hooks/useAnalysisConversation.hook";
 import { reportRound } from "@/features/review/lib/analysisRounds";
 import * as React from "react";
 import { AnalysisConversation } from "@/features/board/components/AnalysisConversation";
@@ -50,7 +51,9 @@ function panelTitle(analysis: AnalysisReport, t: Translate): string {
 export function AnalysisPanel({ cardId, cardState, onClose }: { cardId: string; cardState?: CardState; onClose: () => void }) {
   const t = useT();
   const analysisQuery = useCardAnalysis(cardId, { enabled: true });
-  const [tab, setTab] = React.useState<"report" | "conversation">("conversation");
+  const conversationQuery = useAnalysisConversation(cardId);
+  const [chosenTab, setTab] = React.useState<"report" | "conversation">();
+  const tab = chosenTab ?? (conversationQuery.data ? "conversation" : "report");
   const read = analysisQuery.data;
   const progress = read?.analysis && cardState ? analysisProgress(read.verdict, cardState.kind) : null;
   const header = (
@@ -83,7 +86,7 @@ export function AnalysisPanel({ cardId, cardState, onClose }: { cardId: string; 
         {read && !read.analysis ? (
           cardMayRunFleet(cardState?.kind)
             ? <AnalysisReportPending />
-            : <p className="text-xs text-muted-foreground">{t("analysis.conversation.empty")}</p>
+            : <p className="text-xs text-muted-foreground">{t("analysis.fleet.title")}</p>
         ) : null}
         {read?.analysis ? <AnalysisBody read={read} /> : null}
       </div>

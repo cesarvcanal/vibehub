@@ -446,17 +446,17 @@ describe("ReviewPanel — o que mostra", () => {
       expect((await screen.findByTestId("review-agents")).scrollTop).toBe(1000);
     });
 
-    it("com o revisor começando e nenhum agente ainda, diz que está reunindo a frota", async () => {
-      working = { author: false, reviewer: true };
-      open("aut", review({ phase: "reviewing", round: 1 }));
+    it.each([
+      ["com o revisor trabalhando", { author: false, reviewer: true }, "reviewing" as const],
+      ["com ninguém trabalhando", { author: false, reviewer: false }, "fixing" as const],
+    ])("revisão sem frota gravada, %s, diz que o revisor roda o /code-review, sem esperar frota nem ler conversa", async (_case, nowWorking, phase) => {
+      working = nowWorking;
+      open("aut", review({ phase, round: 1 }));
       await loaded();
-      expect(screen.getByText("Reunindo a frota de agentes")).toBeInTheDocument();
-    });
-
-    it("sem nenhum agente e ninguém trabalhando, diz que nenhum agente trabalhou ainda", async () => {
-      open("aut", review({ phase: "fixing", round: 1 }));
-      await loaded();
-      expect(screen.getByText("Nenhum agente trabalhou ainda")).toBeInTheDocument();
+      expect(screen.getByText("O revisor roda o /code-review da Anthropic; os achados aparecem no Relatório.")).toBeInTheDocument();
+      expect(screen.queryByText("Reunindo a frota de agentes")).toBeNull();
+      expect(screen.queryByRole("status", { name: "Carregando a conversa da frota" })).toBeNull();
+      expect(get.mock.calls.filter(([url]) => String(url).includes("/review/conversation/"))).toEqual([]);
     });
   });
 

@@ -220,23 +220,23 @@ describe("painel da análise de PR", () => {
   });
 
   it.each<[string, CardStateKind]>([["parado", "paused"], ["concluído", "done"]])(
-    "card %s sem relatório não anima a frota rodando: diz que ela não rodou, como a conversa",
+    "card %s sem relatório não anima o relatório saindo: diz que a análise não rodou",
     async (_case, kind) => {
       renderPanel({ analysis: null }, undefined, undefined, { kind, label: kind });
       await userEvent.click(await screen.findByRole("tab", { name: "Relatório" }));
-      expect(await screen.findAllByText("A frota de agentes não rodou neste card.")).not.toHaveLength(0);
+      expect(await screen.findByText("A frota de agentes não rodou neste card")).toBeInTheDocument();
       expect(screen.queryByRole("status", { name: "O relatório sai quando a frota terminar" })).not.toBeInTheDocument();
     },
   );
 
   it("enquanto a leitura não chega, o relatório e a conversa mostram o esqueleto da tela, sem o texto cru de carregando", async () => {
     renderPanel(new Promise<CardAnalysisResponse>(() => {}), undefined, () => new Promise<AnalysisConversationResponse>(() => {}));
-    expect(await screen.findByRole("status", { name: "Carregando a conversa da frota" })).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("tab", { name: "Relatório" }));
     expect(await screen.findByRole("status", { name: "Carregando o relatório" })).toBeInTheDocument();
     expect(screen.queryByText("Carregando")).not.toBeInTheDocument();
     expect(screen.queryByRole("status", { name: "O relatório sai quando a frota terminar" })).not.toBeInTheDocument();
     expect(screen.queryByRole("list", { name: "Dimensões revisadas" })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("tab", { name: "Conversa" }));
+    expect(await screen.findByRole("status", { name: "Carregando a conversa da frota" })).toBeInTheDocument();
   });
 
   it("leitura que falhou mostra o erro do servidor, nunca o esqueleto nem o painel de sem relatório", async () => {
@@ -555,37 +555,39 @@ describe("aba Conversa: a frota conversando como um chat em grupo", () => {
     await userEvent.click(await screen.findByRole("tab", { name: "Conversa" }));
   };
 
-  it("o painel abre na conversa dos agentes, e o relatório fica na outra aba", async () => {
+  it("com a conversa de uma frota gravada, o painel abre nela, e o relatório fica na outra aba", async () => {
     renderPanel(readModel(doneReport(), "not_apt"), undefined, () => fleetTalk);
-    expect(await screen.findByRole("tab", { name: "Conversa" })).toHaveAttribute("aria-selected", "true");
     expect(await screen.findByText("O token vaza no log.")).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Conversa" })).toHaveAttribute("aria-selected", "true");
     await userEvent.click(screen.getByRole("tab", { name: "Relatório" }));
     expect(await screen.findByRole("list", { name: "Dimensões revisadas" })).toBeInTheDocument();
   });
 
-  it("antes de a frota falar, a conversa mostra a frota se reunindo e a primeira fala entra sozinha, sem reabrir o painel", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    onTestFinished(() => { vi.useRealTimers(); });
-    const answers: AnalysisConversationResponse[] = [{ conversation: null }];
-    renderPanel({ analysis: null }, undefined, () => answers[answers.length - 1]!);
-    expect(await screen.findByRole("status", { name: "Reunindo a frota de agentes" })).toBeInTheDocument();
-    answers.push(fleetTalk);
-    await vi.advanceTimersByTimeAsync(8_000);
-    expect(await screen.findByText("O token vaza no log.")).toBeInTheDocument();
-    expect(screen.queryByRole("status", { name: "Reunindo a frota de agentes" })).not.toBeInTheDocument();
-    const [firstSpeech] = screen.getAllByTestId("fleet-chat-message");
-    expect(firstSpeech!.closest("li")).toHaveAttribute("data-arrived", "true");
-  });
+  it.each<[string, CardStateKind]>([["trabalhando", "working"], ["parado", "your_turn"]])(
+    "análise sem frota gravada, com o card %s, abre no Relatório e a Conversa diz que o revisor roda o /code-review, sem esperar frota nem reler",
+    async (_case, kind) => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      onTestFinished(() => { vi.useRealTimers(); });
+      renderPanel({ analysis: null }, undefined, () => ({ conversation: null }), stateOf(kind));
+      expect(await screen.findByRole("tab", { name: "Relatório" })).toHaveAttribute("aria-selected", "true");
+      await openConversation();
+      expect(await screen.findByText("O revisor roda o /code-review da Anthropic; os achados aparecem no Relatório.")).toBeInTheDocument();
+      expect(screen.queryByRole("status", { name: "Reunindo a frota de agentes" })).not.toBeInTheDocument();
+      const readsBefore = get.mock.calls.filter(([url]) => url === "/cards/c1/analysis/conversation").length;
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(get.mock.calls.filter(([url]) => url === "/cards/c1/analysis/conversation")).toHaveLength(readsBefore);
+    },
+  );
 
-  it("card que parou antes de a frota falar não promete conversa ao vivo nem fica relendo", async () => {
+  it("conversa de frota gravada que ainda não terminou continua sendo relida até terminar", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     onTestFinished(() => { vi.useRealTimers(); });
-    renderPanel({ analysis: null }, undefined, () => ({ conversation: null }), stateOf("your_turn"));
-    expect(await within(await screen.findByRole("tabpanel")).findByText("A frota de agentes não rodou neste card.")).toBeInTheDocument();
-    expect(screen.queryByRole("status", { name: "Reunindo a frota de agentes" })).not.toBeInTheDocument();
-    const readsBefore = get.mock.calls.filter(([url]) => url === "/cards/c1/analysis/conversation").length;
-    await vi.advanceTimersByTimeAsync(20_000);
-    expect(get.mock.calls.filter(([url]) => url === "/cards/c1/analysis/conversation")).toHaveLength(readsBefore);
+    const answers = [fleetTalk];
+    renderPanel(readModel(doneReport(), "not_apt"), undefined, () => answers[answers.length - 1]!, stateOf("working"));
+    expect(await screen.findByText("O token vaza no log.")).toBeInTheDocument();
+    answers.push({ conversation: { ...fleetTalk.conversation!, finished: true } });
+    await vi.advanceTimersByTimeAsync(8_000);
+    expect(await screen.findByText("Frota terminou · 1 de 2 agentes responderam")).toBeInTheDocument();
   });
 
   it("um agente que termina enquanto outro ainda digita faz a conversa descer até a fala nova", async () => {
@@ -629,20 +631,9 @@ describe("aba Conversa: a frota conversando como um chat em grupo", () => {
     expect(layout.scrollTop).toBe(900);
   });
 
-  it("com o relatório gravado e nenhuma conversa, diz que a frota não rodou e para de reler", async () => {
+  it("rodada 2 pedida numa análise antiga com a conversa da rodada 1 terminada: a conversa fica, sem esperar frota nova nem reler", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     onTestFinished(() => { vi.useRealTimers(); });
-    renderPanel(readModel(doneReport(), "not_apt"));
-    expect(await screen.findByText("A frota de agentes não rodou neste card.")).toBeInTheDocument();
-    const readsBefore = get.mock.calls.filter(([url]) => url === "/cards/c1/analysis/conversation").length;
-    await vi.advanceTimersByTimeAsync(20_000);
-    expect(get.mock.calls.filter(([url]) => url === "/cards/c1/analysis/conversation")).toHaveLength(readsBefore);
-  });
-
-  it("caso real (PR #685): rodada 2 pedida com a conversa da rodada 1 terminada na tela, a frota nova entra sozinha, sem reabrir o painel", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    onTestFinished(() => { vi.useRealTimers(); });
-    const roundTwoAskedAt = Date.UTC(2026, 11, 3, 23, 43);
     const roundOneTalk: AnalysisConversationResponse = {
       conversation: {
         runId: "wf_a054e500-7e6", finished: true,
@@ -650,24 +641,13 @@ describe("aba Conversa: a frota conversando como um chat em grupo", () => {
         items: [{ agentId: "a1", at: Date.UTC(2026, 11, 3, 19, 54), kind: "text", text: "4 achados da rodada 1." }],
       },
     };
-    const roundTwoTalk: AnalysisConversationResponse = {
-      conversation: {
-        runId: "wf_5a8f2268-5b4", finished: false,
-        agents: [{ id: "b1", label: "revisão:correctness", phase: "Revisão", status: "running" }],
-        items: [{ agentId: "b1", at: Date.UTC(2026, 11, 3, 23, 48), kind: "text", text: "Lendo o que mudou desde a rodada 1." }],
-      },
-    };
-    const answers = [roundOneTalk];
-    const roundTwoAsked = doneReport({ nextRound: { round: 2, requestedBy: "albert", at: roundTwoAskedAt } });
-    renderPanel(readModel(roundTwoAsked, "pending"), undefined, () => answers[answers.length - 1]!, stateOf("working"));
+    const roundTwoAsked = doneReport({ nextRound: { round: 2, requestedBy: "albert", at: Date.UTC(2026, 11, 3, 23, 43) } });
+    renderPanel(readModel(roundTwoAsked, "pending"), undefined, () => roundOneTalk, stateOf("working"));
     expect(await screen.findByText("4 achados da rodada 1.")).toBeInTheDocument();
-    expect(screen.getByRole("separator", { name: "Rodada 2" })).toBeInTheDocument();
-    expect(screen.getByRole("status", { name: "Reunindo a frota de agentes" })).toBeInTheDocument();
-    answers.push(roundTwoTalk);
-    await vi.advanceTimersByTimeAsync(8_000);
-    expect(await screen.findByText("Lendo o que mudou desde a rodada 1.")).toBeInTheDocument();
-    expect(screen.getByRole("separator", { name: "Rodada 2" })).toBeInTheDocument();
     expect(screen.queryByRole("status", { name: "Reunindo a frota de agentes" })).not.toBeInTheDocument();
+    const readsBefore = get.mock.calls.filter(([url]) => url === "/cards/c1/analysis/conversation").length;
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(get.mock.calls.filter(([url]) => url === "/cards/c1/analysis/conversation")).toHaveLength(readsBefore);
   });
 
   describe("rodada 2 pedida com o card trabalhando", () => {
@@ -681,9 +661,7 @@ describe("aba Conversa: a frota conversando como um chat em grupo", () => {
     });
     const precedes = (first: Element, second: Element) => Boolean(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING);
 
-    it("a correção da rodada 1 fica acima da divisória da rodada 2, esperando a frota e com ela já falando", async () => {
-      vi.useFakeTimers({ shouldAdvanceTime: true });
-      onTestFinished(() => { vi.useRealTimers(); });
+    it("a correção da rodada 1 fica acima da divisória da rodada 2 quando a conversa gravada é a da rodada 2", async () => {
       const roundTwoTalk: AnalysisConversationResponse = {
         conversation: {
           runId: "wf_2", finished: false,
@@ -691,25 +669,20 @@ describe("aba Conversa: a frota conversando como um chat em grupo", () => {
           items: [{ agentId: "b1", at: roundTwoAskedAt + 1, kind: "text", text: "Lendo o que mudou." }],
         },
       };
-      const answers = [roundOneTalk()];
-      renderPanel({ ...readModel(roundTwoAsked, "pending"), timeline: [roundOneFix] }, undefined, () => answers[answers.length - 1]!, stateOf("working"));
-      expect(await screen.findByText("O token vaza no log.")).toBeInTheDocument();
-      expect(precedes(screen.getByRole("heading", { name: "Correção" }), screen.getByRole("separator", { name: "Rodada 2" }))).toBe(true);
-      answers.push(roundTwoTalk);
-      await vi.advanceTimersByTimeAsync(8_000);
+      renderPanel({ ...readModel(roundTwoAsked, "pending"), timeline: [roundOneFix] }, undefined, () => roundTwoTalk, stateOf("working"));
       expect(await screen.findByText("Lendo o que mudou.")).toBeInTheDocument();
       expect(precedes(screen.getByRole("heading", { name: "Correção" }), screen.getByRole("separator", { name: "Rodada 2" }))).toBe(true);
     });
 
-    it("frota da rodada 1 com agente que nunca respondeu continua sendo da rodada 1: a divisória da rodada 2 vem depois dela, com a frota se reunindo", async () => {
+    it("frota da rodada 1 com agente que nunca respondeu continua sendo da rodada 1, sem divisória da rodada 2 nem frota se reunindo", async () => {
       const stuckAgents = [fleetTalk.conversation!.agents[0]!, { ...fleetTalk.conversation!.agents[1]!, status: "running" as const }];
       renderPanel(readModel(roundTwoAsked, "pending"), undefined, () => roundOneTalk({ finished: false, agents: stuckAgents }), stateOf("working"));
-      const roundOneSpeech = await screen.findByText("O token vaza no log.");
-      expect(precedes(roundOneSpeech, screen.getByRole("separator", { name: "Rodada 2" }))).toBe(true);
-      expect(screen.getByRole("status", { name: "Reunindo a frota de agentes" })).toBeInTheDocument();
+      expect(await screen.findByText("O token vaza no log.")).toBeInTheDocument();
+      expect(screen.queryByRole("separator", { name: "Rodada 2" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("status", { name: "Reunindo a frota de agentes" })).not.toBeInTheDocument();
     });
 
-    it("abrir o painel esperando a frota nova não faz as falas da rodada 1 chegarem de novo", async () => {
+    it("abrir o painel com a rodada 2 pedida não faz as falas da rodada 1 chegarem de novo", async () => {
       renderPanel(readModel(roundTwoAsked, "pending"), undefined, () => roundOneTalk(), stateOf("working"));
       const roundOneSpeech = await screen.findByText("O token vaza no log.");
       expect(roundOneSpeech.closest("li")).toHaveAttribute("data-arrived", "false");
