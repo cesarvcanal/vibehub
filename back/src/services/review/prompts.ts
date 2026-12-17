@@ -816,6 +816,7 @@ export function analysisPrompt(a: AnalysisInput): string {
     "   Item fora do que o PR acrescentou ou alterou é scope \"outside\"; o resto, scope \"pr\". Se o --fix mexeu num achado " +
       `outside, desfaça só esse trecho antes de qualquer commit, ${UNDO_SNIPPET}, e leve-o como question com recommendation ` +
       "(leave por padrão): fora do PR, a IA só mexe se a pessoa mandar. Nada aplicado fica open.",
+    `   Item que não se confirma e não vira finding: desfaça tudo o que o --fix mexeu por ele, ${UNDO_SNIPPET}.`,
     "   Se a skill parar sem resultado (o processo do Claude Code caiu, como num reinício do painel), descarte o que ela " +
       "deixou sem commit (git checkout -- .) e rode-a de novo, uma vez; se parar de novo, siga a linha do fleet_unavailable, abaixo.",
     "   Se a ferramenta Skill não tiver o code-review, for recusada ou a skill falhar com erro: chame vibehub_analysis_report com " +
@@ -833,6 +834,8 @@ export function analysisPrompt(a: AnalysisInput): string {
     ...FINDING_TEXT_RULES,
     "5. Você é o único escritor: nenhum subagente edita arquivo. blocking e improvement: a correção do --fix já está na " +
       "working tree; commite um commit atômico por achado quando os arquivos separam, senão um commit que lista os achados. " +
+      "Antes de cada commit, rode git diff e confira que ele traz só a correção dos achados registrados: o que não for de " +
+      `nenhum deles, desfaça ${UNDO_SNIPPET}; o commit leva só os arquivos dos achados que ele lista. ` +
       "Em bug, escreva o teste que reproduz a falha e veja falhar sem a correção (tire só a correção de uma cópia do " +
       "arquivo), recoloque e veja passar. question: não pergunte agora e não mexa; ela fica para o passo 10, porque a pergunta para o turno " +
       "até a pessoa responder e os bloqueantes ficariam parados esperando. suggestion: só no resumo.",

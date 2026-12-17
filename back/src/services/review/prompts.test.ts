@@ -602,6 +602,13 @@ describe("revisão de PR pelo /code-review da Anthropic, com cada decisão em tr
   const suggestion: Finding = { id: "f1", severity: "suggestion", title: "t", status: "open", introducedInRound: 1, fix: "x" };
   const SHA = "a".repeat(40);
 
+  it("na análise, o que o --fix mexeu por um item que não vira achado é desfeito, e cada commit leva só a correção dos achados registrados", () => {
+    const text = analysisPrompt(analysisInput);
+    expect(text).toMatch(/Item que não se confirma e não vira finding: desfaça tudo o que o --fix mexeu por ele, com a ferramenta Edit, devolvendo o texto original de git show HEAD:<arquivo>/);
+    expect(text).toMatch(/Antes de cada commit, rode git diff e confira que ele traz só a correção dos achados registrados: o que não for de nenhum deles, desfaça com a ferramenta Edit[^\n]*o commit leva só os arquivos dos achados que ele lista/);
+    expect(text.indexOf("Antes de cada commit, rode git diff")).toBeLessThan(text.indexOf("6. Simplificação"));
+  });
+
   it("a análise roda o /code-review com --fix pela ferramenta Skill, sem a frota feita à mão", () => {
     const text = analysisPrompt(analysisInput);
     expect(text).toContain('Rode a skill /code-review pela ferramenta Skill, com args "high origin/dev...HEAD --fix --include-pre-existing --include-nits"');
