@@ -245,18 +245,49 @@ describe("relatório da análise pela ferramenta do card", () => {
     expect(analysisVerdict(saved)).toBe("apt");
   });
 
+  it.each([
+    ["analysed", { findings: [{ ...blockingFinding, dimension: "security", scope: "pr" }] }],
+    ["fleet_unavailable", { unavailableReason: "CLI antigo", findings: [] }],
+  ] as const)(
+    "%s de um card que ainda rodava a frota antiga no deploy, só com as dimensões antigas, é gravado",
+    async (stage, over) => {
+      const { analysisCard, reportService, store } = await load();
+      const legacyDimensions = LEGACY_ANALYSIS_DIMENSIONS.map((key) => ({ key, status: "ran" }));
+      await reportService.recordAnalysisReport(
+        analysisCard.id,
+        await parseToolInput({ headSha: SHA, stage, summary: "s", dimensions: legacyDimensions, ...over }),
+      );
+      const saved = (await store.getAnalysis(analysisCard.id))!;
+      expect(saved.stage).toBe(stage);
+      expect(saved.dimensions.map((run) => run.key)).toEqual([...LEGACY_ANALYSIS_DIMENSIONS]);
+      expect(saved.findings.map((finding) => finding.dimension)).toEqual(over.findings.map((finding) => finding.dimension));
+    },
+  );
+
   it.each([["analysed", {}], ["fleet_unavailable", { unavailableReason: "CLI antigo" }]] as const)(
-    "%s novo com dimensão antiga é recusado, e nada é gravado",
+    "%s que mistura dimensão antiga com fonte nova é recusado, e nada é gravado",
     async (stage, over) => {
       const { analysisCard, reportService, store } = await load();
       const report = async () => await reportService.recordAnalysisReport(
         analysisCard.id,
-        await parseToolInput({ headSha: SHA, stage, summary: "s", dimensions: [{ key: "security", status: "ran" }], findings: [], ...over }),
+        await parseToolInput({
+          headSha: SHA, stage, summary: "s", dimensions: [{ key: "codeReview", status: "ran" }, { key: "security", status: "ran" }], findings: [], ...over,
+        }),
       );
       await expect(report()).rejects.toThrow(/dimensão security.*codeReview e simplify/);
       expect(await store.getAnalysis(analysisCard.id)).toBeUndefined();
     },
   );
+
+  it("analysed da frota antiga com um achado numa fonte nova é recusado: o achado não apareceria sob nenhuma dimensão", async () => {
+    const { analysisCard, reportService, store } = await load();
+    const analysed = await parseToolInput({
+      headSha: SHA, stage: "analysed", summary: "s", dimensions: LEGACY_ANALYSIS_DIMENSIONS.map((key) => ({ key, status: "ran" })),
+      findings: [{ ...blockingFinding, scope: "pr" }],
+    });
+    await expect(reportService.recordAnalysisReport(analysisCard.id, analysed)).rejects.toThrow(/achado f1 com dimensão codeReview/);
+    expect(await store.getAnalysis(analysisCard.id)).toBeUndefined();
+  });
 
   it("achado novo com dimensão antiga num analysed novo é recusado: ele não apareceria sob nenhuma fonte", async () => {
     const { analysisCard, reportService, store } = await load();

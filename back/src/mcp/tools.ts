@@ -234,7 +234,7 @@ const analysisReportFields = z.object({
   summary: z.string().min(1).max(1000),
   dimensions: z.array(z.object({
     key: analysisDimension
-      .describe("codeReview and simplify; the done of an analysis whose analysed has the old keys resends them as saved"),
+      .describe("codeReview and simplify; a card still running the old fleet sends only the old keys, never mixed; the done resends them as saved"),
     status: z.enum(DIMENSION_RUN_STATUSES),
     reason: z.string().max(500).optional(),
     unverifiedCount: z.number().int().min(1).optional()

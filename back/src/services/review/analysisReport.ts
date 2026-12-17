@@ -1,7 +1,7 @@
 import { getCard, openAnalysisCards, updateCard, type Card, type CardPr } from "../board/registry.js";
 import { recordMessage } from "../events/cardEvents.js";
 import {
-  ANALYSIS_DIMENSIONS, reportRound, type AnalysisDimension, type AnalysisFinding, type AnalysisReport, type AnalysisRoundRequest, type AnalysisStage,
+  ANALYSIS_DIMENSIONS, LEGACY_ANALYSIS_DIMENSIONS, reportRound, type AnalysisDimension, type AnalysisFinding, type AnalysisReport, type AnalysisRoundRequest, type AnalysisStage,
   type DimensionRun,
 } from "./analysisModel.js";
 import { clearAnalysisRoundRequest, getAnalysis, saveAnalysis } from "./analysisStore.js";
@@ -59,12 +59,21 @@ function findChangedFromSavedReport(saved: AnalysisReport, report: AnalysisRepor
   return [...changedFindings, ...addedFindings, ...changedDimensions];
 }
 
-function assertRecordsCurrentSources(report: AnalysisReport): void {
+function readRecordedSources(report: AnalysisReport): readonly AnalysisDimension[] {
+  const legacyKeys: readonly AnalysisDimension[] = LEGACY_ANALYSIS_DIMENSIONS;
+  const recordedByLegacyFleet = report.dimensions.length > 0 && report.dimensions.every((run) => legacyKeys.includes(run.key));
+  return recordedByLegacyFleet ? LEGACY_ANALYSIS_DIMENSIONS : ANALYSIS_DIMENSIONS;
+}
+
+function assertRecordsSourcesOfOneFleet(report: AnalysisReport): void {
   if (report.stage === "done") return;
-  const sources: readonly AnalysisDimension[] = ANALYSIS_DIMENSIONS;
+  const sources = readRecordedSources(report);
   const legacyRun = report.dimensions.find((run) => !sources.includes(run.key));
   if (legacyRun) {
-    throw new Error(`dimensão ${legacyRun.key} é da frota antiga: o ${report.stage} registra só as fontes codeReview e simplify`);
+    throw new Error(
+      `dimensão ${legacyRun.key} é da frota antiga: o ${report.stage} registra só as fontes codeReview e simplify, ` +
+        "ou, de um card que ainda rodava a frota antiga, só as dimensões dela, sem misturar",
+    );
   }
   const foundOutsideSources = report.findings.find((finding) => finding.fromRound === undefined && !sources.includes(finding.dimension));
   if (foundOutsideSources) {
@@ -212,7 +221,7 @@ export async function recordAnalysisReport(cardId: string, input: AnalysisReport
     ...(input.stage === "done" && input.deliveredSha ? { deliveredSha: input.deliveredSha.toLowerCase() } : {}),
     updatedAt: Date.now(),
   };
-  assertRecordsCurrentSources(report);
+  assertRecordsSourcesOfOneFleet(report);
   const stored = await saveAnalysisInRound(report);
   if (stored.stage === "fleet_unavailable") await updateCard(cardId, { column: "done" });
   await recordMessage({
