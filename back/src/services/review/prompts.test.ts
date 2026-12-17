@@ -300,7 +300,7 @@ describe("quem age em cada achado: revisor e autor leem as mesmas classes", () =
     expect(text).toMatch(/Melhorias autônomas \(aplique agora, sem esperar ninguém/);
     expect(text).toContain("- f1 [improvement, aberto] tira a duplicação (src/a.ts)");
     expect(text).toMatch(/só nos arquivos que o PR já altera/);
-    expect(text).toMatch(/wontfix só em melhoria/);
+    expect(text).toMatch(/wontfix só em sugestão e melhoria/);
   });
 
   it("em bug e melhoria, o autor decide como resolver, não o que o sistema faz", () => {
@@ -649,15 +649,25 @@ describe("revisão de PR pelo /code-review da Anthropic, com cada decisão em tr
     expect(buildPrompt()).toMatch(/\/simplify[^\n]*Só vale o que mexe no código que o PR mudou[^\n]*commit próprio/);
   });
 
-  it("quem corrige uma sugestão faz exatamente o que foi mostrado e, se não der, contesta com o motivo", () => {
+  it("quem corrige uma sugestão pedida faz exatamente o que foi mostrado e, se não der, responde wontfix com o motivo, que fecha a sugestão", () => {
     const text = authorSuggestionsPrompt(review([suggestion]), [suggestion], { by: "cesar" });
     expect(text).not.toContain("de outro jeito melhor");
     expect(text).toMatch(/faça exatamente o que ela mostra em "como resolver", e nada além/);
-    expect(text).toMatch(/contested[^\n]*motivo/);
+    expect(text).toMatch(/não improvise outra solução; responda wontfix com o motivo no reply/);
+    expect(text).toContain('items: [{ id, status: "fixed" (com commit) | "wontfix" (reply com o motivo), commit?, reply }]');
+    expect(text).not.toContain("contested");
   });
 
-  it("a correção do autor faz exatamente o que a pessoa mandou corrigir no painel, ou contesta", () => {
-    expect(authorFixPrompt(review())).toMatch(/mandou corrigir no painel: faça exatamente o fix mostrado[^\n]*e nada além[^\n]*contested com o motivo/);
+  it("a correção do autor faz exatamente o que a pessoa mandou corrigir no painel, ou responde wontfix com o motivo", () => {
+    const text = authorFixPrompt(review());
+    expect(text).toMatch(/mandou corrigir no painel: faça exatamente o fix mostrado[^\n]*e nada além[^\n]*wontfix com o motivo/);
+    expect(text).toContain('"wontfix" (wontfix só em sugestão e melhoria)');
+  });
+
+  it("as sugestões pedidas na correção do autor fecham com fixed ou wontfix, nunca contested", () => {
+    const requestedSuggestion: Finding = { ...suggestion, requested: { by: "cesar", at: 1 } };
+    const text = authorFixPrompt(review([requestedSuggestion]));
+    expect(text).toMatch(/Sugestões que uma pessoa pediu no painel[^\n]*fixed com o commit, ou wontfix com o motivo de não dar para fazer exatamente isso/);
   });
 
   it("o que fica fora do PR deixa de ser sugestão e vira scope outside, com a recomendação", () => {

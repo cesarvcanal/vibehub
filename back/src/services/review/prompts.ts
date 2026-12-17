@@ -451,7 +451,7 @@ export function authorFixPrompt(
     "- Bug dentro do escopo do PR (inclusive criado pela sua correção): corrija com commit e com teste que prove a correção.",
     "- Discorda: conteste só com prova (teste, regra escrita do repo, cenário com arquivo:linha). Contestação sem prova volta aberta.",
     "- Sugestão ou dúvida que uma pessoa mandou corrigir no painel: faça exatamente o fix mostrado (ou a resposta de quem " +
-      "decidiu), e nada além; se não der para fazer exatamente isso, não improvise: responda contested com o motivo.",
+      "decidiu), e nada além; se não der para fazer exatamente isso, não improvise: responda wontfix com o motivo.",
     ...CORRECTIVE_AUTONOMY,
     "",
     "Lista fechada (responda cada um):",
@@ -472,7 +472,7 @@ export function authorFixPrompt(
     ...(requestedSuggestions.length
       ? [
         "Sugestões que uma pessoa pediu no painel (faça exatamente o fix de cada uma, e nada além; responda cada uma: " +
-          "fixed com o commit, ou contested com o motivo de não dar para fazer exatamente isso):",
+          "fixed com o commit, ou wontfix com o motivo de não dar para fazer exatamente isso):",
         lines(requestedSuggestions, ""),
       ]
       : []),
@@ -500,7 +500,7 @@ export function authorFixPrompt(
     `   review: "${r.id}"`,
     `   round: ${r.round}`,
     "   headSha: o sha do passo 5 (40 caracteres)",
-    "   items: [{ id, status: \"fixed\" | \"contested\" | \"wontfix\" (wontfix só em melhoria), commit?, reply }]",
+    "   items: [{ id, status: \"fixed\" | \"contested\" | \"wontfix\" (wontfix só em sugestão e melhoria), commit?, reply }]",
     "   Não termine o turno sem chamar essa ferramenta: é ela que devolve a vez ao revisor.",
   ].join("\n");
 }
@@ -519,7 +519,7 @@ export function authorSuggestionsPrompt(r: Review, list: Finding[], opts: { by: 
     "- Cada sugestão traz o problema e como resolver: faça exatamente o que ela mostra em \"como resolver\", e nada além.",
     "- Aplicou: commit, com teste do que mudou.",
     "- Não dá para fazer exatamente o que ela mostra (não funciona, piora outra coisa, já resolvida, dúvida de intenção): " +
-      "não improvise outra solução; responda contested com o motivo no reply.",
+      "não improvise outra solução; responda wontfix com o motivo no reply.",
     ...(opts.coauthorTrailer
       ? [`Em cada commit, termine a mensagem com esta linha (o crédito do co-autor no Git): ${opts.coauthorTrailer}`]
       : []),
@@ -534,7 +534,7 @@ export function authorSuggestionsPrompt(r: Review, list: Finding[], opts: { by: 
     `   review: "${r.id}"`,
     `   round: ${r.round}`,
     "   headSha: o sha do passo 4 (40 caracteres)",
-    "   items: [{ id, status: \"fixed\" (com commit) | \"contested\" (reply com o motivo), commit?, reply }]",
+    "   items: [{ id, status: \"fixed\" (com commit) | \"wontfix\" (reply com o motivo), commit?, reply }]",
     "   Responda TODAS as sugestões pedidas nesta mesma chamada: a que ficar de fora faz a ferramenta recusar a resposta.",
     "   O push faz a revisão voltar ao revisor, que confere o que entrou: é o esperado. Não mergeie por conta própria.",
   ].join("\n");

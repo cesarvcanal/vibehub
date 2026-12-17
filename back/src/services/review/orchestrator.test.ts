@@ -1653,7 +1653,7 @@ describe("pedir ao autor aplicar as sugestões escolhidas", () => {
     calls.length = 0;
     const after = await o.orch.requestSuggestions(review.id, ["f1", "f2"], "mussa");
     expect(calls).toEqual([`actor:u-autor:${author.id}`, `send:${author.id}`]);
-    for (const piece of ["nome de variável confuso", "extrair helper", "mover pra lib", "vibehub_review_respond", "contested", `git push origin HEAD:${PR.branch}`, "mussa"]) {
+    for (const piece of ["nome de variável confuso", "extrair helper", "mover pra lib", "vibehub_review_respond", "wontfix", `git push origin HEAD:${PR.branch}`, "mussa"]) {
       expect(lastText()).toContain(piece);
     }
     expect(lastText()).not.toContain("trocar lib");
@@ -1711,7 +1711,7 @@ describe("pedir ao autor aplicar as sugestões escolhidas", () => {
     await o.orch.requestSuggestions(review.id, ["f1", "f2"], "mussa");
     await expect(o.orch.submitAuthorResponse(author.id, {
       round: 1, items: [{ id: "f1", status: "fixed", commit: "c1", reply: "renomeei" }], headSha: SHA2, reviewId: review.id,
-    })).rejects.toThrow(/sugestao_sem_resposta: f2 .*\(fixed com o commit, ou contested com o motivo de não dar para fazer exatamente o que ela mostra\)/);
+    })).rejects.toThrow(/sugestao_sem_resposta: f2 .*\(fixed com o commit, ou wontfix com o motivo de não dar para fazer exatamente o que ela mostra\)/);
     const untouched = await o.store.getReview(review.id);
     expect(untouched?.findings.map((f) => [f.status, f.requested?.by])).toEqual([["open", "mussa"], ["open", "mussa"]]);
     await o.orch.submitAuthorResponse(author.id, {

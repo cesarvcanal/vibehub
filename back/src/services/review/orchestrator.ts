@@ -1131,7 +1131,7 @@ export async function submitAuthorResponse(
   if (unanswered.length) {
     throw new Error(
       `sugestao_sem_resposta: ${unanswered.join(", ")} ${unanswered.length === 1 ? "foi pedida" : "foram pedidas"} a você e ` +
-        "precisa de resposta nesta mesma chamada (fixed com o commit, ou contested com o motivo de não dar para fazer exatamente o que ela mostra)",
+        "precisa de resposta nesta mesma chamada (fixed com o commit, ou wontfix com o motivo de não dar para fazer exatamente o que ela mostra)",
     );
   }
   const fresh = (r: Review) => isInFixingRound(r) && payload.round === r.round;
