@@ -34,10 +34,6 @@ export const chatDecisionsRule = {
       return comment === "" ? [] : [{ findingId, decision: choice.decision, answer: comment }];
     });
     const suggestionIds = items.filter((item) => item.kind === "suggestion").map((item) => item.finding.id);
-    return {
-      decisions,
-      apply: suggestionIds.filter((id) => picks[id] === "fix"),
-      skip: suggestionIds.filter((id) => picks[id] === "leave"),
-    };
+    return { decisions, ...decisionChoicesRule.splitByChoice(suggestionIds, (findingId) => picks[findingId]) };
   },
 };

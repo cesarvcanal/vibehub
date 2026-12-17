@@ -32,13 +32,14 @@ export const decisionChoicesRule = {
   followSuggestionRecommendations(
     suggestions: Finding[], picks: ReadonlyMap<string, FindingRecommendation>,
   ): { apply: string[]; skip: string[] } {
-    const followed = suggestions.map((suggestion) => ({
-      findingId: suggestion.id,
-      choice: picks.get(suggestion.id) ?? suggestion.recommendation?.choice,
-    }));
+    const recommendationById = new Map(suggestions.map((suggestion) => [suggestion.id, suggestion.recommendation?.choice]));
+    return decisionChoicesRule.splitByChoice([...recommendationById.keys()], (findingId) => picks.get(findingId) ?? recommendationById.get(findingId));
+  },
+
+  splitByChoice(findingIds: string[], choiceOf: (findingId: string) => string | undefined): { apply: string[]; skip: string[] } {
     return {
-      apply: followed.filter((entry) => entry.choice === "fix").map((entry) => entry.findingId),
-      skip: followed.filter((entry) => entry.choice === "leave").map((entry) => entry.findingId),
+      apply: findingIds.filter((findingId) => choiceOf(findingId) === "fix"),
+      skip: findingIds.filter((findingId) => choiceOf(findingId) === "leave"),
     };
   },
 

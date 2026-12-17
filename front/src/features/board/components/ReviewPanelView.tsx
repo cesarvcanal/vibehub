@@ -415,9 +415,7 @@ function FindingsList({
   const openSuggestions = openSuggestionFindings.map((finding) => finding.id);
   const followedRecommendations = decisionChoicesRule.followSuggestionRecommendations(openSuggestionFindings, choices);
   const followedCount = followedRecommendations.apply.length + followedRecommendations.skip.length;
-  const chosen = (choice: FindingRecommendation) => openSuggestions.filter((id) => choices.get(id) === choice);
-  const apply = chosen("fix");
-  const skip = chosen("leave");
+  const { apply, skip } = decisionChoicesRule.splitByChoice(openSuggestions, (findingId) => choices.get(findingId));
   const choose = (findingId: string, choice: FindingRecommendation) =>
     setChoices((previous) => {
       const next = new Map(previous);
