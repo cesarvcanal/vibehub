@@ -16,7 +16,7 @@ export function AnalysisConversation({ cardId, read, cardState }: {
   read?: AnalysisReadModel;
   cardState: CardStateKind | undefined;
 }) {
-  const conversationQuery = useAnalysisConversation(cardId);
+  const conversationQuery = useAnalysisConversation(cardId, { followTalk: true });
   const conversation = conversationQuery.data;
   const rounds = analysisConversationRounds(read?.analysis, conversation);
   const entries = conversation ? analysisFleetChat(conversation) : [];

@@ -4,13 +4,13 @@ import { cardAnalysisConversationKey } from "@/features/board/lib/analysis";
 
 const CONVERSATION_POLL_MS = 8_000;
 
-export function useAnalysisConversation(cardId: string) {
+export function useAnalysisConversation(cardId: string, { followTalk }: { followTalk: boolean }) {
   return useQuery({
     queryKey: cardAnalysisConversationKey(cardId),
     queryFn: () => boardApi.readAnalysisConversation(cardId),
     refetchInterval: (query) => {
       const savedConversationTalking = query.state.data ? !query.state.data.finished : false;
-      return savedConversationTalking ? CONVERSATION_POLL_MS : false;
+      return followTalk && savedConversationTalking ? CONVERSATION_POLL_MS : false;
     },
   });
 }
