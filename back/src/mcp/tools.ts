@@ -24,7 +24,7 @@ import { recordAnalysisReport } from "../services/review/analysisReport.js";
 import { requestAnalysisRound } from "../services/review/analysis.js";
 import {
   ANALYSIS_DIMENSIONS, ANALYSIS_SEVERITIES, ANALYSIS_STAGES, ANALYSIS_STEP_KINDS, DIMENSION_RUN_STATUSES, LEGACY_ANALYSIS_DIMENSIONS, RECHECK_OUTCOMES,
-  expectedDimensions, type AnalysisFinding, type AnalysisStepInput,
+  isRecordedByLegacyFleet, type AnalysisFinding, type AnalysisStepInput,
 } from "../services/review/analysisModel.js";
 import { recordAnalysisStep } from "../services/review/analysisTimeline.js";
 import { ok, fail } from "./toolResult.js";
@@ -216,7 +216,7 @@ export const analysisFinding = z.discriminatedUnion("status", [
   if (finding.severity === "blocking" && !finding.proof?.ref.trim()) {
     ctx.addIssue({ code: "custom", path: ["proof"], message: "a blocking finding needs proof: failing_test, rule or scenario with ref" });
   }
-  if (finding.scope === "outside" && (finding.severity === "blocking" || finding.severity === "improvement")) {
+  if (reviewModel.isOutsideActedOnByAi(finding)) {
     ctx.addIssue({
       code: "custom", path: ["severity"],
       message: "an outside finding is a question or a suggestion: outside the PR, the AI only changes code when the person tells it to",
@@ -261,8 +261,7 @@ export const analysisReportInput = analysisReportFields.superRefine((report, ctx
   if (report.stage === "done" && !report.deliveredSha) {
     ctx.addIssue({ code: "custom", path: ["deliveredSha"], message: "done needs deliveredSha: git rev-parse HEAD after your last vibehub_deliver" });
   }
-  const recordedByLegacyFleet = expectedDimensions(report) === LEGACY_ANALYSIS_DIMENSIONS;
-  if (!recordedByLegacyFleet) {
+  if (!isRecordedByLegacyFleet(report)) {
     report.findings.forEach((finding, index) => requireScopeAndRecommendation(finding, ctx, ["findings", index]));
   }
   const findingIds = report.findings.map((finding) => finding.id);

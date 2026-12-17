@@ -150,10 +150,13 @@ export function dimensionHealth(report: AnalysisReport, key: AnalysisDimension):
   return hasOpenImprovementOrQuestion || hasUnverifiedFindings(run) ? "attention" : "ok";
 }
 
-export function expectedDimensions(report: Pick<AnalysisReport, "dimensions">): readonly AnalysisDimension[] {
+export function isRecordedByLegacyFleet(report: Pick<AnalysisReport, "dimensions">): boolean {
   const legacyKeys: readonly AnalysisDimension[] = LEGACY_ANALYSIS_DIMENSIONS;
-  const recordedByLegacyFleet = report.dimensions.some((run) => legacyKeys.includes(run.key));
-  return recordedByLegacyFleet ? LEGACY_ANALYSIS_DIMENSIONS : ANALYSIS_DIMENSIONS;
+  return report.dimensions.some((run) => legacyKeys.includes(run.key));
+}
+
+export function expectedDimensions(report: Pick<AnalysisReport, "dimensions">): readonly AnalysisDimension[] {
+  return isRecordedByLegacyFleet(report) ? LEGACY_ANALYSIS_DIMENSIONS : ANALYSIS_DIMENSIONS;
 }
 
 export function uncheckedDimensions(report: AnalysisReport): AnalysisDimension[] {

@@ -270,9 +270,12 @@ function hasProof(p: FindingProof | undefined): boolean {
 }
 
 export const reviewModel = {
+  isOutsideActedOnByAi(item: { scope?: FindingScope; severity: string }): boolean {
+    return item.scope === "outside" && (item.severity === "blocking" || item.severity === "improvement");
+  },
+
   classifySubmittedSeverity(item: Pick<SubmittedFinding, "severity" | "scope" | "proof" | "file">): FindingSeverity {
-    const isOutsideActedOnByAi = item.scope === "outside" && (item.severity === "blocking" || item.severity === "improvement");
-    if (isOutsideActedOnByAi) return "question";
+    if (reviewModel.isOutsideActedOnByAi(item)) return "question";
     const blockingWithoutProof = item.severity === "blocking" && !hasProof(item.proof);
     const improvementWithoutFile = item.severity === "improvement" && !item.file?.trim();
     return blockingWithoutProof || improvementWithoutFile ? "suggestion" : item.severity;
