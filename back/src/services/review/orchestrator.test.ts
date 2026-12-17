@@ -229,6 +229,21 @@ const BLOCKER: SubmittedFinding = {
 const SUGGESTION: SubmittedFinding = { severity: "suggestion", title: "nome de variável confuso" };
 const QUESTION: SubmittedFinding = { severity: "question", title: "a sessão expira no meio do checkout?" };
 
+const realDateNow = Date.now.bind(Date);
+const strictClock = { lastReading: 0 };
+const readStrictlyIncreasingNow = () => {
+  strictClock.lastReading = Math.max(realDateNow(), strictClock.lastReading + 1);
+  return strictClock.lastReading;
+};
+function installStrictlyIncreasingClock() {
+  beforeEach(() => {
+    vi.spyOn(Date, "now").mockImplementation(readStrictlyIncreasingNow);
+  });
+  afterEach(() => {
+    vi.mocked(Date.now).mockRestore();
+  });
+}
+
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "vibehub-review-orch-"));
   calls.length = 0;
@@ -3184,6 +3199,7 @@ describe("melhoria autônoma: o autor aplica sem esperar ninguém", () => {
 });
 
 describe("ferramentas MCP", () => {
+  installStrictlyIncreasingClock();
   async function connect() {
     const { registerMaestroTools } = await import("../../mcp/tools.js");
     const server = new McpServer({ name: "t", version: "1" });
@@ -4338,6 +4354,7 @@ describe("o autor fica sabendo da revisão nova que o painel publicou", () => {
 });
 
 describe("decisões humanas no painel chegam ao autor numa mensagem só", () => {
+  installStrictlyIncreasingClock();
   async function impasseWithTwoBlockers(o: Loaded) {
     const { author, review } = await started(o);
     await o.store.mutateReview(review.id, (r) => {
