@@ -163,9 +163,9 @@ describe("ReviewPanel — o que mostra", () => {
   it("a conversa e a aba de achados têm overflow-y-auto com overflow-x-hidden, sem rolagem lateral", async () => {
     open("rev", review());
     await loaded();
-    expect(screen.getByRole("log")).toHaveClass("overflow-y-auto", "overflow-x-hidden");
-    await userEvent.click(screen.getByRole("tab", { name: /Achados/ }));
     expect(screen.getByRole("tabpanel")).toHaveClass("overflow-y-auto", "overflow-x-hidden");
+    await userEvent.click(screen.getByRole("tab", { name: /Agentes/ }));
+    expect(screen.getByRole("log")).toHaveClass("overflow-y-auto", "overflow-x-hidden");
   });
 
   it.each([
@@ -201,6 +201,7 @@ describe("ReviewPanel — o que mostra", () => {
     open("aut", review({ phase: "reviewing", round: 1 }));
     await loaded();
     const messages = await screen.findAllByTestId("fleet-chat-message");
+    expect(screen.getByRole("tab", { name: /Agentes/ })).toHaveAttribute("aria-selected", "true");
     expect(messages).toHaveLength(2);
     expect(messages[0]).toHaveTextContent("Revisão de Correção");
     expect(messages[0]).toHaveTextContent("sonnet");
@@ -453,7 +454,7 @@ describe("ReviewPanel — o que mostra", () => {
       working = nowWorking;
       open("aut", review({ phase, round: 1 }));
       await loaded();
-      expect(screen.getByText("O revisor roda o /code-review da Anthropic; os achados aparecem no Relatório.")).toBeInTheDocument();
+      expect(screen.getByText("O revisor roda o /code-review da Anthropic; os achados aparecem na aba Achados.")).toBeInTheDocument();
       expect(screen.queryByText("Reunindo a frota de agentes")).toBeNull();
       expect(screen.queryByRole("status", { name: "Carregando a conversa" })).toBeNull();
       expect(get.mock.calls.filter(([url]) => String(url).includes("/review/conversation/"))).toEqual([]);
@@ -461,9 +462,14 @@ describe("ReviewPanel — o que mostra", () => {
   });
 
   describe("Rodar os agentes de novo", () => {
+    const openAgentsTab = async () => {
+      await loaded();
+      await userEvent.click(screen.getByRole("tab", { name: /Agentes/ }));
+    };
+
     it("com o PR pronto, quem revisa abre a rodada seguinte pelo botão", async () => {
       open("rev", review({ phase: "ready", round: 1, lastSubmitRound: 1 }));
-      await loaded();
+      await openAgentsTab();
       expect(screen.getByText("Abre a rodada 2: os agentes leem o PR inteiro de novo, sem cancelar a revisão.")).toBeInTheDocument();
       await userEvent.click(screen.getByRole("button", { name: "Rodar os agentes de novo" }));
       expect(post).toHaveBeenCalledWith("/reviews/r1/rounds");
@@ -471,13 +477,13 @@ describe("ReviewPanel — o que mostra", () => {
 
     it("num impasse por falha antes de o revisor entregar a rodada, a dica diz que a mesma rodada roda de novo", async () => {
       open("rev", review({ phase: "impasse", impasseReason: "relay_failed", round: 2, lastSubmitRound: 1 }));
-      await loaded();
+      await openAgentsTab();
       expect(screen.getByText("Abre a rodada 2: os agentes leem o PR inteiro de novo, sem cancelar a revisão.")).toBeInTheDocument();
     });
 
     it("com o autor corrigindo, o botão espera e diz por quê", async () => {
       open("rev", review({ phase: "fixing" }));
-      await loaded();
+      await openAgentsTab();
       expect(screen.getByRole("button", { name: "Rodar os agentes de novo" })).toBeDisabled();
       expect(screen.getByText("O autor está corrigindo: libera quando ele terminar.")).toBeInTheDocument();
     });
@@ -485,14 +491,14 @@ describe("ReviewPanel — o que mostra", () => {
     it("com o PR pronto e a IA do autor aplicando sugestões, o botão espera o autor", async () => {
       working = { author: true, reviewer: false };
       open("rev", review({ phase: "ready", round: 1, lastSubmitRound: 1 }));
-      await loaded();
+      await openAgentsTab();
       expect(screen.getByRole("button", { name: "Rodar os agentes de novo" })).toBeDisabled();
       expect(screen.getByText("O autor está corrigindo: libera quando ele terminar.")).toBeInTheDocument();
     });
 
     it("com os agentes trabalhando, o botão espera e diz por quê", async () => {
       open("rev", review({ phase: "reviewing", round: 2, lastSubmitRound: 1 }));
-      await loaded();
+      await openAgentsTab();
       expect(screen.getByRole("button", { name: "Rodar os agentes de novo" })).toBeDisabled();
       expect(screen.getByText("Os agentes estão trabalhando: libera quando terminarem.")).toBeInTheDocument();
     });
@@ -840,22 +846,27 @@ describe("ReviewPanel — o que mostra", () => {
     expect(screen.queryByRole("button", { name: /respostas/ })).toBeNull();
   });
 
-  it("abre em Agentes; a aba Achados mostra a lista agrupada e as duas ficam montadas", async () => {
+  it("sem frota de agentes, abre em Achados com a lista agrupada, e a aba Agentes fica montada", async () => {
     open("aut", review({
       findings: [finding({ id: "f1", title: "Bloqueio A" }), finding({ id: "f2", severity: "suggestion", title: "Sugestão B" })],
       log: [{ at: 1, round: 1, who: "reviewer", text: "achei duas coisas" }],
     }));
     await loaded();
-    expect(screen.getByRole("tab", { name: /Agentes/ })).toHaveAttribute("aria-selected", "true");
-
-    await userEvent.click(screen.getByRole("tab", { name: /Achados/ }));
     expect(screen.getByRole("tab", { name: /Achados/ })).toHaveAttribute("aria-selected", "true");
-    expect(screen.getAllByTestId("finding-group").map((g) => g.getAttribute("data-severity"))).toEqual(["blocking", "suggestion"]);
+    expect(screen.getAllByTestId("finding-group").map((group) => group.getAttribute("data-severity"))).toEqual(["blocking", "suggestion"]);
     expect(screen.getByTestId("review-agents")).toBeInTheDocument();
   });
 
-  it("abre em Agentes mesmo quando quem olha tem uma decisão a tomar, e o Decidir agora leva aos Achados", async () => {
-    open("rev", review({ phase: "reviewing", lastSubmitRound: 2, findings: [finding({ id: "q1", severity: "question", title: "dúvida" })] }));
+  it("revisão antiga com frota abre em Agentes mesmo quando quem olha tem uma decisão a tomar, e o Decidir agora leva aos Achados", async () => {
+    const persistedRun = {
+      runId: "wf_old", name: "vibehub-pr-analysis", phases: ["Revisão"], total: 1, done: 1, at: 5, finished: true,
+      agents: [{ id: "wf_old-a", label: "revisão: correctness", phase: "Revisão", model: "sonnet", status: "done" as const, endedAt: 1, toolCount: 1,
+        result: JSON.stringify({ findings: [{ title: "dúvida" }] }) }],
+    };
+    open("rev", review({
+      phase: "reviewing", lastSubmitRound: 2, fleet: [{ round: 1, runs: [persistedRun] }],
+      findings: [finding({ id: "q1", severity: "question", title: "dúvida" })],
+    }));
     await loaded();
     expect(screen.getByRole("tab", { name: /Agentes/ })).toHaveAttribute("aria-selected", "true");
     await userEvent.click(screen.getByRole("button", { name: "Decidir agora" }));

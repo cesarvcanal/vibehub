@@ -58,7 +58,7 @@ function FleetSection({ isPending, error, conversation, conversationRound, entri
   const t = useT();
   if (isPending) return <FleetChatSkeleton />;
   if (error) return <p className="text-xs text-destructive">{apiErrorMessage(error)}</p>;
-  if (!conversation) return <p className="text-xs text-muted-foreground">{t("review.agents.codeReview")}</p>;
+  if (!conversation) return <p className="text-xs text-muted-foreground">{t("analysis.conversation.codeReview")}</p>;
   return (
     <>
       {conversationRound > 1 ? <AnalysisRoundDivider round={conversationRound} /> : null}

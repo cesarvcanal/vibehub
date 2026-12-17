@@ -15,6 +15,7 @@ import {
   MERGE_GATE_AUTO_RETRIES, mergeGateOf, mergeGateStatus, requestedAtText, reviewIsOpen, reviewPill, reviewTurn, type ReviewActions,
 } from "@/features/board/lib/review";
 import { formatResetAt } from "@/features/board/lib/planUsage";
+import { fleetsByRound } from "@/features/board/lib/reviewFleet";
 import { t as translate, useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { DECISION_ANSWER_MAX_CHARS, decisionChoicesRule } from "@/features/review/rules/decisionChoices.rule";
@@ -87,7 +88,7 @@ export function ReviewPanelView(props: ReviewPanelViewProps) {
   const waitingOnPeople = progressSummary.withHuman;
   const decisionsHere = actions.decide ? waitingOnPeople : 0;
   const [chosen, setTab] = React.useState<Tab | null>(initialTab ?? null);
-  const tab: Tab = chosen ?? "agents";
+  const tab: Tab = chosen ?? (fleetsByRound(review, fleet).size > 0 ? "agents" : "findings");
   React.useEffect(() => onAgentsTabShown?.(tab === "agents"), [onAgentsTabShown, tab]);
   // The author's AI is on a PR that was ready: what it pushes goes back to the reviewer, so the merge
   // waits for it to finish instead of racing it.
