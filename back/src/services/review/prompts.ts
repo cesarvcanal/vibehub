@@ -456,7 +456,8 @@ export function authorFixPrompt(
     "- Sugestão que uma pessoa pediu no painel: faça exatamente o fix mostrado, e nada além; se não der para fazer " +
       "exatamente isso, não improvise: responda wontfix com o motivo.",
     "- Dúvida que uma pessoa mandou corrigir no painel: faça exatamente a resposta de quem decidiu, e nada além; se não " +
-      "der para fazer exatamente isso, não improvise: responda contested com o motivo (wontfix vale só para sugestão e melhoria).",
+      "der para fazer exatamente isso, não improvise: responda contested com o motivo (wontfix vale só para sugestão e melhoria). " +
+      "Sem resposta escrita (ela escolheu Corrigir), faça exatamente o que o achado mostra em \"como resolver\".",
     ...CORRECTIVE_AUTONOMY,
     "",
     "Lista fechada (responda cada um):",

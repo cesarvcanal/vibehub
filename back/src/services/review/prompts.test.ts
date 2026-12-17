@@ -693,6 +693,12 @@ describe("revisão de PR pelo /code-review da Anthropic, com cada decisão em tr
     );
   });
 
+  it("dúvida que a pessoa mandou corrigir pelo botão Corrigir, sem resposta escrita, segue o como resolver do achado", () => {
+    expect(authorFixPrompt(review())).toMatch(
+      /Dúvida que uma pessoa mandou corrigir no painel: [^\n]*Sem resposta escrita \(ela escolheu Corrigir\), faça exatamente o que o achado mostra em "como resolver"/,
+    );
+  });
+
   it("as sugestões pedidas na correção do autor fecham com fixed ou wontfix, nunca contested", () => {
     const requestedSuggestion: Finding = { ...suggestion, requested: { by: "cesar", at: 1 } };
     const text = authorFixPrompt(review([requestedSuggestion]));
