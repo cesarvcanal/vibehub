@@ -3459,7 +3459,7 @@ describe.each([
     expect(outcomes).toEqual([{ kind: "refused", reason: refusalReason }]);
   });
 
-  it("perda de acesso avisada entre dois turnos (um ajudante em segundo plano) não é cobrada do turno seguinte", () => {
+  it("recusa da conta avisada fora de turno não é cobrada do turno que um envio abre em seguida", () => {
     const outcomes: AccountTurnOutcome[] = [];
     onTestFinished(onAccountTurnOutcome((_cardId, outcome) => outcomes.push(outcome)));
     const session = ensure();
@@ -3523,6 +3523,24 @@ describe.each([
     spawned[0]!.stdout.emit("data", line({ type: accessLossType, parentToolUseId: "task-sub" }));
     spawned[0]!.stdout.emit("data", line(failedResult));
     expect(outcomes).toEqual([{ kind: "refused", reason: refusalReason }]);
+  });
+
+  it("perda de acesso de um ajudante num turno que o próprio CLI abriu recusa esse turno", () => {
+    const outcomes: AccountTurnOutcome[] = [];
+    onTestFinished(onAccountTurnOutcome((_cardId, outcome) => outcomes.push(outcome)));
+    ensure();
+    spawned[0]!.stdout.emit("data", line({ type: "assistant_text", text: "a tarefa terminou" }));
+    spawned[0]!.stdout.emit("data", line({ type: accessLossType, parentToolUseId: "task-sub" }));
+    spawned[0]!.stdout.emit("data", line(failedResult));
+    expect(outcomes).toEqual([{ kind: "refused", reason: refusalReason }]);
+  });
+
+  it("perda de acesso de um ajudante fora de turno acende o aviso também para quem conecta depois", () => {
+    const session = ensure();
+    spawned[0]!.stdout.emit("data", line({ type: accessLossType, parentToolUseId: "task-sub" }));
+    const late = fakeSocket();
+    attachSocket(session, late as never);
+    expect(accessLossFrames(late)).toEqual([{ type: accessLossType }]);
   });
 
   it("turno que o próprio CLI abriu e foi recusado continua recusado se chega uma mensagem logo depois", () => {
