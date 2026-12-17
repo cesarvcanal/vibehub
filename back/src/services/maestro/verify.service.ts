@@ -74,6 +74,7 @@ export const verifyService = {
     const ciChecksJq = 'map(.name + ": " + .bucket) | join(", ")';
     const body = [
       ...ghTokenPreamble(target.token),
+      `VERIFY_DEADLINE=$(( $(date +%s) + ${verifySeconds} ))`,
       `cd ${shQuote(target.cwd)} || { echo "${MARKER} error"; exit 0; }`,
       `export VIBEHUB_CARD_ID=${shQuote(target.cardId)}`,
       ...cardTmpEnv(target.cardId).map(([name, value]) => `export ${name}=${shQuote(value)}`),
@@ -82,10 +83,12 @@ export const verifyService = {
       `VERIFY_RESULT="$VERIFY_LOG.result"`,
       `exec 9>"$VERIFY_LOG.lock"`,
       `if ! flock -n 9; then`,
+      `  WAIT_START=$(date +%s)`,
       `  flock 9`,
-      `  if [ -f "$VERIFY_RESULT" ]; then cat "$VERIFY_RESULT"; rm -f "$VERIFY_RESULT"; exit 0; fi`,
+      `  if [ -f "$VERIFY_RESULT" ] && [ "$(stat -c %Y "$VERIFY_RESULT")" -ge "$WAIT_START" ]; then`,
+      `    cat "$VERIFY_RESULT"; rm -f "$VERIFY_RESULT"; exit 0`,
+      `  fi`,
       `fi`,
-      `rm -f "$VERIFY_RESULT"`,
       `(`,
       `exec 9>&-`,
       `if ! ${onPinnedCommit}; then`,
@@ -99,7 +102,9 @@ export const verifyService = {
       `esac`,
       testWorkerExports().trim(),
       `VERIFY_START=$(date +%s)`,
-      `env -u GH_TOKEN timeout -s KILL ${verifySeconds} npm run ${shQuote(VERIFY_SCRIPT_NAME)} -- ${shQuote(`origin/${base}`)} ` +
+      `VERIFY_BUDGET=$(( VERIFY_DEADLINE - VERIFY_START ))`,
+      `if [ "$VERIFY_BUDGET" -lt 1 ]; then echo "o prazo da verificação acabou na espera pela anterior do mesmo commit"; exit 0; fi`,
+      `env -u GH_TOKEN timeout -s KILL "$VERIFY_BUDGET" npm run ${shQuote(VERIFY_SCRIPT_NAME)} -- ${shQuote(`origin/${base}`)} ` +
         `>"$VERIFY_LOG" 2>&1 </dev/null`,
       `VERIFY_CODE=$?`,
       `VERIFY_SECONDS=$(( $(date +%s) - VERIFY_START ))`,
