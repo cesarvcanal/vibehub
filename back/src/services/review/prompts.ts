@@ -256,9 +256,11 @@ const CODE_REVIEW_OUTPUT =
 const UNDO_SNIPPET =
   "com a ferramenta Edit, devolvendo o texto original de git show HEAD:<arquivo>, e confira com git diff <arquivo> que o pedaço sumiu";
 
-const simplifyAfterFixesStep = (base: string): string =>
-  `1. Rode a skill /simplify pela ferramenta Skill sobre o diff do PR (git diff ${wholePrRange(base)}). Só vale o que ` +
-  `mexe no código que o PR mudou: desfaça o resto ${UNDO_SNIPPET}. O que ficar vai num commit próprio.`;
+const ROUND_START_STEP = "Antes de corrigir, guarde o commit de partida desta rodada: git rev-parse HEAD.";
+
+const ROUND_SIMPLIFY_STEP =
+  "1. Rode a skill /simplify pela ferramenta Skill sobre o que você mudou nesta rodada (git diff <commit de partida>..HEAD). " +
+  `Só vale o que mexe nas linhas que você mudou nesta rodada: desfaça o resto ${UNDO_SNIPPET}. O que ficar vai num commit próprio.`;
 
 function codeReviewScopeNote(review: Review, sinceSha: string | undefined, requestedOnPanel: boolean): string[] {
   if (sinceSha) {
@@ -447,6 +449,7 @@ export function authorFixPrompt(
     "",
     FINDING_CLASSES,
     "",
+    ROUND_START_STEP,
     "Para cada item da lista fechada:",
     "- Bug dentro do escopo do PR (inclusive criado pela sua correção): corrija com commit e com teste que prove a correção.",
     "- Discorda: conteste só com prova (teste, regra escrita do repo, cenário com arquivo:linha). Contestação sem prova volta aberta.",
@@ -488,7 +491,7 @@ export function authorFixPrompt(
     ...(opts.coauthorTrailer
       ? [`Em cada commit desta correção, termine a mensagem com esta linha (o crédito do co-autor no Git): ${opts.coauthorTrailer}`]
       : []),
-    simplifyAfterFixesStep(r.base),
+    ROUND_SIMPLIFY_STEP,
     "2. Rode os testes do que você mexeu.",
     `3. Faça push na branch do PR: git push origin HEAD:${r.prBranch}`,
     "   O push desta correção é o git push acima, não o vibehub_deliver: o PR já existe. Se o push for recusado, " +
@@ -525,15 +528,14 @@ export function authorSuggestionsPrompt(r: Review, list: Finding[], opts: { by: 
       : []),
     "",
     "Depois:",
-    simplifyAfterFixesStep(r.base),
-    "2. Rode os testes do que você mexeu.",
-    `3. Faça push na branch do PR: git push origin HEAD:${r.prBranch}`,
-    "4. Guarde o sha: git rev-parse HEAD",
-    `5. Chame a ferramenta MCP ${TOOL_RESPOND} com:`,
+    "1. Rode os testes do que você mexeu.",
+    `2. Faça push na branch do PR: git push origin HEAD:${r.prBranch}`,
+    "3. Guarde o sha: git rev-parse HEAD",
+    `4. Chame a ferramenta MCP ${TOOL_RESPOND} com:`,
     `   card: "${r.cardId}"   (o $VIBEHUB_CARD_ID deste terminal)`,
     `   review: "${r.id}"`,
     `   round: ${r.round}`,
-    "   headSha: o sha do passo 4 (40 caracteres)",
+    "   headSha: o sha do passo 3 (40 caracteres)",
     "   items: [{ id, status: \"fixed\" (com commit) | \"wontfix\" (reply com o motivo), commit?, reply }]",
     "   Responda TODAS as sugestões pedidas nesta mesma chamada: a que ficar de fora faz a ferramenta recusar a resposta.",
     "   O push faz a revisão voltar ao revisor, que confere o que entrou: é o esperado. Não mergeie por conta própria.",

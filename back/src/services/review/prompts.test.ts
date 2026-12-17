@@ -642,11 +642,16 @@ describe("revisão de PR pelo /code-review da Anthropic, com cada decisão em tr
     expect(text).toMatch(/stage: "done"[^\n]*simplify[^\n]*ran, ou skipped com o motivo no summary/);
   });
 
-  it.each([
-    ["a análise", () => analysisPrompt(analysisInput)],
-    ["a correção do autor", () => authorFixPrompt(review())],
-  ])("%s roda o /simplify sobre o diff do PR, só no código que o PR mudou, num commit próprio", (_who, buildPrompt) => {
-    expect(buildPrompt()).toMatch(/\/simplify[^\n]*Só vale o que mexe no código que o PR mudou[^\n]*commit próprio/);
+  it("a análise roda o /simplify sobre o diff do PR, só no código que o PR mudou, num commit próprio", () => {
+    expect(analysisPrompt(analysisInput)).toMatch(/\/simplify[^\n]*Só vale o que mexe no código que o PR mudou[^\n]*commit próprio/);
+  });
+
+  it("a correção do autor guarda o commit de partida antes de corrigir e roda o /simplify só no que mudou nesta rodada", () => {
+    const text = authorFixPrompt(review());
+    expect(text).toMatch(/Antes de corrigir, guarde o commit de partida desta rodada: git rev-parse HEAD/);
+    expect(text).toMatch(/\/simplify[^\n]*git diff <commit de partida>\.\.HEAD[^\n]*Só vale o que mexe nas linhas que você mudou nesta rodada: desfaça o resto com a ferramenta Edit[^\n]*commit próprio/);
+    expect(text).not.toContain("/simplify pela ferramenta Skill sobre o diff do PR");
+    expect(text.indexOf("Antes de corrigir, guarde o commit de partida")).toBeLessThan(text.indexOf("Lista fechada"));
   });
 
   it("quem corrige uma sugestão pedida faz exatamente o que foi mostrado e, se não der, responde wontfix com o motivo, que fecha a sugestão", () => {
@@ -694,7 +699,6 @@ describe("revisão de PR: o que foi aplicado, o que espera uma pessoa e como des
   it.each([
     ["a análise", () => analysisPrompt(analysisInput)],
     ["a correção do autor", () => authorFixPrompt(review())],
-    ["as sugestões pedidas", () => authorSuggestionsPrompt(review([requested]), [requested], { by: "cesar" })],
   ])("%s desfaz um trecho com a ferramenta Edit a partir do git show HEAD, nunca com git checkout -p, que sem terminal não desfaz nada", (_who, buildPrompt) => {
     const text = buildPrompt();
     expect(text).not.toContain("checkout -p");
@@ -753,9 +757,8 @@ describe("revisão de PR: o que foi aplicado, o que espera uma pessoa e como des
     );
   });
 
-  it("as sugestões pedidas também terminam com o /simplify sobre o diff do PR", () => {
-    expect(authorSuggestionsPrompt(review([requested]), [requested], { by: "cesar" }))
-      .toMatch(/\/simplify[^\n]*Só vale o que mexe no código que o PR mudou[^\n]*commit próprio/);
+  it("as sugestões pedidas não rodam o /simplify: a pessoa aprovou uma mudança exata, e nada além entra", () => {
+    expect(authorSuggestionsPrompt(review([requested]), [requested], { by: "cesar" })).not.toContain("/simplify");
   });
 
   it("o problema antigo fora do diff é scope outside, com recomendação, perguntado à pessoa", () => {
