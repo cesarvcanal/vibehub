@@ -4170,7 +4170,7 @@ describe("gate do merge rodado quando a revisão fica pronta", () => {
     expect(o.orch.mergeGateRunning(review.id)).toBe(true);
     gateHeld.resolve();
     await vi.waitFor(async () => expect((await o.store.getReview(review.id))?.mergeGate?.state).toBe("passed"));
-    expect(o.orch.mergeGateRunning(review.id)).toBe(false);
+    await vi.waitFor(() => expect(o.orch.mergeGateRunning(review.id)).toBe(false));
   });
 
   it("o PR andou enquanto o gate rodava: o veredito velho não pousa na revisão reaberta", async () => {
