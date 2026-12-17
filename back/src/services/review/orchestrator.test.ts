@@ -229,15 +229,14 @@ const BLOCKER: SubmittedFinding = {
 const SUGGESTION: SubmittedFinding = { severity: "suggestion", title: "nome de variável confuso" };
 const QUESTION: SubmittedFinding = { severity: "question", title: "a sessão expira no meio do checkout?" };
 
-const realDateNow = Date.now.bind(Date);
-const strictClock = { lastReading: 0 };
-const readStrictlyIncreasingNow = () => {
-  strictClock.lastReading = Math.max(realDateNow(), strictClock.lastReading + 1);
-  return strictClock.lastReading;
-};
 function installStrictlyIncreasingClock() {
+  const realDateNow = Date.now.bind(Date);
+  const clock = { lastReading: 0 };
   beforeEach(() => {
-    vi.spyOn(Date, "now").mockImplementation(readStrictlyIncreasingNow);
+    vi.spyOn(Date, "now").mockImplementation(() => {
+      clock.lastReading = Math.max(realDateNow(), clock.lastReading + 1);
+      return clock.lastReading;
+    });
   });
   afterEach(() => {
     vi.mocked(Date.now).mockRestore();
