@@ -1,12 +1,14 @@
 import { describe, it, expect, beforeEach, onTestFinished, vi } from "vitest";
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
+import { promisify } from "node:util";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { CONTAINER_DEADLINE_MARGIN_MS } from "../../runtime/host.js";
 import { pathWithFakeDocker } from "../../testkit/fakeDocker.js";
 import { ISOLATED_GIT_CONFIG } from "../../testkit/isolatedGit.js";
+import { parseProcessList } from "../reaper/reaper.js";
 
 const runScript = vi.fn<(script: string, opts?: { timeoutMs?: number }) => Promise<{ stdout: string; stderr: string }>>();
 
@@ -21,7 +23,7 @@ async function loadVerify() {
     const actual = await vi.importActual<typeof import("../../runtime/host.js")>("../../runtime/host.js");
     return { ...actual, hostExecutor: () => ({ kind: "local", label: "test", runScript, ptyCommand: vi.fn() }) };
   });
-  return await import("./verify.js");
+  return await import("./verify.service.js");
 }
 
 beforeEach(() => {
@@ -33,6 +35,8 @@ const gitEnv = {
   ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_") && key !== "GH_TOKEN")),
   ...ISOLATED_GIT_CONFIG,
 };
+
+const execFileAsync = promisify(execFile);
 
 const shellIn = (cwd: string, script: string) => execFileSync("bash", ["-c", script], { cwd, encoding: "utf8", env: gitEnv });
 
@@ -64,20 +68,52 @@ async function installFakeGh(root: string): Promise<string> {
   return `${bin}:${await pathWithFakeDocker()}`;
 }
 
-async function runForReal(
+async function startForReal(
   verify: Awaited<ReturnType<typeof loadVerify>>,
   worktree: { root: string; repo: string; sha: string },
   opts: { timeoutMs?: number; checks?: string; base?: string } = {},
 ) {
   const target = { cardId: CARD_ID, cwd: worktree.repo, token: TOKEN, prUrl: PR, sha: worktree.sha, base: opts.base ?? "dev" };
-  onTestFinished(() => rm(verify.verifyLogPath(CARD_ID, worktree.sha, target.base), { force: true }));
+  const logPath = verify.verifyLogPath(CARD_ID, worktree.sha, target.base);
+  onTestFinished(() => Promise.all([logPath, `${logPath}.lock`, `${logPath}.result`].map((path) => rm(path, { force: true }))));
   const path = await installFakeGh(worktree.root);
   const ghLog = join(worktree.root, "gh.log");
   await writeFile(ghLog, "");
-  const stdout = execFileSync("bash", ["-c", verify.buildVerifyScript("vibehub-runner", target, opts.timeoutMs)], {
+  const execution = execFileAsync("bash", ["-c", verify.verifyService.buildVerifyScript("vibehub-runner", target, opts.timeoutMs)], {
     encoding: "utf8", env: { ...gitEnv, PATH: path, GH_LOG: ghLog, FAKE_CHECKS: opts.checks ?? "" },
   });
-  return { result: verify.parseVerifyRun(stdout, target), ghCalls: await readFile(ghLog, "utf8"), stdout };
+  const finished = execution.then(async ({ stdout }) => (
+    { result: verify.parseVerifyRun(stdout, target), ghCalls: await readFile(ghLog, "utf8"), stdout }
+  ));
+  return { finished, scriptPid: execution.child.pid };
+}
+
+async function runForReal(...args: Parameters<typeof startForReal>) {
+  return await (await startForReal(...args)).finished;
+}
+
+async function holdVerifyLock(logPath: string): Promise<{ release: () => Promise<void> }> {
+  await mkdir(dirname(logPath), { recursive: true });
+  const holder = spawn("flock", ["-o", `${logPath}.lock`, "sleep", "60"], { stdio: "ignore" });
+  const exited = new Promise<void>((resolve) => holder.once("exit", () => resolve()));
+  onTestFinished(() => { holder.kill("SIGKILL"); });
+  await vi.waitFor(() => expect(() => execFileSync("flock", ["-n", `${logPath}.lock`, "true"])).toThrow(), { timeout: 5_000 });
+  return { release: async () => { holder.kill("SIGKILL"); await exited; } };
+}
+
+function listDescendantArgs(rootPid: number): string[] {
+  const rows = parseProcessList(execFileSync("ps", ["-eo", "pid=,ppid=,etimes=,args="], { encoding: "utf8" }));
+  const collectDescendants = (pids: Set<number>): Set<number> => {
+    const grown = new Set([...pids, ...rows.filter((row) => pids.has(row.ppid)).map((row) => row.pid)]);
+    return grown.size === pids.size ? grown : collectDescendants(grown);
+  };
+  const descendants = collectDescendants(new Set([rootPid]));
+  return rows.filter((row) => descendants.has(row.pid)).map((row) => row.args);
+}
+
+async function waitUntilScriptWaitsForLock(scriptPid: number | undefined): Promise<void> {
+  if (scriptPid === undefined) throw new Error("the verification script did not start");
+  await vi.waitFor(() => expect(listDescendantArgs(scriptPid)).toContain("flock 9"), { timeout: 10_000, interval: 250 });
 }
 
 describe("buildVerifyScript executado de verdade (git e npm de verdade, gh falso)", () => {
@@ -239,7 +275,7 @@ describe("buildVerifyScript executado de verdade (git e npm de verdade, gh falso
     const verify = await loadVerify();
     const worktree = await createWorktree({ "verify:changed": "nice; exit 1" });
     const callerNiceness = execFileSync("nice", { encoding: "utf8" }).trim();
-    const script = verify.buildVerifyScript("vibehub-runner", { cardId: CARD_ID, cwd: "/work/x", token: TOKEN, prUrl: PR, sha: "a".repeat(40), base: "dev" });
+    const script = verify.verifyService.buildVerifyScript("vibehub-runner", { cardId: CARD_ID, cwd: "/work/x", token: TOKEN, prUrl: PR, sha: "a".repeat(40), base: "dev" });
     expect(script).not.toMatch(/\bnice\b/);
     expect((await runForReal(verify, worktree)).result.output).toMatch(new RegExp(`^${callerNiceness}$`, "m"));
   });
@@ -264,7 +300,7 @@ describe("buildVerifyScript executado de verdade (git e npm de verdade, gh falso
 
   it("o token vai pelo stdin do script, nunca na linha do docker exec", async () => {
     const verify = await loadVerify();
-    const script = verify.buildVerifyScript("vibehub-runner", { cardId: CARD_ID, cwd: "/work/x", token: TOKEN, prUrl: PR, sha: "a".repeat(40), base: "dev" });
+    const script = verify.verifyService.buildVerifyScript("vibehub-runner", { cardId: CARD_ID, cwd: "/work/x", token: TOKEN, prUrl: PR, sha: "a".repeat(40), base: "dev" });
     const dockerLine = script.split("\n").find((line) => line.includes("docker exec")) ?? "";
     expect(dockerLine).toContain("timeout -s KILL");
     expect(dockerLine).not.toContain(TOKEN);
@@ -277,7 +313,63 @@ describe("buildVerifyScript executado de verdade (git e npm de verdade, gh falso
   ])("entrada inválida (%s) é recusada antes de montar o script", async (_case, over) => {
     const verify = await loadVerify();
     const target = { cardId: CARD_ID, cwd: "/work/x", token: TOKEN, prUrl: PR, sha: "a".repeat(40), base: "dev", ...over };
-    expect(() => verify.buildVerifyScript("vibehub-runner", target)).toThrow();
+    expect(() => verify.verifyService.buildVerifyScript("vibehub-runner", target)).toThrow();
+  });
+
+  describe("servidor reiniciado no meio de uma verificação do mesmo commit", () => {
+    const countingVerify = "node -e \"require('fs').appendFileSync('../runs', 'run\\n'); process.exit(1)\"";
+    const PASSED_RESULT = "__VIBEHUB_VERIFY__ pass 7\n";
+
+    async function startWhileOrphanRuns(opts: { staleResult?: true; timeoutMs?: (verify: Awaited<ReturnType<typeof loadVerify>>) => number } = {}) {
+      const verify = await loadVerify();
+      const worktree = await createWorktree({ "verify:changed": countingVerify });
+      const resultPath = `${verify.verifyLogPath(CARD_ID, worktree.sha, "dev")}.result`;
+      const orphan = await holdVerifyLock(verify.verifyLogPath(CARD_ID, worktree.sha, "dev"));
+      if (opts.staleResult) {
+        await writeFile(resultPath, PASSED_RESULT);
+        const longAgo = new Date(Date.now() - 60_000);
+        await utimes(resultPath, longAgo, longAgo);
+      }
+      const afterRestart = await startForReal(verify, worktree, { timeoutMs: opts.timeoutMs?.(verify) });
+      await waitUntilScriptWaitsForLock(afterRestart.scriptPid);
+      return { verify, worktree, orphan, afterRestart, resultPath, runsFile: join(worktree.root, "runs") };
+    }
+
+    it("o pedido novo espera a verificação que já roda e devolve o resultado dela, sem rodar outra", async () => {
+      const { orphan, afterRestart, resultPath, runsFile } = await startWhileOrphanRuns();
+      await writeFile(resultPath, PASSED_RESULT);
+      await orphan.release();
+      expect((await afterRestart.finished).result).toMatchObject({ passed: true });
+      expect(existsSync(runsFile)).toBe(false);
+    }, 30_000);
+
+    it("resultado deixado antes da espera não vale: com a anterior morta sem resultado novo, roda de novo", async () => {
+      const { orphan, afterRestart, runsFile } = await startWhileOrphanRuns({ staleResult: true });
+      await orphan.release();
+      expect((await afterRestart.finished).result).toMatchObject({ passed: false });
+      expect(await readFile(runsFile, "utf8")).toBe("run\n");
+    }, 30_000);
+
+    it("a espera gasta o prazo: sem tempo para rodar depois dela, não roda e marca que não rodou", async () => {
+      const { orphan, afterRestart, runsFile } = await startWhileOrphanRuns({
+        timeoutMs: (verify) => CONTAINER_DEADLINE_MARGIN_MS + (verify.VERIFY_WRAP_UP_SECONDS + 1) * 1000,
+      });
+      await new Promise((resolve) => setTimeout(resolve, 1_200));
+      await orphan.release();
+      expect((await afterRestart.finished).result).toMatchObject({ passed: false, notRun: true });
+      expect(existsSync(runsFile)).toBe(false);
+    }, 30_000);
+
+    it("dois pedidos esperando a mesma verificação: os dois devolvem o resultado dela, sem rodar outra", async () => {
+      const { verify, worktree, orphan, afterRestart, resultPath, runsFile } = await startWhileOrphanRuns();
+      const secondWaiter = await startForReal(verify, worktree);
+      await waitUntilScriptWaitsForLock(secondWaiter.scriptPid);
+      await writeFile(resultPath, PASSED_RESULT);
+      await orphan.release();
+      expect((await afterRestart.finished).result).toMatchObject({ passed: true });
+      expect((await secondWaiter.finished).result).toMatchObject({ passed: true });
+      expect(existsSync(runsFile)).toBe(false);
+    }, 30_000);
   });
 
   it("script que morreu antes do fim (sem marcador): a verificação não rodou, não é vermelho de código", async () => {
