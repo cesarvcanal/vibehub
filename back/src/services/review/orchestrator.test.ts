@@ -3576,6 +3576,7 @@ describe("gate do merge rodado quando a revisão fica pronta", () => {
     mergeGateVerdict.answer = verdict;
     await o.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [], headSha: SHA1, summary: "limpo" });
     await vi.waitFor(async () => expect((await o.store.getReview(review.id))?.mergeGate?.state).toBe("failed"));
+    await vi.waitFor(() => expect(o.orch.mergeGateRunning(review.id)).toBe(false));
     const situation = o.orch.reviewToolAnswer((await o.store.getReview(review.id))!, "author", 1).next;
     expect(situation).not.toMatch(/mergeia sozinho/);
     expect(situation).toMatch(/^pronto, mas o merge está parado: /);
