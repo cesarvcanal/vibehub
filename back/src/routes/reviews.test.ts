@@ -1561,7 +1561,7 @@ describe("merge da análise pela rota", () => {
     await app.inject({ method: "POST", url: `/api/cards/${w.cardId}/analysis/merge`, headers: { cookie: as.cookie } });
   const readAnalysis = async (w: World, as: Person) =>
     (await app.inject({ method: "GET", url: `/api/cards/${w.cardId}/analysis`, headers: { cookie: as.cookie } })).json();
-  const openFinding = (severity: AnalysisSeverity): AnalysisFinding => ({ id: "f1", severity, dimension: "correctness", status: "open", title: "t" });
+  const openFinding = (severity: AnalysisSeverity): AnalysisFinding => ({ id: "f1", severity, dimension: "codeReview", status: "open", title: "t" });
 
   it("quem trabalha no card mergeia a análise apta com a própria conexão GitHub, preso ao commit analisado e sem push, e o card vai para Concluído", async () => {
     const w = await world();
@@ -2092,7 +2092,7 @@ describe("rodada nova da análise pela rota", () => {
     const report: AnalysisReport = {
       cardId: card.id, prUrl: ANALYSIS_PR.url, prNumber: 7, analysedSha: ANALYSED, deliveredSha: DELIVERED, stage: "done", summary: "s",
       dimensions: ANALYSIS_DIMENSIONS.map((key) => ({ key, status: "ran" as const })),
-      findings: [{ id: "f1", severity: "blocking", dimension: "correctness", status: "open", title: "t", problem: "p", fix: "x" }],
+      findings: [{ id: "f1", severity: "blocking", dimension: "codeReview", status: "open", title: "t", problem: "p", fix: "x" }],
       refutedCount: 0, updatedAt: 1, ...over,
     };
     await analysisStore.saveAnalysis(card.id, () => ({ report, archiveCurrent: false }));
