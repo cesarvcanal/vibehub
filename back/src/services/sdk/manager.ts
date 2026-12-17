@@ -408,6 +408,7 @@ export function hasDriverSession(cardId: string): boolean {
 export const sdkManager = {
   restoreAccountLogin(cardId: string): boolean {
     const session = liveDriverSession(cardId);
+    if (session?.turnAccessLoss === "login_failed") session.turnAccessLoss = null;
     if (session?.accountAccessLoss !== "login_failed") return false;
     session.accountAccessLoss = null;
     broadcast(session, { type: "login_restored" });

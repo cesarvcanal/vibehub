@@ -3601,6 +3601,33 @@ describe("sdkManager.restoreAccountLogin — o login da conta foi refeito no mod
     expect(accessFrames(open)).toEqual([{ type: "subscription_disabled" }]);
   });
 
+  it.each([
+    { scenario: "com o aviso aceso", eventsBeforeLogin: [{ type: "login_failed" }] },
+    { scenario: "com o aviso já apagado por uma ferramenta", eventsBeforeLogin: [{ type: "login_failed" }, { type: "tool_use", id: "t1", name: "Bash", input: {} }] },
+  ])("login refeito no meio de um turno recusado ($scenario) cancela a troca de conta no fim dele", ({ eventsBeforeLogin }) => {
+    const outcomes: AccountTurnOutcome[] = [];
+    onTestFinished(onAccountTurnOutcome((_cardId, outcome) => outcomes.push(outcome)));
+    const session = ensure();
+    sendAgentTurn(session, "primeiro", { kind: "agent", name: "maestro" } as never);
+    for (const event of eventsBeforeLogin) spawned[0]!.stdout.emit("data", line(event));
+
+    sdkManager.restoreAccountLogin(CARD);
+    spawned[0]!.stdout.emit("data", line({ type: "result", subtype: "error_during_execution", isError: true, sessionId: "s1" }));
+    expect(outcomes).toEqual([]);
+  });
+
+  it("login refeito não cancela a recusa por assinatura desativada do turno", () => {
+    const outcomes: AccountTurnOutcome[] = [];
+    onTestFinished(onAccountTurnOutcome((_cardId, outcome) => outcomes.push(outcome)));
+    const session = ensure();
+    sendAgentTurn(session, "primeiro", { kind: "agent", name: "maestro" } as never);
+    spawned[0]!.stdout.emit("data", line({ type: "subscription_disabled" }));
+
+    sdkManager.restoreAccountLogin(CARD);
+    spawned[0]!.stdout.emit("data", line({ type: "result", subtype: "error_during_execution", isError: true, sessionId: "s1" }));
+    expect(outcomes).toEqual([{ kind: "refused", reason: "subscription_disabled" }]);
+  });
+
   it("card sem chat aberto ou sem aviso não recebe nada", () => {
     expect(sdkManager.restoreAccountLogin(CARD)).toBe(false);
     const session = ensure();
