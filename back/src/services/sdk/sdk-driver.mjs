@@ -374,9 +374,9 @@ function isReviewDispatch(toolInput) {
 }
 
 function reviewRoutingDenial(toolName, toolInput, availableAgentTypes, callerAgentType, allowBuiltinCodeReview) {
+  if (allowBuiltinCodeReview) return null;
   const builtinReviewSkill = toolName === "Skill"
     && String(toolInput.skill ?? "").replace(/^\//, "") === BUILTIN_REVIEW_SKILL;
-  if (builtinReviewSkill && allowBuiltinCodeReview) return null;
   const genericReviewDispatch = toolName === "Agent"
     && GENERIC_AGENT_TYPES.has(toolInput.subagent_type ?? "general-purpose")
     && isReviewDispatch(toolInput);

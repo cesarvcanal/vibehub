@@ -78,9 +78,12 @@ describe("driver — pedido de Code Review roda no perfil code-reviewer, nunca n
     expect(reviewRoutingDenial("Skill", { skill: "/code-review" }, SESSION_AGENTS, CODE_REVIEWER_AGENT_TYPE, true)).toBeNull();
   });
 
-  it("a liberação do card de revisão é só da skill: o general-purpose de revisão continua recusado", () => {
-    const input = { subagent_type: "general-purpose", description: "Code review · padrões", prompt: "x" };
-    expect(reviewRoutingDenial("Agent", input, SESSION_AGENTS, undefined, true)).toContain(`subagent_type "${CODE_REVIEWER_AGENT_TYPE}"`);
+  it.each([
+    ["o buscador que o /code-review despacha", { subagent_type: "general-purpose", description: "Code review · padrões", prompt: "Code review do diff: ache bugs" }],
+    ["a verificação que o /code-review despacha", { subagent_type: "general-purpose", description: "Verify code review findings", prompt: "Verifique cada achado do code review" }],
+    ["sem tipo, dentro do fork do /code-review", { description: "Code review · spec", prompt: "x" }],
+  ])("card de revisão de PR deixa passar %s, sem desvio ao code-reviewer", (_scenario, input) => {
+    expect(reviewRoutingDenial("Agent", input, SESSION_AGENTS, undefined, true)).toBeNull();
   });
 
   it("as skills de revisão que orquestram os revisores (Matt Pocock, plugin de PR) passam", () => {
