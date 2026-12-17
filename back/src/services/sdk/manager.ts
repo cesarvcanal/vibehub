@@ -1491,7 +1491,10 @@ function noteChatActivity(session: DriverSession, typistUserId: string | undefin
  */
 function countSentTurn(session: DriverSession, sentText: string): void {
   noteTurnSent(session.cardId, Date.now());
-  if (!isTurnInFlight(session)) session.turnAccessLoss = null;
+  if (!isTurnInFlight(session)) {
+    session.turnAccessLoss = null;
+    session.accountRefusedTurn = false;
+  }
   session.activeTurns += 1;
   syncBoardStatus(session);
   clearIdleTimer(session);

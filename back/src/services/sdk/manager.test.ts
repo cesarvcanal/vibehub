@@ -3473,6 +3473,45 @@ describe.each([
     expect(outcomes).toEqual([{ kind: "answered" }]);
   });
 
+  it("perda de acesso entre dois turnos com um limite de uso antigo não faz o turno seguinte sair recusado por limite", () => {
+    const outcomes: AccountTurnOutcome[] = [];
+    onTestFinished(onAccountTurnOutcome((_cardId, outcome) => outcomes.push(outcome)));
+    const session = ensure();
+    sendAgentTurn(session, "primeiro", { kind: "agent", name: "maestro" } as never);
+    spawned[0]!.stdout.emit("data", line({ type: "usage_limited", rateLimit: { status: "rejected", rateLimitType: "five_hour", resetsAt: 1795119000 } }));
+    spawned[0]!.stdout.emit("data", line(failedResult));
+    spawned[0]!.stdout.emit("data", line({ type: accessLossType }));
+
+    sendAgentTurn(session, "segundo", { kind: "agent", name: "maestro" } as never);
+    spawned[0]!.stdout.emit("data", line(mainAgentToolUse));
+    spawned[0]!.stdout.emit("data", line(abortedResult));
+    expect(outcomes).toEqual([{ kind: "refused", reason: "usage_limit", renewsAt: 1795119000_000 }]);
+  });
+
+  it("perda de acesso entre dois turnos não esconde do log a falha real do turno seguinte", () => {
+    const loggedLines: LogLine[] = [];
+    onTestFinished(onLogLine("warn", (logged) => loggedLines.push(logged)));
+    const session = ensure();
+    sendAgentTurn(session, "primeiro", { kind: "agent", name: "maestro" } as never);
+    spawned[0]!.stdout.emit("data", line({ type: "result", subtype: "success", isError: false, sessionId: "s1" }));
+    spawned[0]!.stdout.emit("data", line({ type: accessLossType }));
+
+    sendAgentTurn(session, "segundo", { kind: "agent", name: "maestro" } as never);
+    spawned[0]!.stdout.emit("data", line(failedResult));
+    expect(loggedLines.filter((logged) => logged.message === "agent turn ended with an error")).toHaveLength(1);
+  });
+
+  it("turno que o próprio CLI abriu e foi recusado continua recusado se a pessoa manda mensagem logo depois", () => {
+    const outcomes: AccountTurnOutcome[] = [];
+    onTestFinished(onAccountTurnOutcome((_cardId, outcome) => outcomes.push(outcome)));
+    const session = ensure();
+    spawned[0]!.stdout.emit("data", line({ type: accessLossType }));
+    spawned[0]!.stdout.emit("data", line({ type: "assistant_text", text: "Please run /login" }));
+    sendAgentTurn(session, "oi", { kind: "agent", name: "maestro" } as never);
+    spawned[0]!.stdout.emit("data", line(failedResult));
+    expect(outcomes).toEqual([{ kind: "refused", reason: refusalReason }]);
+  });
+
   it("mensagem mandada no meio de um turno já recusado não apaga a recusa dele", () => {
     const outcomes: AccountTurnOutcome[] = [];
     onTestFinished(onAccountTurnOutcome((_cardId, outcome) => outcomes.push(outcome)));
