@@ -455,8 +455,10 @@ export function authorFixPrompt(
     "Para cada item da lista fechada:",
     "- Bug dentro do escopo do PR (inclusive criado pela sua correção): corrija com commit e com teste que prove a correção.",
     "- Discorda: conteste só com prova (teste, regra escrita do repo, cenário com arquivo:linha). Contestação sem prova volta aberta.",
-    "- Sugestão ou dúvida que uma pessoa mandou corrigir no painel: faça exatamente o fix mostrado (ou a resposta de quem " +
-      "decidiu), e nada além; se não der para fazer exatamente isso, não improvise: responda wontfix com o motivo.",
+    "- Sugestão que uma pessoa pediu no painel: faça exatamente o fix mostrado, e nada além; se não der para fazer " +
+      "exatamente isso, não improvise: responda wontfix com o motivo.",
+    "- Dúvida que uma pessoa mandou corrigir no painel: faça exatamente a resposta de quem decidiu, e nada além; se não " +
+      "der para fazer exatamente isso, não improvise: responda contested com o motivo (wontfix vale só para sugestão e melhoria).",
     ...CORRECTIVE_AUTONOMY,
     "",
     "Lista fechada (responda cada um):",

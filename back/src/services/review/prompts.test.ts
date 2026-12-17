@@ -677,10 +677,17 @@ describe("revisão de PR pelo /code-review da Anthropic, com cada decisão em tr
     expect(text).not.toContain("contested");
   });
 
-  it("a correção do autor faz exatamente o que a pessoa mandou corrigir no painel, ou responde wontfix com o motivo", () => {
+  it("a correção do autor faz exatamente a sugestão que a pessoa pediu no painel, ou responde wontfix com o motivo", () => {
     const text = authorFixPrompt(review());
-    expect(text).toMatch(/mandou corrigir no painel: faça exatamente o fix mostrado[^\n]*e nada além[^\n]*wontfix com o motivo/);
+    expect(text).toMatch(/- Sugestão que uma pessoa pediu no painel: faça exatamente o fix mostrado, e nada além; se não der para fazer exatamente isso, não improvise: responda wontfix com o motivo\./);
+    expect(text).not.toMatch(/Sugestão ou dúvida que uma pessoa mandou corrigir[^\n]*wontfix/);
     expect(text).toContain('"wontfix" (wontfix só em sugestão e melhoria)');
+  });
+
+  it("dúvida que a pessoa mandou corrigir e que não dá para fazer exatamente volta como contested, que o servidor aceita em dúvida", () => {
+    expect(authorFixPrompt(review())).toMatch(
+      /- Dúvida que uma pessoa mandou corrigir no painel: faça exatamente a resposta de quem decidiu, e nada além; se não der para fazer exatamente isso, não improvise: responda contested com o motivo \(wontfix vale só para sugestão e melhoria\)\./,
+    );
   });
 
   it("as sugestões pedidas na correção do autor fecham com fixed ou wontfix, nunca contested", () => {
