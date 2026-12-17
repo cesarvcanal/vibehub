@@ -2139,29 +2139,27 @@ describe("recusa do deliver vira aviso de erro no log, que o detector de falhas 
     expect(capturedFailures).toEqual([]);
   });
 
-  it("push recusado porque a branch no GitHub andou fica no log de info com a saída, para diagnóstico", async () => {
+  it.each([
+    [
+      "erro interno do GitHub",
+      { merge: "HTTP 502: Bad Gateway (https://api.github.com/graphql)\n__VIBEHUB_DELIVER__ error merge\n" },
+      "deliver failed: GitHub unavailable", "merge_failed", "HTTP 502: Bad Gateway",
+    ],
+    [
+      "push recusado porque a branch no GitHub andou",
+      { push: " ! [rejected]            HEAD -> fix/x (fetch first)\n__VIBEHUB_DELIVER__ error push" },
+      "deliver failed: remote branch moved", "push_failed", "(fetch first)",
+    ],
+  ])("%s fica no log de info com a saída, para diagnóstico", async (_case, over, message, reason, outputExcerpt) => {
     const { deliver, card } = await makeCard();
     const { onLogLine } = await import("../../utils/logger.js");
     const loggedLines: import("../../utils/logger.js").LogLine[] = [];
     onTestFinished(onLogLine("info", (line) => loggedLines.push(line)));
-    wire({ push: " ! [rejected]            HEAD -> fix/x (fetch first)\n__VIBEHUB_DELIVER__ error push" });
+    wire(over);
     await deliver.deliver(card.id, { branch: "dev", authorized: true, docs: DOCS });
     expect(loggedLines).toContainEqual(expect.objectContaining({
-      message: "deliver failed: remote branch moved",
-      fields: expect.objectContaining({ reason: "push_failed", detail: expect.stringContaining("(fetch first)") }),
-    }));
-  });
-
-  it("erro interno do GitHub fica no log de info com a saída, para diagnóstico", async () => {
-    const { deliver, card } = await makeCard();
-    const { onLogLine } = await import("../../utils/logger.js");
-    const loggedLines: import("../../utils/logger.js").LogLine[] = [];
-    onTestFinished(onLogLine("info", (line) => loggedLines.push(line)));
-    wire({ merge: "HTTP 502: Bad Gateway (https://api.github.com/graphql)\n__VIBEHUB_DELIVER__ error merge\n" });
-    await deliver.deliver(card.id, { branch: "dev", authorized: true, docs: DOCS });
-    expect(loggedLines).toContainEqual(expect.objectContaining({
-      message: "deliver failed: GitHub unavailable",
-      fields: expect.objectContaining({ reason: "merge_failed", detail: expect.stringContaining("HTTP 502: Bad Gateway") }),
+      message,
+      fields: expect.objectContaining({ reason, detail: expect.stringContaining(outputExcerpt) }),
     }));
   });
 });
