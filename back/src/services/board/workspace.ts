@@ -36,7 +36,7 @@ import {
   PROJECT_BRAIN_FILE,
 } from "../brain/brain.js";
 import { logger } from "../../utils/logger.js";
-import { testWorkerTmuxArgs } from "../../runtime/testWorkers.js";
+import { testWorkerTmuxArgs } from "../../runtime/testWorkers.script.js";
 import { CARD_ID_RE } from "./cardId.js";
 import { CREATE_CARD_TMPDIR, cardTmpDir, cardTmpEnv } from "./cardTmp.js";
 import { applyLiveEffort, cardDriverActivity } from "./agentState.js";

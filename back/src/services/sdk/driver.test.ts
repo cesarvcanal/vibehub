@@ -154,6 +154,7 @@ describe("buildSdkDriverCommandLine", () => {
     const line = buildSdkDriverCommandLine(base);
     expect(line).toContain("export VITEST_MAX_THREADS=2; ");
     expect(line).toContain("export VITEST_MAX_FORKS=2; ");
+    expect(line).toContain("export VITEST_MAX_WORKERS=2; ");
   });
 
   it("o chat nativo compacta sozinho a partir de 60% do contexto", () => {

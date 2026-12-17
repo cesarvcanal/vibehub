@@ -1,6 +1,6 @@
 import { CONTAINER_DEADLINE_MARGIN_MS, assertSafeRemotePath, containerScriptCommand, hostExecutor, shQuote } from "../../runtime/host.js";
 import { config } from "../../config/env.js";
-import { testWorkerExports } from "../../runtime/testWorkers.js";
+import { testWorkerExports } from "../../runtime/testWorkers.script.js";
 import { assertBranchName } from "../board/registry.js";
 import { CREATE_CARD_TMPDIR, cardTmpDir, cardTmpEnv } from "../board/cardTmp.js";
 import { CARD_ID_RE } from "../board/cardId.js";

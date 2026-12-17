@@ -15,7 +15,7 @@ import { cardCdpEndpoint } from "../browser/ports.js";
 import { statusUrl } from "../../runtime/runner.js";
 import { getSettings } from "../settings/settings.js";
 import type { SdkPermissionGateMode } from "./protocol.js";
-import { testWorkerExports } from "../../runtime/testWorkers.js";
+import { testWorkerExports } from "../../runtime/testWorkers.script.js";
 import { autoCompactExport } from "../../runtime/autoCompact.js";
 
 /**

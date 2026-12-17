@@ -33,12 +33,12 @@ describe("sessionSpecFingerprint", () => {
 
   it("changes when the session environment changes", async () => {
     const before = (await load()).sessionSpecFingerprint();
-    vi.doMock("../../runtime/testWorkers.js", async () => {
-      const actual = await vi.importActual<typeof import("../../runtime/testWorkers.js")>("../../runtime/testWorkers.js");
+    vi.doMock("../../runtime/testWorkers.script.js", async () => {
+      const actual = await vi.importActual<typeof import("../../runtime/testWorkers.script.js")>("../../runtime/testWorkers.script.js");
       return { ...actual, testWorkerExports: () => "export VITEST_MAX_THREADS=3; ", testWorkerTmuxArgs: () => ["-e", "VITEST_MAX_THREADS=3"] };
     });
     const after = (await load()).sessionSpecFingerprint();
-    vi.doUnmock("../../runtime/testWorkers.js");
+    vi.doUnmock("../../runtime/testWorkers.script.js");
     expect(after).not.toBe(before);
   });
   it("changes when the address the status hooks report to changes (VIBEHUB_PUBLIC_URL)", async () => {
