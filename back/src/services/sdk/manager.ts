@@ -147,6 +147,7 @@ export interface DriverSession {
    */
   rateLimits: Map<string, RateLimitInfo>;
   accountAccessLoss: AccountAccessLossEvent["type"] | null;
+  turnAccessLoss: AccountAccessLossEvent["type"] | null;
   accountRefusedTurn: boolean;
   fleetViewedAt?: number;
   usageLimit?: CardUsageLimit;
@@ -407,6 +408,7 @@ export function hasDriverSession(cardId: string): boolean {
 export const sdkManager = {
   restoreAccountLogin(cardId: string): boolean {
     const session = liveDriverSession(cardId);
+    if (session?.turnAccessLoss === "login_failed") session.turnAccessLoss = null;
     if (session?.accountAccessLoss !== "login_failed") return false;
     session.accountAccessLoss = null;
     broadcast(session, { type: "login_restored" });
@@ -865,9 +867,16 @@ function applyDriverEvent(session: DriverSession, event: DriverEvent): void {
     syncInflightMarker(session);
     maybeScheduleIdleStop(session);
   }
-  const accountAccessLoss = event.type === "login_failed" || event.type === "subscription_disabled" ? event.type : null;
-  if (accountAccessLoss) session.accountAccessLoss = accountAccessLoss;
-  if (accountAccessLoss || event.type === "usage_limited") session.accountRefusedTurn = true;
+  const accessLoss = event.type === "login_failed" || event.type === "subscription_disabled" ? event : null;
+  if (accessLoss) {
+    session.accountAccessLoss = accessLoss.type;
+    const lossBelongsToTurn = !accessLoss.parentToolUseId || isTurnInFlight(session);
+    if (lossBelongsToTurn) {
+      session.turnAccessLoss = accessLoss.type;
+      session.accountRefusedTurn = true;
+    }
+  }
+  if (event.type === "usage_limited") session.accountRefusedTurn = true;
   const turnSucceeded = event.type === "result" && !event.isError && event.subtype !== "aborted";
   const accountAnswered = event.type === "tool_use" || turnSucceeded;
   const accountAccessRestored = accountAnswered && session.accountAccessLoss !== null;
@@ -931,8 +940,9 @@ function applyDriverEvent(session: DriverSession, event: DriverEvent): void {
     // Before the marker and the dot: the new scheduled attempt keeps both as a turn in flight.
     noteApiOutcome(session, event);
     logFailedTurn(session, event);
-    noteAccountOutcome(session, event);
+    noteAccountOutcome(session, turnSucceeded);
     session.accountRefusedTurn = false;
+    session.turnAccessLoss = null;
     // The last turn in flight CLOSED: the durable marker comes off — unless work goes on in the
     // background (a task, a scheduled wake-up), which a deploy would kill just the same: then it
     // stays, now saying what is running (see `syncInflightMarker`).
@@ -1278,6 +1288,7 @@ export function ensureDriverSession(opts: EnsureDriverOpts): DriverSession {
     tasks: new Map(),
     rateLimits: new Map(),
     accountAccessLoss: null,
+    turnAccessLoss: null,
     accountRefusedTurn: false,
     rewinds: [],
     idleTimer: null,
@@ -1479,6 +1490,10 @@ function noteChatActivity(session: DriverSession, typistUserId: string | undefin
  */
 function countSentTurn(session: DriverSession, sentText: string): void {
   noteTurnSent(session.cardId, Date.now());
+  if (!isTurnInFlight(session)) {
+    session.turnAccessLoss = null;
+    session.accountRefusedTurn = false;
+  }
   session.activeTurns += 1;
   syncBoardStatus(session);
   clearIdleTimer(session);
@@ -1964,19 +1979,19 @@ export function onAccountTurnOutcome(listener: AccountOutcomeListener): () => vo
   return () => { accountOutcomeListeners.delete(listener); };
 }
 
-function accountTurnOutcome(session: DriverSession, event: ResultEvent): AccountTurnOutcome | null {
-  if (!event.isError && event.subtype !== "aborted") return { kind: "answered" };
+function accountTurnOutcome(session: DriverSession, turnSucceeded: boolean): AccountTurnOutcome | null {
+  if (turnSucceeded) return { kind: "answered" };
   if (!session.accountRefusedTurn) return null;
   if (session.usageLimit) {
     const renewsAt = session.usageLimit.resetsAt;
     return { kind: "refused", reason: "usage_limit", ...(renewsAt !== undefined ? { renewsAt } : {}) };
   }
-  if (session.accountAccessLoss === "subscription_disabled") return { kind: "refused", reason: "subscription_disabled" };
-  return session.accountAccessLoss === "login_failed" ? { kind: "refused", reason: "login" } : null;
+  if (session.turnAccessLoss === "subscription_disabled") return { kind: "refused", reason: "subscription_disabled" };
+  return session.turnAccessLoss === "login_failed" ? { kind: "refused", reason: "login" } : null;
 }
 
-function noteAccountOutcome(session: DriverSession, event: ResultEvent): void {
-  const outcome = accountTurnOutcome(session, event);
+function noteAccountOutcome(session: DriverSession, turnSucceeded: boolean): void {
+  const outcome = accountTurnOutcome(session, turnSucceeded);
   if (!outcome) return;
   for (const listener of accountOutcomeListeners) listener(session.cardId, outcome, session);
 }
