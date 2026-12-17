@@ -3525,7 +3525,7 @@ describe.each([
     expect(outcomes).toEqual([{ kind: "refused", reason: refusalReason }]);
   });
 
-  it("turno que o próprio CLI abriu e foi recusado continua recusado se a pessoa manda mensagem logo depois", () => {
+  it("turno que o próprio CLI abriu e foi recusado continua recusado se chega uma mensagem logo depois", () => {
     const outcomes: AccountTurnOutcome[] = [];
     onTestFinished(onAccountTurnOutcome((_cardId, outcome) => outcomes.push(outcome)));
     const session = ensure();
