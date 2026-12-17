@@ -84,14 +84,17 @@ async function boot(): Promise<FastifyInstance> {
     ...(await vi.importActual<typeof import("../services/sdk/workflow.js")>("../services/sdk/workflow.js")),
     readFleetConversation,
   }));
-  vi.doMock("../services/maestro/deliver.js", async () => ({
-    ...(await vi.importActual<typeof import("../services/maestro/deliver.js")>("../services/maestro/deliver.js")),
-    deliver,
-    gateAtCommit,
-    readPrState,
-    afterPrMerged,
-    setPrPeople: vi.fn(async () => ({})),
-  }));
+  vi.doMock("../services/maestro/deliver.js", async () => {
+    const actual = await vi.importActual<typeof import("../services/maestro/deliver.js")>("../services/maestro/deliver.js");
+    return {
+      ...actual,
+      deliver,
+      gateAtCommit,
+      readPrState,
+      deliverService: { ...actual.deliverService, afterPrMerged },
+      setPrPeople: vi.fn(async () => ({})),
+    };
+  });
   const { buildServer } = await import("../server.js");
   const server = await buildServer();
   await server.ready();

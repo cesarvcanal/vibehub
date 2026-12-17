@@ -1,7 +1,7 @@
 import * as React from "react";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useQueryClient } from "@tanstack/react-query";
-import { PrReviewBlock } from "@/features/board/components/PrReviewBlock";
+import { PrReviewBlock } from "@/features/review/components/PrReviewBlock.component";
 import { cardAnalysisKey } from "@/features/board/lib/analysis";
 import {
   LEGACY_ANALYSIS_DIMENSIONS, type AnalysisFinding, type AnalysisReadModel, type AnalysisReport, type CardAnalysisResponse, type CardPr,

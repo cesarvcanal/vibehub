@@ -32,6 +32,7 @@ import {
   setDriverSpawnerForTesting,
   shutdownAllDrivers,
   stopCardDriver,
+  sdkManager,
 } from "./manager.js";
 import { readInflightMarker } from "./inflight.js";
 import { loadQuestionDrafts, questionDraftsSettled } from "./questionDrafts.js";
@@ -2315,9 +2316,9 @@ describe("attachSocket — rascunho do cartão de pergunta em tempo real", () =>
   const CESAR = { kind: "user" as const, name: "cesar" };
   const ALBERT = { kind: "user" as const, name: "albert" };
   const emit = (event: object) => spawned[0]!.stdout.emit("data", line(event as never));
-  const draft = (id: string, picked: string[][], other: string[]): Buffer =>
-    Buffer.from(JSON.stringify({ type: "question_draft", id, picked, other }));
-  type PeerDraft = { type: string; id?: string; name?: string; picked?: string[][]; other?: string[] };
+  const draft = (id: string, picked: string[][], other: string[], clock: { at?: number; sentAt?: unknown } = {}): Buffer =>
+    Buffer.from(JSON.stringify({ type: "question_draft", id, picked, other, ...clock }));
+  type PeerDraft = { type: string; id?: string; name?: string; picked?: string[][]; other?: string[]; at?: number };
   const draftFrames = (socket: FakeSocket): PeerDraft[] =>
     socket.sent.map((s) => JSON.parse(s) as PeerDraft).filter((e) => e.type === "peer_question_draft");
 
@@ -2455,12 +2456,122 @@ describe("attachSocket — rascunho do cartão de pergunta em tempo real", () =>
     const laptop = fakeSocket();
     attachSocket(session, phone as never, CESAR);
     attachSocket(session, laptop as never, CESAR);
-    phone.emit("message", Buffer.from(JSON.stringify({ type: "question_draft", id: "q1", picked: [["Novo"]], other: [""], at: 2_000 })));
-    laptop.emit("message", Buffer.from(JSON.stringify({ type: "question_draft", id: "q1", picked: [["Velho"]], other: [""], at: 1_000 })));
+    phone.emit("message", draft("q1", [["Novo"]], [""], { at: 2_000 }));
+    laptop.emit("message", draft("q1", [["Velho"]], [""], { at: 1_000 }));
     expect(session.questionDrafts.get("q1")?.get("cesar")).toEqual({ picked: [["Novo"]], other: [""], at: 2_000 });
     expect(draftFrames(laptop).at(-1)).toEqual({ type: "peer_question_draft", id: "q1", name: "cesar", picked: [["Novo"]], other: [""], at: 2_000 });
     await questionDraftsSettled(CARD);
     expect((await loadQuestionDrafts(CARD)).get("q1")?.get("cesar")?.picked).toEqual([["Novo"]]);
+  });
+
+  describe("o relógio de cada aparelho e a demora da rede não decidem qual rascunho é o mais novo", () => {
+    const FIXED_NOW_MS = 1_800_000_000_000;
+    const HOUR_MS = 60 * 60 * 1000;
+    const receiveAt = (socket: FakeSocket, frame: Buffer, receivedAt: number): void => {
+      vi.setSystemTime(receivedAt);
+      socket.emit("message", frame);
+    };
+    const storedDraft = (session: ReturnType<typeof ensure>) => session.questionDrafts.get("q1")?.get("cesar");
+
+    beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"] }); });
+    afterEach(() => { vi.useRealTimers(); });
+
+    it("o relógio adiantado de um aparelho não trava o clique feito depois em outro", () => {
+      const session = ensure();
+      const phone = fakeSocket();
+      const laptop = fakeSocket();
+      attachSocket(session, phone as never, CESAR);
+      attachSocket(session, laptop as never, CESAR);
+      const phoneClock = FIXED_NOW_MS + HOUR_MS;
+      receiveAt(phone, draft("q1", [["Do celular"]], [""], { at: phoneClock, sentAt: phoneClock }), FIXED_NOW_MS);
+      const framesBeforeClick = draftFrames(laptop).length;
+      receiveAt(laptop, draft("q1", [["Do computador"]], [""], { at: FIXED_NOW_MS + 10, sentAt: FIXED_NOW_MS + 10 }), FIXED_NOW_MS + 10);
+      expect(storedDraft(session)?.picked).toEqual([["Do computador"]]);
+      expect(draftFrames(laptop)).toHaveLength(framesBeforeClick);
+    });
+
+    it.each([
+      { case: "relógios certos", deviceClockAhead: 0 },
+      { case: "relógio do aparelho uma hora adiantado", deviceClockAhead: HOUR_MS },
+    ])("dois toques seguidos no mesmo aparelho: o segundo fica, mesmo chegando com menos demora que o primeiro ($case)", ({ deviceClockAhead }) => {
+      const session = ensure();
+      const phone = fakeSocket();
+      attachSocket(session, phone as never, CESAR);
+      const deviceNow = FIXED_NOW_MS + deviceClockAhead;
+      receiveAt(phone, draft("q1", [["Primeiro"]], [""], { at: deviceNow, sentAt: deviceNow }), FIXED_NOW_MS + 300);
+      receiveAt(phone, draft("q1", [["Segundo"]], [""], { at: deviceNow + 50, sentAt: deviceNow + 150 }), FIXED_NOW_MS + 301);
+      expect(storedDraft(session)?.picked).toEqual([["Segundo"]]);
+    });
+
+    it("com os relógios certos, a hora guardada é a do toque, sem a demora da rede", () => {
+      const session = ensure();
+      const phone = fakeSocket();
+      attachSocket(session, phone as never, CESAR);
+      receiveAt(phone, draft("q1", [["A"]], [""], { at: FIXED_NOW_MS, sentAt: FIXED_NOW_MS }), FIXED_NOW_MS + 200);
+      expect(storedDraft(session)?.at).toBe(FIXED_NOW_MS);
+    });
+
+    it("a hora guardada fica no relógio do servidor", () => {
+      const session = ensure();
+      const phone = fakeSocket();
+      attachSocket(session, phone as never, CESAR);
+      receiveAt(phone, draft("q1", [["A"]], [""], { at: 5_000, sentAt: 6_000 }), FIXED_NOW_MS);
+      expect(storedDraft(session)?.at).toBe(FIXED_NOW_MS - 1_000);
+    });
+
+    it("o deslocamento sai do primeiro quadro que traz a hora do envio, mesmo que outro sem ela tenha chegado antes", () => {
+      const session = ensure();
+      const phone = fakeSocket();
+      attachSocket(session, phone as never, CESAR);
+      receiveAt(phone, draft("q1", [["A"]], [""], { at: FIXED_NOW_MS - 20 }), FIXED_NOW_MS);
+      receiveAt(phone, draft("q1", [["B"]], [""], { at: 5_000, sentAt: 6_000 }), FIXED_NOW_MS + 100);
+      receiveAt(phone, draft("q1", [["C"]], [""], { at: 7_000, sentAt: 7_000 }), FIXED_NOW_MS + 5_000);
+      expect(storedDraft(session)).toMatchObject({ picked: [["C"]], at: FIXED_NOW_MS + 1_100 });
+    });
+
+    it("cada conexão mede o seu relógio: a aba que volta depois de cair mede de novo", () => {
+      const session = ensure();
+      const before = fakeSocket();
+      attachSocket(session, before as never, CESAR);
+      receiveAt(before, draft("q1", [["Antes"]], [""], { at: 5_000, sentAt: 5_000 }), FIXED_NOW_MS);
+      before.emit("close");
+      const after = fakeSocket();
+      attachSocket(session, after as never, CESAR);
+      receiveAt(after, draft("q1", [["Depois"]], [""], { at: FIXED_NOW_MS + 100, sentAt: FIXED_NOW_MS + 100 }), FIXED_NOW_MS + 100);
+      expect(storedDraft(session)).toEqual({ picked: [["Depois"]], other: [""], at: FIXED_NOW_MS + 100 });
+    });
+
+    it.each([
+      { case: "hora de envio negativa", sentAt: -1e308 },
+      { case: "hora de envio zero", sentAt: 0 },
+      { case: "hora de envio em texto", sentAt: "ontem" },
+    ])("hora de envio inválida não mexe na hora da marcação ($case)", ({ sentAt }) => {
+      const session = ensure();
+      const phone = fakeSocket();
+      attachSocket(session, phone as never, CESAR);
+      receiveAt(phone, draft("q1", [["A"]], [""], { at: FIXED_NOW_MS - 10, sentAt }), FIXED_NOW_MS);
+      expect(storedDraft(session)?.at).toBe(FIXED_NOW_MS - 10);
+    });
+
+    it("hora de envio que levaria a marcação para antes de 1970 descarta a hora, sem travar o rascunho", () => {
+      const session = ensure();
+      const phone = fakeSocket();
+      attachSocket(session, phone as never, CESAR);
+      receiveAt(phone, draft("q1", [["A"]], [""], { at: 5_000, sentAt: 1e15 }), FIXED_NOW_MS);
+      expect(storedDraft(session)).toEqual({ picked: [["A"]], other: [""] });
+    });
+
+    it("hora de envio que levaria a marcação para depois da chegada não grava hora no futuro, e o toque seguinte de outra aba vale", () => {
+      const session = ensure();
+      const forged = fakeSocket();
+      const laptop = fakeSocket();
+      attachSocket(session, forged as never, CESAR);
+      attachSocket(session, laptop as never, CESAR);
+      receiveAt(forged, draft("q1", [["A"]], [""], { at: FIXED_NOW_MS, sentAt: 1 }), FIXED_NOW_MS);
+      expect(storedDraft(session)?.at).toBe(FIXED_NOW_MS);
+      receiveAt(laptop, draft("q1", [["B"]], [""], { at: FIXED_NOW_MS + 10, sentAt: FIXED_NOW_MS + 10 }), FIXED_NOW_MS + 10);
+      expect(storedDraft(session)?.picked).toEqual([["B"]]);
+    });
   });
 
   it("a pergunta encerrada sai do disco também", async () => {
@@ -3296,12 +3407,66 @@ describe.each([
     expect(accessLossFrames(late)).toEqual([]);
   });
 
+  it.each([
+    { caller: "do agente principal", toolUse: { type: "tool_use", id: "t1", name: "Bash", input: {} } },
+    { caller: "de um subagente", toolUse: { type: "tool_use", id: "t2", name: "Read", input: {}, parentToolUseId: "agent-1" } },
+  ])("uma ferramenta chamada $caller prova que a conta voltou: o aviso some sem esperar o fim do turno", ({ toolUse }) => {
+    const session = ensure();
+    const open = fakeSocket();
+    attachSocket(session, open as never);
+    spawned[0]!.stdout.emit("data", line({ type: accessLossType }));
+    spawned[0]!.stdout.emit("data", line(toolUse));
+    spawned[0]!.stdout.emit("data", line({ type: "tool_use", id: "t3", name: "Bash", input: {} }));
+    expect(accessLossFrames(open)).toEqual([{ type: accessLossType }, { type: "login_restored" }]);
+
+    const late = fakeSocket();
+    attachSocket(session, late as never);
+    expect(accessLossFrames(late)).toEqual([]);
+  });
+
   it("sem a conta recusada, um turno bom não manda aviso nenhum", () => {
     const session = ensure();
     const open = fakeSocket();
     attachSocket(session, open as never);
     spawned[0]!.stdout.emit("data", line({ type: "result", subtype: "success", isError: false, sessionId: "s1" }));
     expect(accessLossFrames(open)).toEqual([]);
+  });
+});
+
+describe("sdkManager.restoreAccountLogin — o login da conta foi refeito no modal", () => {
+  const accessFrames = (socket: ReturnType<typeof fakeSocket>) =>
+    socket.sent.map((s) => JSON.parse(s) as { type: string }).filter((e) => ["login_failed", "subscription_disabled", "login_restored"].includes(e.type));
+
+  it("apaga o aviso de login perdido do card na hora, sem esperar a próxima resposta", () => {
+    const session = ensure();
+    const open = fakeSocket();
+    attachSocket(session, open as never);
+    spawned[0]!.stdout.emit("data", line({ type: "login_failed" }));
+
+    expect(sdkManager.restoreAccountLogin(CARD)).toBe(true);
+    expect(accessFrames(open)).toEqual([{ type: "login_failed" }, { type: "login_restored" }]);
+    const late = fakeSocket();
+    attachSocket(session, late as never);
+    expect(accessFrames(late)).toEqual([]);
+  });
+
+  it("acesso por assinatura desativado não volta com um login novo: o aviso fica", () => {
+    const session = ensure();
+    const open = fakeSocket();
+    attachSocket(session, open as never);
+    spawned[0]!.stdout.emit("data", line({ type: "subscription_disabled" }));
+
+    expect(sdkManager.restoreAccountLogin(CARD)).toBe(false);
+    expect(accessFrames(open)).toEqual([{ type: "subscription_disabled" }]);
+  });
+
+  it("card sem chat aberto ou sem aviso não recebe nada", () => {
+    expect(sdkManager.restoreAccountLogin(CARD)).toBe(false);
+    const session = ensure();
+    const open = fakeSocket();
+    attachSocket(session, open as never);
+    expect(sdkManager.restoreAccountLogin(CARD)).toBe(false);
+    expect(accessFrames(open)).toEqual([]);
   });
 });
 
@@ -3443,7 +3608,7 @@ describe("attachSocket — beforeTurn segura a mensagem até a identidade aterri
     const feed = attachSocket(session, s1 as never, undefined, {
       beforeTurn: (raw) => (raw.includes("primeira") ? identity : undefined),
     });
-    feed(`{"type":"user","text":"primeira"}`);
+    feed(`{"type":"user","text":"primeira"}`, Date.now());
     s1.emit("message", Buffer.from(`{"type":"user","text":"segunda"}`));
     landed();
     await new Promise((r) => setTimeout(r, 20));

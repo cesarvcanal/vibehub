@@ -2,12 +2,15 @@ import type { FastifyInstance } from "fastify";
 import { requireOwner } from "../auth/session.js";
 import { hostExecutor, shQuote } from "../runtime/host.js";
 import { config } from "../config/env.js";
-import { assertAccountSlug } from "../services/board/registry.js";
+import { accountRegistry, assertAccountSlug } from "../services/board/registry.js";
+import { LoginCheckUnavailableError, RunnerUnreachableError } from "../services/accounts/usage.js";
 import { profileDirFor, DEFAULT_ACCOUNT_SLUG } from "../services/accounts/profiles.js";
 import { firstRunSeedCommand } from "../services/accounts/firstRun.js";
 import { resolvedClaudeCommand } from "../services/accounts/claudeCli.js";
 import { bridgePty, spawnTerminalPty } from "./session.js";
 import { logger } from "../utils/logger.js";
+import { accountLoginService } from "../services/accounts/accountLogin.service.js";
+import { sendError } from "./httpError.js";
 
 /**
  * INTERACTIVE ACCOUNT LOGIN, from the screen.
@@ -58,4 +61,23 @@ export async function accountLoginRoutes(app: FastifyInstance): Promise<void> {
       bridgePty(socket, term, `login-${raw}`);
     },
   );
+
+  app.post<{ Params: { slug: string } }>("/api/accounts/:slug/login/confirm", { preHandler: requireOwner }, async (req, reply) => {
+    const slug = req.params.slug;
+    try {
+      await accountRegistry.assertKnownAccount(slug);
+    } catch (err) {
+      return await sendError(reply, err);
+    }
+    try {
+      return await reply.send(await accountLoginService.confirmLogin(slug));
+    } catch (err) {
+      if (err instanceof RunnerUnreachableError || err instanceof LoginCheckUnavailableError) {
+        logger.warn({ action: "account.login.confirm", account: slug }, err.message);
+        return await reply.code(err instanceof RunnerUnreachableError ? 502 : 503).send({ error: err.message });
+      }
+      logger.error({ action: "account.login.confirm", account: slug, err }, "login confirm failed");
+      return await reply.code(500).send({ error: "could not confirm the account login" });
+    }
+  });
 }

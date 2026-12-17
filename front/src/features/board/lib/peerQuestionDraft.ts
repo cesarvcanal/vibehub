@@ -37,14 +37,30 @@ export function isEmptyDraft(draft: QuestionDraft): boolean {
 
 const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : []);
 
+export const CLOCK_SKEW_TOLERANCE_MS = 5_000;
+
+export function readServerClockOffset(frame: { sentAt?: unknown }, receivedAt: number): number | null {
+  const { sentAt } = frame;
+  if (typeof sentAt !== "number" || !Number.isFinite(sentAt) || sentAt <= 0) return null;
+  const offset = receivedAt - sentAt;
+  return Math.abs(offset) < CLOCK_SKEW_TOLERANCE_MS ? 0 : offset;
+}
+
 /** The received frame, checked. `null` when the essentials are missing. PURE. */
-export function readPeerQuestionDraft(frame: { id?: unknown; name?: unknown; picked?: unknown; other?: unknown; at?: unknown; away?: unknown }):
-  { id: string; name: string; draft: QuestionDraft } | null {
+export function readPeerQuestionDraft(
+  frame: { id?: unknown; name?: unknown; picked?: unknown; other?: unknown; at?: unknown; away?: unknown },
+  serverClockOffset: number,
+): { id: string; name: string; draft: QuestionDraft } | null {
   if (typeof frame.id !== "string" || frame.id === "" || typeof frame.name !== "string" || frame.name === "") return null;
   const picked = Array.isArray(frame.picked) ? frame.picked.map(strings) : [];
-  const draft: QuestionDraft = { picked, other: strings(frame.other) };
-  if (typeof frame.at === "number" && Number.isFinite(frame.at)) draft.at = frame.at;
-  if (frame.away === true) draft.away = true;
+  const localAt = typeof frame.at === "number" ? frame.at + serverClockOffset : Number.NaN;
+  const at = Number.isFinite(localAt) && localAt > 0 ? localAt : undefined;
+  const draft: QuestionDraft = {
+    picked,
+    other: strings(frame.other),
+    ...(at !== undefined ? { at } : {}),
+    ...(frame.away === true ? { away: true } : {}),
+  };
   return { id: frame.id, name: frame.name, draft };
 }
 

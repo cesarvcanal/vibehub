@@ -1,12 +1,8 @@
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { XTerminal } from "@/features/board/components/XTerminal";
+import { useConfirmAccountLogin } from "@/features/accounts/hooks/useConfirmAccountLogin.hook";
+import type { LoginAccount } from "@/features/accounts/types/loginAccount.types";
 import { useT } from "@/i18n";
-
-/** The account a login terminal opens into: the slug addresses the profile, the name is what the person reads. */
-export interface LoginAccount {
-  slug: string;
-  name: string;
-}
 
 /**
  * LOGIN, on screen: a terminal already inside THIS account's profile running `claude /login` (owner route). Shared
@@ -14,8 +10,13 @@ export interface LoginAccount {
  */
 export function AccountLoginDialog({ account, onClose }: { account: LoginAccount | null; onClose: () => void }) {
   const t = useT();
+  const confirmLogin = useConfirmAccountLogin();
+  const close = () => {
+    if (account) void confirmLogin(account);
+    onClose();
+  };
   return (
-    <Dialog open={Boolean(account)} onOpenChange={(next) => !next && onClose()}>
+    <Dialog open={Boolean(account)} onOpenChange={(next) => !next && close()}>
       <DialogContent className="max-w-3xl">
         <DialogHeader>
           <DialogTitle>{t("accounts.signInFor", { name: account?.name })}</DialogTitle>

@@ -23,7 +23,7 @@ import {
   defaultAccountLabelOr,
 } from "@/features/board/api";
 import { AccountUsageBars, useMinuteTick } from "@/features/board/components/AccountUsageBars";
-import { AccountLoginDialog } from "@/features/board/components/AccountLoginDialog";
+import { AccountLoginDialog } from "@/features/accounts/components/AccountLoginDialog.component";
 import { AccountBackupSelect } from "@/features/accounts/components/AccountBackupSelect";
 import { t as translate, useT } from "@/i18n";
 
@@ -207,15 +207,9 @@ export function AccountsManager({ trigger = "icon" }: { trigger?: "icon" | "row"
     tokenMutation.mutate({ slug: tokenTarget.slug, value: token.trim() });
   }
 
-  /**
-   * Closing the login terminal is the moment to re-read everything the login may have changed: a
-   * successful `/login` writes the credentials the usage meter reads, so the bars light up right
-   * there instead of after the next poll — or, worse, after a reload nobody thinks to do.
-   */
   function closeLogin() {
     setLoginTarget(null);
     void queryClient.invalidateQueries({ queryKey: ACCOUNT_TOKENS_KEY });
-    void queryClient.invalidateQueries({ queryKey: ACCOUNT_USAGE_KEY });
   }
 
   /**

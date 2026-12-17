@@ -22,7 +22,6 @@ export const SDK_QUESTION_DRAFTS_DIR = "sdk-question-drafts";
 export interface StoredQuestionDraft {
   picked: string[][];
   other: string[];
-  /** When the person made the change (their browser's clock) — the newest wins. */
   at?: number;
 }
 
