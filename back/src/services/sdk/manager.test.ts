@@ -3459,6 +3459,31 @@ describe.each([
     expect(outcomes).toEqual([{ kind: "refused", reason: refusalReason }]);
   });
 
+  it("perda de acesso avisada entre dois turnos (um ajudante em segundo plano) não é cobrada do turno seguinte", () => {
+    const outcomes: AccountTurnOutcome[] = [];
+    onTestFinished(onAccountTurnOutcome((_cardId, outcome) => outcomes.push(outcome)));
+    const session = ensure();
+    sendAgentTurn(session, "primeiro", { kind: "agent", name: "maestro" } as never);
+    spawned[0]!.stdout.emit("data", line({ type: "result", subtype: "success", isError: false, sessionId: "s1" }));
+    spawned[0]!.stdout.emit("data", line({ type: accessLossType }));
+
+    sendAgentTurn(session, "segundo", { kind: "agent", name: "maestro" } as never);
+    spawned[0]!.stdout.emit("data", line(mainAgentToolUse));
+    spawned[0]!.stdout.emit("data", line(abortedResult));
+    expect(outcomes).toEqual([{ kind: "answered" }]);
+  });
+
+  it("mensagem mandada no meio de um turno já recusado não apaga a recusa dele", () => {
+    const outcomes: AccountTurnOutcome[] = [];
+    onTestFinished(onAccountTurnOutcome((_cardId, outcome) => outcomes.push(outcome)));
+    const session = ensure();
+    sendAgentTurn(session, "primeiro", { kind: "agent", name: "maestro" } as never);
+    spawned[0]!.stdout.emit("data", line({ type: accessLossType }));
+    sendAgentTurn(session, "no meio", { kind: "agent", name: "maestro" } as never);
+    spawned[0]!.stdout.emit("data", line(failedResult));
+    expect(outcomes).toEqual([{ kind: "refused", reason: refusalReason }]);
+  });
+
   it("sem a conta recusada, um turno bom não manda aviso nenhum", () => {
     const session = ensure();
     const open = fakeSocket();
