@@ -68,7 +68,10 @@ const findingFields = {
   fix: z.string().max(2000).optional()
     .describe("how to solve it, concretely: what to change and where, enough for the author to apply without guessing"),
   scope: z.enum(FINDING_SCOPES).optional()
-    .describe("required unless refuted. pr = inside what the PR changed (lines it adds or alters) | outside = old code or elsewhere, not written by the PR"),
+    .describe(
+      "required unless refuted. pr = inside what the PR changed (lines it adds or alters) | outside = old code or elsewhere, " +
+        "not written by the PR: always a question or a suggestion, never blocking or improvement",
+    ),
   recommendation: z.object({
     choice: z.enum(FINDING_RECOMMENDATIONS).describe("fix = worth fixing | leave = better left as it is"),
     reason: z.string().trim().min(1).max(300).describe("why, in plain Portuguese for the person deciding: no commit sha, no finding id"),
@@ -208,6 +211,12 @@ export const analysisFinding = z.discriminatedUnion("status", [
   }
   if (finding.severity === "blocking" && !finding.proof?.ref.trim()) {
     ctx.addIssue({ code: "custom", path: ["proof"], message: "a blocking finding needs proof: failing_test, rule or scenario with ref" });
+  }
+  if (finding.scope === "outside" && (finding.severity === "blocking" || finding.severity === "improvement")) {
+    ctx.addIssue({
+      code: "custom", path: ["severity"],
+      message: "an outside finding is a question or a suggestion: outside the PR, the AI only changes code when the person tells it to",
+    });
   }
 }).transform((finding): AnalysisFinding => {
   if (finding.status !== "fixed") return finding;

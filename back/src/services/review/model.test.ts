@@ -44,6 +44,25 @@ describe("normalizeSubmittedFindings", () => {
     expect(ok[1].id).toBe("f2");
   });
 
+  it.each([
+    ["bloqueante com prova", { severity: "blocking" as const, proof: { kind: "scenario" as const, ref: "src/old.ts:9" } }],
+    ["bloqueante sem prova", { severity: "blocking" as const }],
+    ["melhoria ancorada num arquivo", { severity: "improvement" as const, file: "src/old.ts" }],
+  ])("%s fora do PR vira pergunta e guarda a recomendação: fora do PR, a IA só mexe se a pessoa mandar", (_case, item) => {
+    const recommendation = { choice: "leave" as const, reason: "O código antigo não é do PR." };
+    const [stored] = normalizeSubmittedFindings([{ ...item, title: "x", scope: "outside", recommendation }], 1, []);
+    expect(stored).toMatchObject({ severity: "question", scope: "outside", recommendation });
+  });
+
+  it("sugestão e pergunta fora do PR ficam como vieram", () => {
+    const recommendation = { choice: "leave" as const, reason: "O código antigo não é do PR." };
+    const stored = normalizeSubmittedFindings([
+      { severity: "suggestion", title: "s", scope: "outside", recommendation },
+      { severity: "question", title: "q", scope: "outside", recommendation },
+    ], 1, []);
+    expect(stored.map((finding) => finding.severity)).toEqual(["suggestion", "question"]);
+  });
+
   it("guarda o problema explicado e como resolver que o revisor mandou", () => {
     const [f] = normalizeSubmittedFindings(
       [{ severity: "suggestion", title: "cache sem teto", problem: "O mapa cresce sem limite e derruba o back.", fix: "Use um LRU de 500." }],

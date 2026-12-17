@@ -286,7 +286,9 @@ export function normalizeSubmittedFindings(input: SubmittedFinding[], round: num
           `(só o que a correção do autor introduziu): "${item.title}"`,
       );
     }
-    const severity = item.severity === "blocking" && !hasProof(item.proof) ? "suggestion"
+    const isOutsideActedOnByAi = item.scope === "outside" && (item.severity === "blocking" || item.severity === "improvement");
+    const severity = isOutsideActedOnByAi ? "question"
+      : item.severity === "blocking" && !hasProof(item.proof) ? "suggestion"
       // The improvement the AI applies on its own only counts when pinned to a file of the PR: without an
       // anchor, nothing stops the author from "improving" outside the scope, and it becomes optional again (a person chooses).
       : item.severity === "improvement" && !item.file?.trim() ? "suggestion"

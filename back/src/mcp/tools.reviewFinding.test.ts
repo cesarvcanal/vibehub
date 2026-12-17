@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { normalizeSubmittedFindings } from "../services/review/model.js";
 import { reviewFinding } from "./tools.js";
 
 describe("reviewFinding — o achado chega explicado ou é recusado na porta da IA", () => {
@@ -104,6 +105,16 @@ describe("reviewFinding — o achado chega explicado ou é recusado na porta da 
     it("a mensagem do scope ausente cita o campo", () => {
       const parsed = reviewFinding.safeParse({ ...base, severity: "blocking", scope: undefined });
       expect(parsed.error?.issues.map((issue) => issue.message).join(" ")).toMatch(/scope is required/);
+    });
+
+    it.each([
+      ["bloqueante com prova", { ...base, severity: "blocking", proof: { kind: "scenario", ref: "src/old.ts:9" } }],
+      ["melhoria", { ...base, severity: "improvement", file: "src/old.ts" }],
+    ])("%s fora do PR chega ao painel como pergunta, com a recomendação, e nunca vai sozinho à IA do autor", (_case, finding) => {
+      const recommendationToLeave = { choice: "leave", reason: "O código antigo não é do PR." };
+      const parsed = reviewFinding.parse({ ...finding, scope: "outside", recommendation: recommendationToLeave });
+      const [stored] = normalizeSubmittedFindings([parsed], 1, []);
+      expect(stored).toMatchObject({ severity: "question", scope: "outside", recommendation: recommendationToLeave });
     });
 
     it("scope e recomendação chegam intactos ao resultado", () => {

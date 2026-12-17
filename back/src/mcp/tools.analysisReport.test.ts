@@ -39,8 +39,17 @@ describe("entrada da vibehub_analysis_report", () => {
   });
   it("bloqueante do PR sem recomendação passa, e scope e recomendação chegam intactos", () => {
     expect(analysisReportInput.safeParse({ ...base, findings: [blocking] }).success).toBe(true);
-    const outside = { ...blocking, scope: "outside", recommendation: { choice: "leave", reason: "Fora do PR." } };
+    const outside = { ...blocking, severity: "question", scope: "outside", recommendation: { choice: "leave", reason: "Fora do PR." } };
     expect(analysisReportInput.parse({ ...base, findings: [outside] }).findings[0]).toMatchObject({ scope: "outside", recommendation: outside.recommendation });
+  });
+  it.each([
+    ["bloqueante", "blocking"],
+    ["melhoria", "improvement"],
+  ])("%s fora do PR é recusado: fora do PR o achado é pergunta ou sugestão, que a pessoa decide", (_case, severity) => {
+    const outside = { ...blocking, severity, scope: "outside", recommendation: { choice: "leave", reason: "Fora do PR." } };
+    const parsed = analysisReportInput.safeParse({ ...base, findings: [outside] });
+    expect(parsed.success).toBe(false);
+    expect(parsed.error?.issues.map((issue) => issue.message).join(" ")).toMatch(/outside finding is a question or a suggestion/);
   });
   it("done sem deliveredSha é recusado, com a mensagem que diz o que falta", () => {
     const { deliveredSha: _delivered, ...baseWithoutDelivered } = base;
