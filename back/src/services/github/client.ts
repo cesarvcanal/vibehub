@@ -529,9 +529,9 @@ export function splitRepo(fullName: string): { owner: string; repo: string } {
   return { owner: assertRepoPart(owner, "owner"), repo: assertRepoPart(repo, "repository") };
 }
 
-const PULL_BY_HEAD_QUERY = `query($owner: String!, $repo: String!, $head: String!, $base: String) {
+const PULL_BY_HEAD_QUERY = `query($owner: String!, $repo: String!, $head: String!, $base: String, $states: [PullRequestState!]) {
   repository(owner: $owner, name: $repo) {
-    pullRequests(headRefName: $head, baseRefName: $base, first: 1, orderBy: { field: UPDATED_AT, direction: DESC }) {
+    pullRequests(headRefName: $head, baseRefName: $base, states: $states, first: 1, orderBy: { field: UPDATED_AT, direction: DESC }) {
       nodes {
         number title url state isDraft headRefName baseRefName
         commits(last: 1) { nodes { commit { statusCheckRollup {
@@ -566,7 +566,7 @@ const CHECKS_STATE_BY_ROLLUP: Record<string, BranchPrChecksState> = {
 
 export const githubClient = {
   async findPullByHead(
-    connectionId: string | null | undefined, owner: string, repo: string, branches: { head: string; base?: string },
+    connectionId: string | null | undefined, owner: string, repo: string, lookup: { head: string; base?: string; openOnly?: true },
   ): Promise<BranchPr | null> {
     const token = await tokenFor(connectionId);
     const res = await fetch(`${API}/graphql`, {
@@ -578,8 +578,9 @@ export const githubClient = {
         variables: {
           owner: assertRepoPart(owner, "owner"),
           repo: assertRepoPart(repo, "repository"),
-          head: branches.head,
-          base: branches.base ?? null,
+          head: lookup.head,
+          base: lookup.base ?? null,
+          states: lookup.openOnly ? ["OPEN"] : null,
         },
       }),
     });
