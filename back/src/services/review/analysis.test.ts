@@ -443,7 +443,7 @@ describe("rodada nova da análise", () => {
     expect(asked.request).toMatchObject({ round: 2, sinceSha: DELIVERED_SHA, requestedBy: "albert" });
     expect((await store.getAnalysis(card.id))?.nextRound).toEqual(asked.request);
     expect(asked.prompt).toContain("rodada 2");
-    expect(asked.prompt).toContain(`args "high ${DELIVERED_SHA}..HEAD --fix"`);
+    expect(asked.prompt).toContain(`args "high ${DELIVERED_SHA}..HEAD --fix --include-pre-existing --include-nits"`);
     expect(asked.prompt).toContain("r1-f1 · blocking · corrida no merge");
   });
 

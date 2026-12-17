@@ -29,7 +29,7 @@ describe("verificação do merge vermelha: o que o autor recebe", () => {
 describe("rodada 1 do revisor: o /code-review no PR inteiro", () => {
   it("roda o /code-review pela ferramenta Skill no PR inteiro e espera o resultado antes de submeter", () => {
     const text = reviewerRoundPrompt(review());
-    expect(text).toContain('skill "code-review", args "high origin/main...HEAD"');
+    expect(text).toContain('skill "code-review", args "high origin/main...HEAD --include-pre-existing --include-nits"');
     expect(text).toMatch(/espere o resultado dela/);
     expect(text.indexOf("/code-review high")).toBeLessThan(text.indexOf("vibehub_review_submit"));
   });
@@ -40,7 +40,7 @@ describe("rodadas 2 e 3 do revisor: o /code-review só no que mudou", () => {
 
   it("o comentário que virou commit volta ao revisor, que roda o /code-review só no diff desde o sha revisado e confere a lista fechada com ele", () => {
     const text = reviewerDeltaPrompt({ ...review(), round: 2, reviewedSha: SHA });
-    expect(text).toContain(`args "high ${SHA}..HEAD"`);
+    expect(text).toContain(`args "high ${SHA}..HEAD --include-pre-existing --include-nits"`);
     expect(text).toContain(`git diff ${SHA}..HEAD`);
   });
 
@@ -50,19 +50,19 @@ describe("rodadas 2 e 3 do revisor: o /code-review só no que mudou", () => {
   });
 
   it("rodada 1, e rodada sem sha revisado, rodam o /code-review no PR inteiro", () => {
-    expect(reviewerRoundPrompt(review())).toContain('args "high origin/main...HEAD"');
-    expect(reviewerDeltaPrompt({ ...review(), round: 2 })).toContain('args "high origin/main...HEAD"');
+    expect(reviewerRoundPrompt(review())).toContain('args "high origin/main...HEAD --include-pre-existing --include-nits"');
+    expect(reviewerDeltaPrompt({ ...review(), round: 2 })).toContain('args "high origin/main...HEAD --include-pre-existing --include-nits"');
   });
 
   it("rodada pedida pelo botão Rodar os agentes de novo manda a skill ler o PR inteiro, mesmo com sha revisado", () => {
     const text = reviewerDeltaPrompt({ ...review(), round: 4, reviewedSha: SHA, fullFleetRound: 4 });
-    expect(text).toContain('args "high origin/main...HEAD"');
+    expect(text).toContain('args "high origin/main...HEAD --include-pre-existing --include-nits"');
     expect(text).toContain("a skill lê o PR inteiro");
   });
 
   it("a rodada automática depois de uma pedida pelo botão volta a ler só o que mudou", () => {
     const text = reviewerDeltaPrompt({ ...review(), round: 3, reviewedSha: SHA, fullFleetRound: 2 });
-    expect(text).toContain(`args "high ${SHA}..HEAD"`);
+    expect(text).toContain(`args "high ${SHA}..HEAD --include-pre-existing --include-nits"`);
   });
 });
 
@@ -353,7 +353,7 @@ describe("prompt da análise de PR", () => {
 
   it("roda o /code-review com --fix no PR inteiro, contra a base da PR", async () => {
     const { analysisPrompt } = await import("./prompts.js");
-    expect(analysisPrompt(input)).toContain('args "high origin/dev...HEAD --fix"');
+    expect(analysisPrompt(input)).toContain('args "high origin/dev...HEAD --fix --include-pre-existing --include-nits"');
   });
 
   it("grava o relatório no próprio card depois do juiz e no fim", async () => {
@@ -550,7 +550,7 @@ describe("prompt da rodada nova da análise de PR", () => {
     const { analysisPrompt } = await import("./prompts.js");
     const text = analysisPrompt(round2);
     expect(text).toMatch(/^\[vibehub · análise de PR\] rodada 2 · PR #636/);
-    expect(text).toContain(`args "high ${SINCE_SHA}..HEAD --fix"`);
+    expect(text).toContain(`args "high ${SINCE_SHA}..HEAD --fix --include-pre-existing --include-nits"`);
     expect(text).toContain("troque o range por origin/dev...HEAD e tire o sinceSha do relatório");
     expect(text).toContain(`git rev-list --merges ${SINCE_SHA}..origin/feat-x`);
     expect(text).toContain(`git merge-base --is-ancestor ${SINCE_SHA} origin/feat-x`);
@@ -604,13 +604,20 @@ describe("revisão de PR pelo /code-review da Anthropic, com cada decisão em tr
 
   it("a análise roda o /code-review com --fix pela ferramenta Skill, sem a frota feita à mão", () => {
     const text = analysisPrompt(analysisInput);
-    expect(text).toContain('Rode a skill /code-review pela ferramenta Skill, com args "high origin/dev...HEAD --fix"');
+    expect(text).toContain('Rode a skill /code-review pela ferramenta Skill, com args "high origin/dev...HEAD --fix --include-pre-existing --include-nits"');
     expect(text).not.toContain("Workflow(");
   });
 
   it.each([
-    ["rodada 1", () => reviewerRoundPrompt(review()), "high origin/main...HEAD"],
-    ["rodada 2", () => reviewerDeltaPrompt({ ...review(), round: 2, reviewedSha: SHA }), `high ${SHA}..HEAD`],
+    ["o revisor", () => reviewerRoundPrompt(review()), 'args "high origin/main...HEAD --include-pre-existing --include-nits"'],
+    ["a análise", () => analysisPrompt(analysisInput), 'args "high origin/dev...HEAD --fix --include-pre-existing --include-nits"'],
+  ])("%s pede ao /code-review os bugs antigos e os itens menores, que a skill omite sem as opções", (_who, buildPrompt, args) => {
+    expect(buildPrompt()).toContain(args);
+  });
+
+  it.each([
+    ["rodada 1", () => reviewerRoundPrompt(review()), "high origin/main...HEAD --include-pre-existing --include-nits"],
+    ["rodada 2", () => reviewerDeltaPrompt({ ...review(), round: 2, reviewedSha: SHA }), `high ${SHA}..HEAD --include-pre-existing --include-nits`],
   ])("o revisor da %s roda o /code-review high só lendo, sem --fix", (_round, buildPrompt, args) => {
     const text = buildPrompt();
     expect(text).toContain("/code-review high");
