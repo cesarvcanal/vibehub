@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, onTestFinished, vi } from "vitest";
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
+import { promisify } from "node:util";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -33,6 +34,8 @@ const gitEnv = {
   ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_") && key !== "GH_TOKEN")),
   ...ISOLATED_GIT_CONFIG,
 };
+
+const execFileAsync = promisify(execFile);
 
 const shellIn = (cwd: string, script: string) => execFileSync("bash", ["-c", script], { cwd, encoding: "utf8", env: gitEnv });
 
@@ -74,7 +77,7 @@ async function runForReal(
   const path = await installFakeGh(worktree.root);
   const ghLog = join(worktree.root, "gh.log");
   await writeFile(ghLog, "");
-  const stdout = execFileSync("bash", ["-c", verify.buildVerifyScript("vibehub-runner", target, opts.timeoutMs)], {
+  const { stdout } = await execFileAsync("bash", ["-c", verify.buildVerifyScript("vibehub-runner", target, opts.timeoutMs)], {
     encoding: "utf8", env: { ...gitEnv, PATH: path, GH_LOG: ghLog, FAKE_CHECKS: opts.checks ?? "" },
   });
   return { result: verify.parseVerifyRun(stdout, target), ghCalls: await readFile(ghLog, "utf8"), stdout };
@@ -278,6 +281,28 @@ describe("buildVerifyScript executado de verdade (git e npm de verdade, gh falso
     const verify = await loadVerify();
     const target = { cardId: CARD_ID, cwd: "/work/x", token: TOKEN, prUrl: PR, sha: "a".repeat(40), base: "dev", ...over };
     expect(() => verify.buildVerifyScript("vibehub-runner", target)).toThrow();
+  });
+
+  it("servidor reiniciado no meio: o pedido novo do mesmo commit espera a verificação que já roda e lê o resultado dela, sem rodar outra", async () => {
+    const verify = await loadVerify();
+    const worktree = await createWorktree({
+      "verify:changed": "node -e \"require('fs').appendFileSync('../runs', 'run\\n'); setTimeout(() => {}, 1500)\"",
+    });
+    const runsFile = join(worktree.root, "runs");
+    const orphan = runForReal(verify, worktree);
+    await vi.waitFor(() => expect(existsSync(runsFile)).toBe(true), { timeout: 10_000 });
+    const afterRestart = await runForReal(verify, worktree);
+    expect(afterRestart.result).toMatchObject({ passed: true });
+    expect((await orphan).result).toMatchObject({ passed: true });
+    expect(await readFile(runsFile, "utf8")).toBe("run\n");
+  }, 30_000);
+
+  it("verificação do mesmo commit que já terminou não é reaproveitada: o pedido seguinte roda de novo", async () => {
+    const verify = await loadVerify();
+    const worktree = await createWorktree({ "verify:changed": "node -e \"require('fs').appendFileSync('../runs', 'run\\n'); process.exit(1)\"" });
+    expect((await runForReal(verify, worktree)).result).toMatchObject({ passed: false });
+    expect((await runForReal(verify, worktree)).result).toMatchObject({ passed: false });
+    expect(await readFile(join(worktree.root, "runs"), "utf8")).toBe("run\nrun\n");
   });
 
   it("script que morreu antes do fim (sem marcador): a verificação não rodou, não é vermelho de código", async () => {

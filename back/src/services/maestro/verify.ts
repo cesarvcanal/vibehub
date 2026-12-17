@@ -74,6 +74,19 @@ export function buildVerifyScript(containerName: string, target: VerifyTarget, t
   const body = [
     ...ghTokenPreamble(target.token),
     `cd ${shQuote(target.cwd)} || { echo "${MARKER} error"; exit 0; }`,
+    `export VIBEHUB_CARD_ID=${shQuote(target.cardId)}`,
+    ...cardTmpEnv(target.cardId).map(([name, value]) => `export ${name}=${shQuote(value)}`),
+    CREATE_CARD_TMPDIR.trim(),
+    `VERIFY_LOG=${shQuote(verifyLogPath(target.cardId, sha, base))}`,
+    `VERIFY_RESULT="$VERIFY_LOG.result"`,
+    `exec 9>"$VERIFY_LOG.lock"`,
+    `if ! flock -n 9; then`,
+    `  flock 9`,
+    `  if [ -f "$VERIFY_RESULT" ]; then cat "$VERIFY_RESULT"; rm -f "$VERIFY_RESULT"; exit 0; fi`,
+    `fi`,
+    `rm -f "$VERIFY_RESULT"`,
+    `(`,
+    `exec 9>&-`,
     `if ! ${onPinnedCommit}; then`,
     `  echo "${MARKER} off_commit $(git rev-parse HEAD 2>/dev/null)"; git status --porcelain --untracked-files=no 2>&1 | head -n 20; exit 0`,
     `fi`,
@@ -84,10 +97,6 @@ export function buildVerifyScript(containerName: string, target: VerifyTarget, t
     `  *) printf '%s\n' "$PACKAGE_ERROR"; echo "${MARKER} package_unreadable"; exit 0 ;;`,
     `esac`,
     testWorkerExports().trim(),
-    `export VIBEHUB_CARD_ID=${shQuote(target.cardId)}`,
-    ...cardTmpEnv(target.cardId).map(([name, value]) => `export ${name}=${shQuote(value)}`),
-    CREATE_CARD_TMPDIR.trim(),
-    `VERIFY_LOG=${shQuote(verifyLogPath(target.cardId, sha, base))}`,
     `VERIFY_START=$(date +%s)`,
     `env -u GH_TOKEN timeout -s KILL ${verifySeconds} npm run ${shQuote(VERIFY_SCRIPT_NAME)} -- ${shQuote(`origin/${base}`)} ` +
       `>"$VERIFY_LOG" 2>&1 </dev/null`,
@@ -107,6 +116,9 @@ export function buildVerifyScript(containerName: string, target: VerifyTarget, t
     `  ${KILLED_BY_TIMEOUT_EXIT_CODE}) echo "${MARKER} timeout $VERIFY_SECONDS" ;;`,
     `  *) echo "${MARKER} fail $VERIFY_CODE $VERIFY_SECONDS" ;;`,
     `esac`,
+    `) >"$VERIFY_RESULT.partial" 2>&1`,
+    `mv "$VERIFY_RESULT.partial" "$VERIFY_RESULT"`,
+    `cat "$VERIFY_RESULT"`,
   ];
   const delimiter = "VIBEHUB_VERIFY";
   return [`${containerScriptCommand(containerName, timeoutMs)} <<'${delimiter}'`, ...body, delimiter].join("\n");
