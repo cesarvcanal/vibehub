@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  ACCOUNT_USAGE_KEY,
+  cardSessionKey,
+  cardUsageKey,
+  isCardUsageKey,
   IMPLICIT_MODEL,
   implicitModelTitle,
   accountInUseName,
@@ -249,5 +253,15 @@ describe("cardNeedsOpen", () => {
     const paused = c({ openedAt: 10, pausedAt: 20, column: "paused" });
     expect(cardOpensInstantly(paused)).toBe(true);
     expect(cardNeedsOpen(paused)).toBe(true);
+  });
+});
+
+describe("isCardUsageKey", () => {
+  it.each([
+    ["o uso de um card", cardUsageKey("card-1"), true],
+    ["a sessão de um card", cardSessionKey("card-1"), false],
+    ["o uso de todas as contas", ACCOUNT_USAGE_KEY, false],
+  ])("%s", (_label, queryKey, expected) => {
+    expect(isCardUsageKey(queryKey)).toBe(expected);
   });
 });

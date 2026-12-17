@@ -95,9 +95,10 @@ export async function cardSdkRoutes(app: FastifyInstance): Promise<void> {
       // does when the panel comes back from a deploy: "e aí, como tá indo?") was SWALLOWED in that
       // gap. Everything sent before attach is kept and delivered to the driver, in order, as the
       // normal user turns they are.
-      const pendingFrames: string[] = [];
-      const bufferFrame = (raw: Buffer): void => { pendingFrames.push(raw.toString()); };
+      const pendingFrames: Array<{ raw: string; receivedAt: number }> = [];
+      const bufferFrame = (raw: Buffer): void => { pendingFrames.push({ raw: raw.toString(), receivedAt: Date.now() }); };
       socket.on("message", bufferFrame);
+      socket.send(JSON.stringify({ type: "server_clock", sentAt: Date.now() }));
       // The same gap, from the OTHER side: someone else's message sent while this tab sets up lands
       // in no replay (read too early) and in no relay (this socket is not attached yet). Heard from
       // here — before the replay read — and delivered after the attach (see `missedDuringSetup`).
@@ -285,11 +286,11 @@ export async function cardSdkRoutes(app: FastifyInstance): Promise<void> {
       // Setup is done: hand the frames buffered during it to the SAME funnel the live listener
       // uses — user messages become normal user turns (queued by the driver until it is ready).
       socket.off("message", bufferFrame);
-      for (const raw of pendingFrames) {
+      for (const { raw, receivedAt } of pendingFrames) {
         // A "digitando" from before the attach is stale by now: dropped on purpose (the front
         // renews it every few seconds while the person keeps typing).
         if (parseTypingFrame(raw) !== null) continue;
-        feed(raw);
+        feed(raw, receivedAt);
       }
       logger.info({ card: card.worktreeSlug, reattached: driverAlive, buffered: pendingFrames.length }, "sdk chat attached");
     },

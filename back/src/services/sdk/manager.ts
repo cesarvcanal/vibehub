@@ -9,6 +9,7 @@ import { HISTORY_REPLAY_LIMIT, appendHistory, appendHistoryReported, clearHistor
 import { clearInflightMarker, inflightPreview, writeInflightMarker, type InflightBackground, type InflightMarker } from "./inflight.js";
 import { forgetDriverKeys, noteDriverEventFor, onOutsideTurn } from "./mirror.js";
 import { dropOldest } from "./insertionOrder.js";
+import { asInstant } from "./fields.js";
 import { loadQuestionDrafts, saveQuestionDrafts, type StoredQuestionDraft } from "./questionDrafts.js";
 import { createLineReader } from "../../utils/lineReader.js";
 import { writeCardCatalog } from "./catalog.js";
@@ -23,7 +24,7 @@ import { readCardChanges, readCardFileDiff } from "../maestro/changes.js";
 import { mergeTaskEvent, taskSnapshot, toolResultEvent, type AgentTaskEvent, type RawTaskEvent, type RawToolResultEvent } from "./toolResult.js";
 import { isHarnessFiller } from "../chat/chat.js";
 import {
-  NOTE_CONVERSATION_CLEARED, appendStoppedTasksNotice, buildLateAnswerText, buildOrphanAnswerText, mergePeerAnswers, buildSupersedeText, interruptNote, normalizeSlashCommands, withBtwCommand, parseDriverLine, parseSdkClientFrame, parseTypingFrame, parseVoiceCallFrame, parseQueuedNoteFrame, parseQuestionDraftFrame, isEmptyQuestionDraft, parseWorkflowFeedFrame, parseDetailFrame, encodeControl,
+  NOTE_CONVERSATION_CLEARED, appendStoppedTasksNotice, buildLateAnswerText, buildOrphanAnswerText, mergePeerAnswers, buildSupersedeText, interruptNote, normalizeSlashCommands, withBtwCommand, parseDriverLine, parseSdkClientFrame, parseTypingFrame, parseVoiceCallFrame, parseQueuedNoteFrame, parseQuestionDraftFrame, isEmptyQuestionDraft, measureClockOffset, parseWorkflowFeedFrame, parseDetailFrame, encodeControl,
   type AccountAccessLossEvent, type BackgroundTaskInfo, type CatalogEvent, type DriverControl, type DriverEvent, type EffortAckEvent, type QuestionAnswerControl, type QuestionDraft, type RunningCommandAgentEvent, type StopHow, type UserQuestionItem,
   type WorkflowFeedEvent, type WorkflowFeedRequest, type DetailRequest, type ResultEvent,
 } from "./protocol.js";
@@ -403,6 +404,16 @@ export function resetSdkSessionsForTesting(): void {
 export function hasDriverSession(cardId: string): boolean {
   return liveDriverSession(cardId) !== null;
 }
+
+export const sdkManager = {
+  restoreAccountLogin(cardId: string): boolean {
+    const session = liveDriverSession(cardId);
+    if (session?.accountAccessLoss !== "login_failed") return false;
+    session.accountAccessLoss = null;
+    broadcast(session, { type: "login_restored" });
+    return true;
+  },
+};
 
 /** The card's LIVE driver, or null — never spawns one. */
 export function liveDriverSession(cardId: string): DriverSession | null {
@@ -861,12 +872,11 @@ function applyDriverEvent(session: DriverSession, event: DriverEvent): void {
     session.turnAccessLoss = accountAccessLoss;
   }
   if (accountAccessLoss || event.type === "usage_limited") session.accountRefusedTurn = true;
-  const succeededTurn = event.type === "result" && !event.isError && event.subtype !== "aborted";
-  const mainAgentCalledTool = event.type === "tool_use" && !event.parentToolUseId;
-  const modelAnsweredForAccount = succeededTurn || mainAgentCalledTool;
-  const accountAccessRestored = modelAnsweredForAccount && session.accountAccessLoss !== null;
+  const turnSucceeded = event.type === "result" && !event.isError && event.subtype !== "aborted";
+  const accountAnswered = event.type === "tool_use" || turnSucceeded;
+  const accountAccessRestored = accountAnswered && session.accountAccessLoss !== null;
   if (accountAccessRestored) session.accountAccessLoss = null;
-  if (succeededTurn) session.usageLimit = undefined;
+  if (turnSucceeded) session.usageLimit = undefined;
   if (event.type === "usage_limited") {
     const refusal = normalizeRateLimit(event.rateLimit);
     if (refusal?.status === "rejected") session.usageLimit = refusal.resetsAt === undefined ? {} : { resetsAt: refusal.resetsAt };
@@ -925,7 +935,7 @@ function applyDriverEvent(session: DriverSession, event: DriverEvent): void {
     // Before the marker and the dot: the new scheduled attempt keeps both as a turn in flight.
     noteApiOutcome(session, event);
     logFailedTurn(session, event);
-    noteAccountOutcome(session, succeededTurn);
+    noteAccountOutcome(session, turnSucceeded);
     session.accountRefusedTurn = false;
     session.turnAccessLoss = null;
     // The last turn in flight CLOSED: the durable marker comes off — unless work goes on in the
@@ -1966,8 +1976,8 @@ export function onAccountTurnOutcome(listener: AccountOutcomeListener): () => vo
   return () => { accountOutcomeListeners.delete(listener); };
 }
 
-function accountTurnOutcome(session: DriverSession, succeededTurn: boolean): AccountTurnOutcome | null {
-  if (succeededTurn) return { kind: "answered" };
+function accountTurnOutcome(session: DriverSession, turnSucceeded: boolean): AccountTurnOutcome | null {
+  if (turnSucceeded) return { kind: "answered" };
   if (!session.accountRefusedTurn) return null;
   if (session.usageLimit) {
     const renewsAt = session.usageLimit.resetsAt;
@@ -1977,8 +1987,8 @@ function accountTurnOutcome(session: DriverSession, succeededTurn: boolean): Acc
   return session.turnAccessLoss === "login_failed" ? { kind: "refused", reason: "login" } : null;
 }
 
-function noteAccountOutcome(session: DriverSession, succeededTurn: boolean): void {
-  const outcome = accountTurnOutcome(session, succeededTurn);
+function noteAccountOutcome(session: DriverSession, turnSucceeded: boolean): void {
+  const outcome = accountTurnOutcome(session, turnSucceeded);
   if (!outcome) return;
   for (const listener of accountOutcomeListeners) listener(session.cardId, outcome, session);
 }
@@ -2261,7 +2271,7 @@ export interface AttachOpts {
  */
 export function attachSocket(
   session: DriverSession, socket: WebSocket, origin?: MessageOrigin, opts: AttachOpts = {},
-): (raw: string) => void {
+): (raw: string, receivedAt: number) => void {
   // A socket that is no longer OPEN already fired (or is about to fire) its `close` — before the
   // listener below exists. Attached, it would never be detached: `sockets` never empties, the idle
   // stop never arms, `isCardChatInUse` vetoes the hibernation forever and the ping interval leaks.
@@ -2388,18 +2398,26 @@ export function attachSocket(
     if (byName.size === 0) session.draftLive.delete(id);
     return count;
   };
-  const noteDraft = (draft: QuestionDraft): void => {
+  const deviceClock: { offset: number | null } = { offset: null };
+  const draftAtOnServerClock = (draft: QuestionDraft, receivedAt: number): number | undefined => {
+    if (draft.at === undefined) return undefined;
+    const at = asInstant(draft.at + (deviceClock.offset ?? 0));
+    return at === undefined ? undefined : Math.min(at, receivedAt);
+  };
+  const noteDraft = (draft: QuestionDraft, receivedAt: number): void => {
     if (!origin || draft.id === "") return;
+    if (deviceClock.offset === null && draft.sentAt !== undefined) deviceClock.offset = measureClockOffset(draft.sentAt, receivedAt);
+    const at = draftAtOnServerClock(draft, receivedAt);
     const empty = isEmptyQuestionDraft(draft);
     let byName = session.questionDrafts.get(draft.id);
     const stored = byName?.get(origin.name);
     // THE NEWEST WINS: a tab that comes back with an older draft (the laptop after the phone)
     // does not erase what the person did elsewhere — it gets the new version back.
-    if (stored?.at !== undefined && draft.at !== undefined && draft.at < stored.at) {
+    if (stored?.at !== undefined && at !== undefined && at < stored.at) {
       sendFrame(socket, peerQuestionDraftFrame(draft.id, origin.name, stored));
       return;
     }
-    const next: StoredQuestionDraft = { picked: draft.picked, other: draft.other, ...(draft.at !== undefined ? { at: draft.at } : {}) };
+    const next: StoredQuestionDraft = { picked: draft.picked, other: draft.other, ...(at !== undefined ? { at } : {}) };
     if (empty) {
       if (draftedHere.delete(draft.id)) countLive(draft.id, origin.name, -1);
       if (!byName?.has(origin.name)) return;
@@ -2459,7 +2477,7 @@ export function attachSocket(
   /** The tail of this socket's held frames; null = nothing held, frames go straight through. */
   let held: Promise<void> | null = null;
 
-  const funnel = (text: string): void => {
+  const funnel = (text: string, receivedAt: number): void => {
     const typing = parseTypingFrame(text);
     if (typing !== null) {
       noteTyping(typing);
@@ -2477,7 +2495,7 @@ export function attachSocket(
     }
     const draft = parseQuestionDraftFrame(text);
     if (draft !== null) {
-      noteDraft(draft);
+      noteDraft(draft, receivedAt);
       return;
     }
     // A workflow subagent's feed: on demand, only for this tab — neither driver nor history.
@@ -2508,7 +2526,7 @@ export function attachSocket(
       if (held === next) held = null;
     });
   };
-  socket.on("message", (raw: Buffer) => funnel(raw.toString()));
+  socket.on("message", (raw: Buffer) => funnel(raw.toString(), Date.now()));
 
   const detach = (): void => {
     clearInterval(keepalive);

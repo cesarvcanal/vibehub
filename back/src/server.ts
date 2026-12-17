@@ -24,8 +24,9 @@ import { mcpRoutes } from "./routes/mcp.js";
 import { oauthRoutes } from "./routes/oauth.js";
 import { credentialsRoutes } from "./routes/credentials.js";
 import { cardSessionRoutes } from "./routes/cardSession.js";
+import { branchPrRoutes } from "./routes/branchPr.route.js";
 import { chatRoutes } from "./routes/chat.js";
-import { accountLoginRoutes } from "./routes/accountLogin.js";
+import { accountLoginRoutes } from "./routes/accountLogin.route.js";
 import { previewRoutes, installPreviewUpgrade } from "./routes/preview.js";
 import { trackSessionSockets } from "./auth/sessionSockets.js";
 import { cardSdkRoutes } from "./routes/cardSdk.js";
@@ -81,6 +82,7 @@ export async function buildServer() {
   await app.register(oauthRoutes);
   await app.register(credentialsRoutes);
   await app.register(cardSessionRoutes);
+  await app.register(branchPrRoutes);
   await app.register(chatRoutes);
   await app.register(accountLoginRoutes);
   await app.register(previewRoutes);

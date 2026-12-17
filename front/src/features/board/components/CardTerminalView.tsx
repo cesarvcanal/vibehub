@@ -42,7 +42,7 @@ import { PreviewChip, PreviewMenu } from "@/features/board/components/PreviewMen
 import { TerminalComposer } from "@/features/board/components/TerminalComposer";
 import { CardOutbox } from "@/features/board/components/CardOutbox";
 import { SdkQueueTray } from "@/features/board/components/SdkQueueTray";
-import { PrReviewBlocks } from "@/features/board/components/PrReviewBlock";
+import { PrReviewBlocks } from "@/features/review/components/PrReviewBlock.component";
 import { ReviewColumn } from "@/features/board/components/ReviewColumn";
 import { ReviewPanel } from "@/features/board/components/ReviewPanel";
 import { AnalysisPanel } from "@/features/board/components/AnalysisPanel";
@@ -257,8 +257,8 @@ export function CardTerminalView({
    * the navigation that just opened it.
    */
   const seenInList = React.useRef(false);
-  const goneRef = React.useRef({ onBack, onClose });
-  goneRef.current = { onBack, onClose };
+  const goneRef = React.useRef({ onBack, onClose, active });
+  goneRef.current = { onBack, onClose, active };
   const present = cards?.some((c) => c.id === cardId);
   React.useEffect(() => {
     if (present === undefined) return;
@@ -267,7 +267,7 @@ export function CardTerminalView({
       return;
     }
     if (!seenInList.current) return;
-    goneRef.current.onBack();
+    if (goneRef.current.active) goneRef.current.onBack();
     goneRef.current.onClose?.();
   }, [present]);
 

@@ -44,7 +44,8 @@ import { runVoiceAction } from "@/features/voice/api";
 import { AnswerActions } from "@/features/voice/AnswerActions";
 import { readAloud, readAloudError, setReadAloudErrorHandler } from "@/features/voice/readAloud";
 import { PlanUsageAlert, cardRateLimitsKey, useCardPlanUsage } from "@/features/board/components/PlanUsage";
-import { AccountLoginDialog, type LoginAccount } from "@/features/board/components/AccountLoginDialog";
+import { AccountLoginDialog } from "@/features/accounts/components/AccountLoginDialog.component";
+import type { LoginAccount } from "@/features/accounts/types/loginAccount.types";
 import { ContextMeter } from "@/features/board/components/ContextMeter";
 import { planAlert, planWindows } from "@/features/board/lib/planUsage";
 import { useAnalysisRereadOnLiveTool } from "@/features/board/lib/useCardAnalysis";
@@ -66,6 +67,7 @@ import {
   isEmptyDraft,
   peerDraftsOf,
   readPeerQuestionDraft,
+  readServerClockOffset,
   type PeerQuestionDrafts,
   type QuestionDraft,
 } from "@/features/board/lib/peerQuestionDraft";
@@ -443,6 +445,7 @@ export function SdkChatView({
       }
       socket = next;
       socketRef.current = next;
+      const serverClock: { offset: number | null } = { offset: null };
       next.onopen = () => {
         setStatus("open");
         setConnected(true);
@@ -475,8 +478,12 @@ export function SdkChatView({
           if (typeof parsed.name === "string" && typeof parsed.text === "string") announceQueuedRef.current?.(parsed.name, parsed.text);
           return;
         }
+        if (parsed.type === "server_clock") {
+          serverClock.offset = readServerClockOffset(parsed, Date.now());
+          return;
+        }
         if (parsed.type === "peer_question_draft") {
-          const peer = readPeerQuestionDraft(parsed);
+          const peer = readPeerQuestionDraft(parsed, serverClock.offset ?? 0);
           if (peer) setPeerDrafts((prev) => applyPeerQuestionDraft(prev, peer.id, peer.name, peer.draft));
           return;
         }
@@ -648,7 +655,7 @@ export function SdkChatView({
    */
   const draftSender = React.useMemo(
     () => createDraftSender((id, draft) => sendFrame({
-      type: "question_draft", id, picked: draft.picked, other: draft.other, ...(draft.at !== undefined ? { at: draft.at } : {}),
+      type: "question_draft", id, picked: draft.picked, other: draft.other, ...(draft.at !== undefined ? { at: draft.at, sentAt: Date.now() } : {}),
     })),
     [sendFrame],
   );

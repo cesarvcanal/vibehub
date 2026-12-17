@@ -191,7 +191,7 @@ Notes:
 { "type": "parse_error", "raw": "<the bad line>" }
 { "type": "workflow_progress", "runId": "…", "name": "…", "total": n, "done": n, "agents": [ … ], "at": ms, "finished": bool, "outcome"?: … } // = WorkflowRun (workflowProbe.ts)
 { "type": "workflow_feed", "runId": "…", "agentId": "…", "items": [ … ], "error"?: "invalid-id"|"no-session"|"probe-failed" } // only to the socket that asked
-{ "type": "login_restored" }                                                // first turn that works after login_failed
+{ "type": "login_restored" }                                                // the account answers again: see "login_failed" below
 ```
 
 ### Back → driver (stdin, `DriverControl`)
@@ -221,7 +221,7 @@ Four more frames are parsed separately and never reach the driver or the history
 
 ```jsonc
 { "type": "typing", "active": bool }                                          // parseTypingFrame
-{ "type": "question_draft", "id": "…", "picked": [["…"]], "other": ["…"], "at"?: ms } // parseQuestionDraftFrame
+{ "type": "question_draft", "id": "…", "picked": [["…"]], "other": ["…"], "at"?: ms, "sentAt"?: ms } // parseQuestionDraftFrame
 { "type": "workflow_feed", "runId": "…", "agentId": "…" }                      // parseWorkflowFeedFrame
 { "type": "detail", "req": "tool"|"agent"|"changes"|"file", "id"?: "…", "path"?: "…", "nonce"?: "…" } // parseDetailFrame
 ```
@@ -237,8 +237,19 @@ Frames only the back produces (typed in `manager.ts`, `history.ts` and `toolResu
 `protocol.ts`): `user_ack { cid }`, `user_nack { cid, reason: "driver-gone"|"history-write-failed" }`,
 `system_note { text, at }`, `user { text, at, from? }` and `message_edited { originalText, first?, at }`
 (relayed from another tab, and in the replay), `peer_typing { name, active }`,
-`peer_question_draft { id, name, picked, other }`, `voice_turn` (replay), and the answer to a
-`detail` request `{ type: "detail", req, id?, path?, nonce?, data?, error? }`.
+`peer_question_draft { id, name, picked, other, at?, away? }`, `server_clock { sentAt }` (the very first
+frame of the connection, before the replay), `voice_turn` (replay), and the answer to a `detail` request
+`{ type: "detail", req, id?, path?, nonce?, data?, error? }`.
+
+Question-draft times: `at` is when the person made the change; `sentAt` is the sender's clock when the
+frame left. Each side measures the other's clock offset once per connection (`receivedAt - sentAt`, taken
+as zero below `CLOCK_SKEW_TOLERANCE_MS`, which is network delay rather than a wrong clock) and converts
+every `at` of that connection with it before comparing. The back measures on the first `question_draft`
+carrying `sentAt`, against the time the frame reached the socket (a frame buffered during the setup keeps
+its own arrival time), and stores `at` on its own clock, never later than that arrival. The browser
+measures on `server_clock`, sent before the replay so a long history does not count as clock difference,
+and compares `peer_question_draft` times on its own clock. A tab or a back without these fields (from
+before them) compares the times as they came.
 
 Session state (`catalog`, `background_tasks`, `rate_limit`, `context_usage`, `login_failed`, the
 running compaction, subagent states, the latest `workflow_progress`) is never written to the history;
@@ -508,8 +519,14 @@ The driver signs in with the card profile's Claude subscription credentials, nev
   born with. If it changed, the stream is closed and the message opens a new CLI on the new sign-in,
   resuming the same session. Not with a turn in flight, and not with background tasks running
   unless the current CLI's login already failed.
-- `login_failed` (the CLI answered `authentication_failed`) is session state shown in the chat until
-  a turn works again (`login_restored`).
+- `login_failed` (the CLI answered `authentication_failed`: the OAuth stopped renewing, the token was
+  revoked) and `subscription_disabled` are session state, like the limit warning: resent to whoever
+  connects, never recorded. The chat shows them until the account answers again, which the back
+  (never the driver) announces with
+  `login_restored`: on the first tool call (main agent or subagent) or the first turn that ends
+  without error. `login_failed` alone is also cleared when the owner closes the login dialog and the
+  account's new login is accepted by the usage endpoint (`POST /api/accounts/:slug/login/confirm`);
+  a new login does not bring back subscription access, so `subscription_disabled` stays.
 
 ## Reasoning level (effort)
 

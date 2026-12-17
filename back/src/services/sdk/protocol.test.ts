@@ -16,6 +16,8 @@ import {
   parseSdkClientFrame,
   parseTypingFrame,
   parseQuestionDraftFrame,
+  measureClockOffset,
+  CLOCK_SKEW_TOLERANCE_MS,
   isEmptyQuestionDraft,
   QUESTION_DRAFT_MAX_TEXT,
   parseWorkflowFeedFrame,
@@ -743,6 +745,17 @@ describe("parseQuestionDraftFrame — o rascunho efêmero do cartão de pergunta
     expect(parseQuestionDraftFrame(`{"type":"question_draft","id":"q1","picked":[],"other":[],"at":-1}`)).not.toHaveProperty("at");
   });
 
+  it.each([
+    { case: "válida", sentAt: 6_000, expected: 6_000 },
+    { case: "zero", sentAt: 0, expected: undefined },
+    { case: "negativa", sentAt: -1e308, expected: undefined },
+    { case: "em texto", sentAt: "ontem", expected: undefined },
+  ])("lê a hora do envio só quando ela é válida: $case", ({ sentAt, expected }) => {
+    const raw = JSON.stringify({ type: "question_draft", id: "q1", picked: [], other: [], at: 5_000, sentAt });
+    expect(parseQuestionDraftFrame(raw)).toMatchObject({ at: 5_000 });
+    expect(parseQuestionDraftFrame(raw)?.sentAt).toBe(expected);
+  });
+
   it("não é rascunho: outro tipo, texto solto, JSON quebrado", () => {
     expect(parseQuestionDraftFrame(`{"type":"typing","active":true}`)).toBeNull();
     expect(parseQuestionDraftFrame("question_draft")).toBeNull();
@@ -762,6 +775,17 @@ describe("parseQuestionDraftFrame — o rascunho efêmero do cartão de pergunta
     expect(isEmptyQuestionDraft({ picked: [[], []], other: ["  ", ""] })).toBe(true);
     expect(isEmptyQuestionDraft({ picked: [["A"]], other: [""] })).toBe(false);
     expect(isEmptyQuestionDraft({ picked: [[]], other: ["x"] })).toBe(false);
+  });
+});
+
+describe("measureClockOffset — quanto o relógio do aparelho difere do de quem recebe", () => {
+  it.each([
+    { case: "relógios certos, com a demora da rede", sentAt: 10_000, receivedAt: 10_400, expected: 0 },
+    { case: "diferença dentro da tolerância", sentAt: 10_000, receivedAt: 10_000 + CLOCK_SKEW_TOLERANCE_MS - 1, expected: 0 },
+    { case: "relógio do aparelho uma hora adiantado", sentAt: 3_610_000, receivedAt: 10_000, expected: -3_600_000 },
+    { case: "relógio do aparelho uma hora atrasado", sentAt: 10_000, receivedAt: 3_610_000, expected: 3_600_000 },
+  ])("$case", ({ sentAt, receivedAt, expected }) => {
+    expect(measureClockOffset(sentAt, receivedAt)).toBe(expected);
   });
 });
 

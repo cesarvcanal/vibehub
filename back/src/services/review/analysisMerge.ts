@@ -2,7 +2,7 @@ import type { PublicUser } from "../../auth/users.js";
 import { getCard, updateCard, type Card, type CardPr } from "../board/registry.js";
 import { cardBranch } from "../board/workspace.js";
 import {
-  afterPrMerged, deliver, gateAtCommit, readPrState, readWorktreeHead, type DeliverOpts, type DeliverResult,
+  deliverService, deliver, gateAtCommit, readPrState, readWorktreeHead, type DeliverOpts, type DeliverResult,
 } from "../maestro/deliver.js";
 import { NO_VERIFY_SCRIPT_OUTPUT, type GateResult } from "../maestro/verify.js";
 import { isBusy } from "../maestro/maestro.js";
@@ -57,7 +57,7 @@ export async function syncAnalysisWithGithub(cardId: string): Promise<void> {
   const github = await readPrState(cardId, pr.url);
   if (github) prSeen.set(cardId, { headSha: github.headSha.toLowerCase(), state: github.state, at: Date.now() });
   if (github?.state !== "MERGED" || mergingCardIds.has(cardId)) return;
-  await afterPrMerged(cardId, pr.url, pr.base, pr.branch);
+  await deliverService.afterPrMerged(cardId, pr.url, pr.base, pr.branch);
   logger.info(
     { audit: true, action: "analysis.merged_outside", card: card.worktreeSlug, pr: pr.number, head: github.headSha },
     "analysed PR found merged on GitHub, outside the panel",

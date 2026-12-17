@@ -81,6 +81,12 @@ describe("MCP server instructions (the maestro persona)", () => {
     expect(description).toContain("never promise a fix");
   });
 
+  it("o card criado para corrigir um bug do vibehub corrige ali, sem relatar o mesmo bug como falha nova", () => {
+    expect(cardToolDescription("vibehub_report_platform_failure")).toMatch(
+      /Do NOT report[^.]*the vibehub problem YOUR card was created to fix[^.]*fix it here/,
+    );
+  });
+
   it("um push que a conta da pessoa não alcança é da tarefa, não o 403 esperado de todo push", () => {
     const description = cardToolDescription("vibehub_report_platform_failure");
     expect(description).not.toContain("the expected 403 of a plain git push");

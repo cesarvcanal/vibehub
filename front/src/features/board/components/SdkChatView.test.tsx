@@ -10,6 +10,7 @@ import { renderApp } from "@/test/render";
 import { MOBILE_QUERY } from "@/lib/useIsMobile";
 import type { SdkEvent, SdkRow } from "@/features/board/lib/sdkChat";
 import { resetLanguage, setLanguage } from "@/i18n";
+import { CLOCK_SKEW_TOLERANCE_MS } from "@/features/board/lib/peerQuestionDraft";
 import { resetReasoningTranslatorForTesting } from "@/features/board/lib/reasoningTranslation";
 import { get } from "@/lib/api";
 import { LinkifiedText, Markdown } from "@/features/board/components/ChatView";
@@ -794,7 +795,7 @@ describe("SdkChatView — perguntas com opções (AskUserQuestion)", () => {
       await userEvent.click(screen.getAllByRole("button", { name: "Mussa" })[0]!);
       await userEvent.type(screen.getAllByTestId("sdk-question-other")[1]!, "albert revisa");
       await waitFor(() =>
-        expect(drafts().at(-1)).toEqual({ type: "question_draft", id: "q_peer", picked: [["Mussa"], []], other: ["", "albert revisa"], at: expect.any(Number) }),
+        expect(drafts().at(-1)).toEqual({ type: "question_draft", id: "q_peer", picked: [["Mussa"], []], other: ["", "albert revisa"], at: expect.any(Number), sentAt: expect.any(Number) }),
       );
       expect(drafts().length).toBeLessThan("albert revisa".length + 1); // it is not one frame per keystroke
       expect(ws.sent.map((x) => JSON.parse(x)).some((f) => f.type === "question_answer")).toBe(false);
@@ -4482,6 +4483,75 @@ describe("SdkChatView — quem escreve e quem está digitando", () => {
       ws.deliver({ type: "peer_question_draft", id: "q_back", name: "operator", picked: [["Faixa de capacidade"], ["Avisa"]], other: ["", ""], at: 7_000 });
       expect(screen.getByRole("button", { name: "Faixa de capacidade" })).toHaveAttribute("aria-pressed", "true");
       expect(screen.getByRole("button", { name: "Avisa" })).toHaveAttribute("aria-pressed", "true");
+    });
+
+    describe("o relógio do servidor, medido na abertura da conexão", () => {
+      const FIXED_NOW_MS = 1_800_000_000_000;
+      const HOUR_MS = 60 * 60 * 1000;
+      const fromPhone = (at: number, extra: Record<string, unknown> = {}) =>
+        ({ type: "peer_question_draft" as const, id: "q_back", name: "operator", picked: [[], ["Avisa"]], other: ["", ""], at, ...extra });
+      const clicked = () => screen.getByRole("button", { name: "Tipo no cadastro" });
+      async function openCard(serverClockSentAt: number): Promise<FakeSocket> {
+        renderSdkChat();
+        const ws = await socket();
+        ws.accept();
+        ws.deliver({ type: "server_clock", sentAt: serverClockSentAt });
+        await signedIn();
+        ws.deliver({ type: "ready" });
+        ws.deliver(Q);
+        return ws;
+      }
+
+      afterEach(() => { vi.useRealTimers(); });
+
+      it("com o relógio deste computador atrasado, o rascunho feito antes em outro aparelho não desfaz o clique daqui", async () => {
+        vi.useFakeTimers({ toFake: ["Date"] });
+        vi.setSystemTime(FIXED_NOW_MS);
+        const ws = await openCard(FIXED_NOW_MS + HOUR_MS);
+        ws.deliver(fromPhone(FIXED_NOW_MS + HOUR_MS - 60_000, { away: true }));
+        await userEvent.click(clicked());
+        ws.deliver(fromPhone(FIXED_NOW_MS + HOUR_MS - 60_000));
+        expect(clicked()).toHaveAttribute("aria-pressed", "true");
+      });
+
+      it.each([
+        { case: "a demora da rede", arrivalDelayMs: 400 },
+        { case: "a chegada muito depois da abertura do chat", arrivalDelayMs: CLOCK_SKEW_TOLERANCE_MS + 3_000 },
+      ])("com os relógios certos, $case não faz a marcação de outro aparelho desfazer o clique feito depois aqui", async ({ arrivalDelayMs }) => {
+        vi.useFakeTimers({ toFake: ["Date"] });
+        vi.setSystemTime(FIXED_NOW_MS);
+        const ws = await openCard(FIXED_NOW_MS);
+        await userEvent.click(clicked());
+        vi.setSystemTime(FIXED_NOW_MS + arrivalDelayMs);
+        ws.deliver(fromPhone(FIXED_NOW_MS - 200));
+        expect(clicked()).toHaveAttribute("aria-pressed", "true");
+      });
+
+      it("a conexão que volta depois de cair não usa o relógio medido na conexão anterior", async () => {
+        const first = await openCard(Date.now() - HOUR_MS);
+        act(() => { first.readyState = 3; first.onclose?.(); });
+        await waitFor(() => expect(FakeSocket.instances.length).toBe(2), { timeout: RECONNECT_MAX_MS });
+        const second = FakeSocket.instances[1] as FakeSocket;
+        second.accept();
+        second.deliver(Q);
+        second.deliver({ type: "ready" });
+        await userEvent.click(clicked());
+        second.deliver(fromPhone(Date.now() - 60_000));
+        expect(clicked()).toHaveAttribute("aria-pressed", "true");
+      });
+    });
+
+    it("o rascunho sai com o horário do envio, para o servidor acertar o relógio deste aparelho", async () => {
+      renderSdkChat();
+      const ws = await socket();
+      ws.accept();
+      await signedIn();
+      ws.deliver({ type: "ready" });
+      ws.deliver(Q);
+      const before = Date.now();
+      await userEvent.click(screen.getByRole("button", { name: "Tipo no cadastro" }));
+      const sentDrafts = ws.sent.map((raw) => JSON.parse(raw)).filter((frame) => frame.type === "question_draft");
+      expect(sentDrafts.at(-1)?.sentAt).toBeGreaterThanOrEqual(before);
     });
 
     it("quem fechou a aba continua com as marcações na tela, mas não aparece como 'respondendo'", async () => {

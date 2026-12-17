@@ -1,7 +1,7 @@
 import { hostExecutor, shQuote, assertSafeRemotePath } from "../../runtime/host.js";
 import { config } from "../../config/env.js";
 import {
-  getCard, getCardWithProject, getProject, listCards, assertBranchName, listGithubConnections, recordCardPr, markCardPrMerged, type Card, type Project,
+  cardRegistry, getCard, getCardWithProject, getProject, listCards, assertBranchName, listGithubConnections, recordCardPr, markCardPrMerged, type Card, type Project,
 } from "../board/registry.js";
 import { cardWorkPaths, cardBranch, provisionMissingWorktree } from "../board/workspace.js";
 import { tokenFor } from "../github/client.js";
@@ -74,6 +74,8 @@ export type DeliverReason =
   | "no_verify_script"
   | "merge_queued";
 
+export type MergedBranchOutcome = "deleted" | "kept" | "failed";
+
 export interface DeliverResult {
   /** URL of the PR — present once (b) resolved one, whether or not it was later merged. */
   prUrl?: string;
@@ -88,12 +90,7 @@ export interface DeliverResult {
   locked?: true;
   /** Gate/git output when there is something to show (redacted, tail). */
   output?: string;
-  /**
-   * After a merge, what became of the card's branch on GitHub: `deleted` (the work is in the base
-   * now), `kept` (another open PR still comes from it, or it is the repo's default branch — deleting
-   * it would close that PR), or `failed` (the merge stands; the branch is just still there).
-   */
-  headBranch?: "deleted" | "kept" | "failed";
+  headBranch?: MergedBranchOutcome;
   alreadyMerged?: true;
   queuedSha?: string;
 }
@@ -135,15 +132,6 @@ function dockerBashScript(containerName: string, body: string[]): string {
   return ["set -e", `docker exec -i ${shQuote(containerName)} bash -s <<'${DELIM}'`, ...body, DELIM].join("\n");
 }
 
-/**
- * Bash line run right before the push: when `branch` no longer exists on the remote, drop the local
- * `origin/<branch>`. A merge deletes the card's branch on GitHub ({@link afterPrMerged}), but the
- * worktree keeps its remote-tracking ref at the old head; `--force-with-lease` leases against that
- * ref, finds nothing on the remote and refuses with "stale info" — so a card that goes on working
- * after its PR merged could never push again. `ls-remote --exit-code` answers 2 only for "no such
- * ref": a branch that still exists (even moved by someone else) keeps its ref and its lease, and a
- * network failure changes nothing (the push then fails as it would). PURE.
- */
 export function forgetDeletedRemoteBranch(branch: string): string {
   // The FULL ref: a bare name is a pattern matched against the END of every ref, so another branch
   // like `feature/<branch>` would answer "exists" and keep the stale ref.
@@ -716,56 +704,10 @@ export async function readPrInfo(cardId: string, ref: number | string): Promise<
 
 const oneLineOf = (s: string): string => s.replace(/\s+/g, " ").trim().slice(0, 200);
 
-/**
- * Deletes a MERGED PR's head branch on GitHub — the work is in the base now, and a branch left behind
- * is clutter nobody cleans. Two guards, in the script, against the moment it runs: the repo's default
- * branch is never deleted, and neither is a branch another OPEN PR still comes from (a card with a PR
- * to `dev` and another to `prod`: deleting it would close the second one). Emits
- * `__VIBEHUB_DELIVER__ branch deleted|kept`, or `__VIBEHUB_DELIVER__ error <stage>`. A branch that
- * is already gone (GitHub's own auto-delete) counts as deleted. PURE.
- */
-export function buildDeleteBranchScript(containerName: string, token: string, prUrl: string, branch: string): string {
-  const repo = parsePrUrl(prUrl)?.repo;
-  if (!repo) throw new Error(`not a GitHub PR url: ${prUrl}`);
-  const ref = shQuote(`repos/${repo}/git/refs/heads/${assertBranchName(branch)}`);
-  const body = [
-    ...ghTokenPreamble(token),
-    `DEF=$(gh repo view ${shQuote(repo)} --json defaultBranchRef --jq .defaultBranchRef.name 2>/dev/null)`,
-    // Without the default branch in hand the guard cannot be checked: nothing is deleted.
-    `if [ -z "$DEF" ]; then echo "${MARKER} error repo"; exit 0; fi`,
-    `if [ "$DEF" = ${shQuote(branch)} ]; then echo "${MARKER} branch kept"; exit 0; fi`,
-    `if ! OPEN=$(gh pr list --repo ${shQuote(repo)} --head ${shQuote(branch)} --state open --json number --jq length 2>&1); then`,
-    `  printf '%s\\n' "$OPEN"; echo "${MARKER} error list"; exit 0;`,
-    `fi`,
-    `if [ "$OPEN" != "0" ]; then echo "${MARKER} branch kept"; exit 0; fi`,
-    `if OUT=$(gh api -X DELETE ${ref} 2>&1); then echo "${MARKER} branch deleted"; exit 0; fi`,
-    `case "$OUT" in *"Reference does not exist"*) echo "${MARKER} branch deleted"; exit 0;; esac`,
-    `printf '%s\\n' "$OUT"; echo "${MARKER} error delete"`,
-  ];
-  return dockerBashScript(containerName, body);
-}
-
 /** Parses the branch deletion. PURE. */
-export function parseDeleteBranch(stdout: string): "deleted" | "kept" | "failed" {
-  const m = new RegExp(`${MARKER} branch (deleted|kept)\\b`).exec(stdout);
-  return m ? (m[1] as "deleted" | "kept") : "failed";
-}
-
-/**
- * Deletes a merged PR's head branch (see {@link buildDeleteBranchScript}), with the given connection
- * or the card's. Never throws: a branch that could not be deleted costs a log line, not the merge.
- */
-export async function deleteMergedBranch(
-  cardId: string, prUrl: string, branch: string, connectionId?: string,
-): Promise<"deleted" | "kept" | "failed"> {
-  const out = await runCardGhScript(
-    cardId, "delete the merged branch", (c) => buildDeleteBranchScript(c.container, c.token, prUrl, branch), connectionId,
-  );
-  if (!out) return "failed";
-  const result = parseDeleteBranch(out.stdout);
-  logger.info({ audit: true, action: "maestro.delete_branch", card: out.slug, branch, result }, "merged PR's branch");
-  if (result === "failed") logger.warn({ card: out.slug, branch, detail: cleanOutput(out.stdout) }, "could not delete the merged branch");
-  return result;
+export function parseDeleteBranch(stdout: string): MergedBranchOutcome {
+  const outcomeMatch = new RegExp(`${MARKER} branch (deleted|kept)\\b`).exec(stdout);
+  return outcomeMatch ? (outcomeMatch[1] as Exclude<MergedBranchOutcome, "failed">) : "failed";
 }
 
 /** A GitHub login: letters, digits and single hyphens, up to 39 characters. */
@@ -882,32 +824,76 @@ async function rememberPr(card: Card, prUrl: string, base: string, branch: strin
   }
 }
 
-/**
- * What follows ANY merge of a card's PR — the deliver's own, or one the PR review found on GitHub
- * (made by hand, outside the panel):
- *  - the card's PR is marked merged, so the chat stops offering a review of it and the review refuses
- *    to start one;
- *  - the PR's branch leaves GitHub ({@link deleteMergedBranch}: the work is in the base now) — but
- *    ONLY the branch vibehub itself made for the card (`card/<slug>`). A branch a person named (a
- *    card patched to work on `dev`, say) is somebody's long-lived branch, never deleted from here.
- * Best-effort like {@link rememberPr}: the merge is DONE, and a note about it that could not be
- * written must not turn it into a failure. Returns what became of the branch.
- */
-export async function afterPrMerged(
-  cardId: string, prUrl: string, base: string, branch: string, connectionId?: string,
-): Promise<"deleted" | "kept" | "failed"> {
-  const number = parsePrUrl(prUrl)?.number;
-  if (number !== undefined) {
+export const deliverService = {
+  buildDeleteBranchScript(
+    containerName: string, token: string, prUrl: string, branch: string, opts: { keepTargetOfOpenPr: boolean },
+  ): string {
+    const repo = parsePrUrl(prUrl)?.repo;
+    if (!repo) throw new Error(`not a GitHub PR url: ${prUrl}`);
+    const ref = shQuote(`repos/${repo}/git/refs/heads/${assertBranchName(branch)}`);
+    const keepTargetOfOpenPr = opts.keepTargetOfOpenPr ? [
+      `if ! OPEN_INTO=$(gh pr list --repo ${shQuote(repo)} --base ${shQuote(branch)} --state open --json number --jq length 2>&1); then`,
+      `  printf '%s\\n' "$OPEN_INTO"; echo "${MARKER} error list"; exit 0;`,
+      `fi`,
+      `if [ "$OPEN_INTO" != "0" ]; then echo "${MARKER} branch kept"; exit 0; fi`,
+    ] : [];
+    const body = [
+      ...ghTokenPreamble(token),
+      `DEF=$(gh repo view ${shQuote(repo)} --json defaultBranchRef --jq .defaultBranchRef.name 2>/dev/null)`,
+      `if [ -z "$DEF" ]; then echo "${MARKER} error repo"; exit 0; fi`,
+      `if [ "$DEF" = ${shQuote(branch)} ]; then echo "${MARKER} branch kept"; exit 0; fi`,
+      `if ! OPEN=$(gh pr list --repo ${shQuote(repo)} --head ${shQuote(branch)} --state open --json number --jq length 2>&1); then`,
+      `  printf '%s\\n' "$OPEN"; echo "${MARKER} error list"; exit 0;`,
+      `fi`,
+      `if [ "$OPEN" != "0" ]; then echo "${MARKER} branch kept"; exit 0; fi`,
+      ...keepTargetOfOpenPr,
+      `if OUT=$(gh api -X DELETE ${ref} 2>&1); then echo "${MARKER} branch deleted"; exit 0; fi`,
+      `case "$OUT" in *"Reference does not exist"*) echo "${MARKER} branch deleted"; exit 0;; esac`,
+      `printf '%s\\n' "$OUT"; echo "${MARKER} error delete"`,
+    ];
+    return dockerBashScript(containerName, body);
+  },
+
+  async deleteMergedBranch(
+    cardId: string, prUrl: string, branch: string, opts: { keepTargetOfOpenPr: boolean; connectionId?: string },
+  ): Promise<MergedBranchOutcome> {
+    const out = await runCardGhScript(
+      cardId, "delete the merged branch",
+      (runnerAccess) => deliverService.buildDeleteBranchScript(runnerAccess.container, runnerAccess.token, prUrl, branch, opts),
+      opts.connectionId,
+    );
+    if (!out) return "failed";
+    const result = parseDeleteBranch(out.stdout);
+    logger.info({ audit: true, action: "maestro.delete_branch", card: out.slug, branch, result }, "merged PR's branch");
+    if (result === "failed") logger.warn({ card: out.slug, branch, detail: cleanOutput(out.stdout) }, "could not delete the merged branch");
+    return result;
+  },
+
+  async markPrMergedOnCard(cardId: string, prUrl: string, base: string): Promise<void> {
+    const number = parsePrUrl(prUrl)?.number;
+    if (number === undefined) return;
     try {
       await markCardPrMerged(cardId, base, number, Date.now());
     } catch (err) {
       logger.warn({ card: cardId, detail: (err as Error).message }, "could not mark the PR as merged on the card");
     }
-  }
-  const card = await getCard(cardId);
-  if (!card || branch !== `card/${card.worktreeSlug}`) return "kept";
-  return await deleteMergedBranch(cardId, prUrl, branch, connectionId);
-}
+  },
+
+  async afterPrMerged(cardId: string, prUrl: string, base: string, branch: string, connectionId?: string): Promise<MergedBranchOutcome> {
+    await deliverService.markPrMergedOnCard(cardId, prUrl, base);
+    const card = await getCard(cardId);
+    if (!card || branch !== `card/${card.worktreeSlug}`) return "kept";
+    return await deliverService.deleteMergedBranch(cardId, prUrl, branch, { keepTargetOfOpenPr: false, connectionId });
+  },
+
+  async afterDeliveryMerged(card: Card, prUrl: string, base: string, branch: string, connectionId?: string): Promise<MergedBranchOutcome> {
+    if (card.pushBranch === undefined) return await deliverService.afterPrMerged(card.id, prUrl, base, branch, connectionId);
+    await deliverService.markPrMergedOnCard(card.id, prUrl, base);
+    const project = await getProject(card.projectId);
+    if (!project || (await cardRegistry.listBranchesInUse(project)).has(branch)) return "kept";
+    return await deliverService.deleteMergedBranch(card.id, prUrl, branch, { keepTargetOfOpenPr: true, connectionId });
+  },
+};
 
 const FAILED_DELIVER_REASONS: readonly DeliverReason[] = ["push_failed", "pr_failed", "merge_failed"];
 
@@ -1005,7 +991,7 @@ async function runDelivery(cardId: string, opts: DeliverOpts): Promise<DeliverRe
         { audit: true, action: "maestro.deliver", card: card.worktreeSlug, merged: true, mergeOnly, pin: expectedHead, by: opts.by },
         "merge-only deliver found the PR already merged at the reviewed commit",
       );
-      const headBranch = await afterPrMerged(card.id, resolvedPr.prUrl, target, source, opts.connectionId);
+      const headBranch = await deliverService.afterDeliveryMerged(card, resolvedPr.prUrl, target, source, opts.connectionId);
       return {
         prUrl: resolvedPr.prUrl, merged: true, reason: "merged", branch: target, cardBranch: source, ...lock, headBranch, alreadyMerged: true,
       };
@@ -1165,6 +1151,6 @@ async function runDelivery(cardId: string, opts: DeliverOpts): Promise<DeliverRe
   if (!merged) {
     return { prUrl, merged, reason: "merge_failed", branch: target, cardBranch: source, ...lock, output: cleanOutput(output) };
   }
-  const headBranch = await afterPrMerged(card.id, prUrl, target, source, opts.connectionId);
+  const headBranch = await deliverService.afterDeliveryMerged(card, prUrl, target, source, opts.connectionId);
   return { prUrl, merged, reason: "merged", branch: target, cardBranch: source, ...lock, headBranch };
 }
