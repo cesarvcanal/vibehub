@@ -86,7 +86,7 @@ export const verifyService = {
       `  WAIT_START=$(date +%s)`,
       `  flock 9`,
       `  if [ -f "$VERIFY_RESULT" ] && [ "$(stat -c %Y "$VERIFY_RESULT")" -ge "$WAIT_START" ]; then`,
-      `    cat "$VERIFY_RESULT"; rm -f "$VERIFY_RESULT"; exit 0`,
+      `    cat "$VERIFY_RESULT"; exit 0`,
       `  fi`,
       `fi`,
       `(`,

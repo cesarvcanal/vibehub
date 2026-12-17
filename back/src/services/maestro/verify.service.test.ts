@@ -8,6 +8,7 @@ import { dirname, join } from "node:path";
 import { CONTAINER_DEADLINE_MARGIN_MS } from "../../runtime/host.js";
 import { pathWithFakeDocker } from "../../testkit/fakeDocker.js";
 import { ISOLATED_GIT_CONFIG } from "../../testkit/isolatedGit.js";
+import { parseProcessList } from "../reaper/reaper.js";
 
 const runScript = vi.fn<(script: string, opts?: { timeoutMs?: number }) => Promise<{ stdout: string; stderr: string }>>();
 
@@ -101,10 +102,7 @@ async function holdVerifyLock(logPath: string): Promise<{ release: () => Promise
 }
 
 function listDescendantArgs(rootPid: number): string[] {
-  const rows = execFileSync("ps", ["-eo", "pid=,ppid=,args="], { encoding: "utf8" }).trim().split("\n")
-    .map((row) => row.trim().match(/^(\d+)\s+(\d+)\s+(.*)$/))
-    .filter((match): match is RegExpMatchArray => match !== null)
-    .map(([, pid, ppid, args]) => ({ pid: Number(pid), ppid: Number(ppid), args }));
+  const rows = parseProcessList(execFileSync("ps", ["-eo", "pid=,ppid=,etimes=,args="], { encoding: "utf8" }));
   const collectDescendants = (pids: Set<number>): Set<number> => {
     const grown = new Set([...pids, ...rows.filter((row) => pids.has(row.ppid)).map((row) => row.pid)]);
     return grown.size === pids.size ? grown : collectDescendants(grown);
@@ -115,7 +113,7 @@ function listDescendantArgs(rootPid: number): string[] {
 
 async function waitUntilScriptWaitsForLock(scriptPid: number | undefined): Promise<void> {
   if (scriptPid === undefined) throw new Error("the verification script did not start");
-  await vi.waitFor(() => expect(listDescendantArgs(scriptPid)).toContain("flock 9"), { timeout: 10_000 });
+  await vi.waitFor(() => expect(listDescendantArgs(scriptPid)).toContain("flock 9"), { timeout: 10_000, interval: 250 });
 }
 
 describe("buildVerifyScript executado de verdade (git e npm de verdade, gh falso)", () => {
@@ -322,46 +320,55 @@ describe("buildVerifyScript executado de verdade (git e npm de verdade, gh falso
     const countingVerify = "node -e \"require('fs').appendFileSync('../runs', 'run\\n'); process.exit(1)\"";
     const PASSED_RESULT = "__VIBEHUB_VERIFY__ pass 7\n";
 
-    it("o pedido novo espera a verificação que já roda e devolve o resultado dela, sem rodar outra", async () => {
+    async function startWhileOrphanRuns(opts: { staleResult?: true; timeoutMs?: (verify: Awaited<ReturnType<typeof loadVerify>>) => number } = {}) {
       const verify = await loadVerify();
       const worktree = await createWorktree({ "verify:changed": countingVerify });
-      const logPath = verify.verifyLogPath(CARD_ID, worktree.sha, "dev");
-      const orphan = await holdVerifyLock(logPath);
-      const afterRestart = await startForReal(verify, worktree);
+      const resultPath = `${verify.verifyLogPath(CARD_ID, worktree.sha, "dev")}.result`;
+      const orphan = await holdVerifyLock(verify.verifyLogPath(CARD_ID, worktree.sha, "dev"));
+      if (opts.staleResult) {
+        await writeFile(resultPath, PASSED_RESULT);
+        const longAgo = new Date(Date.now() - 60_000);
+        await utimes(resultPath, longAgo, longAgo);
+      }
+      const afterRestart = await startForReal(verify, worktree, { timeoutMs: opts.timeoutMs?.(verify) });
       await waitUntilScriptWaitsForLock(afterRestart.scriptPid);
-      await writeFile(`${logPath}.result`, PASSED_RESULT);
+      return { verify, worktree, orphan, afterRestart, resultPath, runsFile: join(worktree.root, "runs") };
+    }
+
+    it("o pedido novo espera a verificação que já roda e devolve o resultado dela, sem rodar outra", async () => {
+      const { orphan, afterRestart, resultPath, runsFile } = await startWhileOrphanRuns();
+      await writeFile(resultPath, PASSED_RESULT);
       await orphan.release();
       expect((await afterRestart.finished).result).toMatchObject({ passed: true });
-      expect(existsSync(join(worktree.root, "runs"))).toBe(false);
+      expect(existsSync(runsFile)).toBe(false);
     }, 30_000);
 
     it("resultado deixado antes da espera não vale: com a anterior morta sem resultado novo, roda de novo", async () => {
-      const verify = await loadVerify();
-      const worktree = await createWorktree({ "verify:changed": countingVerify });
-      const logPath = verify.verifyLogPath(CARD_ID, worktree.sha, "dev");
-      const orphan = await holdVerifyLock(logPath);
-      await writeFile(`${logPath}.result`, PASSED_RESULT);
-      const longAgo = new Date(Date.now() - 60_000);
-      await utimes(`${logPath}.result`, longAgo, longAgo);
-      const afterRestart = await startForReal(verify, worktree);
-      await waitUntilScriptWaitsForLock(afterRestart.scriptPid);
+      const { orphan, afterRestart, runsFile } = await startWhileOrphanRuns({ staleResult: true });
       await orphan.release();
       expect((await afterRestart.finished).result).toMatchObject({ passed: false });
-      expect(await readFile(join(worktree.root, "runs"), "utf8")).toBe("run\n");
+      expect(await readFile(runsFile, "utf8")).toBe("run\n");
     }, 30_000);
 
     it("a espera gasta o prazo: sem tempo para rodar depois dela, não roda e marca que não rodou", async () => {
-      const verify = await loadVerify();
-      const worktree = await createWorktree({ "verify:changed": countingVerify });
-      const logPath = verify.verifyLogPath(CARD_ID, worktree.sha, "dev");
-      const orphan = await holdVerifyLock(logPath);
-      const timeoutMs = CONTAINER_DEADLINE_MARGIN_MS + (verify.VERIFY_WRAP_UP_SECONDS + 2) * 1000;
-      const afterRestart = await startForReal(verify, worktree, { timeoutMs });
-      await waitUntilScriptWaitsForLock(afterRestart.scriptPid);
-      await new Promise((resolve) => setTimeout(resolve, 3_000));
+      const { orphan, afterRestart, runsFile } = await startWhileOrphanRuns({
+        timeoutMs: (verify) => CONTAINER_DEADLINE_MARGIN_MS + (verify.VERIFY_WRAP_UP_SECONDS + 1) * 1000,
+      });
+      await new Promise((resolve) => setTimeout(resolve, 1_200));
       await orphan.release();
       expect((await afterRestart.finished).result).toMatchObject({ passed: false, notRun: true });
-      expect(existsSync(join(worktree.root, "runs"))).toBe(false);
+      expect(existsSync(runsFile)).toBe(false);
+    }, 30_000);
+
+    it("dois pedidos esperando a mesma verificação: os dois devolvem o resultado dela, sem rodar outra", async () => {
+      const { verify, worktree, orphan, afterRestart, resultPath, runsFile } = await startWhileOrphanRuns();
+      const secondWaiter = await startForReal(verify, worktree);
+      await waitUntilScriptWaitsForLock(secondWaiter.scriptPid);
+      await writeFile(resultPath, PASSED_RESULT);
+      await orphan.release();
+      expect((await afterRestart.finished).result).toMatchObject({ passed: true });
+      expect((await secondWaiter.finished).result).toMatchObject({ passed: true });
+      expect(existsSync(runsFile)).toBe(false);
     }, 30_000);
   });
 
