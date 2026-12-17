@@ -1,65 +1,85 @@
 import { installCommandWrapperLines } from "./commandWrapper.script.js";
-import { TEST_WORKER_CAP } from "./testWorkers.script.js";
 
 export const NODE_WRAPPER_PATH = "/usr/local/sbin/node";
 export const REAL_NODE_PATH = "/usr/local/bin/node";
 export const TEST_QUEUE_DIR = "/tmp/vibehub-test-queue";
 export const TEST_QUEUE_SLOTS = 3;
 export const TEST_QUEUE_MAX_WAIT_S = 300;
+export const TEST_RUN_CPUS = 3;
+export const SKIP_TEST_QUEUE_EXPORT = "export VIBEHUB_TEST_SLOT=merge";
 const WRAPPER_MARKER = "VIBEHUB_NODE_WRAPPER";
 
 export function nodeWrapperSource(): string {
   const slots = Array.from({ length: TEST_QUEUE_SLOTS }, (_, index) => index + 1).join(" ");
-  return `#!/bin/sh
+  return `#!/bin/bash
 # ${WRAPPER_MARKER}
-NODE=${REAL_NODE_PATH}
-QUEUE=${TEST_QUEUE_DIR}
-MAX_WAIT=${TEST_QUEUE_MAX_WAIT_S}
-[ -z "\${VIBEHUB_TEST_SLOT:-}" ] || exec "$NODE" "$@"
-
-runner= capped= one_shot=
-for arg do
-  case "$runner:$arg" in
-    :--watch*) break ;;
-    :--test) runner=node ;;
-    :--test-concurrency*) capped=1 ;;
-    :-*) ;;
-    :vitest|:*/vitest|:*/vitest.mjs) runner=vitest ;;
-    :jest|:*/jest|:*/jest.js) runner=jest ;;
-    :*) break ;;
-    *:--watch|*:--watchAll|*:--help|*:-h|*:--version|*:-v) runner=; break ;;
-    vitest:watch|vitest:dev|vitest:list|vitest:init|vitest:-w|vitest:--ui) runner=; break ;;
-    vitest:run|vitest:--run) one_shot=1 ;;
-    jest:--maxWorkers*|jest:-w*|jest:-i|jest:--runInBand|node:--test-concurrency*) capped=1 ;;
-  esac
-done
-[ "$runner" != vitest ] || [ -n "$one_shot" ] || [ ! -t 0 ] || runner=
-[ -n "$runner" ] || exec "$NODE" "$@"
-
-case "$runner:$capped" in
-  jest:) set -- "$@" --maxWorkers=${TEST_WORKER_CAP} ;;
-  node:) set -- --test-concurrency=${TEST_WORKER_CAP} "$@" ;;
+case "\${VIBEHUB_TEST_SLOT#merge} $*" in
+  " "*vitest*|" "*jest*|" "*--test*) ;;
+  *) exec ${REAL_NODE_PATH} "$@" ;;
 esac
-mkdir -p "$QUEUE" 2>/dev/null
-{ [ -w "$QUEUE" ] && command -v flock >/dev/null; } || exec "$NODE" "$@"
 
-waited=0
-while :; do
-  for slot in ${slots}; do
-    exec 9>"$QUEUE/slot-$slot"
-    if flock -n 9; then
-      export VIBEHUB_TEST_SLOT="$slot"
-      exec "$NODE" "$@"
-    fi
+is_test_run() {
+  local arg runner= value_next= one_shot=
+  for arg; do
+    if [ -n "$value_next" ]; then value_next=; continue; fi
+    case "$runner:$arg" in
+      :--test) runner=node ;;
+      :--watch*|:-e|:-p|:-pe|:--eval|:--print) return 1 ;;
+      :-r|:--require|:--import|:--loader|:--experimental-loader|:-C|:--conditions) value_next=1 ;;
+      :--env-file|:--env-file-if-exists|:--input-type|:--title) value_next=1 ;;
+      :--test-concurrency|:--test-name-pattern|:--test-reporter|:--test-reporter-destination) value_next=1 ;;
+      :-*) ;;
+      :vitest|:*/vitest|:*/vitest.mjs) runner=vitest_command ;;
+      :jest|:*/jest|:*/jest.js) runner=jest ;;
+      :*) return 1 ;;
+      *:--watch|*:--watchAll|*:--help|*:-h|*:--version|*:-v) return 1 ;;
+      vitest_command:watch|vitest_command:dev|vitest_command:list|vitest_command:init) return 1 ;;
+      vitest*:-w|vitest*:--ui) return 1 ;;
+      vitest_command:run|vitest*:--run) runner=vitest; one_shot=1 ;;
+      vitest_command:*) runner=vitest ;;
+      jest:--listTests|jest:--showConfig|jest:--init|jest:--clearCache) return 1 ;;
+    esac
   done
-  [ "$waited" -gt 0 ] || echo "vibehub: ${TEST_QUEUE_SLOTS} rodadas de teste em andamento no runner; esperando vaga (até $MAX_WAIT s)" >&2
-  if [ "$waited" -ge "$MAX_WAIT" ]; then
+  case "$runner" in
+    vitest*) [ -n "$one_shot" ] || [ ! -t 0 ] ;;
+    *) [ -n "$runner" ] ;;
+  esac
+}
+
+take_slot() {
+  local slot waited=0
+  mkdir -p ${TEST_QUEUE_DIR} 2>/dev/null
+  command -v flock >/dev/null || return 1
+  while :; do
+    for slot in ${slots}; do
+      { exec 9>"${TEST_QUEUE_DIR}/slot-$slot"; } 2>/dev/null || return 1
+      if flock -n 9; then VIBEHUB_TEST_SLOT=$slot; return 0; fi
+    done
     exec 9>&-
-    exec "$NODE" "$@"
-  fi
-  sleep 1
-  waited=$((waited + 1))
-done
+    [ "$waited" -gt 0 ] || echo "vibehub: ${TEST_QUEUE_SLOTS} rodadas de teste em andamento no runner; esperando vaga (até ${TEST_QUEUE_MAX_WAIT_S} s)" >&2
+    [ "$waited" -lt ${TEST_QUEUE_MAX_WAIT_S} ] || return 1
+    sleep 2
+    waited=$((waited + 2))
+  done
+}
+
+limit_cpus() {
+  local total first
+  total=$(nproc) || return
+  [ "$total" -gt ${TEST_RUN_CPUS} ] || return
+  case "$VIBEHUB_TEST_SLOT" in
+    [0-9]*) first=$(((VIBEHUB_TEST_SLOT - 1) * ${TEST_RUN_CPUS})) ;;
+    *) first=$$ ;;
+  esac
+  taskset -cp "$(for offset in $(seq 0 ${TEST_RUN_CPUS - 1}); do printf '%s,' $(((first + offset) % total)); done | sed 's/,$//')" $$
+}
+
+if is_test_run "$@"; then
+  [ -n "$VIBEHUB_TEST_SLOT" ] || take_slot || VIBEHUB_TEST_SLOT=none
+  export VIBEHUB_TEST_SLOT
+  limit_cpus >/dev/null 2>&1
+fi
+exec ${REAL_NODE_PATH} "$@"
 `;
 }
 

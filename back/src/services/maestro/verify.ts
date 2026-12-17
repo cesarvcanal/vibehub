@@ -1,6 +1,7 @@
 import { CONTAINER_DEADLINE_MARGIN_MS, assertSafeRemotePath, containerScriptCommand, hostExecutor, shQuote } from "../../runtime/host.js";
 import { config } from "../../config/env.js";
-import { testWorkerExports } from "../../runtime/testWorkers.script.js";
+import { testWorkerExports } from "../../runtime/testWorkers.js";
+import { SKIP_TEST_QUEUE_EXPORT } from "../../runtime/testQueue.script.js";
 import { assertBranchName } from "../board/registry.js";
 import { CREATE_CARD_TMPDIR, cardTmpDir, cardTmpEnv } from "../board/cardTmp.js";
 import { CARD_ID_RE } from "../board/cardId.js";
@@ -84,6 +85,7 @@ export function buildVerifyScript(containerName: string, target: VerifyTarget, t
     `  *) printf '%s\n' "$PACKAGE_ERROR"; echo "${MARKER} package_unreadable"; exit 0 ;;`,
     `esac`,
     testWorkerExports().trim(),
+    SKIP_TEST_QUEUE_EXPORT,
     `export VIBEHUB_CARD_ID=${shQuote(target.cardId)}`,
     ...cardTmpEnv(target.cardId).map(([name, value]) => `export ${name}=${shQuote(value)}`),
     CREATE_CARD_TMPDIR.trim(),
