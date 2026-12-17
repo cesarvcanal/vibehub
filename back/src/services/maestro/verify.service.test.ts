@@ -22,7 +22,7 @@ async function loadVerify() {
     const actual = await vi.importActual<typeof import("../../runtime/host.js")>("../../runtime/host.js");
     return { ...actual, hostExecutor: () => ({ kind: "local", label: "test", runScript, ptyCommand: vi.fn() }) };
   });
-  return await import("./verify.js");
+  return await import("./verify.service.js");
 }
 
 beforeEach(() => {

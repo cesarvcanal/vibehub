@@ -1,4 +1,4 @@
-import { verifyCommandLine } from "../maestro/verify.js";
+import { verifyCommandLine } from "../maestro/verify.service.js";
 import { clipLine } from "../../utils/clipLine.js";
 import { defuseUltraWords } from "../../utils/ultraWords.js";
 import { PR_ANALYSIS_WORKFLOW_PATH } from "./analysisWorkflow.js";

@@ -11,7 +11,7 @@ import { cardLevel } from "../../auth/access.js";
 import { cardAccountSlug, getUserGit, linkedAccountSlug } from "../../auth/userGit.js";
 import { AsleepCardRefusal, sendToTerminal, SEND_READY_WAIT_MS } from "../maestro/maestro.js";
 import { deliverService, gateAtCommit, readPrApproval, readPrDiffUnchanged, readPrReviews, readPrState, setPrPeople } from "../maestro/deliver.js";
-import type { GateResult } from "../maestro/verify.js";
+import type { GateResult } from "../maestro/verify.service.js";
 import type { MessageOrigin } from "../chat/provenance.js";
 import { eventsAfter, onCardEvent, recordMessage, type CardEvent, type Severity } from "../events/cardEvents.js";
 import { logger } from "../../utils/logger.js";

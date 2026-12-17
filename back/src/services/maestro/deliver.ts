@@ -10,7 +10,7 @@ import { getUserGit } from "../../auth/userGit.js";
 import { getSettings } from "../settings/settings.js";
 import { redactSecrets } from "../../utils/redactSecrets.js";
 import { FULL_SHA_RE, cleanOutput, buildDecodeCommand, ghTokenPreamble } from "./runnerScript.js";
-import { verifyCommandLine, verifyCommit, type GateResult, type VerifyTarget } from "./verify.js";
+import { verifyCommandLine, verifyCommit, type GateResult, type VerifyTarget } from "./verify.service.js";
 import { activeReviewFor, activeReviewForPr } from "../review/store.js";
 import {
   validatePrDocs, canOpenPr, undocumentedOutput, type PrDocs, type CleanPrDocs,
