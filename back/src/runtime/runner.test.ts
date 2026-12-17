@@ -268,6 +268,10 @@ describe("buildSetupScript", () => {
     expect(lines.join("\n")).not.toContain("VIBEHUB_GH_SHIM");
   });
 
+  it("instala no runner novo a fila de rodadas de teste", () => {
+    expect(buildSetupScript(base)).toContain("VIBEHUB_NODE_WRAPPER");
+  });
+
   it("clears npm's leftover staging dir before installing Claude Code, and fails without a claude on PATH", () => {
     const lines = buildSetupScript(base).split("\n");
     const cleanup = lines.findIndex((l) => l.includes("@anthropic-ai/.claude-code-*"));

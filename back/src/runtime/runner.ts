@@ -6,6 +6,7 @@ import { logger } from "../utils/logger.js";
 import { installGhWrapperLines } from "../services/github/runnerIdentity.js";
 import { ATTACHMENT_PACKAGES } from "../services/attachments/runner.js";
 import { AFTER_COMPACT_REMINDER } from "./autoCompact.js";
+import { installNodeWrapperLines } from "./testQueue.script.js";
 
 /**
  * THE RUNNER — one container where every card's terminal lives. It is a plain Docker container
@@ -314,6 +315,7 @@ export function buildSetupScript(opts: {
     // in PATH, hands it the card's file on every call — for every process, not only a shell that
     // sources .bashrc (where a function-shim used to live, unseen by the native chat's Claude).
     ...installGhWrapperLines(),
+    ...installNodeWrapperLines(),
     "cat > /root/.claude/settings.json <<'VIBEHUB_SETTINGS'",
     settingsJson,
     "VIBEHUB_SETTINGS",

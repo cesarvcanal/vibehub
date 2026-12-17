@@ -44,6 +44,16 @@ defences below exist so that this class of leak never comes back.
    whole group at the deadline — bash and every `git` under it — before Node gives up. The tmux
    server, which detaches into a session of its own, is left out on purpose.
 
+5. **Test runs share the CPU** (`back/src/runtime/testWorkers.script.ts` and
+   `back/src/runtime/testQueue.script.ts`): each test run gets at most 2 workers, and at most 3 runs
+   execute at once across all cards. Vitest takes the worker cap from the session's environment; Jest
+   and `node --test` have no such variable, so `/usr/local/sbin/node` (ahead of the real `node` in
+   PATH) adds the flag when the command does not set its own. The same wrapper makes the fourth run
+   wait for a slot, for up to 5 minutes, and then lets it through. A slot is an `flock` held by the
+   run's own process, so the kernel frees it however the run ends. Watch mode never takes a slot. To
+   turn the queue off, replace the wrapper with a file of your own (vibehub never overwrites a file
+   without its marker) that runs `exec /usr/local/bin/node "$@"`.
+
 ## Zombies: the runner is born with `--init`
 
 The runner's command is `sleep infinity`, which never calls `wait()`: without a real init as
