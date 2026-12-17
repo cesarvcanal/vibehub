@@ -269,6 +269,16 @@ function hasProof(p: FindingProof | undefined): boolean {
   return !!p && PROOF_KINDS.has(p.kind) && typeof p.ref === "string" && p.ref.trim() !== "";
 }
 
+export const reviewModel = {
+  classifySubmittedSeverity(item: Pick<SubmittedFinding, "severity" | "scope" | "proof" | "file">): FindingSeverity {
+    const isOutsideActedOnByAi = item.scope === "outside" && (item.severity === "blocking" || item.severity === "improvement");
+    if (isOutsideActedOnByAi) return "question";
+    const blockingWithoutProof = item.severity === "blocking" && !hasProof(item.proof);
+    const improvementWithoutFile = item.severity === "improvement" && !item.file?.trim();
+    return blockingWithoutProof || improvementWithoutFile ? "suggestion" : item.severity;
+  },
+};
+
 /**
  * Turns what the reviewer's AI sent into new findings. Blocking without proof is downgraded to a
  * suggestion (the server guarantees it, not the prompt). From round 2 on the list is closed: a new
@@ -286,13 +296,7 @@ export function normalizeSubmittedFindings(input: SubmittedFinding[], round: num
           `(só o que a correção do autor introduziu): "${item.title}"`,
       );
     }
-    const isOutsideActedOnByAi = item.scope === "outside" && (item.severity === "blocking" || item.severity === "improvement");
-    const severity = isOutsideActedOnByAi ? "question"
-      : item.severity === "blocking" && !hasProof(item.proof) ? "suggestion"
-      // The improvement the AI applies on its own only counts when pinned to a file of the PR: without an
-      // anchor, nothing stops the author from "improving" outside the scope, and it becomes optional again (a person chooses).
-      : item.severity === "improvement" && !item.file?.trim() ? "suggestion"
-        : item.severity;
+    const severity = reviewModel.classifySubmittedSeverity(item);
     // Explicit allowlist: humanDecision, commit, authorReply and reviewerReply belong to the server/human/author
     // and can never come from the reviewer's AI (a question already "decided" would release ready without a human).
     const finding: Finding = {

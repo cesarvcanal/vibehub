@@ -245,6 +245,29 @@ describe("relatório da análise pela ferramenta do card", () => {
     expect(analysisVerdict(saved)).toBe("apt");
   });
 
+  it("done sobre o analysed da frota antiga fecha sem scope nem recomendação, que a frota antiga não pedia", async () => {
+    const { analysisCard, reportService, store } = await load();
+    const legacyDimensions = LEGACY_ANALYSIS_DIMENSIONS.map((key) => ({ key, status: "ran" as const }));
+    const legacyBlocking = { ...blockingFinding, dimension: "security" as const };
+    const legacySuggestion = { ...blockingFinding, id: "f2", severity: "suggestion" as const, dimension: "tests" as const };
+    await saveAnalysedBeforeDeploy(store, analysisCard.id, { dimensions: legacyDimensions, findings: [legacyBlocking, legacySuggestion] });
+    const done = await parseToolInput({
+      headSha: SHA, stage: "done", deliveredSha: DELIVERED_SHA, summary: "s", refutedCount: 2,
+      dimensions: legacyDimensions, findings: [{ ...legacyBlocking, status: "fixed", commit: "abc1234" }, legacySuggestion],
+    });
+    await reportService.recordAnalysisReport(analysisCard.id, done);
+    expect((await store.getAnalysis(analysisCard.id))!.stage).toBe("done");
+  });
+
+  it("done sobre o analysed atual sem scope nem recomendação continua recusado na entrada, com o campo que falta", async () => {
+    const unscopedSuggestion = { ...blockingFinding, severity: "suggestion" };
+    const done = parseToolInput({
+      headSha: SHA, stage: "done", deliveredSha: DELIVERED_SHA, summary: "s", refutedCount: 2,
+      dimensions: ANALYSIS_DIMENSIONS.map((key) => ({ key, status: "ran" })), findings: [unscopedSuggestion],
+    });
+    await expect(done).rejects.toThrow(/scope is required[\s\S]*recommendation is required/);
+  });
+
   it.each([
     ["analysed", { findings: [{ ...blockingFinding, dimension: "security", scope: "pr" }] }],
     ["fleet_unavailable", { unavailableReason: "CLI antigo", findings: [] }],

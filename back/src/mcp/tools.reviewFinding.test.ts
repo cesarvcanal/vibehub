@@ -5,6 +5,7 @@ import { reviewFinding } from "./tools.js";
 describe("reviewFinding — o achado chega explicado ou é recusado na porta da IA", () => {
   const base = { title: "cache sem teto", problem: "O mapa cresce sem limite.", fix: "Use um LRU.", scope: "pr" };
   const recommendation = { choice: "fix", reason: "O mapa cresce a cada pedido e derruba o servidor." };
+  const proof = { kind: "scenario", ref: "src/cache.ts:3" };
 
   it("sugestão e bloqueante sem 'fix', ou qualquer achado sem 'problem', são recusados", () => {
     expect(reviewFinding.safeParse({ ...base, severity: "suggestion", recommendation, fix: undefined }).success).toBe(false);
@@ -55,12 +56,12 @@ describe("reviewFinding — o achado chega explicado ou é recusado na porta da 
     ["dar F5 na tela", "A tela só mostra o pedido novo depois de apertar F5"],
     ["código de lote em maiúsculas", "Etiqueta do lote CFE2024 sai em branco"],
   ])("texto de quem usa o sistema não é confundido com código: %s", (_case, title) => {
-    expect(reviewFinding.safeParse({ ...base, severity: "blocking", title }).success).toBe(true);
+    expect(reviewFinding.safeParse({ ...base, severity: "blocking", proof, title }).success).toBe(true);
   });
 
   it("texto claro com número comum, hora e palavra com f e dígito no meio passa", () => {
     const finding = {
-      ...base, severity: "blocking",
+      ...base, severity: "blocking", proof,
       title: "A descrição do PR diz que 34 testes passaram, mas a tela de entrada de mercadoria não foi testada",
       problem: "Quem lê o PR às 10:24 acha que a tela foi conferida em 2026. O campo cpf2 e o arquivo f52a.ts não contam.",
     };
@@ -82,6 +83,8 @@ describe("reviewFinding — o achado chega explicado ou é recusado na porta da 
       ["suggestion sem recomendação", { ...base, severity: "suggestion" }, "recommendation"],
       ["question sem recomendação", { ...base, severity: "question", answerOptions: ["a", "b"] }, "recommendation"],
       ["achado fora do PR sem recomendação", outside, "recommendation"],
+      ["melhoria sem arquivo, que o servidor guarda como sugestão, sem recomendação", { ...base, severity: "improvement" }, "recommendation"],
+      ["bloqueante sem prova, que o servidor guarda como sugestão, sem recomendação", { ...base, severity: "blocking" }, "recommendation"],
       ["recomendação com código de commit", { ...base, severity: "suggestion", recommendation: { choice: "fix", reason: "Veja o e6cfac8da" } }, "reason"],
       ["recomendação com número de achado", { ...base, severity: "suggestion", recommendation: { choice: "fix", reason: "Igual ao f52" } }, "reason"],
       ["recomendação com motivo em branco", { ...base, severity: "suggestion", recommendation: { choice: "fix", reason: "  " } }, "reason"],
@@ -95,7 +98,7 @@ describe("reviewFinding — o achado chega explicado ou é recusado na porta da 
 
     it.each([
       ["bloqueante do PR sem recomendação", { ...base, severity: "blocking", proof: { kind: "rule", ref: "AGENTS.md §3" } }],
-      ["melhoria do PR sem recomendação", { ...base, severity: "improvement" }],
+      ["melhoria do PR com arquivo, sem recomendação", { ...base, severity: "improvement", file: "src/cache.ts" }],
       ["achado fora do PR com recomendação", { ...outside, recommendation: { choice: "leave", reason: "O código antigo não é do PR." } }],
       ["achado derrubado sem scope", { severity: "refuted", title: "x" }],
     ])("%s passa", (_case, finding) => {

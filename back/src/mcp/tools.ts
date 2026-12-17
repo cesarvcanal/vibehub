@@ -17,14 +17,14 @@ import { moveCards, AGENT_MOVABLE_COLUMNS, MOVE_BATCH_MAX } from "./cardMove.js"
 import {
   submitReviewerRound, submitAuthorResponse, reviewToolAnswer, readAuthorAnswerOutcome, listStandingFindingsForAuthor, readReviewsSinceAuthorAnswer, HEAD_SHA_RE,
 } from "../services/review/orchestrator.js";
-import { FINDING_RECOMMENDATIONS, FINDING_SCOPES, MAX_ROUNDS, cardsToConclude } from "../services/review/model.js";
+import { FINDING_RECOMMENDATIONS, FINDING_SCOPES, MAX_ROUNDS, cardsToConclude, reviewModel, type SubmittedFinding } from "../services/review/model.js";
 import { attachPrs } from "../services/review/attach.js";
 import { startReviewByAgent } from "../services/review/start.js";
 import { recordAnalysisReport } from "../services/review/analysisReport.js";
 import { requestAnalysisRound } from "../services/review/analysis.js";
 import {
   ANALYSIS_DIMENSIONS, ANALYSIS_SEVERITIES, ANALYSIS_STAGES, ANALYSIS_STEP_KINDS, DIMENSION_RUN_STATUSES, LEGACY_ANALYSIS_DIMENSIONS, RECHECK_OUTCOMES,
-  type AnalysisFinding, type AnalysisStepInput,
+  expectedDimensions, type AnalysisFinding, type AnalysisStepInput,
 } from "../services/review/analysisModel.js";
 import { recordAnalysisStep } from "../services/review/analysisTimeline.js";
 import { ok, fail } from "./toolResult.js";
@@ -80,18 +80,23 @@ const findingFields = {
 };
 
 function requireScopeAndRecommendation(
-  finding: { severity: string; scope?: string; recommendation?: { choice: string; reason: string } },
+  finding: Pick<SubmittedFinding, "severity" | "scope" | "proof" | "file" | "recommendation">,
   ctx: z.RefinementCtx,
+  findingPath: (string | number)[] = [],
 ): void {
   if (finding.severity === "refuted") return;
   if (!finding.scope) {
-    ctx.addIssue({ code: "custom", path: ["scope"], message: "scope is required: pr (inside what the PR changed) or outside (old code or elsewhere)" });
+    ctx.addIssue({
+      code: "custom", path: [...findingPath, "scope"], message: "scope is required: pr (inside what the PR changed) or outside (old code or elsewhere)",
+    });
   }
-  const needsRecommendation = finding.severity === "question" || finding.severity === "suggestion" || finding.scope === "outside";
+  const storedSeverity = reviewModel.classifySubmittedSeverity(finding);
+  const needsRecommendation = storedSeverity === "question" || storedSeverity === "suggestion";
   if (needsRecommendation && !finding.recommendation) {
     ctx.addIssue({
-      code: "custom", path: ["recommendation"],
-      message: "recommendation is required for question, suggestion and every outside finding: { choice: fix | leave, reason }",
+      code: "custom", path: [...findingPath, "recommendation"],
+      message: "recommendation is required for question, suggestion, every outside finding, a blocking without proof and an improvement " +
+        "without file (the server stores those two as suggestions): { choice: fix | leave, reason }",
     });
   }
 }
@@ -197,7 +202,6 @@ export const analysisFinding = z.discriminatedUnion("status", [
   }),
 ]).superRefine((finding, ctx) => {
   requireExplainedFinding(finding, ctx);
-  requireScopeAndRecommendation(finding, ctx);
   requirePlainFindingText(finding, ctx);
   if (finding.status === "fixed" && !readFixedBy(finding)) {
     ctx.addIssue({ code: "custom", path: ["commit"], message: FIXED_WITHOUT_ONE_FIX });
@@ -256,6 +260,10 @@ export const analysisReportInput = analysisReportFields.superRefine((report, ctx
   }
   if (report.stage === "done" && !report.deliveredSha) {
     ctx.addIssue({ code: "custom", path: ["deliveredSha"], message: "done needs deliveredSha: git rev-parse HEAD after your last vibehub_deliver" });
+  }
+  const recordedByLegacyFleet = expectedDimensions(report) === LEGACY_ANALYSIS_DIMENSIONS;
+  if (!recordedByLegacyFleet) {
+    report.findings.forEach((finding, index) => requireScopeAndRecommendation(finding, ctx, ["findings", index]));
   }
   const findingIds = report.findings.map((finding) => finding.id);
   const repeatedIds = findingIds.filter((id, index) => findingIds.indexOf(id) !== index);
