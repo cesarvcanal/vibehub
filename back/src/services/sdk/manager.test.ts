@@ -3501,6 +3501,30 @@ describe.each([
     expect(loggedLines.filter((logged) => logged.message === "agent turn ended with an error")).toHaveLength(1);
   });
 
+  it("perda de acesso de um ajudante depois do fim do turno não é cobrada do turno que o próprio CLI abre em seguida", () => {
+    const outcomes: AccountTurnOutcome[] = [];
+    onTestFinished(onAccountTurnOutcome((_cardId, outcome) => outcomes.push(outcome)));
+    const session = ensure();
+    sendAgentTurn(session, "primeiro", { kind: "agent", name: "maestro" } as never);
+    spawned[0]!.stdout.emit("data", line({ type: "result", subtype: "success", isError: false, sessionId: "s1" }));
+    spawned[0]!.stdout.emit("data", line({ type: accessLossType, parentToolUseId: "task-sub" }));
+
+    spawned[0]!.stdout.emit("data", line({ type: "assistant_text", text: "a tarefa terminou" }));
+    spawned[0]!.stdout.emit("data", line(mainAgentToolUse));
+    spawned[0]!.stdout.emit("data", line(abortedResult));
+    expect(outcomes).toEqual([{ kind: "answered" }]);
+  });
+
+  it("perda de acesso de um ajudante no meio de um turno continua recusando esse turno", () => {
+    const outcomes: AccountTurnOutcome[] = [];
+    onTestFinished(onAccountTurnOutcome((_cardId, outcome) => outcomes.push(outcome)));
+    const session = ensure();
+    sendAgentTurn(session, "primeiro", { kind: "agent", name: "maestro" } as never);
+    spawned[0]!.stdout.emit("data", line({ type: accessLossType, parentToolUseId: "task-sub" }));
+    spawned[0]!.stdout.emit("data", line(failedResult));
+    expect(outcomes).toEqual([{ kind: "refused", reason: refusalReason }]);
+  });
+
   it("turno que o próprio CLI abriu e foi recusado continua recusado se a pessoa manda mensagem logo depois", () => {
     const outcomes: AccountTurnOutcome[] = [];
     onTestFinished(onAccountTurnOutcome((_cardId, outcome) => outcomes.push(outcome)));

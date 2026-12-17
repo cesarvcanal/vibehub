@@ -867,11 +867,12 @@ function applyDriverEvent(session: DriverSession, event: DriverEvent): void {
     maybeScheduleIdleStop(session);
   }
   const accountAccessLoss = event.type === "login_failed" || event.type === "subscription_disabled" ? event.type : null;
-  if (accountAccessLoss) {
-    session.accountAccessLoss = accountAccessLoss;
-    session.turnAccessLoss = accountAccessLoss;
-  }
-  if (accountAccessLoss || event.type === "usage_limited") session.accountRefusedTurn = true;
+  if (accountAccessLoss) session.accountAccessLoss = accountAccessLoss;
+  const lostByHelper = (event.type === "login_failed" || event.type === "subscription_disabled") && event.parentToolUseId !== undefined;
+  const helperLostAccessBetweenTurns = lostByHelper && !isTurnInFlight(session);
+  const turnRefusedByAccess = accountAccessLoss !== null && !helperLostAccessBetweenTurns;
+  if (turnRefusedByAccess) session.turnAccessLoss = accountAccessLoss;
+  if (turnRefusedByAccess || event.type === "usage_limited") session.accountRefusedTurn = true;
   const turnSucceeded = event.type === "result" && !event.isError && event.subtype !== "aborted";
   const accountAnswered = event.type === "tool_use" || turnSucceeded;
   const accountAccessRestored = accountAnswered && session.accountAccessLoss !== null;

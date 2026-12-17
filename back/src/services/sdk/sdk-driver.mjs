@@ -1269,15 +1269,16 @@ async function runStream() {
         // session to a point that is not its own. Only the main agent moves the fork point.
         const parent = remapForkedParentToolUseId(msg);
         if (msg.uuid && parent === null) lastAssistantUuid = msg.uuid;
+        const refusedHelper = parent === null ? {} : { parentToolUseId: parent };
         if (msg.error === "authentication_failed") {
           // The CLI's own words still go to the conversation below; this is what tells the screen it is the ACCOUNT.
           streamSignInRefused = true;
-          emit({ type: "login_failed" });
+          emit({ type: "login_failed", ...refusedHelper });
         }
         // external: SDK 0.3.300 SDKAssistantMessageError lists "oauth_org_not_allowed"; CLI 2.1.332 sends it when the account's organization disabled subscription access to Claude Code.
         if (msg.error === "oauth_org_not_allowed") {
           streamSignInRefused = true;
-          emit({ type: "subscription_disabled" });
+          emit({ type: "subscription_disabled", ...refusedHelper });
         }
         // external: CLI 0.3.300 binary: api_error_params.rate_limit_info "says which and when it resets" on a usage-limit refusal.
         if (msg.error === "rate_limit" && parent === null) {
