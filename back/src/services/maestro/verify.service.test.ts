@@ -77,7 +77,7 @@ async function runForReal(
   const path = await installFakeGh(worktree.root);
   const ghLog = join(worktree.root, "gh.log");
   await writeFile(ghLog, "");
-  const { stdout } = await execFileAsync("bash", ["-c", verify.buildVerifyScript("vibehub-runner", target, opts.timeoutMs)], {
+  const { stdout } = await execFileAsync("bash", ["-c", verify.verifyService.buildVerifyScript("vibehub-runner", target, opts.timeoutMs)], {
     encoding: "utf8", env: { ...gitEnv, PATH: path, GH_LOG: ghLog, FAKE_CHECKS: opts.checks ?? "" },
   });
   return { result: verify.parseVerifyRun(stdout, target), ghCalls: await readFile(ghLog, "utf8"), stdout };
@@ -242,7 +242,7 @@ describe("buildVerifyScript executado de verdade (git e npm de verdade, gh falso
     const verify = await loadVerify();
     const worktree = await createWorktree({ "verify:changed": "nice; exit 1" });
     const callerNiceness = execFileSync("nice", { encoding: "utf8" }).trim();
-    const script = verify.buildVerifyScript("vibehub-runner", { cardId: CARD_ID, cwd: "/work/x", token: TOKEN, prUrl: PR, sha: "a".repeat(40), base: "dev" });
+    const script = verify.verifyService.buildVerifyScript("vibehub-runner", { cardId: CARD_ID, cwd: "/work/x", token: TOKEN, prUrl: PR, sha: "a".repeat(40), base: "dev" });
     expect(script).not.toMatch(/\bnice\b/);
     expect((await runForReal(verify, worktree)).result.output).toMatch(new RegExp(`^${callerNiceness}$`, "m"));
   });
@@ -267,7 +267,7 @@ describe("buildVerifyScript executado de verdade (git e npm de verdade, gh falso
 
   it("o token vai pelo stdin do script, nunca na linha do docker exec", async () => {
     const verify = await loadVerify();
-    const script = verify.buildVerifyScript("vibehub-runner", { cardId: CARD_ID, cwd: "/work/x", token: TOKEN, prUrl: PR, sha: "a".repeat(40), base: "dev" });
+    const script = verify.verifyService.buildVerifyScript("vibehub-runner", { cardId: CARD_ID, cwd: "/work/x", token: TOKEN, prUrl: PR, sha: "a".repeat(40), base: "dev" });
     const dockerLine = script.split("\n").find((line) => line.includes("docker exec")) ?? "";
     expect(dockerLine).toContain("timeout -s KILL");
     expect(dockerLine).not.toContain(TOKEN);
@@ -280,7 +280,7 @@ describe("buildVerifyScript executado de verdade (git e npm de verdade, gh falso
   ])("entrada inválida (%s) é recusada antes de montar o script", async (_case, over) => {
     const verify = await loadVerify();
     const target = { cardId: CARD_ID, cwd: "/work/x", token: TOKEN, prUrl: PR, sha: "a".repeat(40), base: "dev", ...over };
-    expect(() => verify.buildVerifyScript("vibehub-runner", target)).toThrow();
+    expect(() => verify.verifyService.buildVerifyScript("vibehub-runner", target)).toThrow();
   });
 
   it("servidor reiniciado no meio: o pedido novo do mesmo commit espera a verificação que já roda e lê o resultado dela, sem rodar outra", async () => {
