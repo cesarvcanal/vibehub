@@ -245,11 +245,13 @@ const wholePrRange = (base: string): string => `origin/${base}...HEAD`;
 const codeReviewRange = (base: string, sinceSha: string | undefined): string => (sinceSha ? `${sinceSha}..HEAD` : wholePrRange(base));
 
 const CODE_REVIEW_OUTPUT =
-  "   A saída é uma lista numerada: cada item com arquivo:linha, o defeito, Fix: e Failure scenario:; os menores começam " +
-  "com Nit. Cada item vira um finding: o defeito no problem, em palavras de quem usa o sistema; o Fix da skill vira o fix " +
-  "em palavras de quem usa o sistema (o que a IA vai fazer); o Failure scenario vai no proof, kind \"scenario\" " +
-  "(ref = arquivo:linha), e o proof.detail leva o cenário e o Fix da skill na íntegra (o detalhe técnico). No que o PR " +
-  "mudou, o Nit é improvement. Confira cada item no código antes de levar: o que não se confirma não entra.";
+  "   A skill devolve os itens que achou (o formato pode variar, por exemplo uma lista em JSON com file, line, summary e " +
+  "failure_scenario) e diz o que corrigiu e o que pulou, e por quê. Cada item vira um finding: file e line nos campos " +
+  "file e line; o defeito (summary) no problem, em palavras de quem usa o sistema; o cenário de falha no proof, kind " +
+  "\"scenario\" (ref = arquivo:linha), com o texto técnico na íntegra em proof.detail. O fix é você quem escreve, em " +
+  "palavras de quem usa o sistema: o que a correção mudou, no que a skill aplicou, ou o que mudaria, no que ela pulou e " +
+  "no que está fora do PR. Item menor (de qualidade, não bug) no que o PR mudou é improvement. Confira cada item no " +
+  "código antes de levar: o que não se confirma não entra.";
 
 const UNDO_SNIPPET =
   "com a ferramenta Edit, devolvendo o texto original de git show HEAD:<arquivo>, e confira com git diff <arquivo> que o pedaço sumiu";
@@ -804,7 +806,7 @@ export function analysisPrompt(a: AnalysisInput): string {
       "fim diz o que corrigiu e o que pulou, e por quê.",
     CODE_REVIEW_OUTPUT,
     "   Aqui, cada finding leva id (f1, f2… na ordem da lista) e dimension \"codeReview\". Tudo o que a skill aplicou no que o " +
-      "PR mudou é blocking (bug) ou improvement (Nit, qualidade) e fecha como fixed com o commit (passo 5). O que ela pulou " +
+      "PR mudou é blocking (bug) ou improvement (item menor, de qualidade) e fecha como fixed com o commit (passo 5). O que ela pulou " +
       "(ela diz no fim, com o motivo) é question ou suggestion, open, sem aplicar, " +
       "com o motivo dela em palavras de quem usa o sistema no problem; o técnico em proof.detail.",
     "   Item fora do que o PR acrescentou ou alterou é scope \"outside\"; o resto, scope \"pr\". Se o --fix mexeu num achado " +

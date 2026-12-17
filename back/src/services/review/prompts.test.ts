@@ -622,9 +622,12 @@ describe("revisão de PR pelo /code-review da Anthropic, com cada decisão em tr
   it.each([
     ["a análise", () => analysisPrompt(analysisInput)],
     ["o revisor", () => reviewerRoundPrompt(review())],
-  ])("%s leva cada item da lista do /code-review para um finding, com o cenário de falha e o Fix da skill na prova", (_who, buildPrompt) => {
+  ])("%s leva cada item do /code-review para um finding pelos campos, sem depender de um formato de saída", (_who, buildPrompt) => {
     const text = buildPrompt();
-    expect(text).toMatch(/o Failure scenario vai no proof, kind "scenario" \(ref = arquivo:linha\), e o proof\.detail leva o cenário e o Fix da skill na íntegra/);
+    expect(text).toContain("file e line nos campos file e line; o defeito (summary) no problem, em palavras de quem usa o sistema");
+    expect(text).toContain('o cenário de falha no proof, kind "scenario" (ref = arquivo:linha), com o texto técnico na íntegra em proof.detail');
+    expect(text).toMatch(/O fix é você quem escreve, em palavras de quem usa o sistema: o que a correção mudou, no que a skill aplicou, ou o que mudaria, no que ela pulou e no que está fora do PR/);
+    expect(text).not.toMatch(/Fix:|Failure scenario|\bNit\b|Fix da skill/);
   });
 
   it("o achado fora do PR que o --fix corrigiu é desfeito antes do commit e vira pergunta com a recomendação", () => {
@@ -690,14 +693,13 @@ describe("revisão de PR: o que foi aplicado, o que espera uma pessoa e como des
 
   it("na análise, o que a skill aplicou no PR vai como corrigido, o que ela pulou espera uma pessoa sem ser aplicado, e o de fora é desfeito", () => {
     const text = analysisPrompt(analysisInput);
-    expect(text).toMatch(/Tudo o que a skill aplicou no que o PR mudou é blocking \(bug\) ou improvement \(Nit, qualidade\) e fecha como fixed com o commit/);
+    expect(text).toMatch(/Tudo o que a skill aplicou no que o PR mudou é blocking \(bug\) ou improvement \(item menor, de qualidade\) e fecha como fixed com o commit/);
     expect(text).toMatch(/O que ela pulou[^\n]*é question ou suggestion, open, sem aplicar/);
     expect(text).toContain("Nada aplicado fica open");
-    expect(text).not.toContain("o Nit vira suggestion");
   });
 
-  it("o Nit do /code-review no que o PR mudou é melhoria, não sugestão", () => {
-    expect(reviewerRoundPrompt(review())).toMatch(/o Nit é improvement/);
+  it("o item menor do /code-review no que o PR mudou é melhoria, não sugestão", () => {
+    expect(reviewerRoundPrompt(review())).toContain("Item menor (de qualidade, não bug) no que o PR mudou é improvement");
   });
 
   it("a sugestão aprovada só recebe a ordem de fazer exatamente o fix: sem a liberdade de decidir como resolver", () => {
@@ -717,7 +719,7 @@ describe("revisão de PR: o que foi aplicado, o que espera uma pessoa e como des
   it("a análise escreve o achado em palavras de quem usa o sistema, com o detalhe técnico da skill na prova", () => {
     const text = analysisPrompt(analysisInput);
     expect(text).toMatch(/Em title e problem, NUNCA: código de commit/);
-    expect(text).toMatch(/o Fix da skill vira o fix em palavras de quem usa o sistema \(o que a IA vai fazer\)[^\n]*proof\.detail/);
+    expect(text).toContain("com o texto técnico na íntegra em proof.detail");
   });
 
   it("fix tem uma definição só, e a dúvida diz a recomendada pela primeira resposta e o motivo na recommendation", () => {
