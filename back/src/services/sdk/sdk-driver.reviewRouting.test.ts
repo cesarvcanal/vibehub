@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 interface ReviewRouting {
   CODE_REVIEWER_AGENT_TYPE: string;
   CODE_REVIEWER_AGENT: { description: string; prompt: string; disallowedTools: string[] };
-  reviewRoutingDenial: (toolName: string, input: unknown, availableAgentTypes: unknown, callerAgentType?: string) => string | null;
+  reviewRoutingDenial: (toolName: string, input: unknown, availableAgentTypes: unknown, callerAgentType?: string, allowBuiltinCodeReview?: boolean) => string | null;
 }
 
 function loadReviewRouting(): ReviewRouting {
@@ -71,6 +71,19 @@ describe("driver — pedido de Code Review roda no perfil code-reviewer, nunca n
     const denial = reviewRoutingDenial("Skill", { skill: "code-review" }, SESSION_AGENTS, CODE_REVIEWER_AGENT_TYPE);
     expect(denial).toMatch(/yourself/i);
     expect(denial).not.toMatch(/Dispatch the Agent tool/);
+  });
+
+  it("card de revisão de PR roda a skill code-review embutida, sem desvio", () => {
+    expect(reviewRoutingDenial("Skill", { skill: "code-review", args: "high" }, SESSION_AGENTS, undefined, true)).toBeNull();
+    expect(reviewRoutingDenial("Skill", { skill: "/code-review" }, SESSION_AGENTS, CODE_REVIEWER_AGENT_TYPE, true)).toBeNull();
+  });
+
+  it.each([
+    ["o buscador que o /code-review despacha", { subagent_type: "general-purpose", description: "Code review · padrões", prompt: "Code review do diff: ache bugs" }],
+    ["a verificação que o /code-review despacha", { subagent_type: "general-purpose", description: "Verify code review findings", prompt: "Verifique cada achado do code review" }],
+    ["sem tipo, dentro do fork do /code-review", { description: "Code review · spec", prompt: "x" }],
+  ])("card de revisão de PR deixa passar %s, sem desvio ao code-reviewer", (_scenario, input) => {
+    expect(reviewRoutingDenial("Agent", input, SESSION_AGENTS, undefined, true)).toBeNull();
   });
 
   it("as skills de revisão que orquestram os revisores (Matt Pocock, plugin de PR) passam", () => {

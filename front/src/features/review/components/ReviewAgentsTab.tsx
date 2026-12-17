@@ -1,7 +1,6 @@
 import { RotateCw } from "lucide-react";
 import type { Review, ReviewFleetRun, ReviewWorking } from "@/api/types";
 import { Button } from "@/components/ui/button";
-import { FleetChatSkeleton, FleetGathering } from "@/features/board/components/FleetChat";
 import { JumpToLatest, useStickToBottom } from "@/features/board/components/JumpToLatest";
 import { ReviewFleet, type RunAgentDetail } from "@/features/board/components/ReviewFleet";
 import { nextFleetRound, type RerunAvailability } from "@/features/board/lib/review";
@@ -42,19 +41,7 @@ export function ReviewAgentsTab({
           className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-y-auto overflow-x-hidden px-0.5 py-2"
         >
           {rounds.length === 0 ? (
-            <div className="flex flex-col items-center gap-4 py-4">
-              {working.reviewer ? (
-                <>
-                  <FleetGathering title={t("review.agents.gathering.title")} body={t("review.agents.gathering.body")} />
-                  <FleetChatSkeleton />
-                </>
-              ) : (
-                <div className="flex max-w-[34ch] flex-col gap-1 py-6 text-center">
-                  <p className="text-sm font-semibold">{t("review.agents.empty.title")}</p>
-                  <p className="text-xs leading-relaxed text-muted-foreground">{t("review.agents.empty.body")}</p>
-                </div>
-              )}
-            </div>
+            <p className="mx-auto max-w-[34ch] py-6 text-center text-xs leading-relaxed text-muted-foreground">{t("review.agents.codeReview")}</p>
           ) : (
             rounds.map((round) => (
               <RoundAgents

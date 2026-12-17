@@ -98,15 +98,50 @@ describe("ReviewDecisionsCard — perguntas da revisão no chat do autor", () =>
     await waitFor(() => expect(post).toHaveBeenCalledWith("/reviews/r1/decide", { findingId: "q1", decision: "block", answer: "Faça só no CD" }));
   });
 
-  it("as sugestões marcadas saem num envio só, com fazer e não fazer", async () => {
+  it("as sugestões marcadas saem num envio só: corrigir pede ao autor, deixar como está tira da lista", async () => {
     showCard("author", createReview({ findings: [suggestion("s1"), suggestion("s2")] }));
 
-    await userEvent.click(await within(await screen.findByRole("group", { name: "Sugestão s1" })).findByRole("button", { name: "Fazer (recomendado)" }));
-    await userEvent.click(within(questionGroup("Sugestão s2")).getByRole("button", { name: "Não fazer" }));
+    await userEvent.click(await within(await screen.findByRole("group", { name: "Sugestão s1" })).findByRole("button", { name: "Corrigir" }));
+    await userEvent.click(within(questionGroup("Sugestão s2")).getByRole("button", { name: "Deixar como está" }));
     await userEvent.click(screen.getByRole("button", { name: /Responder/ }));
 
     await waitFor(() => expect(post).toHaveBeenCalledWith("/reviews/r1/suggestions", { apply: ["s1"], skip: ["s2"] }));
     expect(post).toHaveBeenCalledTimes(1);
+  });
+
+  it("sugestão mostra o que a IA vai fazer e marca a recomendação do revisor", async () => {
+    showCard("author", createReview({
+      findings: [createFinding({
+        id: "s1", severity: "suggestion", title: "Login repetido",
+        problem: "O login aceita o mesmo e-mail em dois cadastros.",
+        fix: "Recusar o segundo cadastro com o mesmo e-mail.",
+        recommendation: { choice: "leave", reason: "Custo limitado: repetição tolerada pela regra." },
+      })],
+    }));
+
+    const item = await screen.findByRole("group", { name: "Login repetido" });
+    expect(within(item).getByText("O que a IA vai fazer se você mandar corrigir")).toBeInTheDocument();
+    expect(within(item).getByText("Recusar o segundo cadastro com o mesmo e-mail.")).toBeInTheDocument();
+    expect(within(item).getByText("Recomendação: Deixar como está. Custo limitado: repetição tolerada pela regra.")).toBeInTheDocument();
+    expect(within(item).getAllByRole("button").map((button) => button.getAttribute("aria-label")))
+      .toEqual(["Deixar como está (recomendado)", "Corrigir"]);
+  });
+
+  it("sugestão antiga sem recomendação mostra os dois botões sem recomendado", async () => {
+    showCard("author", createReview({ findings: [suggestion("s1")] }));
+
+    const item = await screen.findByRole("group", { name: "Sugestão s1" });
+    expect(within(item).getAllByRole("button").map((button) => button.getAttribute("aria-label"))).toEqual(["Corrigir", "Deixar como está"]);
+    expect(within(item).queryByText(/recomend/i)).toBeNull();
+  });
+
+  it("achado fora do PR traz o selo Fora do que o PR mudou", async () => {
+    showCard("reviewer", createReview({
+      findings: [question("q1", { scope: "outside", recommendation: { choice: "fix", reason: "Erro comprovado." } }), question("q2", { scope: "pr" })],
+    }));
+
+    expect(within(await screen.findByRole("group", { name: "Dúvida q1" })).getByText("Fora do que o PR mudou")).toBeInTheDocument();
+    expect(within(questionGroup("Dúvida q2")).getByText("No que o PR mudou")).toBeInTheDocument();
   });
 
   it("o item decidido no painel some do cartão e a marcação dos outros fica", async () => {
@@ -123,12 +158,12 @@ describe("ReviewDecisionsCard — perguntas da revisão no chat do autor", () =>
     post.mockRejectedValueOnce(apiReject(409, "sugestao_fechada: s1 já foi decidida; releia a revisão"));
     const { onReread } = showCard("author", createReview({ findings: [suggestion("s1"), suggestion("s2")] }));
 
-    await userEvent.click(await within(await screen.findByRole("group", { name: "Sugestão s2" })).findByRole("button", { name: "Fazer (recomendado)" }));
+    await userEvent.click(await within(await screen.findByRole("group", { name: "Sugestão s2" })).findByRole("button", { name: "Corrigir" }));
     await userEvent.click(screen.getByRole("button", { name: /Responder/ }));
 
     await waitFor(() => expect(onReread).toHaveBeenCalled());
     expect(toast.error).not.toHaveBeenCalled();
-    expect(within(questionGroup("Sugestão s2")).getByRole("button", { name: "Fazer (recomendado)" })).toHaveAttribute("aria-pressed", "true");
+    expect(within(questionGroup("Sugestão s2")).getByRole("button", { name: "Corrigir" })).toHaveAttribute("aria-pressed", "true");
   });
 
   it("resposta recusada porque a revisão andou de fase relê a revisão sem mostrar erro", async () => {
@@ -158,7 +193,7 @@ describe("ReviewDecisionsCard — perguntas da revisão no chat do autor", () =>
     const doubt = await screen.findByRole("group", { name: "Dúvida q1" });
     expect(within(doubt).queryByRole("button")).toBeNull();
     expect(within(doubt).getByText(/Só o revisor/)).toBeInTheDocument();
-    expect(within(questionGroup("Sugestão s1")).getByRole("button", { name: "Não fazer" })).toBeEnabled();
+    expect(within(questionGroup("Sugestão s1")).getByRole("button", { name: "Deixar como está" })).toBeEnabled();
   });
 
   it("sem papel na revisão, nada se responde e o botão Responder não aparece", async () => {

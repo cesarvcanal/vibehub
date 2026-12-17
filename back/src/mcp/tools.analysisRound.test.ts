@@ -3,6 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { connectMcpClient } from "../testkit/mcpClient.js";
+import { ANALYSIS_DIMENSIONS } from "../services/review/analysisModel.js";
 
 vi.setConfig({ testTimeout: 30_000 });
 
@@ -30,7 +31,7 @@ async function load() {
   const reportService = await import("../services/review/analysisReport.js");
   const round1 = {
     headSha: ANALYSED_SHA, summary: "s", refutedCount: 0, findings: [],
-    dimensions: ["correctness", "security", "performance", "contracts", "tests", "repoRules"].map((key) => ({ key: key as "tests", status: "ran" as const })),
+    dimensions: ANALYSIS_DIMENSIONS.map((key) => ({ key, status: "ran" as const })),
   };
   await reportService.recordAnalysisReport(analysisCard.id, { ...round1, stage: "analysed" });
   await reportService.recordAnalysisReport(analysisCard.id, { ...round1, stage: "done", deliveredSha: DELIVERED_SHA });

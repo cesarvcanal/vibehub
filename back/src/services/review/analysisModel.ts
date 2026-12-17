@@ -1,8 +1,9 @@
 import type { Finding, FindingSeverity } from "./model.js";
 import type { DeliverReason } from "../maestro/deliver.js";
 
-export const ANALYSIS_DIMENSIONS = ["correctness", "security", "performance", "contracts", "tests", "repoRules"] as const;
-export type AnalysisDimension = (typeof ANALYSIS_DIMENSIONS)[number];
+export const ANALYSIS_DIMENSIONS = ["codeReview", "simplify"] as const;
+export const LEGACY_ANALYSIS_DIMENSIONS = ["correctness", "security", "performance", "contracts", "tests", "repoRules"] as const;
+export type AnalysisDimension = (typeof ANALYSIS_DIMENSIONS)[number] | (typeof LEGACY_ANALYSIS_DIMENSIONS)[number];
 
 export const ANALYSIS_STAGES = ["analysed", "done", "fleet_unavailable"] as const;
 export type AnalysisStage = (typeof ANALYSIS_STAGES)[number];
@@ -12,7 +13,7 @@ export type AnalysisSeverity = (typeof ANALYSIS_SEVERITIES)[number];
 
 export const DIMENSION_RUN_STATUSES = ["ran", "skipped", "not_run"] as const;
 
-export type AnalysisFinding = Pick<Finding, "id" | "title" | "problem" | "file" | "line" | "proof" | "fix"> & {
+export type AnalysisFinding = Pick<Finding, "id" | "title" | "problem" | "file" | "line" | "proof" | "fix" | "scope" | "recommendation"> & {
   severity: AnalysisSeverity;
   dimension: AnalysisDimension;
   fromRound?: number;
@@ -52,7 +53,7 @@ export interface AnalysisReport {
   summary: string;
   dimensions: DimensionRun[];
   findings: AnalysisFinding[];
-  refutedCount: number;
+  refutedCount?: number;
   unavailableReason?: string;
   updatedAt: number;
   round?: number;
@@ -149,8 +150,17 @@ export function dimensionHealth(report: AnalysisReport, key: AnalysisDimension):
   return hasOpenImprovementOrQuestion || hasUnverifiedFindings(run) ? "attention" : "ok";
 }
 
+export function isRecordedByLegacyFleet(report: Pick<AnalysisReport, "dimensions">): boolean {
+  const legacyKeys: readonly AnalysisDimension[] = LEGACY_ANALYSIS_DIMENSIONS;
+  return report.dimensions.some((run) => legacyKeys.includes(run.key));
+}
+
+export function expectedDimensions(report: Pick<AnalysisReport, "dimensions">): readonly AnalysisDimension[] {
+  return isRecordedByLegacyFleet(report) ? LEGACY_ANALYSIS_DIMENSIONS : ANALYSIS_DIMENSIONS;
+}
+
 export function uncheckedDimensions(report: AnalysisReport): AnalysisDimension[] {
-  return ANALYSIS_DIMENSIONS.filter((key) => {
+  return expectedDimensions(report).filter((key) => {
     const run = report.dimensions.find((dimension) => dimension.key === key);
     return !isDimensionAccountedFor(run) || hasUnverifiedFindings(run);
   });

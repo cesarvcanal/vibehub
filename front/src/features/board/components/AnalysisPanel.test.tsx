@@ -5,7 +5,7 @@ import { apiReject, renderApp, setupState } from "@/test/render";
 import { AnalysisPanel } from "./AnalysisPanel";
 import { LANGUAGE_KEY, setLanguage } from "@/i18n";
 import {
-  ANALYSIS_DIMENSIONS, type AnalysisConversation, type AnalysisConversationResponse, type AnalysisFinding, type AnalysisReadModel,
+  LEGACY_ANALYSIS_DIMENSIONS, type AnalysisConversation, type AnalysisConversationResponse, type AnalysisFinding, type AnalysisReadModel,
   type AnalysisReport, type AnalysisTimelineEntry, type AnalysisTimelineEvent, type CardAnalysisResponse,
 } from "@/api/types";
 import type { CardState, CardStateKind } from "@/features/board/lib/board";
@@ -107,6 +107,22 @@ describe("painel da análise de PR", () => {
     expect(within(dimensions).getByText("o diff só toca configuração")).toBeInTheDocument();
   });
 
+  it("análise pelo /code-review e pelo /simplify mostra as duas fontes que o servidor julgou, sem contagem de derrubados", async () => {
+    const { refutedCount: _refutedCount, ...reportWithoutRefutedCount } = doneReport({
+      dimensions: [{ key: "codeReview", status: "ran" }, { key: "simplify", status: "not_run", reason: "o /simplify não rodou" }],
+      findings: [{ ...doneReport().findings[0]!, dimension: "codeReview" }],
+    });
+    await renderReportTab({
+      ...readModel(reportWithoutRefutedCount, "not_apt", {}, ["simplify"]), health: { codeReview: "ok", simplify: "not_run" },
+    });
+    const dimensions = await screen.findByRole("list", { name: "Dimensões revisadas" });
+    const dimensionNames = within(dimensions).getAllByRole("listitem").map((item) => within(item).getAllByText(/./)[0]!.textContent);
+    expect(dimensionNames).toEqual(["Revisão de código", "Simplificação"]);
+    expect(within(dimensions).getByText("o /simplify não rodou")).toBeInTheDocument();
+    expect(screen.getByText("Revisão de código", { selector: "article span" })).toBeInTheDocument();
+    expect(screen.queryByText(/derrubad/)).not.toBeInTheDocument();
+  });
+
   it("o resumo em tópicos aparece como lista, com o código marcado", async () => {
     renderPanel(readModel(doneReport({ summary: "- troca a senha pelo `sso`\n- sessão expira com o token" }), "not_apt"));
     await screen.findByRole("heading", { name: "Análise do PR #312" });
@@ -136,6 +152,58 @@ describe("painel da análise de PR", () => {
     const questions = screen.getByRole("region", { name: "Dúvidas" });
     expect(within(questions).getByText("esperando decisão")).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Sugestões" })).not.toBeInTheDocument();
+  });
+
+  it("achado fora do PR mostra a etiqueta, o que está acontecendo, o que a IA fará e a recomendação", async () => {
+    const outside: AnalysisFinding = {
+      id: "f9", severity: "question", dimension: "security", status: "open",
+      title: "Conta local continua aceitando senha?", problem: "Pode ser a intenção ou uma brecha.",
+      fix: "Restringir a senha local ao dono.", scope: "outside",
+      recommendation: { choice: "leave", reason: "o código já existia antes do PR." },
+    };
+    await renderReportTab(readModel(doneReport({ findings: [outside] }), "not_apt"));
+    const questions = await screen.findByRole("region", { name: "Dúvidas" });
+    expect(within(questions).getByText("Fora do que o PR mudou")).toBeInTheDocument();
+    expect(within(questions).getByText("O que está acontecendo")).toBeInTheDocument();
+    expect(within(questions).getByText("O que a IA vai fazer se você mandar corrigir")).toBeInTheDocument();
+    expect(within(questions).getByText("Restringir a senha local ao dono.")).toBeInTheDocument();
+    expect(within(questions).getByText("Recomendação: Deixar como está. o código já existia antes do PR.")).toBeInTheDocument();
+    expect(within(questions).queryByText("Como resolver")).not.toBeInTheDocument();
+  });
+
+  it("achado do PR mostra a etiqueta No que o PR mudou", async () => {
+    const inside: AnalysisFinding = {
+      id: "f8", severity: "question", dimension: "security", status: "open",
+      title: "Conta local continua aceitando senha?", problem: "Pode ser a intenção ou uma brecha.", scope: "pr",
+    };
+    await renderReportTab(readModel(doneReport({ findings: [inside] }), "not_apt"));
+    const questions = await screen.findByRole("region", { name: "Dúvidas" });
+    expect(within(questions).getByText("No que o PR mudou")).toBeInTheDocument();
+  });
+
+  it("o rótulo do que a IA faz acompanha o estado do achado: aberto, corrigido e decidido", async () => {
+    const open: AnalysisFinding = {
+      id: "f7", severity: "blocking", dimension: "correctness", status: "open",
+      title: "Aberto", problem: "Problema.", fix: "Gravar expiresAt.",
+    };
+    const fixed: AnalysisFinding = { ...open, id: "f6", status: "fixed", commit: "9f3e2c1", title: "Corrigido" };
+    const decided: AnalysisFinding = { ...open, id: "f5", severity: "question", status: "decided", decision: "manter", title: "Decidido" };
+    await renderReportTab(readModel(doneReport({ findings: [open, fixed, decided] }), "not_apt"));
+    const openCard = (await screen.findByText("Aberto")).closest("article")!;
+    const fixedCard = screen.getByText("Corrigido").closest("article")!;
+    const decidedCard = screen.getByText("Decidido").closest("article")!;
+    expect(within(openCard).getByText("O que a IA vai fazer se você mandar corrigir")).toBeInTheDocument();
+    expect(within(fixedCard).getByText("O que a IA corrigiu")).toBeInTheDocument();
+    expect(within(fixedCard).queryByText(/mandar corrigir/)).not.toBeInTheDocument();
+    expect(within(decidedCard).getByText("Correção proposta")).toBeInTheDocument();
+    expect(within(decidedCard).queryByText(/mandar corrigir/)).not.toBeInTheDocument();
+  });
+
+  it("achado antigo, sem escopo nem recomendação, não mostra etiqueta nem linha de recomendação", async () => {
+    await renderReportTab(readModel(doneReport(), "not_apt"));
+    const questions = await screen.findByRole("region", { name: "Dúvidas" });
+    expect(within(questions).queryByText("Fora do que o PR mudou")).not.toBeInTheDocument();
+    expect(within(questions).queryByText(/^Recomendação:/)).not.toBeInTheDocument();
   });
 
   it("bloqueante corrigido só na descrição do PR diz o que mudou no texto, no lugar do commit", async () => {
@@ -181,53 +249,52 @@ describe("painel da análise de PR", () => {
       doneReport({ stage: "fleet_unavailable", unavailableReason: "the Workflow tool is not available", findings: [], dimensions: [] }),
       "not_apt",
       { correctness: "not_run", security: "not_run", performance: "not_run", contracts: "not_run", tests: "not_run", repoRules: "not_run" },
-      [...ANALYSIS_DIMENSIONS],
+      [...LEGACY_ANALYSIS_DIMENSIONS],
     ));
-    expect(await screen.findByText("A frota de agentes não rodou neste card")).toBeInTheDocument();
+    expect(await screen.findByText("A análise não rodou neste card")).toBeInTheDocument();
     expect(screen.getByText("the Workflow tool is not available")).toBeInTheDocument();
+    expect(screen.getByText("Nada neste PR foi revisado.")).toBeInTheDocument();
     expect(screen.getByText(
       "Leia o motivo e resolva o que ele aponta; depois, peça a análise de novo na lista de PRs do projeto.",
     )).toBeInTheDocument();
-    expect(screen.getByText("Frota indisponível")).toBeInTheDocument();
+    expect(screen.getByText("Análise não rodou")).toBeInTheDocument();
     expect(screen.queryByRole("list", { name: "Dimensões revisadas" })).not.toBeInTheDocument();
   });
 
-  it("card sem relatório ainda mostra as dimensões que a frota vai julgar e aponta a conversa ao vivo", async () => {
+  it("card sem relatório ainda mostra as duas fontes que vão ser julgadas, sem mandar acompanhar frota na Conversa", async () => {
     renderPanel({ analysis: null });
     await userEvent.click(await screen.findByRole("tab", { name: "Relatório" }));
-    const pending = await screen.findByRole("status", { name: "O relatório sai quando a frota terminar" });
-    expect(within(pending).getByText(
-      "Cada dimensão que o PR toca recebe aqui o veredito dos agentes. Enquanto isso, acompanhe a frota ao vivo na aba Conversa.",
-    )).toBeInTheDocument();
+    const pending = await screen.findByRole("status", { name: "O relatório sai quando a revisão terminar" });
+    expect(within(pending).getByText("A revisão de código e a simplificação recebem aqui o veredito de cada uma.")).toBeInTheDocument();
     const dimensionNames = within(pending).getAllByRole("listitem").map((item) => item.textContent);
-    expect(dimensionNames).toEqual(["Correção", "Segurança", "Performance", "Contratos", "Testes", "Regras do repo"]);
+    expect(dimensionNames).toEqual(["Revisão de código", "Simplificação"]);
   });
 
   it.each<[string, CardStateKind]>([["parado", "paused"], ["concluído", "done"]])(
-    "card %s sem relatório não anima a frota rodando: diz que ela não rodou, como a conversa",
+    "card %s sem relatório não anima o relatório saindo: diz que a análise não rodou",
     async (_case, kind) => {
       renderPanel({ analysis: null }, undefined, undefined, { kind, label: kind });
       await userEvent.click(await screen.findByRole("tab", { name: "Relatório" }));
-      expect(await screen.findAllByText("A frota de agentes não rodou neste card.")).not.toHaveLength(0);
-      expect(screen.queryByRole("status", { name: "O relatório sai quando a frota terminar" })).not.toBeInTheDocument();
+      expect(await screen.findByText("A análise não rodou neste card")).toBeInTheDocument();
+      expect(screen.queryByRole("status", { name: "O relatório sai quando a revisão terminar" })).not.toBeInTheDocument();
     },
   );
 
   it("enquanto a leitura não chega, o relatório e a conversa mostram o esqueleto da tela, sem o texto cru de carregando", async () => {
     renderPanel(new Promise<CardAnalysisResponse>(() => {}), undefined, () => new Promise<AnalysisConversationResponse>(() => {}));
-    expect(await screen.findByRole("status", { name: "Carregando a conversa da frota" })).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("tab", { name: "Relatório" }));
     expect(await screen.findByRole("status", { name: "Carregando o relatório" })).toBeInTheDocument();
     expect(screen.queryByText("Carregando")).not.toBeInTheDocument();
-    expect(screen.queryByRole("status", { name: "O relatório sai quando a frota terminar" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("status", { name: "O relatório sai quando a revisão terminar" })).not.toBeInTheDocument();
     expect(screen.queryByRole("list", { name: "Dimensões revisadas" })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("tab", { name: "Conversa" }));
+    expect(await screen.findByRole("status", { name: "Carregando a conversa" })).toBeInTheDocument();
   });
 
   it("leitura que falhou mostra o erro do servidor, nunca o esqueleto nem o painel de sem relatório", async () => {
     renderPanel(Promise.reject(apiReject(500, "analysis store unreadable")));
     expect(await screen.findByText("analysis store unreadable")).toBeInTheDocument();
     expect(screen.queryByRole("status", { name: "Carregando o relatório" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("status", { name: "O relatório sai quando a frota terminar" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("status", { name: "O relatório sai quando a revisão terminar" })).not.toBeInTheDocument();
   });
 
   it("o botão de fechar fecha o painel", async () => {
@@ -476,7 +543,7 @@ describe("aba Conversa: a correção depois da frota", () => {
     await openConversation();
     const steps = within(await screen.findByRole("list", { name: "Correção" })).getAllByRole("listitem");
     expect(steps.map((step) => step.textContent)).toEqual([
-      expect.stringContaining("Relatório da frota gravado: 2 achados para tratar"),
+      expect.stringContaining("Relatório gravado: 2 achados para tratar"),
       expect.stringContaining("Corrigindo f1 · Sessão SSO não expira com o token"),
       expect.stringContaining("f1 corrigido no commit 9f3e2c1 · Sessão SSO não expira com o token"),
       expect.stringContaining("Reconferência das correções: nada novo"),
@@ -539,37 +606,39 @@ describe("aba Conversa: a frota conversando como um chat em grupo", () => {
     await userEvent.click(await screen.findByRole("tab", { name: "Conversa" }));
   };
 
-  it("o painel abre na conversa dos agentes, e o relatório fica na outra aba", async () => {
+  it("com a conversa de uma frota gravada, o painel abre nela, e o relatório fica na outra aba", async () => {
     renderPanel(readModel(doneReport(), "not_apt"), undefined, () => fleetTalk);
-    expect(await screen.findByRole("tab", { name: "Conversa" })).toHaveAttribute("aria-selected", "true");
     expect(await screen.findByText("O token vaza no log.")).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Conversa" })).toHaveAttribute("aria-selected", "true");
     await userEvent.click(screen.getByRole("tab", { name: "Relatório" }));
     expect(await screen.findByRole("list", { name: "Dimensões revisadas" })).toBeInTheDocument();
   });
 
-  it("antes de a frota falar, a conversa mostra a frota se reunindo e a primeira fala entra sozinha, sem reabrir o painel", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    onTestFinished(() => { vi.useRealTimers(); });
-    const answers: AnalysisConversationResponse[] = [{ conversation: null }];
-    renderPanel({ analysis: null }, undefined, () => answers[answers.length - 1]!);
-    expect(await screen.findByRole("status", { name: "Reunindo a frota de agentes" })).toBeInTheDocument();
-    answers.push(fleetTalk);
-    await vi.advanceTimersByTimeAsync(8_000);
-    expect(await screen.findByText("O token vaza no log.")).toBeInTheDocument();
-    expect(screen.queryByRole("status", { name: "Reunindo a frota de agentes" })).not.toBeInTheDocument();
-    const [firstSpeech] = screen.getAllByTestId("fleet-chat-message");
-    expect(firstSpeech!.closest("li")).toHaveAttribute("data-arrived", "true");
-  });
+  it.each<[string, CardStateKind]>([["trabalhando", "working"], ["parado", "your_turn"]])(
+    "análise sem frota gravada, com o card %s, abre no Relatório e a Conversa diz que o revisor roda o /code-review, sem esperar frota nem reler",
+    async (_case, kind) => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      onTestFinished(() => { vi.useRealTimers(); });
+      renderPanel({ analysis: null }, undefined, () => ({ conversation: null }), stateOf(kind));
+      expect(await screen.findByRole("tab", { name: "Relatório" })).toHaveAttribute("aria-selected", "true");
+      await openConversation();
+      expect(await screen.findByText("O revisor roda o /code-review da Anthropic; os achados aparecem no Relatório.")).toBeInTheDocument();
+      expect(screen.queryByRole("status", { name: "Reunindo a frota de agentes" })).not.toBeInTheDocument();
+      const readsBefore = get.mock.calls.filter(([url]) => url === "/cards/c1/analysis/conversation").length;
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(get.mock.calls.filter(([url]) => url === "/cards/c1/analysis/conversation")).toHaveLength(readsBefore);
+    },
+  );
 
-  it("card que parou antes de a frota falar não promete conversa ao vivo nem fica relendo", async () => {
+  it("conversa de frota gravada que ainda não terminou continua sendo relida até terminar", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     onTestFinished(() => { vi.useRealTimers(); });
-    renderPanel({ analysis: null }, undefined, () => ({ conversation: null }), stateOf("your_turn"));
-    expect(await within(await screen.findByRole("tabpanel")).findByText("A frota de agentes não rodou neste card.")).toBeInTheDocument();
-    expect(screen.queryByRole("status", { name: "Reunindo a frota de agentes" })).not.toBeInTheDocument();
-    const readsBefore = get.mock.calls.filter(([url]) => url === "/cards/c1/analysis/conversation").length;
-    await vi.advanceTimersByTimeAsync(20_000);
-    expect(get.mock.calls.filter(([url]) => url === "/cards/c1/analysis/conversation")).toHaveLength(readsBefore);
+    const answers = [fleetTalk];
+    renderPanel(readModel(doneReport(), "not_apt"), undefined, () => answers[answers.length - 1]!, stateOf("working"));
+    expect(await screen.findByText("O token vaza no log.")).toBeInTheDocument();
+    answers.push({ conversation: { ...fleetTalk.conversation!, finished: true } });
+    await vi.advanceTimersByTimeAsync(8_000);
+    expect(await screen.findByText("Frota terminou · 1 de 2 agentes responderam")).toBeInTheDocument();
   });
 
   it("um agente que termina enquanto outro ainda digita faz a conversa descer até a fala nova", async () => {
@@ -613,20 +682,9 @@ describe("aba Conversa: a frota conversando como um chat em grupo", () => {
     expect(layout.scrollTop).toBe(900);
   });
 
-  it("com o relatório gravado e nenhuma conversa, diz que a frota não rodou e para de reler", async () => {
+  it("rodada 2 pedida numa análise antiga com a conversa da rodada 1 terminada: a conversa fica, sem esperar frota nova nem reler", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     onTestFinished(() => { vi.useRealTimers(); });
-    renderPanel(readModel(doneReport(), "not_apt"));
-    expect(await screen.findByText("A frota de agentes não rodou neste card.")).toBeInTheDocument();
-    const readsBefore = get.mock.calls.filter(([url]) => url === "/cards/c1/analysis/conversation").length;
-    await vi.advanceTimersByTimeAsync(20_000);
-    expect(get.mock.calls.filter(([url]) => url === "/cards/c1/analysis/conversation")).toHaveLength(readsBefore);
-  });
-
-  it("caso real (PR #685): rodada 2 pedida com a conversa da rodada 1 terminada na tela, a frota nova entra sozinha, sem reabrir o painel", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    onTestFinished(() => { vi.useRealTimers(); });
-    const roundTwoAskedAt = Date.UTC(2026, 11, 3, 23, 43);
     const roundOneTalk: AnalysisConversationResponse = {
       conversation: {
         runId: "wf_a054e500-7e6", finished: true,
@@ -634,24 +692,13 @@ describe("aba Conversa: a frota conversando como um chat em grupo", () => {
         items: [{ agentId: "a1", at: Date.UTC(2026, 11, 3, 19, 54), kind: "text", text: "4 achados da rodada 1." }],
       },
     };
-    const roundTwoTalk: AnalysisConversationResponse = {
-      conversation: {
-        runId: "wf_5a8f2268-5b4", finished: false,
-        agents: [{ id: "b1", label: "revisão:correctness", phase: "Revisão", status: "running" }],
-        items: [{ agentId: "b1", at: Date.UTC(2026, 11, 3, 23, 48), kind: "text", text: "Lendo o que mudou desde a rodada 1." }],
-      },
-    };
-    const answers = [roundOneTalk];
-    const roundTwoAsked = doneReport({ nextRound: { round: 2, requestedBy: "albert", at: roundTwoAskedAt } });
-    renderPanel(readModel(roundTwoAsked, "pending"), undefined, () => answers[answers.length - 1]!, stateOf("working"));
+    const roundTwoAsked = doneReport({ nextRound: { round: 2, requestedBy: "albert", at: Date.UTC(2026, 11, 3, 23, 43) } });
+    renderPanel(readModel(roundTwoAsked, "pending"), undefined, () => roundOneTalk, stateOf("working"));
     expect(await screen.findByText("4 achados da rodada 1.")).toBeInTheDocument();
-    expect(screen.getByRole("separator", { name: "Rodada 2" })).toBeInTheDocument();
-    expect(screen.getByRole("status", { name: "Reunindo a frota de agentes" })).toBeInTheDocument();
-    answers.push(roundTwoTalk);
-    await vi.advanceTimersByTimeAsync(8_000);
-    expect(await screen.findByText("Lendo o que mudou desde a rodada 1.")).toBeInTheDocument();
-    expect(screen.getByRole("separator", { name: "Rodada 2" })).toBeInTheDocument();
     expect(screen.queryByRole("status", { name: "Reunindo a frota de agentes" })).not.toBeInTheDocument();
+    const readsBefore = get.mock.calls.filter(([url]) => url === "/cards/c1/analysis/conversation").length;
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(get.mock.calls.filter(([url]) => url === "/cards/c1/analysis/conversation")).toHaveLength(readsBefore);
   });
 
   describe("rodada 2 pedida com o card trabalhando", () => {
@@ -665,9 +712,7 @@ describe("aba Conversa: a frota conversando como um chat em grupo", () => {
     });
     const precedes = (first: Element, second: Element) => Boolean(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING);
 
-    it("a correção da rodada 1 fica acima da divisória da rodada 2, esperando a frota e com ela já falando", async () => {
-      vi.useFakeTimers({ shouldAdvanceTime: true });
-      onTestFinished(() => { vi.useRealTimers(); });
+    it("a correção da rodada 1 fica acima da divisória da rodada 2 quando a conversa gravada é a da rodada 2", async () => {
       const roundTwoTalk: AnalysisConversationResponse = {
         conversation: {
           runId: "wf_2", finished: false,
@@ -675,25 +720,20 @@ describe("aba Conversa: a frota conversando como um chat em grupo", () => {
           items: [{ agentId: "b1", at: roundTwoAskedAt + 1, kind: "text", text: "Lendo o que mudou." }],
         },
       };
-      const answers = [roundOneTalk()];
-      renderPanel({ ...readModel(roundTwoAsked, "pending"), timeline: [roundOneFix] }, undefined, () => answers[answers.length - 1]!, stateOf("working"));
-      expect(await screen.findByText("O token vaza no log.")).toBeInTheDocument();
-      expect(precedes(screen.getByRole("heading", { name: "Correção" }), screen.getByRole("separator", { name: "Rodada 2" }))).toBe(true);
-      answers.push(roundTwoTalk);
-      await vi.advanceTimersByTimeAsync(8_000);
+      renderPanel({ ...readModel(roundTwoAsked, "pending"), timeline: [roundOneFix] }, undefined, () => roundTwoTalk, stateOf("working"));
       expect(await screen.findByText("Lendo o que mudou.")).toBeInTheDocument();
       expect(precedes(screen.getByRole("heading", { name: "Correção" }), screen.getByRole("separator", { name: "Rodada 2" }))).toBe(true);
     });
 
-    it("frota da rodada 1 com agente que nunca respondeu continua sendo da rodada 1: a divisória da rodada 2 vem depois dela, com a frota se reunindo", async () => {
+    it("frota da rodada 1 com agente que nunca respondeu continua sendo da rodada 1, sem divisória da rodada 2 nem frota se reunindo", async () => {
       const stuckAgents = [fleetTalk.conversation!.agents[0]!, { ...fleetTalk.conversation!.agents[1]!, status: "running" as const }];
       renderPanel(readModel(roundTwoAsked, "pending"), undefined, () => roundOneTalk({ finished: false, agents: stuckAgents }), stateOf("working"));
-      const roundOneSpeech = await screen.findByText("O token vaza no log.");
-      expect(precedes(roundOneSpeech, screen.getByRole("separator", { name: "Rodada 2" }))).toBe(true);
-      expect(screen.getByRole("status", { name: "Reunindo a frota de agentes" })).toBeInTheDocument();
+      expect(await screen.findByText("O token vaza no log.")).toBeInTheDocument();
+      expect(screen.queryByRole("separator", { name: "Rodada 2" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("status", { name: "Reunindo a frota de agentes" })).not.toBeInTheDocument();
     });
 
-    it("abrir o painel esperando a frota nova não faz as falas da rodada 1 chegarem de novo", async () => {
+    it("abrir o painel com a rodada 2 pedida não faz as falas da rodada 1 chegarem de novo", async () => {
       renderPanel(readModel(roundTwoAsked, "pending"), undefined, () => roundOneTalk(), stateOf("working"));
       const roundOneSpeech = await screen.findByText("O token vaza no log.");
       expect(roundOneSpeech.closest("li")).toHaveAttribute("data-arrived", "false");
@@ -854,6 +894,6 @@ describe("painel da análise com rodadas", () => {
     renderPanel({ ...readModel(round2, "not_apt"), previousRounds: [{ ...round1, verdict: "not_apt" as const }], timeline });
     await userEvent.click(await screen.findByRole("tab", { name: "Conversa" }));
     const steps = within(await screen.findByRole("list", { name: "Correção" })).getAllByRole("listitem");
-    expect(steps.map((listed) => listed.textContent)).toEqual([expect.stringContaining("Relatório da frota gravado")]);
+    expect(steps.map((listed) => listed.textContent)).toEqual([expect.stringContaining("Relatório gravado")]);
   });
 });

@@ -23,7 +23,6 @@ import {
   clearAnalysisRoundRequest, getAnalysis, getAnalysisRoles, saveAnalysisRoles, saveAnalysisRoundRequest,
 } from "./analysisStore.js";
 import { readPrSeen } from "./analysisMerge.js";
-import { plantPrAnalysisWorkflow } from "./analysisWorkflow.js";
 import { analysisPrompt } from "./prompts.js";
 import { activeReviewForPr } from "./store.js";
 import { announcePullsChanged, prClaimHolder } from "./prClaims.js";
@@ -38,8 +37,7 @@ import { announcePullsChanged, prClaimHolder } from "./prClaims.js";
  *    at once and a closed one disappears.
  *  - One ACTIVE analysis card per PR, found by the PR's URL on the card (`Card.prs`) — never by title. Two
  *    requests at the same time are serialized per PR, so they cannot both create one. A card moved to
- *    "done" no longer holds the PR, nor does an open one whose fleet did not run (`fleet_unavailable`):
- *    asking again opens a new analysis.
+ *    "done" no longer holds the PR: asking again opens a new analysis.
  *  - Only a PR from the project's own repository: the fixes are pushed to its branch, and a fork's
  *    branch is not ours to push to (the same rule as `attachPrs`).
  *  - GitHub is read with the identity of whoever asks (their connection, falling back to the project's).
@@ -255,8 +253,7 @@ export async function startAnalysis(input: {
       throw err;
     }
     announcePullsChanged(input.projectId);
-    const prompt = plantPrAnalysisWorkflow()
-      .then(() => deliverAnalysisPrompt(card, pull, reviewerUser, coauthorTrailer))
+    const prompt = deliverAnalysisPrompt(card, pull, reviewerUser, coauthorTrailer)
       .catch((err: unknown) => concludeUnstartedAnalysis(card, pull.number, (err as Error).message));
     return { card, created: true, prompt };
   });

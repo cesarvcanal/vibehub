@@ -2,7 +2,7 @@ import { describe, it, expect, onTestFinished, vi } from "vitest";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ANALYSIS_DIMENSIONS, analysisVerdict } from "./analysisModel.js";
+import { ANALYSIS_DIMENSIONS, LEGACY_ANALYSIS_DIMENSIONS, analysisVerdict, type AnalysisReport } from "./analysisModel.js";
 import type { AnalysisReportInput } from "./analysisReport.js";
 
 vi.setConfig({ testTimeout: 30_000 });
@@ -38,12 +38,27 @@ const DELIVERED_SHA = "d".repeat(40);
 
 const input = (over: Partial<AnalysisReportInput> = {}): AnalysisReportInput => ({
   headSha: SHA, stage: "analysed", summary: "2 achados", refutedCount: 3,
-  dimensions: [{ key: "correctness", status: "ran" }], findings: [],
+  dimensions: [{ key: "codeReview", status: "ran" }], findings: [],
   ...(over.stage === "done" ? { deliveredSha: DELIVERED_SHA } : {}), ...over,
 });
 
+async function parseToolInput(toolArguments: Record<string, unknown>): Promise<AnalysisReportInput> {
+  const { analysisReportInput } = await import("../../mcp/tools.js");
+  const { card: _card, ...parsed } = analysisReportInput.parse({ card: "card-da-ferramenta", ...toolArguments });
+  return parsed;
+}
+
+async function saveAnalysedBeforeDeploy(
+  store: typeof import("./analysisStore.js"), cardId: string, recorded: Pick<AnalysisReport, "dimensions" | "findings">,
+): Promise<void> {
+  const report: AnalysisReport = {
+    cardId, prUrl: PR.url, prNumber: PR.number, analysedSha: SHA, stage: "analysed", summary: "s", refutedCount: 2, updatedAt: 1, ...recorded,
+  };
+  await store.saveAnalysis(cardId, () => ({ report, archiveCurrent: false }));
+}
+
 const blockingFinding = {
-  id: "f1", severity: "blocking" as const, title: "t", problem: "p", fix: "x", dimension: "correctness" as const, status: "open" as const,
+  id: "f1", severity: "blocking" as const, title: "t", problem: "p", fix: "x", dimension: "codeReview" as const, status: "open" as const,
   proof: { kind: "scenario" as const, ref: "a.ts:1" },
 };
 
@@ -81,7 +96,7 @@ describe("relatório da análise pela ferramenta do card", () => {
     await reportService.recordAnalysisReport(analysisCard.id, input({ stage: "fleet_unavailable", unavailableReason: "Workflow desligado" }));
     const cardMessage = (await events.eventsAfter(0)).events.find((event) => event.cardId === analysisCard.id && event.kind === "message");
     expect(cardMessage).toMatchObject({ severity: "warning" });
-    expect(cardMessage?.text).toContain("Workflow desligado");
+    expect(cardMessage?.text).toBe(`A análise do PR #${PR.number} não rodou o /code-review: Workflow desligado`);
   });
 
   it("frota indisponível conclui o card e solta a PR: nenhum card de análise aberto a segura", async () => {
@@ -146,24 +161,56 @@ describe("relatório da análise pela ferramenta do card", () => {
 
   it("relatório done que perde o unverifiedCount do analysed é recusado; o mesmo done com ele é gravado", async () => {
     const { analysisCard, reportService, store } = await load();
-    const dimensionsWithUnverifiedTests = [{ key: "tests" as const, status: "ran" as const, unverifiedCount: 3, reason: "3 achados acima do teto" }];
-    await reportService.recordAnalysisReport(analysisCard.id, input({ dimensions: dimensionsWithUnverifiedTests }));
-    await expect(reportService.recordAnalysisReport(analysisCard.id, input({ stage: "done", dimensions: [{ key: "tests", status: "ran" }] })))
-      .rejects.toThrow(/tests/);
-    await reportService.recordAnalysisReport(analysisCard.id, input({ stage: "done", dimensions: dimensionsWithUnverifiedTests }));
+    const dimensionsWithUnverifiedReview = [{ key: "codeReview" as const, status: "ran" as const, unverifiedCount: 3, reason: "3 achados acima do teto" }];
+    await reportService.recordAnalysisReport(analysisCard.id, input({ dimensions: dimensionsWithUnverifiedReview }));
+    await expect(reportService.recordAnalysisReport(analysisCard.id, input({ stage: "done", dimensions: [{ key: "codeReview", status: "ran" }] })))
+      .rejects.toThrow(/codeReview/);
+    await reportService.recordAnalysisReport(analysisCard.id, input({ stage: "done", dimensions: dimensionsWithUnverifiedReview }));
     expect((await store.getAnalysis(analysisCard.id))?.stage).toBe("done");
   });
 
   it.each([
     ["rebaixa a severity de um achado", { findings: [{ ...blockingFinding, severity: "suggestion" as const }] }, /f1/],
-    ["muda a dimensão de um achado", { findings: [{ ...blockingFinding, dimension: "tests" as const }] }, /f1/],
-    ["troca o estado de uma dimensão", { dimensions: [{ key: "security" as const, status: "skipped" as const, reason: "x" }] }, /security/],
+    ["muda a dimensão de um achado", { findings: [{ ...blockingFinding, dimension: "simplify" as const }] }, /f1/],
+    ["troca o estado de uma dimensão que rodou", {
+      dimensions: [{ key: "codeReview" as const, status: "skipped" as const, reason: "x" }, { key: "simplify" as const, status: "not_run" as const, reason: "sem resposta" }],
+    }, /codeReview/],
   ])("relatório done que %s do analysed é recusado: o veredito não sai do que o card reescreve", async (_case, doneOver, named) => {
     const { analysisCard, reportService } = await load();
-    const dimensions = [{ key: "correctness" as const, status: "ran" as const }, { key: "security" as const, status: "not_run" as const, reason: "sem resposta" }];
+    const dimensions = [{ key: "codeReview" as const, status: "ran" as const }, { key: "simplify" as const, status: "not_run" as const, reason: "sem resposta" }];
     await reportService.recordAnalysisReport(analysisCard.id, input({ dimensions, findings: [blockingFinding] }));
     await expect(reportService.recordAnalysisReport(analysisCard.id, input({ stage: "done", dimensions, findings: [blockingFinding], ...doneOver })))
       .rejects.toThrow(named);
+  });
+
+  it.each([
+    ["ran", "ran" as const],
+    ["skipped", "skipped" as const],
+  ])("done conclui a simplificação que ainda não tinha rodado no analysed (%s)", async (_case, simplifyStatus) => {
+    const { analysisCard, reportService, store } = await load();
+    const pendingSimplify = [{ key: "codeReview" as const, status: "ran" as const }, { key: "simplify" as const, status: "not_run" as const, reason: "roda depois das correções" }];
+    await reportService.recordAnalysisReport(analysisCard.id, input({ dimensions: pendingSimplify }));
+    const finishedSimplify = [{ key: "codeReview" as const, status: "ran" as const }, { key: "simplify" as const, status: simplifyStatus }];
+    await reportService.recordAnalysisReport(analysisCard.id, input({ stage: "done", dimensions: finishedSimplify }));
+    expect(analysisVerdict((await store.getAnalysis(analysisCard.id))!)).toBe("apt");
+  });
+
+  it("done não promove o code review que não rodou no analysed: só a simplificação roda depois dele", async () => {
+    const { analysisCard, reportService } = await load();
+    const reviewNotRun = [{ key: "codeReview" as const, status: "not_run" as const, reason: "sem resposta" }, { key: "simplify" as const, status: "not_run" as const, reason: "roda depois das correções" }];
+    await reportService.recordAnalysisReport(analysisCard.id, input({ dimensions: reviewNotRun }));
+    const everyDimensionRan = ANALYSIS_DIMENSIONS.map((key) => ({ key, status: "ran" as const }));
+    await expect(reportService.recordAnalysisReport(analysisCard.id, input({ stage: "done", dimensions: everyDimensionRan })))
+      .rejects.toThrow(/dimensão codeReview/);
+  });
+
+  it("done não volta uma dimensão que rodou para não rodada", async () => {
+    const { analysisCard, reportService } = await load();
+    const everyDimensionRan = ANALYSIS_DIMENSIONS.map((key) => ({ key, status: "ran" as const }));
+    await reportService.recordAnalysisReport(analysisCard.id, input({ dimensions: everyDimensionRan }));
+    const simplifyUndone = [{ key: "codeReview" as const, status: "ran" as const }, { key: "simplify" as const, status: "not_run" as const, reason: "x" }];
+    await expect(reportService.recordAnalysisReport(analysisCard.id, input({ stage: "done", dimensions: simplifyUndone })))
+      .rejects.toThrow(/simplify/);
   });
 
   it("relatório done que acrescenta como ran uma dimensão ausente do analysed é recusado: ausente conta como não rodou", async () => {
@@ -171,7 +218,116 @@ describe("relatório da análise pela ferramenta do card", () => {
     await reportService.recordAnalysisReport(analysisCard.id, input());
     const everyDimensionRan = ANALYSIS_DIMENSIONS.map((key) => ({ key, status: "ran" as const }));
     await expect(reportService.recordAnalysisReport(analysisCard.id, input({ stage: "done", dimensions: everyDimensionRan })))
-      .rejects.toThrow(/security/);
+      .rejects.toThrow(/simplify/);
+  });
+
+  it("done de uma análise começada com as dimensões antigas que troca o estado de uma delas é recusado", async () => {
+    const { analysisCard, reportService, store } = await load();
+    const legacyDimensions = [{ key: "correctness" as const, status: "ran" as const }, { key: "security" as const, status: "not_run" as const, reason: "sem resposta" }];
+    await saveAnalysedBeforeDeploy(store, analysisCard.id, { dimensions: legacyDimensions, findings: [] });
+    const correctnessSkipped = [{ key: "correctness" as const, status: "skipped" as const, reason: "x" }, legacyDimensions[1]!];
+    await expect(reportService.recordAnalysisReport(analysisCard.id, input({ stage: "done", dimensions: correctnessSkipped })))
+      .rejects.toThrow(/dimensão correctness/);
+  });
+
+  it("análise com o analysed das 6 dimensões antigas, gravado antes do deploy, fecha o done com as mesmas dimensões", async () => {
+    const { analysisCard, reportService, store } = await load();
+    const legacyDimensions = LEGACY_ANALYSIS_DIMENSIONS.map((key) => ({ key, status: "ran" as const }));
+    const legacyFinding = { ...blockingFinding, dimension: "security" as const };
+    await saveAnalysedBeforeDeploy(store, analysisCard.id, { dimensions: legacyDimensions, findings: [legacyFinding] });
+    const done = await parseToolInput({
+      headSha: SHA, stage: "done", deliveredSha: DELIVERED_SHA, summary: "s", refutedCount: 2,
+      dimensions: legacyDimensions, findings: [{ ...legacyFinding, scope: "pr", status: "fixed", commit: "abc1234" }],
+    });
+    await reportService.recordAnalysisReport(analysisCard.id, done);
+    const saved = (await store.getAnalysis(analysisCard.id))!;
+    expect(saved.stage).toBe("done");
+    expect(analysisVerdict(saved)).toBe("apt");
+  });
+
+  it("done sobre o analysed da frota antiga fecha sem scope nem recomendação, que a frota antiga não pedia", async () => {
+    const { analysisCard, reportService, store } = await load();
+    const legacyDimensions = LEGACY_ANALYSIS_DIMENSIONS.map((key) => ({ key, status: "ran" as const }));
+    const legacyBlocking = { ...blockingFinding, dimension: "security" as const };
+    const legacySuggestion = { ...blockingFinding, id: "f2", severity: "suggestion" as const, dimension: "tests" as const };
+    await saveAnalysedBeforeDeploy(store, analysisCard.id, { dimensions: legacyDimensions, findings: [legacyBlocking, legacySuggestion] });
+    const done = await parseToolInput({
+      headSha: SHA, stage: "done", deliveredSha: DELIVERED_SHA, summary: "s", refutedCount: 2,
+      dimensions: legacyDimensions, findings: [{ ...legacyBlocking, status: "fixed", commit: "abc1234" }, legacySuggestion],
+    });
+    await reportService.recordAnalysisReport(analysisCard.id, done);
+    expect((await store.getAnalysis(analysisCard.id))!.stage).toBe("done");
+  });
+
+  it("done sobre o analysed atual sem scope nem recomendação continua recusado na entrada, com o campo que falta", async () => {
+    const unscopedSuggestion = { ...blockingFinding, severity: "suggestion" };
+    const done = parseToolInput({
+      headSha: SHA, stage: "done", deliveredSha: DELIVERED_SHA, summary: "s", refutedCount: 2,
+      dimensions: ANALYSIS_DIMENSIONS.map((key) => ({ key, status: "ran" })), findings: [unscopedSuggestion],
+    });
+    await expect(done).rejects.toThrow(/scope is required[\s\S]*recommendation is required/);
+  });
+
+  it.each([
+    ["analysed", { findings: [{ ...blockingFinding, dimension: "security", scope: "pr" }] }],
+    ["fleet_unavailable", { unavailableReason: "CLI antigo", findings: [] }],
+  ] as const)(
+    "%s de um card que ainda rodava a frota antiga no deploy, só com as dimensões antigas, é gravado",
+    async (stage, over) => {
+      const { analysisCard, reportService, store } = await load();
+      const legacyDimensions = LEGACY_ANALYSIS_DIMENSIONS.map((key) => ({ key, status: "ran" }));
+      await reportService.recordAnalysisReport(
+        analysisCard.id,
+        await parseToolInput({ headSha: SHA, stage, summary: "s", dimensions: legacyDimensions, ...over }),
+      );
+      const saved = (await store.getAnalysis(analysisCard.id))!;
+      expect(saved.stage).toBe(stage);
+      expect(saved.dimensions.map((run) => run.key)).toEqual([...LEGACY_ANALYSIS_DIMENSIONS]);
+      expect(saved.findings.map((finding) => finding.dimension)).toEqual(over.findings.map((finding) => finding.dimension));
+    },
+  );
+
+  it.each([["analysed", {}], ["fleet_unavailable", { unavailableReason: "CLI antigo" }]] as const)(
+    "%s que mistura dimensão antiga com fonte nova é recusado, e nada é gravado",
+    async (stage, over) => {
+      const { analysisCard, reportService, store } = await load();
+      const report = async () => await reportService.recordAnalysisReport(
+        analysisCard.id,
+        await parseToolInput({
+          headSha: SHA, stage, summary: "s", dimensions: [{ key: "codeReview", status: "ran" }, { key: "security", status: "ran" }], findings: [], ...over,
+        }),
+      );
+      await expect(report()).rejects.toThrow(/dimensão security.*codeReview e simplify/);
+      expect(await store.getAnalysis(analysisCard.id)).toBeUndefined();
+    },
+  );
+
+  it("analysed da frota antiga com um achado numa fonte nova é recusado: o achado não apareceria sob nenhuma dimensão", async () => {
+    const { analysisCard, reportService, store } = await load();
+    const analysed = await parseToolInput({
+      headSha: SHA, stage: "analysed", summary: "s", dimensions: LEGACY_ANALYSIS_DIMENSIONS.map((key) => ({ key, status: "ran" })),
+      findings: [{ ...blockingFinding, scope: "pr" }],
+    });
+    await expect(reportService.recordAnalysisReport(analysisCard.id, analysed)).rejects.toThrow(/achado f1 com dimensão codeReview/);
+    expect(await store.getAnalysis(analysisCard.id)).toBeUndefined();
+  });
+
+  it("achado novo com dimensão antiga num analysed novo é recusado: ele não apareceria sob nenhuma fonte", async () => {
+    const { analysisCard, reportService, store } = await load();
+    const analysed = await parseToolInput({
+      headSha: SHA, stage: "analysed", summary: "s", dimensions: [{ key: "codeReview", status: "ran" }],
+      findings: [{ ...blockingFinding, dimension: "security", scope: "pr" }],
+    });
+    await expect(reportService.recordAnalysisReport(analysisCard.id, analysed)).rejects.toThrow(/achado f1.*security/);
+    expect(await store.getAnalysis(analysisCard.id)).toBeUndefined();
+  });
+
+  it("analysed sem a contagem de derrubados avisa no card só os achados confirmados", async () => {
+    const { analysisCard, reportService, events } = await load();
+    const { refutedCount: _refutedCount, ...withoutRefutedCount } = input({ findings: [blockingFinding] });
+    await reportService.recordAnalysisReport(analysisCard.id, withoutRefutedCount);
+    const cardMessage = (await events.eventsAfter(0)).events.find((event) => event.cardId === analysisCard.id && event.kind === "message");
+    expect(cardMessage?.text).toBe("Análise do PR #7: 1 achados confirmados.");
   });
 
   it("segundo relatório analysed é recusado: o que a frota gravou não some por um analysed novo", async () => {
@@ -181,11 +337,11 @@ describe("relatório da análise pela ferramenta do card", () => {
     expect((await store.getAnalysis(analysisCard.id))?.findings).toHaveLength(1);
   });
 
-  it("frota indisponível depois do analysed gravado é recusada: os achados da frota não somem", async () => {
+  it("frota indisponível depois do analysed gravado é recusada: os achados do /code-review não somem", async () => {
     const { analysisCard, reportService, store } = await load();
     await reportService.recordAnalysisReport(analysisCard.id, input({ findings: [blockingFinding] }));
     await expect(reportService.recordAnalysisReport(analysisCard.id, input({ stage: "fleet_unavailable", unavailableReason: "x" })))
-      .rejects.toThrow(/frota já rodou/);
+      .rejects.toThrow(/o \/code-review já rodou/);
     expect((await store.getAnalysis(analysisCard.id))?.findings).toHaveLength(1);
   });
 
@@ -218,7 +374,7 @@ describe("relatório da análise pela ferramenta do card", () => {
     const registry = await import("../board/registry.js");
     await registry.updateCard(analysisCard.id, { column: "working" });
     const lateRecording = reportService.recordAnalysisReport(analysisCard.id, input(lateReport));
-    await expect(lateRecording).rejects.toThrow("a frota não rodou neste card: pare; um novo pedido da PR abre outro card");
+    await expect(lateRecording).rejects.toThrow("o /code-review não rodou neste card: pare; um novo pedido da PR abre outro card");
     expect((await store.getAnalysis(analysisCard.id))?.stage).toBe("fleet_unavailable");
     expect(registry.openAnalysisCards(await registry.listCards(analysisCard.projectId), PR.url)).toEqual([]);
   });
@@ -308,7 +464,8 @@ describe("rodada nova da análise", () => {
     expect(saved.nextRound).toBeUndefined();
     const warning = (await events.eventsAfter(0)).events.findLast((event) => event.cardId === analysisCard.id && event.kind === "message");
     expect(warning).toMatchObject({ severity: "warning" });
-    expect(warning?.text).toContain("rodada 2");
+    expect(warning?.text).toContain("A rodada 2 da análise do PR #");
+    expect(warning?.text).toContain("não rodou o /code-review: Workflow desligado. Peça a rodada de novo.");
   });
 
   it("done sem deliveredSha é recusado", async () => {

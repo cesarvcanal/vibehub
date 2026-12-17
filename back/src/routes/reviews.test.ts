@@ -1497,6 +1497,17 @@ describe("relatório da análise pela rota", () => {
     expect(got.json().uncheckedDimensions).toEqual(["security", "performance", "contracts", "tests", "repoRules"]);
   });
 
+  it("análise pelo /code-review sem o /simplify mostra só as duas fontes, com o /simplify sem conferência", async () => {
+    const w = await world();
+    const { refutedCount: _refutedCount, ...reportWithoutRefutedCount } = savedReport(w.cardId);
+    const report = { ...reportWithoutRefutedCount, stage: "done" as const, dimensions: [{ key: "codeReview" as const, status: "ran" as const }] };
+    await (await import("../services/review/analysisStore.js")).saveAnalysis(w.cardId, () => ({ report, archiveCurrent: false }));
+    const got = await app.inject({ method: "GET", url: `/api/cards/${w.cardId}/analysis`, headers: { cookie: w.leitor.cookie } });
+    expect(got.json().health).toEqual({ codeReview: "ok", simplify: "not_run" });
+    expect(got.json().uncheckedDimensions).toEqual(["simplify"]);
+    expect(got.json().verdict).toBe("not_apt");
+  });
+
   it("quem só vê o card lê a linha do tempo da correção junto com a análise, em ordem", async () => {
     const w = await world();
     await saveReport(w.cardId);
@@ -1553,7 +1564,7 @@ describe("merge da análise pela rota", () => {
     await app.inject({ method: "POST", url: `/api/cards/${w.cardId}/analysis/merge`, headers: { cookie: as.cookie } });
   const readAnalysis = async (w: World, as: Person) =>
     (await app.inject({ method: "GET", url: `/api/cards/${w.cardId}/analysis`, headers: { cookie: as.cookie } })).json();
-  const openFinding = (severity: AnalysisSeverity): AnalysisFinding => ({ id: "f1", severity, dimension: "correctness", status: "open", title: "t" });
+  const openFinding = (severity: AnalysisSeverity): AnalysisFinding => ({ id: "f1", severity, dimension: "codeReview", status: "open", title: "t" });
 
   it("quem trabalha no card mergeia a análise apta com a própria conexão GitHub, preso ao commit analisado e sem push, e o card vai para Concluído", async () => {
     const w = await world();
@@ -1584,7 +1595,7 @@ describe("merge da análise pela rota", () => {
     ["análise ainda não concluída", { stage: "analysed" }],
     ["bloqueante aberto", { findings: [openFinding("blocking")] }],
     ["dúvida sem resposta", { findings: [openFinding("question")] }],
-    ["dimensão que não rodou", { dimensions: RAN_EVERYWHERE.filter((run) => run.key !== "security") }],
+    ["dimensão que não rodou", { dimensions: RAN_EVERYWHERE.filter((run) => run.key !== "simplify") }],
   ])("análise não apta (%s) recusa com 409 not_apt, sem merge, e o GET diz canMerge false", async (_case, over) => {
     const w = await world();
     if (over) await saveReport(aptReport(w.cardId, over));
@@ -2084,7 +2095,7 @@ describe("rodada nova da análise pela rota", () => {
     const report: AnalysisReport = {
       cardId: card.id, prUrl: ANALYSIS_PR.url, prNumber: 7, analysedSha: ANALYSED, deliveredSha: DELIVERED, stage: "done", summary: "s",
       dimensions: ANALYSIS_DIMENSIONS.map((key) => ({ key, status: "ran" as const })),
-      findings: [{ id: "f1", severity: "blocking", dimension: "correctness", status: "open", title: "t", problem: "p", fix: "x" }],
+      findings: [{ id: "f1", severity: "blocking", dimension: "codeReview", status: "open", title: "t", problem: "p", fix: "x" }],
       refutedCount: 0, updatedAt: 1, ...over,
     };
     await analysisStore.saveAnalysis(card.id, () => ({ report, archiveCurrent: false }));

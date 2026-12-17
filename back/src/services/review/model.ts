@@ -39,6 +39,11 @@ export interface FindingProof {
   detail?: string;
 }
 
+export const FINDING_SCOPES = ["pr", "outside"] as const;
+export type FindingScope = (typeof FINDING_SCOPES)[number];
+export const FINDING_RECOMMENDATIONS = ["fix", "leave"] as const;
+export type FindingRecommendation = (typeof FINDING_RECOMMENDATIONS)[number];
+
 export interface Finding {
   id: string;
   severity: FindingSeverity;
@@ -52,6 +57,8 @@ export interface Finding {
   line?: number;
   proof?: FindingProof;
   fix?: string;
+  scope?: FindingScope;
+  recommendation?: { choice: FindingRecommendation; reason: string };
   status: FindingStatus;
   introducedInRound: number;
   introducedAtSha?: string;
@@ -262,6 +269,19 @@ function hasProof(p: FindingProof | undefined): boolean {
   return !!p && PROOF_KINDS.has(p.kind) && typeof p.ref === "string" && p.ref.trim() !== "";
 }
 
+export const reviewModel = {
+  isOutsideActedOnByAi(item: { scope?: FindingScope; severity: string }): boolean {
+    return item.scope === "outside" && (item.severity === "blocking" || item.severity === "improvement");
+  },
+
+  classifySubmittedSeverity(item: Pick<SubmittedFinding, "severity" | "scope" | "proof" | "file">): FindingSeverity {
+    if (reviewModel.isOutsideActedOnByAi(item)) return "question";
+    const blockingWithoutProof = item.severity === "blocking" && !hasProof(item.proof);
+    const improvementWithoutFile = item.severity === "improvement" && !item.file?.trim();
+    return blockingWithoutProof || improvementWithoutFile ? "suggestion" : item.severity;
+  },
+};
+
 /**
  * Turns what the reviewer's AI sent into new findings. Blocking without proof is downgraded to a
  * suggestion (the server guarantees it, not the prompt). From round 2 on the list is closed: a new
@@ -279,11 +299,7 @@ export function normalizeSubmittedFindings(input: SubmittedFinding[], round: num
           `(só o que a correção do autor introduziu): "${item.title}"`,
       );
     }
-    const severity = item.severity === "blocking" && !hasProof(item.proof) ? "suggestion"
-      // The improvement the AI applies on its own only counts when pinned to a file of the PR: without an
-      // anchor, nothing stops the author from "improving" outside the scope, and it becomes optional again (a person chooses).
-      : item.severity === "improvement" && !item.file?.trim() ? "suggestion"
-        : item.severity;
+    const severity = reviewModel.classifySubmittedSeverity(item);
     // Explicit allowlist: humanDecision, commit, authorReply and reviewerReply belong to the server/human/author
     // and can never come from the reviewer's AI (a question already "decided" would release ready without a human).
     const finding: Finding = {
@@ -298,6 +314,8 @@ export function normalizeSubmittedFindings(input: SubmittedFinding[], round: num
     if (item.line !== undefined) finding.line = item.line;
     if (item.proof !== undefined) finding.proof = item.proof;
     if (item.fix !== undefined) finding.fix = item.fix;
+    if (item.scope !== undefined) finding.scope = item.scope;
+    if (item.recommendation !== undefined) finding.recommendation = item.recommendation;
     if (severity === "question" && item.answerOptions !== undefined) finding.answerOptions = item.answerOptions;
     out.push(finding);
   }

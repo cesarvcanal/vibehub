@@ -68,6 +68,7 @@ const MODEL = argOf("--model");
 let currentEffort = argOf("--effort");
 // Mirror of `parseGateMode` in protocol.ts: anything unrecognised falls back to the STRICTER mode.
 const GATE_MODE = argOf("--permission-gate") === "same-as-terminal" ? "same-as-terminal" : "ask-sensitive";
+const ALLOW_BUILTIN_CODE_REVIEW = process.argv.includes("--allow-builtin-code-review");
 /* ------------------------------------------------------------- output */
 
 function emit(event) {
@@ -372,7 +373,8 @@ function isReviewDispatch(toolInput) {
   return REVIEW_DESCRIPTION.test(description) || REVIEW_PROMPT.test(String(toolInput.prompt ?? ""));
 }
 
-function reviewRoutingDenial(toolName, toolInput, availableAgentTypes, callerAgentType) {
+function reviewRoutingDenial(toolName, toolInput, availableAgentTypes, callerAgentType, allowBuiltinCodeReview) {
+  if (allowBuiltinCodeReview) return null;
   const builtinReviewSkill = toolName === "Skill"
     && String(toolInput.skill ?? "").replace(/^\//, "") === BUILTIN_REVIEW_SKILL;
   const genericReviewDispatch = toolName === "Agent"
@@ -399,7 +401,7 @@ function reviewRoutingDenial(toolName, toolInput, availableAgentTypes, callerAge
 async function preToolUse(input) {
   const name = input.tool_name;
   const toolInput = input.tool_input ?? {};
-  const routingDenial = reviewRoutingDenial(name, toolInput, lastInit?.agents, input.agent_type);
+  const routingDenial = reviewRoutingDenial(name, toolInput, lastInit?.agents, input.agent_type, ALLOW_BUILTIN_CODE_REVIEW);
   if (routingDenial) {
     emit({ type: "permission", tool: name, decision: "deny", sensitive: false, reason: routingDenial });
     return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: routingDenial } };

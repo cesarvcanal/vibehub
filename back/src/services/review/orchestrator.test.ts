@@ -12,6 +12,8 @@ import type { MergeGate, SubmittedFinding } from "./model.js";
 import type { PrReview } from "../maestro/deliver.js";
 import type { LogLine } from "../../utils/logger.js";
 import { writeInflightOwnerHeartbeat } from "../../testkit/inflightOwner.js";
+import { fakeDriverChild } from "../../testkit/fakeDriverChild.js";
+import { mockHostExecutor } from "../../testkit/fakeHost.js";
 
 /**
  * PR REVIEW ORCHESTRATOR — the reviewer <-> author relay. The board, the reviews store and the event log
@@ -26,10 +28,6 @@ import { writeInflightOwnerHeartbeat } from "../../testkit/inflightOwner.js";
 let dir = "";
 /** The order of what happened at the boundary: `actor:<user>:<card>`, `resume:<card>`, `send:<card>`. */
 const calls: string[] = [];
-const plant = vi.fn(async () => {
-  calls.push("plant");
-});
-const fleetRead = vi.fn<(cardId: string) => Promise<unknown[]>>(async () => []);
 let sendFailure: Error | null = null;
 const failingSend: { cardId: string | null; error: Error } = { cardId: null, error: new Error("paused") };
 const injected = {
@@ -136,14 +134,6 @@ async function load() {
       setPrPeople: prPeople,
     };
   });
-  vi.doMock("../sdk/manager.js", async () => ({
-    ...(await vi.importActual<typeof import("../sdk/manager.js")>("../sdk/manager.js")),
-    readCardFleet: fleetRead,
-  }));
-  vi.doMock("./analysisWorkflow.js", async () => ({
-    ...(await vi.importActual<typeof import("./analysisWorkflow.js")>("./analysisWorkflow.js")),
-    plantPrAnalysisWorkflow: plant,
-  }));
   vi.doMock("./merge.js", async () => ({
     ...(await vi.importActual<typeof import("./merge.js")>("./merge.js")),
     mergeReviewedPr: mergeSpy,
@@ -225,6 +215,7 @@ const BLOCKER: SubmittedFinding = {
   proof: { kind: "failing_test", ref: "src/auth.test.ts:12" },
   problem: "o token da sessão sai inteiro no log de login",
   fix: "tirar o token do logger.info",
+  scope: "pr",
 };
 const SUGGESTION: SubmittedFinding = { severity: "suggestion", title: "nome de variável confuso" };
 const QUESTION: SubmittedFinding = { severity: "question", title: "a sessão expira no meio do checkout?" };
@@ -331,10 +322,10 @@ describe("iniciar a revisão", () => {
     // round 1 goes to the reviewer's card, with the reviewer as actor before the text
     expect(send).toHaveBeenCalledTimes(1);
     expect(send.mock.calls[0]![0]).toBe(reviewer!.id);
-    expect(calls).toEqual(["plant", `actor:u-revisor:${reviewer!.id}`, `send:${reviewer!.id}`]);
+    expect(calls).toEqual([`actor:u-revisor:${reviewer!.id}`, `send:${reviewer!.id}`]);
     const text = lastText();
     for (const piece of [
-      "/root/.vibehub-workflows/pr-analysis.js", "PR #7", PR.url, review.id, "rodada 1 de 3", `reset --hard origin/${PR.branch}`,
+      'skill "code-review"', "PR #7", PR.url, review.id, "rodada 1 de 3", `reset --hard origin/${PR.branch}`,
       "git rev-parse HEAD", "--request-changes", "--comment", "vibehub_review_submit", `card: "${reviewer!.id}"`,
       "Não mergeie o PR por conta própria", "teste que falha", "question",
     ]) expect(text).toContain(piece);
@@ -345,67 +336,29 @@ describe("iniciar a revisão", () => {
     expect(review.log.length).toBeGreaterThan(0);
   });
 
-  it("a rodada entregue guarda a frota que a produziu, terminada, para o painel mostrar depois que o card do revisor dormir", async () => {
-    const o = await load();
-    const { review } = await started(o);
-    const run = {
-      runId: "wf_abc12", name: "vibehub-pr-analysis", phases: ["Revisão"], total: 2, done: 1, at: 5, finished: false,
-      agents: [
-        { id: "a01f", label: "revisão: correctness", phase: "Revisão", model: "claude-sonnet-5-5", status: "done", result: "{}", toolCount: 3 },
-        { id: "a02f", label: "juiz", phase: "Julgamento", model: "claude-opus-5-5", status: "running", toolCount: 0 },
-      ],
-    };
-    fleetRead.mockResolvedValueOnce([run]);
-    const after = await o.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [BLOCKER], headSha: SHA1, summary: "r1" });
-    expect(fleetRead).toHaveBeenCalledWith(review.reviewerCardId);
-    expect(after.fleet).toEqual([{
-      round: 1,
-      runs: [{
-        runId: "wf_abc12", name: "vibehub-pr-analysis", phases: ["Revisão"], total: 2, done: 1, at: 5, finished: true,
-        agents: [
-          { id: "a01f", label: "revisão: correctness", phase: "Revisão", model: "claude-sonnet-5-5", modelLabel: "Sonnet 5.5", status: "done", result: "{}" },
-          { id: "a02f", label: "juiz", phase: "Julgamento", model: "claude-opus-5-5", modelLabel: "Opus 5.5", status: "stopped" },
-        ],
-      }],
-    }]);
-  });
-
-  it("a frota gravada guarda só o que o histórico desenha, sem a atividade crua dos agentes", async () => {
-    const o = await load();
-    const { review } = await started(o);
-    fleetRead.mockResolvedValueOnce([{
-      runId: "wf_abc12", name: "vibehub-pr-analysis", phases: ["Revisão"], total: 1, done: 0, at: 5, startedAt: 1, finished: false,
-      agents: [{
-        id: "a01f", label: "revisão: correctness", phase: "Revisão", status: "running", toolCount: 7, toolCountPartial: true,
-        startedAt: 1, lastAt: 4, activity: { kind: "tool", tool: "Bash", target: "cat .env" },
-      }],
-    }]);
-    const after = await o.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [BLOCKER], headSha: SHA1, summary: "r1" });
-    expect(after.fleet?.[0]?.runs[0]?.agents[0]).toEqual({ id: "a01f", label: "revisão: correctness", phase: "Revisão", status: "stopped" });
-    expect(after.fleet?.[0]?.runs[0]).not.toHaveProperty("startedAt");
-  });
-
-  it("a execução já gravada numa rodada anterior não entra de novo na frota da rodada seguinte", async () => {
-    const o = await load();
-    const { author, review } = await started(o);
-    const runOf = (runId: string) => ({ runId, name: "vibehub-pr-analysis", phases: [], total: 0, done: 0, at: 1, finished: true, agents: [] });
-    fleetRead.mockResolvedValueOnce([runOf("wf_A")]);
-    await o.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [BLOCKER], headSha: SHA1, summary: "r1" });
-    await o.orch.submitAuthorResponse(author.id, { round: 1, items: [{ id: "f1", status: "fixed", commit: "c1", reply: "feito" }], headSha: SHA2 });
-    fleetRead.mockResolvedValueOnce([runOf("wf_B"), runOf("wf_A")]);
-    const after = await o.orch.submitReviewerRound(review.reviewerCardId, {
-      round: 2, findings: [], verdicts: [{ id: "f1", status: "fixed" }], headSha: SHA2, summary: "r2",
+  it("entregar a rodada com o chat do card revisor vivo não manda ao runner nenhuma sondagem da frota", async () => {
+    const hostScripts: string[] = [];
+    mockHostExecutor(async (script) => {
+      hostScripts.push(script);
+      return { stdout: "[]", stderr: "" };
     });
-    expect(after.fleet?.map((entry) => [entry.round, entry.runs.map((run) => run.runId)])).toEqual([[1, ["wf_A"]], [2, ["wf_B"]]]);
-  });
-
-  it("frota que não dá para ler não segura a rodada: ela é registrada sem o retrato", async () => {
+    onTestFinished(() => { vi.doUnmock("../../runtime/host.js"); });
     const o = await load();
     const { review } = await started(o);
-    fleetRead.mockRejectedValueOnce(new Error("runner down"));
+    const manager = await import("../sdk/manager.js");
+    const driver = fakeDriverChild();
+    manager.setDriverSpawnerForTesting(() => driver as never);
+    onTestFinished(() => {
+      manager.resetSdkSessionsForTesting();
+      manager.setDriverSpawnerForTesting(null);
+    });
+    manager.ensureDriverSession({
+      cardId: review.reviewerCardId, label: "revisor", command: { file: "docker", args: ["exec"] }, transcriptDir: "/root/.claude/projects/p",
+    });
+    driver.stdout.emit("data", Buffer.from(`${JSON.stringify({ type: "session", sessionId: "s1" })}\n`));
     const after = await o.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [BLOCKER], headSha: SHA1, summary: "r1" });
     expect(after).toMatchObject({ phase: "fixing", lastSubmitRound: 1 });
-    expect(after.fleet).toBeUndefined();
+    expect(hostScripts.filter((script) => script.includes("subagents/workflows"))).toHaveLength(0);
   });
 
   it("os textos do revisor mandam chamar a ferramenta mesmo se o gh pr review falhar", async () => {
@@ -651,7 +604,7 @@ describe("PR anexado: a correção roda no card da branch do PR, ou num card de 
     await o.registry.recordCardPr(analysis.id, PR);
     const reportService = await import("./analysisReport.js");
     await reportService.recordAnalysisReport(analysis.id, {
-      headSha: "a".repeat(40), stage: "analysed", summary: "sem achados", dimensions: [{ key: "correctness", status: "ran" }], findings: [],
+      headSha: "a".repeat(40), stage: "analysed", summary: "sem achados", dimensions: [{ key: "codeReview", status: "ran" }], findings: [],
       refutedCount: 0,
     });
     await expect(o.orch.startReview(base)).rejects.toThrow(/analise_ativa/);
@@ -1150,7 +1103,7 @@ describe("resposta do autor", () => {
     });
     expect(after).toMatchObject({ round: 2, phase: "reviewing", lastRespondRound: 1, nudges: 0, reviewedSha: SHA1 });
     expect(after.findings[0]).toMatchObject({ id: "f1", status: "fixed", commit: "c0ffee1", authorReply: "token removido, teste novo" });
-    expect(calls).toEqual(["plant", `actor:u-revisor:${review.reviewerCardId}`, `send:${review.reviewerCardId}`]);
+    expect(calls).toEqual([`actor:u-revisor:${review.reviewerCardId}`, `send:${review.reviewerCardId}`]);
     const text = lastText();
     for (const piece of [
       `reset --hard origin/${PR.branch}`, SHA1, "rodada 2 de 3", "f1", "token removido", "c0ffee1",
@@ -1758,7 +1711,7 @@ describe("pedir ao autor aplicar as sugestões escolhidas", () => {
     await o.orch.requestSuggestions(review.id, ["f1", "f2"], "mussa");
     await expect(o.orch.submitAuthorResponse(author.id, {
       round: 1, items: [{ id: "f1", status: "fixed", commit: "c1", reply: "renomeei" }], headSha: SHA2, reviewId: review.id,
-    })).rejects.toThrow(/sugestao_sem_resposta: f2/);
+    })).rejects.toThrow(/sugestao_sem_resposta: f2 .*\(fixed com o commit, ou wontfix com o motivo de não dar para fazer exatamente o que ela mostra\)/);
     const untouched = await o.store.getReview(review.id);
     expect(untouched?.findings.map((f) => [f.status, f.requested?.by])).toEqual([["open", "mussa"], ["open", "mussa"]]);
     await o.orch.submitAuthorResponse(author.id, {
@@ -1887,7 +1840,7 @@ describe("tentar de novo e cancelar", () => {
     expect(after).toMatchObject({ phase: "reviewing", round: 1, nudges: 0 });
     expect(send).toHaveBeenCalledTimes(1);
     expect(send.mock.calls[0]![0]).toBe(review.reviewerCardId);
-    expect(lastText()).toContain("/root/.vibehub-workflows/pr-analysis.js");
+    expect(lastText()).toContain('skill "code-review"');
 
     // the reviewer's round landed and only a question was left: it is the human's turn, who decides on the panel
     const waiting = await o.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [QUESTION], headSha: SHA1, summary: "uma dúvida" });
@@ -1910,7 +1863,7 @@ describe("tentar de novo e cancelar", () => {
     const after = await o.orch.retryReview(review.id, "u-revisor");
     expect(after).toMatchObject({ phase: "reviewing", round: 1 });
     expect(send.mock.calls[0]![0]).toBe(review.reviewerCardId);
-    expect(lastText()).toContain("/root/.vibehub-workflows/pr-analysis.js");
+    expect(lastText()).toContain('skill "code-review"');
 
     await o.store.mutateReview(review.id, (r) => {
       r.phase = "impasse";
@@ -1965,7 +1918,7 @@ describe("merge humano: push depois do pronto e mergeado", () => {
     // it is the reviewer's turn again: the turn ending without a submit is demanded again
     expect(after.lastSubmitRound).toBe(1);
     // through the same path as the relay: reviewer as actor, then the text of round 2's delta
-    expect(calls).toEqual(["plant", `actor:u-revisor:${review.reviewerCardId}`, `send:${review.reviewerCardId}`]);
+    expect(calls).toEqual([`actor:u-revisor:${review.reviewerCardId}`, `send:${review.reviewerCardId}`]);
     const text = lastText();
     for (const piece of ["rodada 2 de 3", `git diff ${SHA1}..HEAD`, "vibehub_review_submit", "push depois do pronto"]) {
       expect(text).toContain(piece);
@@ -2063,7 +2016,7 @@ describe("push do autor depois do pronto (a IA do autor mexeu no PR)", () => {
       // the reviewer gets the delta since the approved commit, saying it was the author who pushed
       await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
       expect(send.mock.calls[0]![0]).toBe(review.reviewerCardId);
-      expect(calls).toEqual(["plant", `actor:u-revisor:${review.reviewerCardId}`, `send:${review.reviewerCardId}`]);
+      expect(calls).toEqual([`actor:u-revisor:${review.reviewerCardId}`, `send:${review.reviewerCardId}`]);
       for (const piece of ["O autor empurrou commits no PR #7", "rodada 2 de 3", `git diff ${SHA1}..HEAD`, "vibehub_review_submit"]) {
         expect(lastText()).toContain(piece);
       }
@@ -2688,7 +2641,7 @@ describe("falha de entrega e fim de turno sem ferramenta", () => {
       expect(send.mock.calls[0]![0]).toBe(review.reviewerCardId);
       expect(lastText()).toMatch(/sem chamar/);
       expect(lastText()).toContain("vibehub_review_submit");
-      expect(lastText()).toContain("/root/.vibehub-workflows/pr-analysis.js");
+      expect(lastText()).toContain('skill "code-review"');
       expect((await o.store.getReview(review.id))?.nudges).toBe(1);
 
       // again: impasse "IA não respondeu", with no more sends
@@ -3102,7 +3055,7 @@ describe("falha de entrega e fim de turno sem ferramenta", () => {
 describe("melhoria autônoma: o autor aplica sem esperar ninguém", () => {
   const IMPROVEMENT: SubmittedFinding = {
     severity: "improvement", title: "laço duplicado no login", file: "src/auth.ts", line: 30,
-    problem: "o mesmo laço aparece duas vezes", fix: "extrair para uma função no mesmo arquivo",
+    problem: "o mesmo laço aparece duas vezes", fix: "extrair para uma função no mesmo arquivo", scope: "pr",
   };
 
   it("rodada só com melhoria vai direto ao autor, sem dúvida nem aviso a ninguém", async () => {
@@ -4500,16 +4453,18 @@ describe("Rodar os agentes de novo: rodada pedida no painel", () => {
     return { author, review: ready };
   }
 
-  it("num PR pronto, abre a rodada seguinte e manda o revisor rodar a frota no PR inteiro", async () => {
+  it("num PR pronto, abre a rodada seguinte e manda o revisor rodar o /code-review no PR inteiro", async () => {
     const o = await load();
     const { review } = await readyAtRound(o, 1);
     const after = await o.orch.requestFleetRound(review.id, "merger");
     expect(after).toMatchObject({ phase: "reviewing", round: 2, fullFleetRound: 2, lastSubmitRound: 1 });
     expect(after.approvePending).toBeUndefined();
     expect(readOrdersSentTo(review.reviewerCardId)).toHaveLength(1);
-    expect(lastText()).toContain("a frota lê o PR inteiro");
-    expect(lastText()).not.toContain("sinceSha");
-    expect(after.log.at(-1)).toMatchObject({ who: "human", by: "merger" });
+    expect(lastText()).toContain("a skill lê o PR inteiro");
+    expect(lastText()).toContain(`args "high origin/${PR.base}...HEAD"`);
+    expect(after.log.at(-1)).toMatchObject({
+      who: "human", by: "merger", text: "Rodar os agentes de novo: rodada 2, o /code-review lê o PR inteiro.",
+    });
   });
 
   it("com dúvida esperando decisão, abre a rodada seguinte sem esperar a decisão", async () => {
@@ -4588,7 +4543,7 @@ describe("Rodar os agentes de novo: rodada pedida no painel", () => {
     await o.orch.submitReviewerRound(review.reviewerCardId, { round: 4, findings: [], headSha: SHA1, summary: "nada novo" });
     send.mockClear();
     await o.orch.reopenAfterHeadMoved(review.id, "autor", { cause: "push", headSha: SHA2 });
-    expect(lastText()).toContain("sinceSha");
+    expect(lastText()).toContain(`args "high ${SHA1}..HEAD"`);
     expect(lastText()).not.toContain("pedida no painel");
   });
 
@@ -4606,8 +4561,8 @@ describe("Rodar os agentes de novo: rodada pedida no painel", () => {
     const after = await o.orch.requestFleetRound(review.id, "merger");
     expect(after).toMatchObject({ phase: "reviewing", round: 2, fullFleetRound: 2, lastSubmitRound: 1 });
     expect(readOrdersSentTo(review.reviewerCardId)).toHaveLength(1);
-    expect(lastText()).toContain("a frota lê o PR inteiro");
-    expect(lastText()).not.toContain("sinceSha");
+    expect(lastText()).toContain("a skill lê o PR inteiro");
+    expect(lastText()).toContain(`args "high origin/${PR.base}...HEAD"`);
   });
 
   it("na rodada 1 que o revisor nunca entregou, o pedido é o da primeira rodada, não o de revisar outra vez", async () => {

@@ -35,13 +35,13 @@ async function load() {
 }
 
 const blockingFinding = {
-  id: "f1", severity: "blocking" as const, title: "Saldo negativo", problem: "p", fix: "x", dimension: "correctness" as const,
-  status: "open" as const, proof: { kind: "scenario" as const, ref: "a.ts:1" },
+  id: "f1", severity: "blocking" as const, title: "Saldo negativo", problem: "p", fix: "x", dimension: "codeReview" as const,
+  scope: "pr" as const, status: "open" as const, proof: { kind: "scenario" as const, ref: "a.ts:1" },
 };
 
 const analysedInput = (over: Partial<AnalysisReportInput> = {}): AnalysisReportInput => ({
   headSha: SHA, deliveredSha: FIX_SHA, stage: "analysed", summary: "1 achado", refutedCount: 0,
-  dimensions: [{ key: "correctness", status: "ran" }], findings: [blockingFinding], ...over,
+  dimensions: [{ key: "codeReview", status: "ran" }], findings: [blockingFinding], ...over,
 });
 
 describe("linha do tempo da correção na análise de PR", () => {

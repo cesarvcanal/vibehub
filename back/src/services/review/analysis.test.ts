@@ -5,6 +5,7 @@ import { join } from "node:path";
 import type { OpenPull } from "../github/client.js";
 import type { PublicUser } from "../../auth/users.js";
 import type { SendOpts } from "../maestro/maestro.js";
+import { ANALYSIS_DIMENSIONS } from "./analysisModel.js";
 
 /**
  * PR ANALYSIS — the board is REAL (temporary directory); what leaves the process is mocked at the
@@ -191,39 +192,13 @@ describe("startAnalysis", () => {
     expect((await registry.getCard(card.id))?.actorUserId).toBe(mussa.id);
   });
 
-  it("o script da frota chega ao runner antes do prompt, pelo próprio pedido: não depende de o chat do card ser o SDK", async () => {
+  it("abrir a análise não grava script de frota no runner", async () => {
     const { analysis, project } = await load();
-    const delivered: string[] = [];
-    runScriptOnHost.mockImplementation(async (script: string) => {
-      if (script.includes("/root/.vibehub-workflows/pr-analysis.js")) delivered.push("script da frota");
-      return { stdout: "", stderr: "" };
-    });
-    sendToTerminal.mockImplementationOnce(async (cardId: string) => {
-      delivered.push("prompt");
-      return { sent: true, cardId, title: "", project: "" };
-    });
     const { prompt } = await analysis.startAnalysis({ projectId: project.id, prNumber: 7, requester: albert, reviewerUserId: mussa.id });
     await prompt;
-    expect(delivered).toEqual(["script da frota", "prompt"]);
-  });
-
-  it("se o script da frota não chega ao runner, o prompt não sai e o card vai para concluído com o motivo", async () => {
-    const { analysis, registry, project } = await load();
-    runScriptOnHost.mockImplementation(async (script: string) => {
-      if (script.includes("/root/.vibehub-workflows/pr-analysis.js")) throw new Error("runner fora do ar");
-      return { stdout: "", stderr: "" };
-    });
-    const events = await import("../events/cardEvents.js");
-    const heard: import("../events/cardEvents.js").CardEvent[] = [];
-    const stop = events.onCardEvent((e) => void heard.push(e));
-    const { card, prompt } = await analysis.startAnalysis({ projectId: project.id, prNumber: 7, requester: albert, reviewerUserId: mussa.id });
-    await prompt;
-    stop();
-    expect(sendToTerminal).not.toHaveBeenCalled();
-    expect((await registry.getCard(card.id))?.column).toBe("done");
-    expect(heard.find((e) => e.cardId === card.id && e.kind === "message")).toMatchObject({
-      messageType: "error", text: expect.stringMatching(/PR #7 não começou.*runner fora do ar/),
-    });
+    const fleetScripts = runScriptOnHost.mock.calls.filter(([script]) => script.includes(".vibehub-workflows/"));
+    expect(fleetScripts).toEqual([]);
+    expect(sendToTerminal).toHaveBeenCalledTimes(1);
   });
 
   it("repetir a mesma PR devolve o card que já existe, sem outro prompt", async () => {
@@ -288,7 +263,7 @@ describe("startAnalysis", () => {
     await first.prompt;
     const reportService = await import("./analysisReport.js");
     await reportService.recordAnalysisReport(first.card.id, {
-      headSha: "a".repeat(40), stage: "analysed", summary: "sem achados", dimensions: [{ key: "correctness", status: "ran" }], findings: [],
+      headSha: "a".repeat(40), stage: "analysed", summary: "sem achados", dimensions: [{ key: "codeReview", status: "ran" }], findings: [],
       refutedCount: 0,
     });
     const listed = await analysis.listProjectPulls(project.id, albert);
@@ -416,11 +391,10 @@ describe("startAnalysis", () => {
 describe("rodada nova da análise", () => {
   const ANALYSED_SHA = "a".repeat(40);
   const DELIVERED_SHA = "d".repeat(40);
-  const everyDimension = ["correctness", "security", "performance", "contracts", "tests", "repoRules"]
-    .map((key) => ({ key: key as "correctness", status: "ran" as const }));
+  const everyDimension = ANALYSIS_DIMENSIONS.map((key) => ({ key, status: "ran" as const }));
   const openBlocking = {
-    id: "f1", severity: "blocking" as const, title: "corrida no merge", problem: "p", fix: "x", dimension: "correctness" as const,
-    status: "open" as const, proof: { kind: "scenario" as const, ref: "a.ts:1" },
+    id: "f1", severity: "blocking" as const, title: "corrida no merge", problem: "p", fix: "x", dimension: "codeReview" as const,
+    scope: "pr" as const, status: "open" as const, proof: { kind: "scenario" as const, ref: "a.ts:1" },
   };
 
   async function loadWithRound1Done(opts: {
@@ -469,7 +443,7 @@ describe("rodada nova da análise", () => {
     expect(asked.request).toMatchObject({ round: 2, sinceSha: DELIVERED_SHA, requestedBy: "albert" });
     expect((await store.getAnalysis(card.id))?.nextRound).toEqual(asked.request);
     expect(asked.prompt).toContain("rodada 2");
-    expect(asked.prompt).toContain(`"sinceSha":"${DELIVERED_SHA}"`);
+    expect(asked.prompt).toContain(`args "high ${DELIVERED_SHA}..HEAD --fix"`);
     expect(asked.prompt).toContain("r1-f1 · blocking · corrida no merge");
   });
 

@@ -1,7 +1,7 @@
 import { getCard, openAnalysisCards, updateCard, type Card, type CardPr } from "../board/registry.js";
 import { recordMessage } from "../events/cardEvents.js";
 import {
-  ANALYSIS_DIMENSIONS, reportRound, type AnalysisFinding, type AnalysisReport, type AnalysisRoundRequest, type AnalysisStage,
+  ANALYSIS_DIMENSIONS, expectedDimensions, reportRound, type AnalysisDimension, type AnalysisFinding, type AnalysisReport, type AnalysisRoundRequest, type AnalysisStage,
   type DimensionRun,
 } from "./analysisModel.js";
 import { clearAnalysisRoundRequest, getAnalysis, saveAnalysis } from "./analysisStore.js";
@@ -12,7 +12,7 @@ export interface AnalysisReportInput {
   summary: string;
   dimensions: DimensionRun[];
   findings: AnalysisFinding[];
-  refutedCount: number;
+  refutedCount?: number;
   unavailableReason?: string;
   round?: number;
   sinceSha?: string;
@@ -23,12 +23,14 @@ type AnalysisWithAskedRound = AnalysisReport & { nextRound: AnalysisRoundRequest
 
 function stageMessage(report: AnalysisReport): string {
   switch (report.stage) {
-    case "analysed":
-      return `Análise do PR #${report.prNumber}: ${report.findings.length} achados confirmados, ${report.refutedCount} derrubados na verificação.`;
+    case "analysed": {
+      const confirmedText = `Análise do PR #${report.prNumber}: ${report.findings.length} achados confirmados`;
+      return report.refutedCount === undefined ? `${confirmedText}.` : `${confirmedText}, ${report.refutedCount} derrubados na verificação.`;
+    }
     case "done":
       return `Análise do PR #${report.prNumber} concluída: ${report.summary}`;
     case "fleet_unavailable":
-      return `A análise do PR #${report.prNumber} não rodou a frota de agentes: ${report.unavailableReason ?? report.summary}`;
+      return `A análise do PR #${report.prNumber} não rodou o /code-review: ${report.unavailableReason ?? report.summary}`;
   }
 }
 
@@ -43,17 +45,41 @@ function findChangedFromSavedReport(saved: AnalysisReport, report: AnalysisRepor
   const addedFindings = report.findings
     .filter((finding) => !savedFindingIds.has(finding.id))
     .map((finding) => `achado ${finding.id}`);
-  const changedDimensions = ANALYSIS_DIMENSIONS
+  const recordedDimensionKeys = new Set([...saved.dimensions, ...report.dimensions].map((dimension) => dimension.key));
+  const changedDimensions = [...recordedDimensionKeys]
     .filter((key) => {
       const savedDimension = saved.dimensions.find((dimension) => dimension.key === key);
       const resentDimension = report.dimensions.find((dimension) => dimension.key === key);
-      return resentDimension?.status !== savedDimension?.status || resentDimension?.unverifiedCount !== savedDimension?.unverifiedCount;
+      const finishedSimplifyAfterFixes = key === "simplify" && savedDimension?.status === "not_run" &&
+        resentDimension !== undefined && resentDimension.status !== "not_run";
+      const statusChanged = resentDimension?.status !== savedDimension?.status && !finishedSimplifyAfterFixes;
+      return statusChanged || resentDimension?.unverifiedCount !== savedDimension?.unverifiedCount;
     })
     .map((key) => `dimensão ${key}`);
   return [...changedFindings, ...addedFindings, ...changedDimensions];
 }
 
-class FleetDidNotRunError extends Error {}
+function assertRecordsSourcesOfOneFleet(report: AnalysisReport): void {
+  if (report.stage === "done") return;
+  const sources = expectedDimensions(report);
+  const currentSources: readonly AnalysisDimension[] = ANALYSIS_DIMENSIONS;
+  const mixesBothFleets = report.dimensions.some((run) => !sources.includes(run.key));
+  const legacyRun = report.dimensions.find((run) => !currentSources.includes(run.key));
+  if (mixesBothFleets && legacyRun) {
+    throw new Error(
+      `dimensão ${legacyRun.key} é da frota antiga: o ${report.stage} registra só as fontes codeReview e simplify, ` +
+        "ou, de um card que ainda rodava a frota antiga, só as dimensões dela, sem misturar",
+    );
+  }
+  const foundOutsideSources = report.findings.find((finding) => finding.fromRound === undefined && !sources.includes(finding.dimension));
+  if (foundOutsideSources) {
+    throw new Error(
+      `achado ${foundOutsideSources.id} com dimensão ${foundOutsideSources.dimension}: um achado desta rodada vem de ${sources.join(" ou ")}`,
+    );
+  }
+}
+
+class AnalysisDidNotRunError extends Error {}
 
 function opensAskedRound(saved: AnalysisReport | undefined, report: AnalysisReport): saved is AnalysisWithAskedRound {
   return saved?.stage === "done" && saved.nextRound !== undefined && report.stage === "analysed";
@@ -61,7 +87,7 @@ function opensAskedRound(saved: AnalysisReport | undefined, report: AnalysisRepo
 
 function assertReportFollowsSaved(saved: AnalysisReport | undefined, report: AnalysisReport): void {
   if (saved?.stage === "fleet_unavailable") {
-    throw new FleetDidNotRunError("a frota não rodou neste card: pare; um novo pedido da PR abre outro card");
+    throw new AnalysisDidNotRunError("o /code-review não rodou neste card: pare; um novo pedido da PR abre outro card");
   }
   if (opensAskedRound(saved, report)) {
     const askedRound = saved.nextRound.round;
@@ -74,13 +100,13 @@ function assertReportFollowsSaved(saved: AnalysisReport | undefined, report: Ana
     throw new Error("o relatório done já está gravado neste card: a análise está concluída, pare");
   }
   if (report.stage === "fleet_unavailable" && saved) {
-    throw new Error("a frota já rodou e o relatório analysed está gravado: siga do passo 4, sem fleet_unavailable");
+    throw new Error("o /code-review já rodou e o relatório analysed está gravado: siga do passo 4, sem fleet_unavailable");
   }
   if (report.stage === "analysed" && saved) {
     throw new Error("o relatório analysed já foi gravado neste card: siga do passo 4 com os findings dele");
   }
   if (report.stage !== "done") return;
-  if (!saved) throw new Error("grave antes o relatório analysed (passo 3): o done só confirma o que a frota achou");
+  if (!saved) throw new Error("grave antes o relatório analysed (passo 3): o done só confirma o que o /code-review achou");
   if (!report.deliveredSha) {
     throw new Error("o done leva deliveredSha: o head que você entregou (git rev-parse HEAD depois do vibehub_deliver)");
   }
@@ -98,8 +124,8 @@ function assertReportFollowsSaved(saved: AnalysisReport | undefined, report: Ana
 
 export async function findActiveAnalysisCard(cards: Card[], prUrl: string): Promise<Card | undefined> {
   for (const openCard of openAnalysisCards(cards, prUrl)) {
-    const fleetDidNotRun = (await getAnalysis(openCard.id))?.stage === "fleet_unavailable";
-    if (!fleetDidNotRun) return openCard;
+    const analysisDidNotRun = (await getAnalysis(openCard.id))?.stage === "fleet_unavailable";
+    if (!analysisDidNotRun) return openCard;
   }
   return undefined;
 }
@@ -152,7 +178,7 @@ async function dropUnstartedRound(current: AnalysisWithAskedRound, reason: strin
     cardId: current.cardId,
     type: "info",
     severity: "warning",
-    text: `A rodada ${asked.round} da análise do PR #${current.prNumber} não rodou a frota de agentes: ${reason}. Peça a rodada de novo.`,
+    text: `A rodada ${asked.round} da análise do PR #${current.prNumber} não rodou o /code-review: ${reason}. Peça a rodada de novo.`,
     idempotencyKey: `analysis-round-unavailable-${asked.round}-${asked.at}`,
   });
   const { nextRound: _cleared, ...stillCurrent } = current;
@@ -163,7 +189,7 @@ async function saveAnalysisInRound(report: AnalysisReport): Promise<AnalysisRepo
   try {
     return await saveAnalysis(report.cardId, (saved) => placeInRound(saved, report));
   } catch (err) {
-    if (err instanceof FleetDidNotRunError) await updateCard(report.cardId, { column: "done" });
+    if (err instanceof AnalysisDidNotRunError) await updateCard(report.cardId, { column: "done" });
     throw err;
   }
 }
@@ -172,7 +198,7 @@ export async function recordAnalysisReport(cardId: string, input: AnalysisReport
   const analysedPr = await requireOpenAnalysisCardPr(cardId);
   const current = await getAnalysis(cardId);
   if (input.stage === "fleet_unavailable" && current?.nextRound) {
-    if (!input.unavailableReason) throw new Error("fleet_unavailable leva unavailableReason: o motivo de a frota não ter rodado");
+    if (!input.unavailableReason) throw new Error("fleet_unavailable leva unavailableReason: o motivo de o /code-review não ter rodado");
     return await dropUnstartedRound({ ...current, nextRound: current.nextRound }, input.unavailableReason);
   }
   const report: AnalysisReport = {
@@ -184,13 +210,14 @@ export async function recordAnalysisReport(cardId: string, input: AnalysisReport
     summary: input.summary,
     dimensions: input.dimensions,
     findings: input.findings,
-    refutedCount: input.refutedCount,
+    ...(input.refutedCount === undefined ? {} : { refutedCount: input.refutedCount }),
     ...(input.unavailableReason ? { unavailableReason: input.unavailableReason } : {}),
     ...(input.round === undefined ? {} : { round: input.round }),
     ...(input.sinceSha ? { sinceSha: input.sinceSha.toLowerCase() } : {}),
     ...(input.stage === "done" && input.deliveredSha ? { deliveredSha: input.deliveredSha.toLowerCase() } : {}),
     updatedAt: Date.now(),
   };
+  assertRecordsSourcesOfOneFleet(report);
   const stored = await saveAnalysisInRound(report);
   if (stored.stage === "fleet_unavailable") await updateCard(cardId, { column: "done" });
   await recordMessage({

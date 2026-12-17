@@ -1,19 +1,22 @@
 import { describe, expect, it } from "vitest";
+import { normalizeSubmittedFindings } from "../services/review/model.js";
 import { reviewFinding } from "./tools.js";
 
 describe("reviewFinding — o achado chega explicado ou é recusado na porta da IA", () => {
-  const base = { title: "cache sem teto", problem: "O mapa cresce sem limite.", fix: "Use um LRU." };
+  const base = { title: "cache sem teto", problem: "O mapa cresce sem limite.", fix: "Use um LRU.", scope: "pr" };
+  const recommendation = { choice: "fix", reason: "O mapa cresce a cada pedido e derruba o servidor." };
+  const proof = { kind: "scenario", ref: "src/cache.ts:3" };
 
   it("sugestão e bloqueante sem 'fix', ou qualquer achado sem 'problem', são recusados", () => {
-    expect(reviewFinding.safeParse({ ...base, severity: "suggestion", fix: undefined }).success).toBe(false);
+    expect(reviewFinding.safeParse({ ...base, severity: "suggestion", recommendation, fix: undefined }).success).toBe(false);
     expect(reviewFinding.safeParse({ ...base, severity: "blocking", fix: "  " }).success).toBe(false);
     expect(reviewFinding.safeParse({ ...base, severity: "question", problem: undefined }).success).toBe(false);
   });
 
   it("dúvida sem 'fix' e achado derrubado só com título passam", () => {
-    expect(reviewFinding.safeParse({ ...base, severity: "question", fix: undefined, answerOptions: ["a", "b"] }).success).toBe(true);
+    expect(reviewFinding.safeParse({ ...base, severity: "question", fix: undefined, answerOptions: ["a", "b"], recommendation }).success).toBe(true);
     expect(reviewFinding.safeParse({ severity: "refuted", title: "x" }).success).toBe(true);
-    expect(reviewFinding.safeParse({ ...base, severity: "suggestion" }).success).toBe(true);
+    expect(reviewFinding.safeParse({ ...base, severity: "suggestion", recommendation }).success).toBe(true);
   });
 
   it.each([
@@ -22,7 +25,7 @@ describe("reviewFinding — o achado chega explicado ou é recusado na porta da 
     ["com quatro respostas", ["a", "b", "c", "d"]],
     ["com resposta em branco", ["Recusar o CPF repetido", "  "]],
   ])("dúvida %s é recusada: a pessoa escolhe entre 2 e 3 respostas concretas", (_case, answerOptions) => {
-    expect(reviewFinding.safeParse({ ...base, severity: "question", answerOptions }).success).toBe(false);
+    expect(reviewFinding.safeParse({ ...base, severity: "question", answerOptions, recommendation }).success).toBe(false);
   });
 
   it.each([
@@ -53,12 +56,12 @@ describe("reviewFinding — o achado chega explicado ou é recusado na porta da 
     ["dar F5 na tela", "A tela só mostra o pedido novo depois de apertar F5"],
     ["código de lote em maiúsculas", "Etiqueta do lote CFE2024 sai em branco"],
   ])("texto de quem usa o sistema não é confundido com código: %s", (_case, title) => {
-    expect(reviewFinding.safeParse({ ...base, severity: "blocking", title }).success).toBe(true);
+    expect(reviewFinding.safeParse({ ...base, severity: "blocking", proof, title }).success).toBe(true);
   });
 
   it("texto claro com número comum, hora e palavra com f e dígito no meio passa", () => {
     const finding = {
-      ...base, severity: "blocking",
+      ...base, severity: "blocking", proof,
       title: "A descrição do PR diz que 34 testes passaram, mas a tela de entrada de mercadoria não foi testada",
       problem: "Quem lê o PR às 10:24 acha que a tela foi conferida em 2026. O campo cpf2 e o arquivo f52a.ts não contam.",
     };
@@ -67,7 +70,59 @@ describe("reviewFinding — o achado chega explicado ou é recusado na porta da 
 
   it("dúvida com 2 ou 3 respostas passa, na ordem do revisor (a recomendada primeiro)", () => {
     const answerOptions = ["Recusar o CPF repetido agora", "Registrar como pendência deliberada", "Unificar os cadastros"];
-    const parsed = reviewFinding.parse({ ...base, severity: "question", answerOptions });
+    const parsed = reviewFinding.parse({ ...base, severity: "question", answerOptions, recommendation });
     expect(parsed.answerOptions).toEqual(answerOptions);
+  });
+
+  describe("scope e recomendação", () => {
+    const outside = { ...base, severity: "improvement", scope: "outside" };
+
+    it.each([
+      ["sem scope", { ...base, severity: "blocking", scope: undefined }, "scope"],
+      ["com scope fora da lista", { ...base, severity: "blocking", scope: "elsewhere" }, "scope"],
+      ["suggestion sem recomendação", { ...base, severity: "suggestion" }, "recommendation"],
+      ["question sem recomendação", { ...base, severity: "question", answerOptions: ["a", "b"] }, "recommendation"],
+      ["achado fora do PR sem recomendação", outside, "recommendation"],
+      ["melhoria sem arquivo, que o servidor guarda como sugestão, sem recomendação", { ...base, severity: "improvement" }, "recommendation"],
+      ["bloqueante sem prova, que o servidor guarda como sugestão, sem recomendação", { ...base, severity: "blocking" }, "recommendation"],
+      ["recomendação com código de commit", { ...base, severity: "suggestion", recommendation: { choice: "fix", reason: "Veja o e6cfac8da" } }, "reason"],
+      ["recomendação com número de achado", { ...base, severity: "suggestion", recommendation: { choice: "fix", reason: "Igual ao f52" } }, "reason"],
+      ["recomendação com motivo em branco", { ...base, severity: "suggestion", recommendation: { choice: "fix", reason: "  " } }, "reason"],
+      ["recomendação com motivo acima de 300 caracteres", { ...base, severity: "suggestion", recommendation: { choice: "fix", reason: "a".repeat(301) } }, "reason"],
+      ["recomendação com escolha fora da lista", { ...base, severity: "suggestion", recommendation: { choice: "ignore", reason: "x" } }, "choice"],
+    ])("achado %s é recusado, com o campo que falta na mensagem", (_case, finding, field) => {
+      const parsed = reviewFinding.safeParse(finding);
+      expect(parsed.success).toBe(false);
+      expect(JSON.stringify(parsed.error?.issues.map((issue) => issue.path))).toContain(field);
+    });
+
+    it.each([
+      ["bloqueante do PR sem recomendação", { ...base, severity: "blocking", proof: { kind: "rule", ref: "AGENTS.md §3" } }],
+      ["melhoria do PR com arquivo, sem recomendação", { ...base, severity: "improvement", file: "src/cache.ts" }],
+      ["achado fora do PR com recomendação", { ...outside, recommendation: { choice: "leave", reason: "O código antigo não é do PR." } }],
+      ["achado derrubado sem scope", { severity: "refuted", title: "x" }],
+    ])("%s passa", (_case, finding) => {
+      expect(reviewFinding.safeParse(finding).success).toBe(true);
+    });
+
+    it("a mensagem do scope ausente cita o campo", () => {
+      const parsed = reviewFinding.safeParse({ ...base, severity: "blocking", scope: undefined });
+      expect(parsed.error?.issues.map((issue) => issue.message).join(" ")).toMatch(/scope is required/);
+    });
+
+    it.each([
+      ["bloqueante com prova", { ...base, severity: "blocking", proof: { kind: "scenario", ref: "src/old.ts:9" } }],
+      ["melhoria", { ...base, severity: "improvement", file: "src/old.ts" }],
+    ])("%s fora do PR chega ao painel como pergunta, com a recomendação, e nunca vai sozinho à IA do autor", (_case, finding) => {
+      const recommendationToLeave = { choice: "leave", reason: "O código antigo não é do PR." };
+      const parsed = reviewFinding.parse({ ...finding, scope: "outside", recommendation: recommendationToLeave });
+      const [stored] = normalizeSubmittedFindings([parsed], 1, []);
+      expect(stored).toMatchObject({ severity: "question", scope: "outside", recommendation: recommendationToLeave });
+    });
+
+    it("scope e recomendação chegam intactos ao resultado", () => {
+      const parsed = reviewFinding.parse({ ...outside, recommendation: { choice: "leave", reason: "Fora do PR." } });
+      expect(parsed).toMatchObject({ scope: "outside", recommendation: { choice: "leave", reason: "Fora do PR." } });
+    });
   });
 });

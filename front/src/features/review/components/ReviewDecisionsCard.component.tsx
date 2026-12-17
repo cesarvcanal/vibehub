@@ -7,10 +7,12 @@ import { ChoiceOption } from "@/components/ChoiceOption";
 import { Button } from "@/components/ui/button";
 import { reviewActions } from "@/features/board/lib/review";
 import { reviewApi } from "@/features/review/api";
-import { SUGGESTION_APPLY, SUGGESTION_SKIP, listChatDecisions, readChatAnswers } from "@/features/review/lib/chatDecisions";
-import { DECISION_ANSWER_MAX_CHARS } from "@/features/review/lib/decisionChoices";
-import { decisionChoiceTitle } from "@/features/review/lib/decisionChoiceText";
+import { FindingScopeBadge } from "@/features/review/components/FindingScopeBadge.component";
+import { chatDecisionsRule } from "@/features/review/rules/chatDecisions.rule";
+import { DECISION_ANSWER_MAX_CHARS } from "@/features/review/rules/decisionChoices.rule";
+import { decisionChoiceTextMapper } from "@/features/review/mappers/decisionChoiceText.mapper";
 import type { ChatAnswers, ChatDecision } from "@/features/review/types/chatDecision";
+import type { DecisionChoice, SuggestionChoice } from "@/features/review/types/decisionChoice";
 import { useT } from "@/i18n";
 import { apiErrorMessage } from "@/lib/apiError";
 import { useAuth } from "@/providers/auth";
@@ -44,13 +46,13 @@ export function ReviewDecisionsCard({ review, onReviewChanged, onReread }: {
   const t = useT();
   const { user, isOwner } = useAuth();
   const actions = reviewActions(review, user ? { id: user.id, isOwner } : null);
-  const { batch, total } = listChatDecisions(review);
+  const { batch, total } = chatDecisionsRule.listChatDecisions(review);
   const [picks, setPicks] = React.useState<Record<string, string>>({});
   const [comments, setComments] = React.useState<Record<string, string>>({});
   const [expanded, setExpanded] = React.useState(true);
   const canAnswer = (item: ChatDecision): boolean => (item.kind === "decision" ? actions.decide : actions.request);
   const answerable = batch.filter(canAnswer);
-  const answers = readChatAnswers(answerable, picks, comments);
+  const answers = chatDecisionsRule.readChatAnswers(answerable, picks, comments);
   const answerCount = answers.decisions.length + answers.apply.length + answers.skip.length;
 
   const send = useMutation({
@@ -124,20 +126,37 @@ function ChatDecisionQuestion({ item, canAnswer, picked, comment, onPick, onComm
 }) {
   const t = useT();
   const { finding } = item;
-  const options = item.kind === "decision"
-    ? item.choices.map((choice) => ({ key: choice.key, label: decisionChoiceTitle(choice, t), isComment: choice.kind === "comment" }))
-    : [
-      { key: SUGGESTION_APPLY, label: `${t("review.suggestions.apply.title")} ${t("review.choice.recommended")}`, isComment: false },
-      { key: SUGGESTION_SKIP, label: t("review.suggestions.skip.title"), isComment: false },
-    ];
+  const choices: (DecisionChoice | SuggestionChoice)[] = item.choices;
+  const options = choices.map((choice) => ({
+    key: choice.key,
+    label: decisionChoiceTextMapper.decisionChoiceTitle(choice, t),
+    isComment: "kind" in choice && choice.kind === "comment",
+  }));
   const hasLongAnswers = item.kind === "decision" && item.choices.some((choice) => choice.kind === "answer");
   const commentPicked = options.some((option) => option.isComment && option.key === picked);
 
   return (
-    <section role="group" aria-label={finding.title} className="flex flex-col gap-1.5 border-t border-sky-500/20 pt-2 first-of-type:border-t-0 first-of-type:pt-0">
-      <div className="text-[11px] text-sky-500/80">{t(`review.severity.${finding.severity}`)}</div>
-      <div className="break-words text-sm text-foreground">{finding.title}</div>
-      {finding.problem ? <p className="whitespace-pre-line break-words text-muted-foreground">{finding.problem}</p> : null}
+    <section role="group" aria-label={finding.title} className="flex flex-col gap-2 border-t border-sky-500/20 pt-2.5 first-of-type:border-t-0 first-of-type:pt-0">
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span className="text-[11px] text-sky-500/80">{t(`review.severity.${finding.severity}`)}</span>
+        {finding.scope ? <FindingScopeBadge scope={finding.scope} /> : null}
+      </div>
+      <div className="break-words text-sm font-medium leading-snug text-foreground">{finding.title}</div>
+      {finding.problem ? (
+        <div className="space-y-0.5">
+          <div className="text-[11px] text-muted-foreground">{t("review.finding.whatHappens")}</div>
+          <p className="whitespace-pre-line break-words leading-relaxed text-foreground/90">{finding.problem}</p>
+        </div>
+      ) : null}
+      {finding.fix ? (
+        <div className="space-y-0.5 border-l-2 border-sky-500/50 pl-2.5">
+          <div className="text-[11px] text-sky-500/90">{t("review.finding.whatAiDoes")}</div>
+          <p className="whitespace-pre-line break-words leading-relaxed text-foreground">{finding.fix}</p>
+        </div>
+      ) : null}
+      {finding.recommendation ? (
+        <p className="break-words leading-relaxed text-muted-foreground">{decisionChoiceTextMapper.recommendationLine(finding.recommendation, t)}</p>
+      ) : null}
       {canAnswer ? (
         <div className={hasLongAnswers ? "flex flex-col gap-1.5" : "flex flex-wrap gap-1.5"}>
           {options.map((option) => (

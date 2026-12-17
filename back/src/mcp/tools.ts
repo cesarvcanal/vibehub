@@ -17,14 +17,14 @@ import { moveCards, AGENT_MOVABLE_COLUMNS, MOVE_BATCH_MAX } from "./cardMove.js"
 import {
   submitReviewerRound, submitAuthorResponse, reviewToolAnswer, readAuthorAnswerOutcome, listStandingFindingsForAuthor, readReviewsSinceAuthorAnswer, HEAD_SHA_RE,
 } from "../services/review/orchestrator.js";
-import { MAX_ROUNDS, cardsToConclude } from "../services/review/model.js";
+import { FINDING_RECOMMENDATIONS, FINDING_SCOPES, MAX_ROUNDS, cardsToConclude, reviewModel, type SubmittedFinding } from "../services/review/model.js";
 import { attachPrs } from "../services/review/attach.js";
 import { startReviewByAgent } from "../services/review/start.js";
 import { recordAnalysisReport } from "../services/review/analysisReport.js";
 import { requestAnalysisRound } from "../services/review/analysis.js";
 import {
-  ANALYSIS_DIMENSIONS, ANALYSIS_SEVERITIES, ANALYSIS_STAGES, ANALYSIS_STEP_KINDS, DIMENSION_RUN_STATUSES, RECHECK_OUTCOMES,
-  type AnalysisFinding, type AnalysisStepInput,
+  ANALYSIS_DIMENSIONS, ANALYSIS_SEVERITIES, ANALYSIS_STAGES, ANALYSIS_STEP_KINDS, DIMENSION_RUN_STATUSES, LEGACY_ANALYSIS_DIMENSIONS, RECHECK_OUTCOMES,
+  isRecordedByLegacyFleet, type AnalysisFinding, type AnalysisStepInput,
 } from "../services/review/analysisModel.js";
 import { recordAnalysisStep } from "../services/review/analysisTimeline.js";
 import { ok, fail } from "./toolResult.js";
@@ -67,7 +67,39 @@ const findingFields = {
   line: z.number().int().positive().optional(),
   fix: z.string().max(2000).optional()
     .describe("how to solve it, concretely: what to change and where, enough for the author to apply without guessing"),
+  scope: z.enum(FINDING_SCOPES).optional()
+    .describe(
+      "required unless refuted. pr = inside what the PR changed (lines it adds or alters) | outside = old code or elsewhere, " +
+        "not written by the PR: always a question or a suggestion, never blocking or improvement",
+    ),
+  recommendation: z.object({
+    choice: z.enum(FINDING_RECOMMENDATIONS).describe("fix = worth fixing | leave = better left as it is"),
+    reason: z.string().trim().min(1).max(300).describe("why, in plain Portuguese for the person deciding: no commit sha, no finding id"),
+  }).optional()
+    .describe("required for question, for suggestion and for every scope=outside finding"),
 };
+
+function requireScopeAndRecommendation(
+  finding: Pick<SubmittedFinding, "severity" | "scope" | "proof" | "file" | "recommendation">,
+  ctx: z.RefinementCtx,
+  findingPath: (string | number)[] = [],
+): void {
+  if (finding.severity === "refuted") return;
+  if (!finding.scope) {
+    ctx.addIssue({
+      code: "custom", path: [...findingPath, "scope"], message: "scope is required: pr (inside what the PR changed) or outside (old code or elsewhere)",
+    });
+  }
+  const storedSeverity = reviewModel.classifySubmittedSeverity(finding);
+  const needsRecommendation = storedSeverity === "question" || storedSeverity === "suggestion";
+  if (needsRecommendation && !finding.recommendation) {
+    ctx.addIssue({
+      code: "custom", path: [...findingPath, "recommendation"],
+      message: "recommendation is required for question, suggestion, every outside finding, a blocking without proof and an improvement " +
+        "without file (the server stores those two as suggestions): { choice: fix | leave, reason }",
+    });
+  }
+}
 
 function requireExplainedFinding(finding: { severity: string; problem?: string; fix?: string }, ctx: z.RefinementCtx): void {
   // The person decides from the panel, without the code: a finding with only a title is refused here,
@@ -90,12 +122,19 @@ const PLAIN_TEXT_MESSAGE =
   "is read by a person deciding from the panel, without the code: no commit sha and no finding id (f12) here; " +
   "say what the person sees (the screen, the PR, the test that fails) in plain Portuguese, and keep shas and ids in fix and proof";
 
-function requirePlainFindingText(finding: { severity: string; title: string; problem?: string }, ctx: z.RefinementCtx): void {
+function requirePlainFindingText(
+  finding: { severity: string; title: string; problem?: string; recommendation?: { reason: string } },
+  ctx: z.RefinementCtx,
+): void {
   if (finding.severity === "refuted") return;
-  const textsForPerson = { title: finding.title, problem: finding.problem ?? "" };
-  for (const [field, text] of Object.entries(textsForPerson)) {
+  const textsForPerson: { path: string[]; text: string }[] = [
+    { path: ["title"], text: finding.title },
+    { path: ["problem"], text: finding.problem ?? "" },
+    ...(finding.recommendation ? [{ path: ["recommendation", "reason"], text: finding.recommendation.reason }] : []),
+  ];
+  for (const { path, text } of textsForPerson) {
     if (COMMIT_SHA_IN_TEXT.test(text) || FINDING_ID_IN_TEXT.test(text)) {
-      ctx.addIssue({ code: "custom", path: [field], message: `${field} ${PLAIN_TEXT_MESSAGE}` });
+      ctx.addIssue({ code: "custom", path, message: `${path.join(".")} ${PLAIN_TEXT_MESSAGE}` });
     }
   }
 }
@@ -116,6 +155,7 @@ export const reviewFinding = z.object({
     .describe("round 2+: the current round, ONLY for a bug the author's own fix created"),
 }).superRefine((finding, ctx) => {
   requireExplainedFinding(finding, ctx);
+  requireScopeAndRecommendation(finding, ctx);
   requirePlainFindingText(finding, ctx);
   if (finding.severity === "question" && !finding.answerOptions) {
     ctx.addIssue({
@@ -124,12 +164,13 @@ export const reviewFinding = z.object({
   }
 });
 
-const analysisDimension = z.enum(ANALYSIS_DIMENSIONS);
+const analysisDimension = z.enum([...ANALYSIS_DIMENSIONS, ...LEGACY_ANALYSIS_DIMENSIONS]);
 
 export const analysisFindingFields = z.object({
-  id: z.string().min(1).max(20).describe("the id the fleet gave (f1, f2, ...)"),
+  id: z.string().min(1).max(20).describe("the finding id (f1, f2, ...), the same in every stage"),
   severity: z.enum(ANALYSIS_SEVERITIES),
-  dimension: analysisDimension,
+  dimension: analysisDimension
+    .describe("codeReview or simplify: the source that found it; an inherited finding keeps the dimension the stored report has"),
   ...findingFields,
   proof: findingProof.optional().describe("required for blocking"),
   fromRound: z.number().int().min(1).optional()
@@ -161,6 +202,7 @@ export const analysisFinding = z.discriminatedUnion("status", [
   }),
 ]).superRefine((finding, ctx) => {
   requireExplainedFinding(finding, ctx);
+  requirePlainFindingText(finding, ctx);
   if (finding.status === "fixed" && !readFixedBy(finding)) {
     ctx.addIssue({ code: "custom", path: ["commit"], message: FIXED_WITHOUT_ONE_FIX });
   }
@@ -173,6 +215,12 @@ export const analysisFinding = z.discriminatedUnion("status", [
   }
   if (finding.severity === "blocking" && !finding.proof?.ref.trim()) {
     ctx.addIssue({ code: "custom", path: ["proof"], message: "a blocking finding needs proof: failing_test, rule or scenario with ref" });
+  }
+  if (reviewModel.isOutsideActedOnByAi(finding)) {
+    ctx.addIssue({
+      code: "custom", path: ["severity"],
+      message: "an outside finding is a question or a suggestion: outside the PR, the AI only changes code when the person tells it to",
+    });
   }
 }).transform((finding): AnalysisFinding => {
   if (finding.status !== "fixed") return finding;
@@ -189,18 +237,19 @@ const analysisReportFields = z.object({
   stage: z.enum(ANALYSIS_STAGES),
   summary: z.string().min(1).max(1000),
   dimensions: z.array(z.object({
-    key: analysisDimension,
+    key: analysisDimension
+      .describe("codeReview and simplify; a card still running the old fleet sends only the old keys, never mixed; the done resends them as saved"),
     status: z.enum(DIMENSION_RUN_STATUSES),
     reason: z.string().max(500).optional(),
     unverifiedCount: z.number().int().min(1).optional()
-      .describe("findings the fleet did not check (above the cap or without a verdict), exactly as the fleet returned it"),
-  })).max(ANALYSIS_DIMENSIONS.length),
+      .describe("findings left unchecked (above the cap or without a verdict), exactly as the source returned it"),
+  })).max(LEGACY_ANALYSIS_DIMENSIONS.length),
   findings: z.array(analysisFinding).max(100),
-  refutedCount: z.number().int().min(0),
+  refutedCount: z.number().int().min(0).optional(),
   unavailableReason: z.string().max(1000).optional(),
   round: z.number().int().min(1).optional().describe("the round the server asked for (round 2+); round 1 omits it"),
-  sinceSha: z.string().regex(HEAD_SHA_RE, "the full sha the fleet started from").optional()
-    .describe("round 2+: the sinceSha the fleet actually used; omit when it read the whole PR"),
+  sinceSha: z.string().regex(HEAD_SHA_RE, "the full sha the round started from").optional()
+    .describe("round 2+: the sinceSha /code-review actually read from; omit when it read the whole PR"),
   deliveredSha: z.string().regex(HEAD_SHA_RE, "the full sha of the head you delivered").optional()
     .describe("required on `done`: git rev-parse HEAD after your last vibehub_deliver (the analysed sha when no commit was delivered)"),
 });
@@ -212,10 +261,13 @@ export const analysisReportInput = analysisReportFields.superRefine((report, ctx
   if (report.stage === "done" && !report.deliveredSha) {
     ctx.addIssue({ code: "custom", path: ["deliveredSha"], message: "done needs deliveredSha: git rev-parse HEAD after your last vibehub_deliver" });
   }
+  if (!isRecordedByLegacyFleet(report)) {
+    report.findings.forEach((finding, index) => requireScopeAndRecommendation(finding, ctx, ["findings", index]));
+  }
   const findingIds = report.findings.map((finding) => finding.id);
   const repeatedIds = findingIds.filter((id, index) => findingIds.indexOf(id) !== index);
   if (repeatedIds.length > 0) {
-    ctx.addIssue({ code: "custom", path: ["findings"], message: `each finding keeps the fleet's own id, once: repeated ${[...new Set(repeatedIds)].join(", ")}` });
+    ctx.addIssue({ code: "custom", path: ["findings"], message: `each finding keeps its own id, once: repeated ${[...new Set(repeatedIds)].join(", ")}` });
   }
 });
 
@@ -761,8 +813,8 @@ export function registerMaestroTools(server: McpServer, actor: string): void {
       description:
         "PR REVIEW, reviewer side: hand back the round you were asked to review, structured. Only the " +
         "reviewer card of that review may call it (`card` = YOUR OWN $VIBEHUB_CARD_ID); the round prompt " +
-        "you received names the review, the round and this card. Round 1: `findings` from the Workflow fleet the " +
-        "round prompt runs (/code-review only when it fails). " +
+        "you received names the review, the round and this card. Round 1: `findings` from the /code-review the " +
+        "round prompt runs. " +
         "Round 2+: `verdicts` on the closed list (fixed | open | dropped — accepting the author's " +
         "contestation is dropped; accepting a risk is a human decision) and new findings ONLY for a bug the " +
         "fix itself created (`introducedInRound` = the round). A blocking finding needs `proof` " +
@@ -873,14 +925,14 @@ export function registerMaestroTools(server: McpServer, actor: string): void {
       description:
         "PR ANALYSIS: record this analysis card's structured report, which the vibehub panel shows. Only the analysis " +
         "card may call it (`card` = YOUR OWN $VIBEHUB_CARD_ID). Order: `fleet_unavailable` (with `unavailableReason`) " +
-        "only when the Workflow could not run and nothing was recorded yet; `analysed` ONCE, right after the fleet's " +
-        "judgment; `done` at the end with the SAME headSha, dimensions and findings as `analysed` (same severity and " +
+        "only when /code-review could not run and nothing was recorded yet; `analysed` ONCE, right after your " +
+        "judgment of the /code-review result; `done` at the end with the SAME headSha, dimensions and findings as `analysed` (same severity and " +
         "dimension), changing only each finding's status (fixed + commit, fixed + prDescriptionChange when the fix was " +
         "only in the PR description, decided + decision (a question the person " +
         "answered without asking for a change), or open), plus `deliveredSha` (git rev-parse HEAD after your last " +
         "vibehub_deliver); after the person answers, or after any fix delivered later, `done` is sent again. In a new " +
-        "round (vibehub_analysis_round), `analysed` carries `round` and the `sinceSha` the fleet used. Out of " +
-        "order or a rewritten fleet " +
+        "round (vibehub_analysis_round), `analysed` carries `round` and the `sinceSha` /code-review read from. " +
+        "Dimensions: codeReview and simplify; `refutedCount` is optional. Out of order or a rewritten " +
         "result is refused. Returns the stored report, or { error } saying what to fix.",
       inputSchema: analysisReportFields.shape,
     },
@@ -903,7 +955,7 @@ export function registerMaestroTools(server: McpServer, actor: string): void {
         "\"nova rodada\"). Only the analysis card calls it (`card` = YOUR OWN $VIBEHUB_CARD_ID). The server checks that " +
         "the round can start (concluded, PR still open, new commits since the last round, no PR review running) and " +
         "returns { round, sinceSha?, prompt }: follow `prompt` in this same turn, step by step, as a fresh analysis — " +
-        "the fleet reads only what changed since `sinceSha` (the whole PR when it is absent). Asking again while the " +
+        "/code-review reads only what changed since `sinceSha` (the whole PR when it is absent). Asking again while the " +
         "round has not started returns the same prompt. Returns { error } with the reason when the round cannot start.",
       inputSchema: { card: z.string().describe("your own card id — the $VIBEHUB_CARD_ID of this analysis terminal") },
     },

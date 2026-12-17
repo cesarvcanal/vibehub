@@ -1,4 +1,4 @@
-import { ANALYSIS_DIMENSIONS, type Finding, type FindingSeverity, type Review, type ReviewFleetRun } from "@/api/types";
+import { LEGACY_ANALYSIS_DIMENSIONS, type Finding, type FindingSeverity, type Review, type ReviewFleetRun } from "@/api/types";
 import { BADGE_TEXT, Badge } from "@/components/ui/badge";
 import { HEALTH_TONE } from "@/features/board/components/AnalysisPanel";
 import { Markdown } from "@/features/board/components/ChatView";
@@ -34,10 +34,12 @@ export function ReviewReportTab({
   return (
     <div data-testid="review-report" className="space-y-4 py-1 pr-1 text-xs">
       <Verdict review={review} stillOpen={stillOpen} />
-      <section className="space-y-1.5">
-        <h4 className="text-[13px] font-semibold">{t("review.report.dimensions")}</h4>
-        <DimensionGrid runs={latestRuns} />
-      </section>
+      {latestRuns.length > 0 ? (
+        <section className="space-y-1.5">
+          <h4 className="text-[13px] font-semibold">{t("review.report.dimensions")}</h4>
+          <DimensionGrid runs={latestRuns} />
+        </section>
+      ) : null}
       <FindingsSummary summary={progressSummary} />
       {stillOpen.length > 0 ? (
         <section className="space-y-1.5">
@@ -91,7 +93,7 @@ function DimensionGrid({ runs }: { runs: ReviewFleetRun[] }) {
   const readings = readDimensionReadings(runs);
   return (
     <ul className="grid grid-cols-2 gap-1.5">
-      {ANALYSIS_DIMENSIONS.map((dimension) => {
+      {LEGACY_ANALYSIS_DIMENSIONS.map((dimension) => {
         const { health, confirmed } = readings[dimension];
         const healthText = t(`analysis.health.${health}`);
         return (
