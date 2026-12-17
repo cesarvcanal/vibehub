@@ -186,9 +186,9 @@ describe("buildSdkDriverCommandLine", () => {
   });
 
   it("card de revisão de PR leva a flag que libera o /code-review embutido, e os demais não", () => {
-    expect(buildSdkDriverCommandLine({ ...base, prReviewCard: true })).toContain(" --allow-builtin-code-review");
+    expect(buildSdkDriverCommandLine({ ...base, allowBuiltinCodeReview: true })).toContain(" --allow-builtin-code-review");
     expect(buildSdkDriverCommandLine(base)).not.toContain("--allow-builtin-code-review");
-    expect(buildSdkDriverCommandLine({ ...base, prReviewCard: false })).not.toContain("--allow-builtin-code-review");
+    expect(buildSdkDriverCommandLine({ ...base, allowBuiltinCodeReview: false })).not.toContain("--allow-builtin-code-review");
   });
 
   it("rejects an unsafe cdp/status URL or card id rather than passing it to the shell", () => {

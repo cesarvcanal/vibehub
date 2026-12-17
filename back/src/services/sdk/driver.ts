@@ -9,7 +9,7 @@ import { cardWorkPaths } from "../board/workspace.js";
 import { accountConfigDir } from "../accounts/profiles.js";
 import { oauthTokenGuard, DEFAULT_CLAUDE_DIR } from "../accounts/profiles.js";
 import { carryTranscriptsCommand } from "../accounts/carryTranscripts.js";
-import { effectiveAccountSlug, modelPin, isValidEffort, assertSessionId, type Card, type Project } from "../board/registry.js";
+import { cardRegistry, effectiveAccountSlug, modelPin, isValidEffort, assertSessionId, type Card, type Project } from "../board/registry.js";
 import { CARD_ID_RE } from "../board/cardId.js";
 import { cardCdpEndpoint } from "../browser/ports.js";
 import { statusUrl } from "../../runtime/runner.js";
@@ -145,7 +145,7 @@ export interface SdkDriverCommandOpts {
   statusUrl?: string;
   /** Gate mode for the driver's PreToolUse hook (`--permission-gate`). Default: ask-sensitive. */
   permissionGate?: SdkPermissionGateMode;
-  prReviewCard?: boolean;
+  allowBuiltinCodeReview?: boolean;
 }
 
 /** http(s) URL safe to place (shQuoted) in the exec line — no quotes, spaces or control chars. */
@@ -169,7 +169,7 @@ export function buildSdkDriverCommandLine(opts: SdkDriverCommandOpts): string {
   const model = pin ? ` --model ${shQuote(pin)}` : "";
   const effort = isValidEffort(opts.effort) ? ` --effort ${shQuote(opts.effort)}` : "";
   const resume = opts.resumeSessionId ? ` --resume ${shQuote(assertSessionId(opts.resumeSessionId))}` : "";
-  const builtinCodeReview = opts.prReviewCard ? " --allow-builtin-code-review" : "";
+  const builtinCodeReview = opts.allowBuiltinCodeReview ? " --allow-builtin-code-review" : "";
   const gate = opts.permissionGate ? ` --permission-gate ${shQuote(opts.permissionGate)}` : "";
   // Environment the TUI session also carries, so the driver's Claude behaves like the terminal's:
   // PW_CDP_ENDPOINT points the `navegador` MCP at the card's own Chromium; VIBEHUB_CARD_ID +
@@ -231,7 +231,7 @@ export async function sdkDriverCommand(project: Project, card: Card): Promise<{ 
     cardId: card.id,
     statusUrl: statusUrl(),
     permissionGate: settings.sdkPermissionMode,
-    prReviewCard: card.reviewOf !== undefined || card.pushBranch !== undefined,
+    allowBuiltinCodeReview: cardRegistry.isAnalysisOrReviewerCard(card),
   });
   // PIPE transport, not the pty one: over ssh `ptyCommand` adds `-tt`, and a tty between the
   // manager and the driver echoes every control line back onto the event stream, rewrites line
