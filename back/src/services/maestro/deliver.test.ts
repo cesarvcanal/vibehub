@@ -2123,10 +2123,33 @@ describe("recusa do deliver vira aviso de erro no log, que o detector de falhas 
     ],
     ["PR que o gh pr create não criou por HTTP 502", { push: "Everything up-to-date\nHTTP 502 (https://api.github.com/graphql)\n__VIBEHUB_DELIVER__ error create" }, true, "pr_failed"],
     ["merge que o gh pr merge não fez por HTTP 502", { merge: "HTTP 502: Bad Gateway (https://api.github.com/graphql)\n__VIBEHUB_DELIVER__ error merge\n" }, true, "merge_failed"],
+    ...[
+      "HEAD -> fix/x (fetch first)",
+      "HEAD -> fix/x (non-fast-forward)",
+      "card/x -> card/x (stale info)",
+      "card/x -> card/x (remote ref updated since checkout)",
+    ].map((rejectedRef) => [
+      `push que o git recusou porque a branch no GitHub andou (${rejectedRef})`,
+      { push: `To https://github.com/o/r.git\n ! [rejected]            ${rejectedRef}\nerror: failed to push some refs to 'https://github.com/o/r.git'\n__VIBEHUB_DELIVER__ error push` },
+      true, "push_failed",
+    ] as const),
   ])("%s não é falha da plataforma", async (_case, over, authorized, reason) => {
     const { result, capturedFailures } = await deliverAndReadCapturedFailures(over, authorized);
     expect(result.reason).toBe(reason);
     expect(capturedFailures).toEqual([]);
+  });
+
+  it("push recusado porque a branch no GitHub andou fica no log de info com a saída, para diagnóstico", async () => {
+    const { deliver, card } = await makeCard();
+    const { onLogLine } = await import("../../utils/logger.js");
+    const loggedLines: import("../../utils/logger.js").LogLine[] = [];
+    onTestFinished(onLogLine("info", (line) => loggedLines.push(line)));
+    wire({ push: " ! [rejected]            HEAD -> fix/x (fetch first)\n__VIBEHUB_DELIVER__ error push" });
+    await deliver.deliver(card.id, { branch: "dev", authorized: true, docs: DOCS });
+    expect(loggedLines).toContainEqual(expect.objectContaining({
+      message: "deliver failed: remote branch moved",
+      fields: expect.objectContaining({ reason: "push_failed", detail: expect.stringContaining("(fetch first)") }),
+    }));
   });
 
   it("erro interno do GitHub fica no log de info com a saída, para diagnóstico", async () => {
