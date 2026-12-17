@@ -3418,7 +3418,7 @@ describe.each([
     attachSocket(session, open as never);
     spawned[0]!.stdout.emit("data", line({ type: accessLossType }));
     spawned[0]!.stdout.emit("data", line(toolUse));
-    spawned[0]!.stdout.emit("data", line({ type: "tool_use", id: "t3", name: "Bash", input: {} }));
+    spawned[0]!.stdout.emit("data", line({ ...toolUse, id: "t3" }));
     expect(accessLossFrames(open)).toEqual([{ type: accessLossType }, { type: "login_restored" }]);
 
     const late = fakeSocket();
