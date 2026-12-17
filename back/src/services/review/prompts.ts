@@ -244,8 +244,6 @@ function reviewerIdentity(): string {
 const wholePrRange = (base: string): string => `origin/${base}...HEAD`;
 const codeReviewRange = (base: string, sinceSha: string | undefined): string => (sinceSha ? `${sinceSha}..HEAD` : wholePrRange(base));
 
-const CODE_REVIEW_INCLUDE_OPTIONS = "--include-pre-existing --include-nits";
-
 const CODE_REVIEW_OUTPUT =
   "   A skill devolve os itens que achou (o formato pode variar, por exemplo uma lista em JSON com file, line, summary e " +
   "failure_scenario) e diz o que corrigiu e o que pulou, e por quê. Cada item vira um finding: file e line nos campos " +
@@ -282,7 +280,7 @@ function codeReviewStep(review: Review): string[] {
   const readsWholePr = review.round === 1 || requestedOnPanel;
   const sinceSha = readsWholePr ? undefined : review.reviewedSha;
   return [
-    `2. Rode a skill /code-review high pela ferramenta Skill: skill "code-review", args "high ${codeReviewRange(review.base, sinceSha)} ${CODE_REVIEW_INCLUDE_OPTIONS}". ` +
+    `2. Rode a skill /code-review high pela ferramenta Skill: skill "code-review", args "high ${codeReviewRange(review.base, sinceSha)}". ` +
       "Você só lê: sem a opção de corrigir, a skill só aponta, e espere o resultado dela antes de seguir.",
     ...codeReviewScopeNote(review, sinceSha, requestedOnPanel),
     CODE_REVIEW_OUTPUT,
@@ -807,7 +805,7 @@ export function analysisPrompt(a: AnalysisInput): string {
     ...(a.sinceSha ? [sinceShaCheckLine({ ...a, sinceSha: a.sinceSha })] : []),
     "   Leia o AGENTS.md (e o CLAUDE.md, se houver) da raiz: é contra eles que o código é julgado e corrigido.",
     `   ${REPO_WORKFLOW_STEPS}`,
-    `2. Rode a skill /code-review pela ferramenta Skill, com args "high ${codeReviewRange(a.base, a.sinceSha)} --fix ${CODE_REVIEW_INCLUDE_OPTIONS}" ` +
+    `2. Rode a skill /code-review pela ferramenta Skill, com args "high ${codeReviewRange(a.base, a.sinceSha)} --fix" ` +
       "(skill \"code-review\"), e espere o resultado. A skill revisa e deixa as correções na working tree, sem commit; no " +
       "fim diz o que corrigiu e o que pulou, e por quê.",
     CODE_REVIEW_OUTPUT,

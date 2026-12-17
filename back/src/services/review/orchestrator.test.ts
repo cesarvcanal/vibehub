@@ -4461,7 +4461,7 @@ describe("Rodar os agentes de novo: rodada pedida no painel", () => {
     expect(after.approvePending).toBeUndefined();
     expect(readOrdersSentTo(review.reviewerCardId)).toHaveLength(1);
     expect(lastText()).toContain("a skill lê o PR inteiro");
-    expect(lastText()).toContain(`args "high origin/${PR.base}...HEAD --include-pre-existing --include-nits"`);
+    expect(lastText()).toContain(`args "high origin/${PR.base}...HEAD"`);
     expect(after.log.at(-1)).toMatchObject({
       who: "human", by: "merger", text: "Rodar os agentes de novo: rodada 2, o /code-review lê o PR inteiro.",
     });
@@ -4543,7 +4543,7 @@ describe("Rodar os agentes de novo: rodada pedida no painel", () => {
     await o.orch.submitReviewerRound(review.reviewerCardId, { round: 4, findings: [], headSha: SHA1, summary: "nada novo" });
     send.mockClear();
     await o.orch.reopenAfterHeadMoved(review.id, "autor", { cause: "push", headSha: SHA2 });
-    expect(lastText()).toContain(`args "high ${SHA1}..HEAD --include-pre-existing --include-nits"`);
+    expect(lastText()).toContain(`args "high ${SHA1}..HEAD"`);
     expect(lastText()).not.toContain("pedida no painel");
   });
 
@@ -4562,7 +4562,7 @@ describe("Rodar os agentes de novo: rodada pedida no painel", () => {
     expect(after).toMatchObject({ phase: "reviewing", round: 2, fullFleetRound: 2, lastSubmitRound: 1 });
     expect(readOrdersSentTo(review.reviewerCardId)).toHaveLength(1);
     expect(lastText()).toContain("a skill lê o PR inteiro");
-    expect(lastText()).toContain(`args "high origin/${PR.base}...HEAD --include-pre-existing --include-nits"`);
+    expect(lastText()).toContain(`args "high origin/${PR.base}...HEAD"`);
   });
 
   it("na rodada 1 que o revisor nunca entregou, o pedido é o da primeira rodada, não o de revisar outra vez", async () => {
