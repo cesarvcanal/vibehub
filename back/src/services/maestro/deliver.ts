@@ -893,21 +893,32 @@ export const deliverService = {
     if (!project || (await cardRegistry.listBranchesInUse(project)).has(branch)) return "kept";
     return await deliverService.deleteMergedBranch(card.id, prUrl, branch, { keepTargetOfOpenPr: true, connectionId });
   },
+
+  isPushRefusedForRemoteAhead(reason: DeliverReason, output: string): boolean {
+    return reason === "push_failed" && PUSH_REFUSED_FOR_REMOTE_AHEAD.test(output);
+  },
+
+  logDeliverFailure(cardId: string, reason: DeliverReason, output: string | undefined): void {
+    const detail = `${reason}: ${output ?? "no output"}`;
+    if (output !== undefined && isGithubUnavailable(output)) {
+      logger.info({ card: cardId, reason, detail }, "deliver failed: GitHub unavailable");
+      return;
+    }
+    if (output !== undefined && deliverService.isPushRefusedForRemoteAhead(reason, output)) {
+      logger.info({ card: cardId, reason, detail }, "deliver failed: remote branch moved");
+      return;
+    }
+    logger.warn({ card: cardId, reason, detail }, "deliver failed");
+  },
 };
 
 const FAILED_DELIVER_REASONS: readonly DeliverReason[] = ["push_failed", "pr_failed", "merge_failed"];
-
-function logDeliverFailure(cardId: string, reason: DeliverReason, output: string | undefined): void {
-  if (output !== undefined && isGithubUnavailable(output)) {
-    logger.info({ card: cardId, reason, detail: `${reason}: ${output}` }, "deliver failed: GitHub unavailable");
-    return;
-  }
-  logger.warn({ card: cardId, reason, detail: `${reason}: ${output ?? "no output"}` }, "deliver failed");
-}
+// external: git 2.39 push prints a ref the remote has ahead as " ! [rejected] <src> -> <dst> (<why>)", with why "fetch first" or "non-fast-forward", and "stale info" or "remote ref updated since checkout" for --force-with-lease/--force-if-includes (git transport.c, print_ok_ref_status)
+const PUSH_REFUSED_FOR_REMOTE_AHEAD = /^ ! \[rejected\] .+ \((fetch first|non-fast-forward|stale info|remote ref updated since checkout)\)$/m;
 
 export async function deliver(cardId: string, opts: DeliverOpts = {}): Promise<DeliverResult> {
   const result = await runDelivery(cardId, opts);
-  if (FAILED_DELIVER_REASONS.includes(result.reason)) logDeliverFailure(cardId, result.reason, result.output);
+  if (FAILED_DELIVER_REASONS.includes(result.reason)) deliverService.logDeliverFailure(cardId, result.reason, result.output);
   return result;
 }
 
