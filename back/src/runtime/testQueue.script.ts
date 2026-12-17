@@ -25,14 +25,17 @@ is_test_run() {
     case "$runner:$arg" in
       :--test) runner=node ;;
       :--watch*|:-e|:-p|:-pe|:--eval|:--print) return 1 ;;
+      :-*=*|:--test-only|:--test-force-exit|:--test-update-snapshots) ;;
       :-r|:--require|:--import|:--loader|:--experimental-loader|:-C|:--conditions) value_next=1 ;;
-      :--env-file|:--env-file-if-exists|:--input-type|:--title) value_next=1 ;;
-      :--test-concurrency|:--test-name-pattern|:--test-reporter|:--test-reporter-destination) value_next=1 ;;
+      :--env-file|:--env-file-if-exists|:--input-type|:--title|:--disable-warning|:--test-*) value_next=1 ;;
       :-*) ;;
       :vitest|:*/vitest|:*/vitest.mjs) runner=vitest_command ;;
       :jest|:*/jest|:*/jest.js) runner=jest ;;
       :*) return 1 ;;
       *:--watch|*:--watchAll|*:--help|*:-h|*:--version|*:-v) return 1 ;;
+      vitest*:-c|vitest*:--config|vitest*:-r|vitest*:--root|vitest*:--dir|vitest*:--project|vitest*:--mode) value_next=1 ;;
+      vitest*:-t|vitest*:--testNamePattern|vitest*:--reporter|vitest*:--outputFile|vitest*:--shard) value_next=1 ;;
+      vitest*:--environment|vitest*:--pool|vitest*:--maxWorkers|vitest*:--testTimeout|vitest*:--retry) value_next=1 ;;
       vitest_command:watch|vitest_command:dev|vitest_command:list|vitest_command:init) return 1 ;;
       vitest*:-w|vitest*:--ui) return 1 ;;
       vitest_command:run|vitest*:--run) runner=vitest; one_shot=1 ;;

@@ -154,6 +154,15 @@ describe.skipIf(!hasCommand("flock"))("node do runner: fila de rodadas de teste"
     expect(err.split(WAITING)).toHaveLength(2);
   }, 20_000);
 
+  it("sem o flock no servidor a rodada segue na hora", async () => {
+    const { root, wrapper, queue, install } = createRunner();
+    await install();
+    mkdirSync(queue);
+    const { err, code } = await callNode(wrapper, [VITEST, "run"], { PATH: join(root, "sbin") });
+    expect(err).not.toContain(WAITING);
+    expect(code).toBe(7);
+  });
+
   it("fila que não abre não impede a rodada", async () => {
     const { wrapper, queue, install } = createRunner();
     await install();
@@ -170,6 +179,9 @@ describe.skipIf(!hasCommand("flock"))("node do runner: fila de rodadas de teste"
     { name: "vitest sem terminal", args: [VITEST], env: {}, queued: true },
     { name: "vitest run com filtro chamado list", args: [VITEST, "run", "list"], env: {}, queued: true },
     { name: "vitest com --env-file separado", args: ["--env-file", ".env", VITEST, "run"], env: {}, queued: true },
+    { name: "vitest com opção antes do run", args: [VITEST, "--config", "x.ts", "run"], env: {}, queued: true },
+    { name: "vitest com opção antes do dev", args: [VITEST, "--config", "x.ts", "dev"], env: {}, queued: false },
+    { name: "vitest filtrando o nome watch", args: [VITEST, "-t", "watch"], env: {}, queued: true },
     { name: "vitest em watch", args: [VITEST, "--watch"], env: {}, queued: false },
     { name: "vitest watch", args: [VITEST, "watch"], env: {}, queued: false },
     { name: "vitest --version", args: [VITEST, "--version"], env: {}, queued: false },
@@ -179,6 +191,9 @@ describe.skipIf(!hasCommand("flock"))("node do runner: fila de rodadas de teste"
     { name: "jest --listTests", args: [JEST, "--listTests"], env: {}, queued: false },
     { name: "node --test", args: ["--test", "a.test.js"], env: {}, queued: true },
     { name: "node --test com --import separado", args: ["--import", "tsx", "--test"], env: {}, queued: true },
+    { name: "node --test com prazo separado", args: ["--test-timeout", "5000", "--test"], env: {}, queued: true },
+    { name: "node --test só dos marcados", args: ["--test-only", "--test"], env: {}, queued: true },
+    { name: "jest com aviso do node desligado", args: ["--disable-warning", "ExperimentalWarning", JEST], env: {}, queued: true },
     { name: "node --test em watch", args: ["--watch", "--test"], env: {}, queued: false },
     { name: "rodada aberta por outra rodada", args: [VITEST, "run"], env: { VIBEHUB_TEST_SLOT: "1" }, queued: false },
     { name: "verificação do merge", args: [VITEST, "run"], env: { VIBEHUB_TEST_SLOT: "merge" }, queued: false },
@@ -191,6 +206,7 @@ describe.skipIf(!hasCommand("flock"))("node do runner: fila de rodadas de teste"
   }, 20_000);
 
   it.skipIf(process.platform !== "linux").each([
+    { name: "vitest com opção antes do run entra na fila num terminal", command: `${VITEST} --config x.ts run`, queued: true },
     { name: "vitest aberto num terminal fica em watch, sem vaga", command: VITEST, queued: false },
     { name: "vitest run num terminal entra na fila", command: `${VITEST} run`, queued: true },
   ])("$name", async ({ command, queued }) => {
