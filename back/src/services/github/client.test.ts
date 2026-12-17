@@ -619,7 +619,20 @@ describe("githubClient.findPullByHead", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toBe("https://api.github.com/graphql");
-    expect(JSON.parse(String(init.body)).variables).toEqual({ owner: "octocat", repo: "hello", head: "fix-issue-46", base: null });
+    expect(JSON.parse(String(init.body)).variables).toEqual({
+      owner: "octocat", repo: "hello", head: "fix-issue-46", base: null, states: null,
+    });
+  });
+
+  it("busca só entre os PRs abertos quando pedido, para um PR fechado mais recente não esconder o aberto", async () => {
+    const gh = await connected();
+    const fetchMock = vi.fn(async () => answer([]));
+    vi.stubGlobal("fetch", fetchMock);
+    await gh.githubClient.findPullByHead("", "octocat", "hello", { head: "prod", openOnly: true });
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    const request = JSON.parse(String(init.body));
+    expect(request.variables.states).toEqual(["OPEN"]);
+    expect(request.query).toContain("states: $states");
   });
 
   it("a base pedida vai para a consulta", async () => {

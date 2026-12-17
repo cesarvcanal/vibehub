@@ -94,7 +94,7 @@ describe("GET /api/cards/:id/branch-pr", () => {
     const res = await readBranchPr(world.owner, cardId);
     expect(res.statusCode).toBe(200);
     expect(res.json()).toEqual({ kind: "sourceBranch", pr: OPEN_PR });
-    expect(findPullByHead).toHaveBeenCalledWith(expect.anything(), "acme", "erp", { head: "fix-issue-46" });
+    expect(findPullByHead).toHaveBeenCalledWith(expect.anything(), "acme", "erp", { head: "fix-issue-46", openOnly: true });
   });
 
   it("card que trabalha dentro da branch mostra o PR dela para a base do card", async () => {
