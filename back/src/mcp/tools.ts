@@ -156,10 +156,12 @@ export const reviewFinding = z.object({
   }
 });
 
+const analysisDimension = z.enum([...ANALYSIS_DIMENSIONS, ...LEGACY_ANALYSIS_DIMENSIONS]);
+
 export const analysisFindingFields = z.object({
   id: z.string().min(1).max(20).describe("the finding id (f1, f2, ...), the same in every stage"),
   severity: z.enum(ANALYSIS_SEVERITIES),
-  dimension: z.enum([...ANALYSIS_DIMENSIONS, ...LEGACY_ANALYSIS_DIMENSIONS])
+  dimension: analysisDimension
     .describe("codeReview or simplify: the source that found it; an inherited finding keeps the dimension the stored report has"),
   ...findingFields,
   proof: findingProof.optional().describe("required for blocking"),
@@ -222,7 +224,7 @@ const analysisReportFields = z.object({
   stage: z.enum(ANALYSIS_STAGES),
   summary: z.string().min(1).max(1000),
   dimensions: z.array(z.object({
-    key: z.enum([...ANALYSIS_DIMENSIONS, ...LEGACY_ANALYSIS_DIMENSIONS])
+    key: analysisDimension
       .describe("codeReview and simplify; the done of an analysis whose analysed has the old keys resends them as saved"),
     status: z.enum(DIMENSION_RUN_STATUSES),
     reason: z.string().max(500).optional(),
