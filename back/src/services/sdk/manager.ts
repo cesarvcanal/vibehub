@@ -866,13 +866,16 @@ function applyDriverEvent(session: DriverSession, event: DriverEvent): void {
     syncInflightMarker(session);
     maybeScheduleIdleStop(session);
   }
-  const accountAccessLoss = event.type === "login_failed" || event.type === "subscription_disabled" ? event.type : null;
-  if (accountAccessLoss) session.accountAccessLoss = accountAccessLoss;
-  const lostByHelper = (event.type === "login_failed" || event.type === "subscription_disabled") && event.parentToolUseId !== undefined;
-  const helperLostAccessBetweenTurns = lostByHelper && !isTurnInFlight(session);
-  const turnRefusedByAccess = accountAccessLoss !== null && !helperLostAccessBetweenTurns;
-  if (turnRefusedByAccess) session.turnAccessLoss = accountAccessLoss;
-  if (turnRefusedByAccess || event.type === "usage_limited") session.accountRefusedTurn = true;
+  const accessLoss = event.type === "login_failed" || event.type === "subscription_disabled" ? event : null;
+  if (accessLoss) {
+    session.accountAccessLoss = accessLoss.type;
+    const lossBelongsToTurn = !accessLoss.parentToolUseId || isTurnInFlight(session);
+    if (lossBelongsToTurn) {
+      session.turnAccessLoss = accessLoss.type;
+      session.accountRefusedTurn = true;
+    }
+  }
+  if (event.type === "usage_limited") session.accountRefusedTurn = true;
   const turnSucceeded = event.type === "result" && !event.isError && event.subtype !== "aborted";
   const accountAnswered = event.type === "tool_use" || turnSucceeded;
   const accountAccessRestored = accountAnswered && session.accountAccessLoss !== null;
