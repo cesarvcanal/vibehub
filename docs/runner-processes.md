@@ -49,10 +49,11 @@ defences below exist so that this class of leak never comes back.
    them execute at once across all cards; the next one waits for a slot, for up to 5 minutes, and
    then goes ahead without one. Each run is pinned to 3 cores: the test runners size their default
    pool from the cores they can see, so they start 2 workers. A repo's own worker setting still wins,
-   except in Vitest 3, where the session's `VITEST_MAX_THREADS` and `VITEST_MAX_FORKS` override it. A slot is an `flock` held by the run's own process, so the kernel frees it however the run
-   ends. Watch mode never takes a slot, and the check before a merge skips the queue because it runs
-   one at a time under its own deadline. To turn the queue off, replace the wrapper with a file of
-   your own (vibehub never overwrites a file without its marker) that runs
+   except in Vitest 3, where the session's `VITEST_MAX_THREADS` and `VITEST_MAX_FORKS` override it.
+   A slot is an `flock` held by the run's own process, so the kernel frees it however the run ends.
+   Watch mode never takes a slot, and the check before a merge skips the queue because it runs one
+   at a time under its own deadline. To turn the queue off, replace the wrapper with a file of your
+   own (vibehub never overwrites a file without its marker) that runs
    `exec /usr/local/bin/node "$@"`.
 
 ## Zombies: the runner is born with `--init`

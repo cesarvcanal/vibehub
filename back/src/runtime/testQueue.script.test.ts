@@ -181,6 +181,9 @@ describe.skipIf(!hasCommand("flock"))("node do runner: fila de rodadas de teste"
     { name: "vitest com --env-file separado", args: ["--env-file", ".env", VITEST, "run"], env: {}, queued: true },
     { name: "vitest com opção antes do run", args: [VITEST, "--config", "x.ts", "run"], env: {}, queued: true },
     { name: "vitest com opção antes do dev", args: [VITEST, "--config", "x.ts", "dev"], env: {}, queued: false },
+    { name: "vitest com opção colada por = antes do dev", args: [VITEST, "--config=x.ts", "dev"], env: {}, queued: false },
+    { name: "vitest com opção sem valor antes do watch", args: [VITEST, "--globals", "watch"], env: {}, queued: false },
+    { name: "vitest com --bail separado antes do dev", args: [VITEST, "--bail", "1", "dev"], env: {}, queued: false },
     { name: "vitest filtrando o nome watch", args: [VITEST, "-t", "watch"], env: {}, queued: true },
     { name: "vitest em watch", args: [VITEST, "--watch"], env: {}, queued: false },
     { name: "vitest watch", args: [VITEST, "watch"], env: {}, queued: false },
@@ -192,6 +195,7 @@ describe.skipIf(!hasCommand("flock"))("node do runner: fila de rodadas de teste"
     { name: "node --test", args: ["--test", "a.test.js"], env: {}, queued: true },
     { name: "node --test com --import separado", args: ["--import", "tsx", "--test"], env: {}, queued: true },
     { name: "node --test com prazo separado", args: ["--test-timeout", "5000", "--test"], env: {}, queued: true },
+    { name: "node --test em ordem aleatória", args: ["--test-randomize", "--test"], env: {}, queued: true },
     { name: "node --test só dos marcados", args: ["--test-only", "--test"], env: {}, queued: true },
     { name: "jest com aviso do node desligado", args: ["--disable-warning", "ExperimentalWarning", JEST], env: {}, queued: true },
     { name: "node --test em watch", args: ["--watch", "--test"], env: {}, queued: false },
@@ -207,6 +211,7 @@ describe.skipIf(!hasCommand("flock"))("node do runner: fila de rodadas de teste"
 
   it.skipIf(process.platform !== "linux").each([
     { name: "vitest com opção antes do run entra na fila num terminal", command: `${VITEST} --config x.ts run`, queued: true },
+    { name: "vitest com opção colada por = antes do run entra na fila num terminal", command: `${VITEST} --config=x.ts run`, queued: true },
     { name: "vitest aberto num terminal fica em watch, sem vaga", command: VITEST, queued: false },
     { name: "vitest run num terminal entra na fila", command: `${VITEST} run`, queued: true },
   ])("$name", async ({ command, queued }) => {
