@@ -32,7 +32,7 @@ import { mcpInjectLines, resolveMcpInjections, type McpInjection } from "../mcp/
 import { pluginInstallLines, enabledPlugins } from "../plugins/plugins.js";
 import { autoCompactExport } from "../../runtime/autoCompact.js";
 import {
-  brainInjectLines, resolveBrainText, projectBrainWriteLines, resolveProjectBrainText, brainTextForCard,
+  brainInjectLines, resolveBrainText, projectBrainWriteLines, resolveProjectBrainText, brainService,
   PROJECT_BRAIN_FILE,
 } from "../brain/brain.js";
 import { logger } from "../../utils/logger.js";
@@ -820,7 +820,7 @@ async function provisionWorkspace(cardId: string): Promise<ProvisionResult> {
     // so the agent reads "this card only opens a PR against <base>" as project memory instead of
     // discovering it when the delivery refuses to merge. Skipped when the resolve above FAILED
     // (undefined): writing only the notice there would wipe the project brain already on disk.
-    const projectBrain = resolvedProjectBrain !== undefined ? brainTextForCard(resolvedProjectBrain, card) : undefined;
+    const projectBrain = resolvedProjectBrain !== undefined ? brainService.brainTextForCard(resolvedProjectBrain, card) : undefined;
 
     const script = buildOpenScript({
       containerName: config.runner.container,
@@ -2088,7 +2088,7 @@ export async function applyProjectBrainEverywhere(
     for (const card of cards) {
       // Per card, not once: a LOCKED card's file keeps its notice — the sweep must not be the thing
       // that strips the lock from the session until the next open.
-      lines.push(...projectBrainWriteLines(cardWorkPaths(project, card).cwd, brainTextForCard(text, card)));
+      lines.push(...projectBrainWriteLines(cardWorkPaths(project, card).cwd, brainService.brainTextForCard(text, card)));
     }
     lines.push(OPEN_DELIM);
     try {
