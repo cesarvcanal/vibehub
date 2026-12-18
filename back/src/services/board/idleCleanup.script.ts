@@ -97,7 +97,8 @@ export function parseIdleCleanup(stdout: string): IdleCleanupResult[] {
     .filter((fields) => fields[0] === RESULT_MARKER)
     .map(([, cardId, outcome, dependenciesRemoved, freedKilobytes]) => {
       const kilobytes = Number.parseInt(freedKilobytes ?? "", 10);
-      if (!cardId || !CARD_ID_RE.test(cardId) || !isOutcome(outcome) || !Number.isFinite(kilobytes)) {
+      const knownFlag = dependenciesRemoved === "0" || dependenciesRemoved === "1";
+      if (!cardId || !CARD_ID_RE.test(cardId) || !isOutcome(outcome) || !knownFlag || !Number.isFinite(kilobytes)) {
         throw new Error(`the idle cleanup reported a line it should not: '${[cardId, outcome, dependenciesRemoved, freedKilobytes].join(" ")}'`);
       }
       return { cardId, outcome, dependenciesRemoved: dependenciesRemoved === "1", freedBytes: kilobytes * 1024 };

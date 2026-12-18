@@ -292,6 +292,7 @@ describe("parseIdleCleanup", () => {
 
   it.each([
     { label: "resultado desconhecido", line: "VIBEHUB_IDLE_CLEANUP_RESULT\tcard-0001-aaaa\tdeleted\t1\t10" },
+    { label: "marca de dependências que não é 0 nem 1", line: "VIBEHUB_IDLE_CLEANUP_RESULT\tcard-0001-aaaa\tcleaned\tsim\t10" },
     { label: "tamanho que não é número", line: "VIBEHUB_IDLE_CLEANUP_RESULT\tcard-0001-aaaa\tcleaned\t1\tmuito" },
     { label: "linha cortada", line: "VIBEHUB_IDLE_CLEANUP_RESULT\tcard-0001-aaaa" },
   ])("$label falha à vista em vez de virar card limpo", ({ line }) => {
