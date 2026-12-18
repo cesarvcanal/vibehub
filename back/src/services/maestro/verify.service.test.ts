@@ -137,6 +137,13 @@ describe("buildVerifyScript executado de verdade (git e npm de verdade, gh falso
     expect(result.output).toContain("base=origin/prod");
   });
 
+  it("os testes da verificação não disputam vaga com os dos cards", async () => {
+    const verify = await loadVerify();
+    const worktree = await createWorktree({ "verify:changed": "node -e \"console.log('vaga=' + process.env.VIBEHUB_TEST_SLOT); process.exit(1)\"" });
+    const { result } = await runForReal(verify, worktree);
+    expect(result.output).toContain("vaga=merge");
+  });
+
   it("vermelho: devolve o fim da saída com o código de saída e não comenta no PR", async () => {
     const verify = await loadVerify();
     const worktree = await createWorktree({ "verify:changed": "node -e \"console.log('FAIL src/x.test.ts'); process.exit(3)\"" });

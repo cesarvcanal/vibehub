@@ -1,6 +1,7 @@
 import { CONTAINER_DEADLINE_MARGIN_MS, assertSafeRemotePath, containerScriptCommand, hostExecutor, shQuote } from "../../runtime/host.js";
 import { config } from "../../config/env.js";
 import { testWorkerExports } from "../../runtime/testWorkers.js";
+import { SKIP_TEST_QUEUE_EXPORT } from "../../runtime/testQueue.script.js";
 import { assertBranchName } from "../board/registry.js";
 import { CREATE_CARD_TMPDIR, cardTmpDir, cardTmpEnv } from "../board/cardTmp.js";
 import { CARD_ID_RE } from "../board/cardId.js";
@@ -101,6 +102,7 @@ export const verifyService = {
       `  *) printf '%s\n' "$PACKAGE_ERROR"; echo "${MARKER} package_unreadable"; exit 0 ;;`,
       `esac`,
       testWorkerExports().trim(),
+      SKIP_TEST_QUEUE_EXPORT,
       `VERIFY_START=$(date +%s)`,
       `VERIFY_BUDGET=$(( VERIFY_DEADLINE - VERIFY_START ))`,
       `if [ "$VERIFY_BUDGET" -lt 1 ]; then echo "o prazo da verificação acabou na espera pela anterior do mesmo commit"; exit 0; fi`,
