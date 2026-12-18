@@ -33,7 +33,7 @@ const CLEAN_IDLE_CARD_FUNCTION = [
   "save_dependencies_notice() {",
   `  local BRAIN_FILE="$1/${PROJECT_BRAIN_FILE}"`,
   '  grep -qxF -- "$DEPENDENCIES_NOTICE_HEADING" "$BRAIN_FILE" 2>/dev/null && return 0',
-  `  { printf '%s\\n\\n' "$DEPENDENCIES_NOTICE"; cat "$BRAIN_FILE" 2>/dev/null; } > "$BRAIN_FILE.idle-cleanup" && mv -f "$BRAIN_FILE.idle-cleanup" "$BRAIN_FILE"`,
+  `  { printf '%s\\n\\n' "$DEPENDENCIES_NOTICE"; cat "$BRAIN_FILE" 2>/dev/null || true; } > "$BRAIN_FILE.idle-cleanup" && mv -f "$BRAIN_FILE.idle-cleanup" "$BRAIN_FILE"`,
   "}",
   "clean_idle_card() {",
   '  local CARD_ID="$1" CARD_CWD="$2" CARD_TMP="$3" CARD_PROCESS_IDS="$4" FREED_KB=0 DEPENDENCIES_REMOVED=0 DEPENDENCY_DIR ENTRY_KB',
