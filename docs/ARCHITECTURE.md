@@ -181,7 +181,7 @@ agent installed, and its temp directory holds what the test runs left behind. Th
 (`services/board/idleCleanup.service.ts`, hourly, at most 10 cards per pass in one `docker exec`)
 takes every card outside `done` that has no session and has shown no sign of life for 3 days
 (`IDLE_CLEANUP_DAYS`) and removes, in the runner, the `node_modules` directories of its worktree
-that git ignores and holds no tracked file in, plus the contents of `/tmp/vibehub/<cardId>`. Code,
+that `git check-ignore` reports as ignored, plus the contents of `/tmp/vibehub/<cardId>`. Code,
 branch, uncommitted work, uploads and the conversation are never touched; a worktree that is not a
 git repository keeps its `node_modules`. A card with any live process born with its
 `VIBEHUB_CARD_ID` is skipped and retried on the next pass. The card records the pass in

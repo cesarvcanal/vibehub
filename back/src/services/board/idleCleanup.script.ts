@@ -35,7 +35,6 @@ const CLEAN_IDLE_CARD_FUNCTION = [
   '  if [ -d "$CARD_CWD" ]; then',
   "    while IFS= read -r -d '' DEPENDENCY_DIR; do",
   '      git -C "$CARD_CWD" check-ignore -q -- "$DEPENDENCY_DIR" 2>/dev/null || continue',
-  '      [ -z "$(git -C "$CARD_CWD" ls-files -- "$DEPENDENCY_DIR" 2>/dev/null | head -n 1)" ] || continue',
   '      ENTRY_KB=$(du -sxk -- "$DEPENDENCY_DIR" 2>/dev/null | cut -f1)',
   '      rm -rf -- "$DEPENDENCY_DIR" 2>/dev/null || continue',
   "      FREED_KB=$((FREED_KB + ${ENTRY_KB:-0})); DEPENDENCIES_REMOVED=1",

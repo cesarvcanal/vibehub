@@ -86,6 +86,17 @@ describe.runIf(process.platform === "linux")("limpeza do card parado, executada 
     expect(result).toMatchObject({ outcome: "cleaned", dependenciesRemoved: false });
   });
 
+  it("node_modules que o git não ignora e ninguém commitou ainda fica: é trabalho não enviado", async () => {
+    const card = await createIdleCard();
+    card.sh("printf '' > .gitignore");
+    await writeFileIn(join(card.cwd, "node_modules", "handwritten"), "index.js", "x");
+
+    const [result] = await runCleanup([card]);
+
+    expect(existsSync(join(card.cwd, "node_modules", "handwritten", "index.js"))).toBe(true);
+    expect(result).toMatchObject({ outcome: "cleaned", dependenciesRemoved: false });
+  });
+
   it("node_modules ignorado com arquivo versionado à força dentro fica inteiro", async () => {
     const card = await createIdleCard();
     await writeFileIn(join(card.cwd, "node_modules", "patched"), "index.js", "x");
