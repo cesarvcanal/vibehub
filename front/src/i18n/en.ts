@@ -326,6 +326,9 @@ export const en: Record<string, string> = {
   "card.pausingWhenIdle": "Pausing when idle…",
   "card.pausingWhenIdleHint":
     "The session ends as soon as the current turn finishes — nothing is interrupted.",
+  "card.dependenciesRemoved": "Dependencies removed to free disk space",
+  "card.dependenciesRemovedHint":
+    "The card sat idle for days, so vibehub deleted its installed dependencies (node_modules) and temp files. The code, the branch and the conversation are still here. On reopening, the agent is told to reinstall.",
   "card.updatingWhenFinishes": "Updating when it finishes…",
   "card.updatingWhenFinishesHint":
     "The brain, the MCP set or this card's model/account changed while it was working — it restarts onto the new one once it goes idle, without interrupting.",

@@ -471,3 +471,20 @@ describe("CardTile — espera por outro card", () => {
     expect(screen.queryByText(/Waiting for/)).not.toBeInTheDocument();
   });
 });
+
+describe("CardTile — dependências removidas pela limpeza do card parado", () => {
+  it("avisa no card que as dependências saíram e explica, no tooltip, que o código ficou", () => {
+    const sleepingCard = card({ column: "waiting", openedAt: 1, hibernatedAt: 2, idleCleanup: { cleanedAt: 3, dependenciesRemoved: true } });
+    renderApp(<CardTile card={sleepingCard} onOpen={vi.fn()} />);
+    const notice = screen.getByText("Dependencies removed to free disk space");
+    expect(notice.getAttribute("title")).toContain("The code, the branch and the conversation are still here");
+  });
+
+  it.each([
+    { label: "limpeza que só apagou temporários", overrides: { idleCleanup: { cleanedAt: 3, dependenciesRemoved: false } } },
+    { label: "card que nunca foi limpo", overrides: {} },
+  ])("$label não ganha o aviso", ({ overrides }) => {
+    renderApp(<CardTile card={card({ column: "waiting", openedAt: 1, hibernatedAt: 2, ...overrides })} onOpen={vi.fn()} />);
+    expect(screen.queryByText("Dependencies removed to free disk space")).not.toBeInTheDocument();
+  });
+});

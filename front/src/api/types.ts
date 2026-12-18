@@ -521,6 +521,7 @@ export interface Card {
    * Opening the card clears it (the session comes back with `claude -c`, same conversation).
    */
   hibernatedAt?: number | null;
+  idleCleanup?: { cleanedAt: number; dependenciesRemoved: boolean };
   /**
    * The shared brain, the MCP set, or this card's own model/account (`config`) changed while it was
    * mid-turn. Claude only reads any of them at start-up, so the server defers the restart instead of
