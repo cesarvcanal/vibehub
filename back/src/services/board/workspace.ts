@@ -39,6 +39,7 @@ import { logger } from "../../utils/logger.js";
 import { testWorkerTmuxArgs } from "../../runtime/testWorkers.js";
 import { installNodeWrapperLines } from "../../runtime/testQueue.script.js";
 import { CARD_ID_RE } from "./cardId.js";
+import { killCardProcessLines } from "./cardProcess.script.js";
 import { CREATE_CARD_TMPDIR, cardTmpDir, cardTmpEnv } from "./cardTmp.js";
 import { applyLiveEffort, cardDriverActivity } from "./agentState.js";
 import { recordMessage } from "../events/cardEvents.js";
@@ -2274,21 +2275,7 @@ export function buildCardPurgeScript(o: CardPurgeScriptOpts): string {
   ].join("\n");
 }
 
-export function killCardProcessLines(cardIds: readonly string[]): string[] {
-  const invalidCardId = cardIds.find((cardId) => !CARD_ID_RE.test(cardId));
-  if (invalidCardId !== undefined) throw new Error(`invalid card id for a process kill: '${invalidCardId}'`);
-  if (cardIds.length === 0) return [];
-  const environPatterns = cardIds.map((cardId) => `-e ${shQuote(`VIBEHUB_CARD_ID=${cardId}`)}`).join(" ");
-  return [
-    `CARD_PIDS=$(grep -lsxzF ${environPatterns} /proc/[0-9]*/environ | cut -d/ -f3 | ` +
-      `while read -r PROCESS_ID; do [ "$PROCESS_ID" = 1 ] || [ "$PROCESS_ID" = "$$" ] || [ "$(cat "/proc/$PROCESS_ID/comm" 2>/dev/null)" = ${shQuote(TMUX_SERVER_COMM)} ] || echo "$PROCESS_ID"; done)`,
-    '[ -n "$CARD_PIDS" ] && kill -TERM $CARD_PIDS 2>/dev/null || true',
-    'if [ -n "$CARD_PIDS" ]; then sleep 1; kill -KILL $CARD_PIDS 2>/dev/null || true; fi',
-  ];
-}
-
 const PURGE_FREED_MARKER = "VIBEHUB_PURGE_FREED_KB";
-export const TMUX_SERVER_COMM = "tmux: server";
 const PURGE_MEASURE_TIMEOUT_S = 60;
 
 export function parsePurgeFreedBytes(stdout: string): number | undefined {

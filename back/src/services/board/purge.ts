@@ -8,10 +8,9 @@ import {
   cardWorkPaths,
   purgeCardWorkspace,
   killCardSessionOrThrow,
-  killCardProcessLines,
   CARD_BRANCH_PREFIX,
-  TMUX_SERVER_COMM,
 } from "./workspace.js";
+import { TMUX_SERVER_COMM, killCardProcessLines } from "./cardProcess.script.js";
 import { cardsWithPending, purgeCardQueue } from "./outbox.js";
 import { removeHistory, SDK_HISTORY_DIR } from "../sdk/history.js";
 import { removeQuestionDrafts, SDK_QUESTION_DRAFTS_DIR } from "../sdk/questionDrafts.js";
