@@ -238,11 +238,12 @@ export const brainService = {
     return [
       "## Dependencies removed (vibehub)",
       "",
-      "This card sat with no session for days, so vibehub deleted the git-ignored `node_modules` folders of this",
-      "worktree and the card's temp directory to free disk space. Code, branch and uncommitted work were not touched.",
+      "This card sat with no session for days, so vibehub's idle cleanup ran on it: to free disk space it deletes the",
+      "git-ignored `node_modules` folders of the worktree and the card's temp directory. Code, branch and",
+      "uncommitted work are never touched.",
       "",
-      "Before building, testing or running anything here, reinstall the dependencies with the project's own",
-      "install command.",
+      "Before building, testing or running anything here, check that the dependencies are installed and, if they",
+      "are missing, reinstall the dependencies with the project's own install command.",
     ].join("\n");
   },
 

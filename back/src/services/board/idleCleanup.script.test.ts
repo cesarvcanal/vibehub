@@ -1,12 +1,13 @@
 import { describe, it, expect, onTestFinished } from "vitest";
 import { spawn, execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { CONTAINER_DEADLINE_MARGIN_MS } from "../../runtime/host.js";
 import { pathWithFakeDocker } from "../../testkit/fakeDocker.js";
 import { createGitSandbox } from "../../testkit/isolatedGit.js";
+import { PROJECT_BRAIN_FILE, brainService } from "../brain/brain.js";
 import { cardTmpDir } from "./cardTmp.js";
 import { IDLE_CLEANUP_TIMEOUT_MS, buildIdleCleanupScript, parseIdleCleanup } from "./idleCleanup.script.js";
 
@@ -65,6 +66,7 @@ describe.runIf(process.platform === "linux")("limpeza do card parado, executada 
     await writeFileIn(join(card.cwd, "src"), "committed.ts", "export const committed = 2;\n");
     await writeFileIn(join(card.cwd, "src"), "untracked.ts", "export const untracked = 1;\n");
     await writeFileIn(join(card.cwd, "node_modules", "left-pad"), "index.js", "x");
+    await writeFileIn(card.cwd, PROJECT_BRAIN_FILE, "regras do projeto\n");
     const statusBefore = card.sh("git status --porcelain");
 
     await runCleanup([card]);
@@ -95,6 +97,46 @@ describe.runIf(process.platform === "linux")("limpeza do card parado, executada 
 
     expect(existsSync(join(card.cwd, "node_modules", "handwritten", "index.js"))).toBe(true);
     expect(result).toMatchObject({ outcome: "cleaned", dependenciesRemoved: false });
+  });
+
+  it("ao apagar dependências, deixa o aviso no topo das instruções do card, antes de qualquer sessão nascer", async () => {
+    const card = await createIdleCard();
+    await writeFileIn(join(card.cwd, "node_modules", "left-pad"), "index.js", "x");
+    await writeFileIn(join(card.cwd, "back", "node_modules", "zod"), "index.js", "y");
+    const brainFile = await writeFileIn(card.cwd, PROJECT_BRAIN_FILE, "regras do projeto\n");
+
+    await runCleanup([card]);
+
+    expect(readFileSync(brainFile, "utf8")).toBe(`${brainService.dependenciesRemovedNotice()}\n\nregras do projeto\n`);
+  });
+
+  it("card sem instruções gravadas ganha o arquivo só com o aviso", async () => {
+    const card = await createIdleCard();
+    await writeFileIn(join(card.cwd, "node_modules", "left-pad"), "index.js", "x");
+
+    await runCleanup([card]);
+
+    expect(readFileSync(join(card.cwd, PROJECT_BRAIN_FILE), "utf8")).toBe(`${brainService.dependenciesRemovedNotice()}\n\n`);
+  });
+
+  it("limpeza que só apagou temporários não mexe nas instruções do card", async () => {
+    const card = await createIdleCard();
+    await writeFileIn(card.tmpDir, "jest.log", "log");
+
+    await runCleanup([card]);
+
+    expect(existsSync(join(card.cwd, PROJECT_BRAIN_FILE))).toBe(false);
+  });
+
+  it("instruções que já trazem o aviso não ganham um segundo", async () => {
+    const card = await createIdleCard();
+    await writeFileIn(join(card.cwd, "node_modules", "left-pad"), "index.js", "x");
+    const alreadyWarned = `${brainService.dependenciesRemovedNotice()}\n\nregras do projeto\n`;
+    const brainFile = await writeFileIn(card.cwd, PROJECT_BRAIN_FILE, alreadyWarned);
+
+    await runCleanup([card]);
+
+    expect(readFileSync(brainFile, "utf8")).toBe(alreadyWarned);
   });
 
   it("node_modules ignorado com arquivo versionado à força dentro fica inteiro", async () => {

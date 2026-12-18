@@ -2,6 +2,7 @@ import { assertSafeRemotePath, containerScriptCommand, shQuote } from "../../run
 import { CARD_ID_RE } from "./cardId.js";
 import { listCardProcessIdsCommand } from "./cardProcess.script.js";
 import { cardTmpDir } from "./cardTmp.js";
+import { PROJECT_BRAIN_FILE, brainService } from "../brain/brain.js";
 
 export const IDLE_CLEANUP_TIMEOUT_MS = 10 * 60_000;
 
@@ -25,8 +26,15 @@ function isOutcome(text: string | undefined): text is IdleCleanupResult["outcome
   return (OUTCOMES as readonly string[]).includes(text ?? "");
 }
 
+const NOTICE_DELIMITER = "VIBEHUB_IDLE_CLEANUP_NOTICE";
+
 const CLEAN_IDLE_CARD_FUNCTION = [
   "CLEANED_CARDS=0",
+  "save_dependencies_notice() {",
+  `  local BRAIN_FILE="$1/${PROJECT_BRAIN_FILE}"`,
+  '  grep -qxF -- "$DEPENDENCIES_NOTICE_HEADING" "$BRAIN_FILE" 2>/dev/null && return 0',
+  `  { printf '%s\\n\\n' "$DEPENDENCIES_NOTICE"; cat "$BRAIN_FILE" 2>/dev/null; } > "$BRAIN_FILE.idle-cleanup" && mv -f "$BRAIN_FILE.idle-cleanup" "$BRAIN_FILE"`,
+  "}",
   "clean_idle_card() {",
   '  local CARD_ID="$1" CARD_CWD="$2" CARD_TMP="$3" CARD_PROCESS_IDS="$4" FREED_KB=0 DEPENDENCIES_REMOVED=0 DEPENDENCY_DIR ENTRY_KB',
   '  if [ -n "$CARD_PROCESS_IDS" ]; then',
@@ -36,6 +44,7 @@ const CLEAN_IDLE_CARD_FUNCTION = [
   "    while IFS= read -r -d '' DEPENDENCY_DIR; do",
   '      git -C "$CARD_CWD" check-ignore -q -- "$DEPENDENCY_DIR" 2>/dev/null || continue',
   '      ENTRY_KB=$(du -sxk -- "$DEPENDENCY_DIR" 2>/dev/null | cut -f1)',
+  '      [ "$DEPENDENCIES_REMOVED" = 1 ] || save_dependencies_notice "$CARD_CWD"',
   "      DEPENDENCIES_REMOVED=1",
   '      rm -rf -- "$DEPENDENCY_DIR" 2>/dev/null || continue',
   "      FREED_KB=$((FREED_KB + ${ENTRY_KB:-0}))",
@@ -70,6 +79,11 @@ export function buildIdleCleanupScript(
     `${containerScriptCommand(containerName, IDLE_CLEANUP_TIMEOUT_MS)} <<'${SCRIPT_DELIMITER}'`,
     "renice -n 19 -p $$ >/dev/null 2>&1 || true",
     "ionice -c 2 -n 7 -p $$ >/dev/null 2>&1 || true",
+    `DEPENDENCIES_NOTICE=$(cat <<'${NOTICE_DELIMITER}'`,
+    brainService.dependenciesRemovedNotice(),
+    NOTICE_DELIMITER,
+    ")",
+    `DEPENDENCIES_NOTICE_HEADING=$(printf '%s\\n' "$DEPENDENCIES_NOTICE" | head -n 1)`,
     ...CLEAN_IDLE_CARD_FUNCTION,
     ...cleanupCalls,
     SCRIPT_DELIMITER,
