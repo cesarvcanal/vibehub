@@ -79,12 +79,19 @@ describe("idleCleanupService.selectIdleCards", () => {
     { label: "com sessão viva, por mais antigo que seja", over: { hibernatedAt: null } },
     { label: "em Concluído, que a retenção de um dia já apaga inteiro", over: { column: "done" } },
     { label: "nunca aberto, que não tem o que limpar", over: { openedAt: undefined, hibernatedAt: null } },
-    { label: "já limpo desde a última vez que foi aberto", over: { idleCleanup: { cleanedAt: NOW - DAY, dependenciesRemoved: true } } },
+    { label: "que já perdeu as dependências e ninguém usou desde então", over: { idleCleanup: "dependencies_removed" } },
+    { label: "que já perdeu os temporários e ninguém usou desde então", over: { idleCleanup: "cleaned" } },
     { label: "em que alguém digitou há 2 dias", over: { humanActiveAt: NOW - 2 * DAY } },
     { label: "que recebeu instrução de outro agente há 2 dias", over: { activityAt: NOW - 2 * DAY } },
   ])("deixa de fora o card $label", async ({ over }) => {
     const { idleCleanupService } = await createBoard();
     expect(idleCleanupService.selectIdleCards([idleCard(over)], NOW)).toEqual([]);
+  });
+
+  it("card que uma passada interrompida deixou marcado como em limpeza entra de novo", async () => {
+    const { idleCleanupService } = await createBoard();
+    const interrupted = idleCard({ idleCleanup: "running" });
+    expect(idleCleanupService.selectIdleCards([interrupted], NOW)).toEqual([interrupted]);
   });
 
   it("card pausado também é limpo: pausa e hibernação deixam o mesmo lixo no runner", async () => {
@@ -115,7 +122,7 @@ describe("idleCleanupService.cleanIdleCards", () => {
       `clean_idle_card '${card.id}' '/work/acme--erp-aux-worktrees/${card.worktreeSlug}' '/tmp/vibehub/${card.id}'`,
     );
     expect(summary).toEqual({ idleCards: 1, cleanedCards: 1, cardsInUse: 0, dependenciesRemoved: 1, freedBytes: 2048 * 1024 });
-    expect((await board.registry.getCard(card.id))!.idleCleanup).toEqual({ cleanedAt: now, dependenciesRemoved: true });
+    expect((await board.registry.getCard(card.id))!.idleCleanup).toBe("dependencies_removed");
     expect(infoSpy.mock.calls.map((call) => call[0])).toContainEqual(
       expect.objectContaining({ audit: true, action: "card.idle_cleanup", cleanedCards: 1, freedBytes: 2048 * 1024 }),
     );
@@ -160,21 +167,34 @@ describe("idleCleanupService.cleanIdleCards", () => {
     expect(board.runScript).toHaveBeenCalledTimes(1);
   });
 
-  it("reabrir o card apaga a marca, e ele volta a ser limpo depois de parar por mais 3 dias", async () => {
+  it("abrir o card só para olhar mantém o aviso: quem apaga a marca é o primeiro turno do agente", async () => {
     const board = await createBoard((script) => Promise.resolve(cleanedLine(script.match(/clean_idle_card '([^']+)'/)![1]!, true)));
     const card = await board.createHibernatedCard("Parado");
     await board.idleCleanupService.cleanIdleCards(inDays(board.IDLE_CLEANUP_DAYS + 1));
 
-    const stampAfterReopen = (await board.registry.applyOpenTerminal(card.id))!.idleCleanup;
+    const stateAfterReopen = (await board.registry.applyOpenTerminal(card.id))!.idleCleanup;
+    const stateAfterFirstTurn = (await board.registry.applyCardStatus(card.id, "working"))!.idleCleanup;
+
+    expect(stateAfterReopen).toBe("dependencies_removed");
+    expect(stateAfterFirstTurn).toBeUndefined();
+  });
+
+  it("card usado de novo volta a ser limpo depois de parar por mais 3 dias", async () => {
+    const board = await createBoard((script) => Promise.resolve(cleanedLine(script.match(/clean_idle_card '([^']+)'/)![1]!, true)));
+    const card = await board.createHibernatedCard("Parado");
+    await board.idleCleanupService.cleanIdleCards(inDays(board.IDLE_CLEANUP_DAYS + 1));
+    await board.registry.applyOpenTerminal(card.id);
+    await board.registry.applyCardStatus(card.id, "working");
+    await board.registry.applyCardStatus(card.id, "waiting");
     await board.registry.hibernateCard(card.id);
     board.runScript.mockClear();
+
     await board.idleCleanupService.cleanIdleCards(inDays(2 * board.IDLE_CLEANUP_DAYS + 2));
 
-    expect(stampAfterReopen).toBeUndefined();
     expect(board.runScript).toHaveBeenCalledTimes(1);
   });
 
-  it("card reaberto enquanto a limpeza rodava não ganha a marca de dependências removidas", async () => {
+  it("card reaberto enquanto a limpeza rodava fica com o aviso: as dependências saíram debaixo da sessão nova", async () => {
     const board = await createBoard(async (script) => {
       const cardId = script.match(/clean_idle_card '([^']+)'/)![1]!;
       await board.registry.applyOpenTerminal(cardId);
@@ -184,12 +204,17 @@ describe("idleCleanupService.cleanIdleCards", () => {
 
     await board.idleCleanupService.cleanIdleCards(inDays(board.IDLE_CLEANUP_DAYS + 1));
 
-    expect((await board.registry.getCard(card.id))!.idleCleanup).toBeUndefined();
+    expect((await board.registry.getCard(card.id))!.idleCleanup).toBe("dependencies_removed");
   });
 
-  it("uma passada leva no máximo 10 cards, numa execução só, e conta os que ficaram para a próxima", async () => {
+  it("todos os cards parados vão ao runner numa execução só, com o teto de 10 limpezas por passada", async () => {
     const board = await createBoard((script) =>
-      Promise.resolve([...script.matchAll(/clean_idle_card '([^']+)'/g)].map((call) => cleanedLine(call[1]!, false)).join("\n")),
+      Promise.resolve(
+        [...script.matchAll(/clean_idle_card '([^']+)'/g)]
+          .slice(0, board.IDLE_CLEANUP_MAX_CARDS)
+          .map((call) => cleanedLine(call[1]!, false))
+          .join("\n"),
+      ),
     );
     for (const index of Array.from({ length: board.IDLE_CLEANUP_MAX_CARDS + 2 }, (unused, position) => position)) {
       await board.createHibernatedCard(`Parado ${index}`);
@@ -198,17 +223,55 @@ describe("idleCleanupService.cleanIdleCards", () => {
 
     const summary = await board.idleCleanupService.cleanIdleCards(inDays(board.IDLE_CLEANUP_DAYS + 1));
 
+    const script = String(board.runScript.mock.calls[0]![0]);
+    const cardsLeftForNextPass = (await board.registry.listAllCards()).filter((card) => card.idleCleanup === undefined);
     expect(board.runScript).toHaveBeenCalledTimes(1);
+    expect(script.match(/clean_idle_card '/g)).toHaveLength(board.IDLE_CLEANUP_MAX_CARDS + 2);
+    expect(script).toContain(`[ "$CLEANED_CARDS" -ge ${board.IDLE_CLEANUP_MAX_CARDS} ] || clean_idle_card '`);
     expect(summary).toMatchObject({ idleCards: board.IDLE_CLEANUP_MAX_CARDS + 2, cleanedCards: board.IDLE_CLEANUP_MAX_CARDS });
+    expect(cardsLeftForNextPass).toHaveLength(2);
   });
 
-  it("runner fora do ar: a falha sobe para quem chamou e nenhum card é marcado como limpo", async () => {
-    const board = await createBoard(() => Promise.reject(new Error("runner down")));
+  it("dez cards em uso na frente da fila não impedem a limpeza do décimo primeiro", async () => {
+    const board = await createBoard((script) => {
+      const cardIds = [...script.matchAll(/clean_idle_card '([^']+)'/g)].map((call) => call[1]!);
+      const busyLines = cardIds.slice(0, -1).map((cardId) => `VIBEHUB_IDLE_CLEANUP_RESULT\t${cardId}\tin_use\t0\t0`);
+      return Promise.resolve([...busyLines, cleanedLine(cardIds.at(-1)!, true)].join("\n"));
+    });
+    for (const index of Array.from({ length: board.IDLE_CLEANUP_MAX_CARDS + 1 }, (unused, position) => position)) {
+      await board.createHibernatedCard(`Parado ${index}`);
+    }
+
+    const summary = await board.idleCleanupService.cleanIdleCards(inDays(board.IDLE_CLEANUP_DAYS + 1));
+
+    expect(summary).toMatchObject({ cleanedCards: 1, cardsInUse: board.IDLE_CLEANUP_MAX_CARDS, dependenciesRemoved: 1 });
+  });
+
+  it("passada que morre no meio deixa o card marcado, e a seguinte assume que as dependências saíram", async () => {
+    const runnerAnswers = [() => Promise.reject(new Error("runner down")), (cardId: string) => Promise.resolve(cleanedLine(cardId, false))];
+    const board = await createBoard((script) => runnerAnswers.shift()!(script.match(/clean_idle_card '([^']+)'/)![1]!));
+    const card = await board.createHibernatedCard("Parado");
+    const now = inDays(board.IDLE_CLEANUP_DAYS + 1);
+
+    await expect(board.idleCleanupService.cleanIdleCards(now)).rejects.toThrow("runner down");
+    const stateAfterFailedPass = (await board.registry.getCard(card.id))!.idleCleanup;
+    await board.idleCleanupService.cleanIdleCards(now);
+
+    expect(stateAfterFailedPass).toBe("running");
+    expect((await board.registry.getCard(card.id))!.idleCleanup).toBe("dependencies_removed");
+  });
+
+  it("duas passadas ao mesmo tempo: a que não achou mais nada não apaga o aviso que a outra gravou", async () => {
+    const board = await createBoard(async (script) => {
+      const cardId = script.match(/clean_idle_card '([^']+)'/)![1]!;
+      await board.registry.cardRegistry.saveIdleCleanupStates([{ cardId, state: "dependencies_removed" }]);
+      return cleanedLine(cardId, false);
+    });
     const card = await board.createHibernatedCard("Parado");
 
-    await expect(board.idleCleanupService.cleanIdleCards(inDays(board.IDLE_CLEANUP_DAYS + 1))).rejects.toThrow("runner down");
+    await board.idleCleanupService.cleanIdleCards(inDays(board.IDLE_CLEANUP_DAYS + 1));
 
-    expect((await board.registry.getCard(card.id))!.idleCleanup).toBeUndefined();
+    expect((await board.registry.getCard(card.id))!.idleCleanup).toBe("dependencies_removed");
   });
 });
 

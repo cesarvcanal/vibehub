@@ -25,8 +25,8 @@ async function writeFileIn(directory: string, name: string, content: string): Pr
   return join(directory, name);
 }
 
-async function runCleanup(targets: Array<{ cardId: string; cwd: string }>) {
-  const stdout = execFileSync("bash", ["-c", buildIdleCleanupScript("vibehub-runner", targets)], {
+async function runCleanup(targets: Array<{ cardId: string; cwd: string }>, maxCleanedCards = 10) {
+  const stdout = execFileSync("bash", ["-c", buildIdleCleanupScript("vibehub-runner", targets, maxCleanedCards)], {
     env: { ...process.env, PATH: await pathWithFakeDocker() },
     encoding: "utf8",
   });
@@ -159,6 +159,23 @@ describe.runIf(process.platform === "linux")("limpeza do card parado, executada 
     expect(existsSync(join(idleCard.cwd, "node_modules"))).toBe(false);
   });
 
+  it("o teto conta só card limpo: o em uso não gasta vaga e o que passou do teto fica intocado", async () => {
+    const busyCard = await createIdleCard();
+    const firstIdleCard = await createIdleCard();
+    const secondIdleCard = await createIdleCard();
+    await writeFileIn(join(firstIdleCard.cwd, "node_modules", "a"), "index.js", "x");
+    await writeFileIn(join(secondIdleCard.cwd, "node_modules", "a"), "index.js", "x");
+    await startCardProcess(busyCard.cardId);
+
+    const results = await runCleanup([busyCard, firstIdleCard, secondIdleCard], 1);
+
+    expect(results.map((result) => [result.cardId, result.outcome])).toEqual([
+      [busyCard.cardId, "in_use"],
+      [firstIdleCard.cardId, "cleaned"],
+    ]);
+    expect(existsSync(join(secondIdleCard.cwd, "node_modules", "a", "index.js"))).toBe(true);
+  });
+
   it("rodar de novo no card já limpo não apaga nem acusa dependência removida", async () => {
     const card = await createIdleCard();
     await writeFileIn(join(card.cwd, "node_modules", "left-pad"), "index.js", "x");
@@ -180,20 +197,20 @@ describe.runIf(process.platform === "linux")("limpeza do card parado, executada 
 
 describe("buildIdleCleanupScript", () => {
   it("o prazo vale dentro do container: o runner mata a limpeza antes de o Node desistir dela", () => {
-    const script = buildIdleCleanupScript("vibehub-runner", []);
+    const script = buildIdleCleanupScript("vibehub-runner", [], 10);
     const seconds = (IDLE_CLEANUP_TIMEOUT_MS - CONTAINER_DEADLINE_MARGIN_MS) / 1000;
     expect(script).toContain(`docker exec -i 'vibehub-runner' timeout -s KILL ${seconds} bash -s`);
   });
 
   it("a passada inteira é uma execução só no runner, qualquer que seja o número de cards", () => {
     const targets = Array.from({ length: 5 }, (unused, index) => ({ cardId: `card-000${index}-aaaa`, cwd: `/work/repo-worktrees/card-${index}` }));
-    const script = buildIdleCleanupScript("vibehub-runner", targets);
+    const script = buildIdleCleanupScript("vibehub-runner", targets, 10);
     expect(script.match(/docker exec/g)).toHaveLength(1);
-    expect(script.match(/^clean_idle_card '/gm)).toHaveLength(5);
+    expect(script.match(/ clean_idle_card '/g)).toHaveLength(5);
   });
 
   it("roda com a prioridade mínima de CPU e de disco, para não disputar com os cards", () => {
-    const script = buildIdleCleanupScript("vibehub-runner", []);
+    const script = buildIdleCleanupScript("vibehub-runner", [], 10);
     expect(script).toContain("renice -n 19 -p $$");
     expect(script).toContain("ionice -c 2 -n 7 -p $$");
   });
@@ -202,7 +219,7 @@ describe("buildIdleCleanupScript", () => {
     { label: "id de card com aspas", target: { cardId: "card'; rm -rf /; '", cwd: "/work/repo-worktrees/a" } },
     { label: "caminho relativo", target: { cardId: "card-0001-aaaa", cwd: "work/../etc" } },
   ])("recusa $label em vez de montar a linha", ({ target }) => {
-    expect(() => buildIdleCleanupScript("vibehub-runner", [target])).toThrow();
+    expect(() => buildIdleCleanupScript("vibehub-runner", [target], 10)).toThrow();
   });
 });
 

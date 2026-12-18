@@ -317,10 +317,7 @@ export interface CardPr {
   title?: string;
 }
 
-export interface IdleCleanupStamp {
-  cleanedAt: number;
-  dependenciesRemoved: boolean;
-}
+export type IdleCleanupState = "running" | "cleaned" | "dependencies_removed";
 
 export interface Card {
   id: string;
@@ -384,7 +381,7 @@ export interface Card {
    * alive again, whoever started it.
    */
   hibernatedAt?: number | null;
-  idleCleanup?: IdleCleanupStamp;
+  idleCleanup?: IdleCleanupState;
   /**
    * PENDING brain/MCP update: when the brain or the MCP servers are saved while Claude is WORKING on
    * this card, we do not restart right away (that would interrupt the task in flight) — we stamp the
@@ -2053,15 +2050,14 @@ export const cardRegistry = {
     ]);
   },
 
-  async saveIdleCleanups(
-    cleanups: ReadonlyArray<{ cardId: string; dependenciesRemoved: boolean }>,
-    cleanedAt: number,
+  async saveIdleCleanupStates(
+    cleanups: ReadonlyArray<{ cardId: string; state: IdleCleanupState | undefined }>,
   ): Promise<void> {
     await store.mutate((doc) => {
       for (const cleanup of cleanups) {
         const card = doc.cards.find((candidate) => candidate.id === cleanup.cardId);
-        if (!card || hasLiveSession(card)) continue;
-        card.idleCleanup = { cleanedAt, dependenciesRemoved: cleanup.dependenciesRemoved };
+        if (!card || card.idleCleanup === "dependencies_removed") continue;
+        card.idleCleanup = cleanup.state;
       }
     });
   },
@@ -2422,6 +2418,7 @@ export async function applyCardStatus(cardId: string, status: CardStatus): Promi
       // Same for the question the last turn closed on: a new turn is the conversation moving on
       // (an answer, or the agent going on by itself). Its end decides again.
       card.pendingQuestionAt = null;
+      card.idleCleanup = undefined;
     }
     card.status = status;
     card.statusAt = Date.now();
@@ -2708,10 +2705,6 @@ export async function applyOpenTerminal(cardId: string): Promise<Card | undefine
     // Same for a hibernated one: the attach recreates the session, so the card is warm again.
     if (card.hibernatedAt) {
       card.hibernatedAt = null;
-      changed = true;
-    }
-    if (card.idleCleanup) {
-      card.idleCleanup = undefined;
       changed = true;
     }
     if (changed) card.updatedAt = Date.now();

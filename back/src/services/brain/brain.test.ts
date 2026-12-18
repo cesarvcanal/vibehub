@@ -494,22 +494,19 @@ describe("appendProjectLearning (store)", () => {
 });
 
 describe("brainService.brainTextForCard (o aviso das dependências removidas)", () => {
-  it("card que teve as dependências removidas recebe o aviso de reinstalar antes dos outros", async () => {
+  it.each([
+    { label: "que teve as dependências removidas", idleCleanup: "dependencies_removed" as const },
+    { label: "aberto no meio de uma limpeza, que pode ter levado as dependências", idleCleanup: "running" as const },
+  ])("card $label recebe o aviso de reinstalar antes dos outros", async ({ idleCleanup }) => {
     const { mod } = await fresh();
-    const out = mod.brainService.brainTextForCard("regras", {
-      base: "dev",
-      idleCleanup: { cleanedAt: 1, dependenciesRemoved: true },
-    });
+    const out = mod.brainService.brainTextForCard("regras", { base: "dev", idleCleanup });
     expect(out).toBe(`${mod.brainService.dependenciesRemovedNotice()}\n\n${mod.baseBranchNotice("dev")}\n\nregras`);
     expect(out).toContain("reinstall the dependencies");
   });
 
   it("limpeza que só apagou temporários não avisa nada ao agente", async () => {
     const { mod } = await fresh();
-    const out = mod.brainService.brainTextForCard("regras", {
-      base: "dev",
-      idleCleanup: { cleanedAt: 1, dependenciesRemoved: false },
-    });
+    const out = mod.brainService.brainTextForCard("regras", { base: "dev", idleCleanup: "cleaned" });
     expect(out).toBe(`${mod.baseBranchNotice("dev")}\n\nregras`);
   });
 
@@ -518,14 +515,14 @@ describe("brainService.brainTextForCard (o aviso das dependências removidas)", 
     const out = mod.brainService.brainTextForCard("regras", {
       base: "dev",
       pushBranch: "feat/x",
-      idleCleanup: { cleanedAt: 1, dependenciesRemoved: true },
+      idleCleanup: "dependencies_removed",
     });
     expect(out).toBe(`${mod.brainService.dependenciesRemovedNotice()}\n\nregras`);
   });
 
   it("o aviso passa pela guarda do heredoc como qualquer texto do cérebro", async () => {
     const { mod } = await fresh();
-    const text = mod.brainService.brainTextForCard("", { base: "dev", idleCleanup: { cleanedAt: 1, dependenciesRemoved: true } });
+    const text = mod.brainService.brainTextForCard("", { base: "dev", idleCleanup: "dependencies_removed" });
     expect(() => mod.projectBrainWriteLines("/work/acme--erp-worktrees/intake", text)).not.toThrow();
   });
 });

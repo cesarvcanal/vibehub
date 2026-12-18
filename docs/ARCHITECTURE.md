@@ -178,16 +178,22 @@ recreates the session with `claude -c`, same conversation.
 
 A card that stays without a session keeps costing disk: its worktree holds the dependencies an
 agent installed, and its temp directory holds what the test runs left behind. The **idle cleanup**
-(`services/board/idleCleanup.service.ts`, hourly, at most 10 cards per pass in one `docker exec`)
-takes every card outside `done` that has no session and has shown no sign of life for 3 days
-(`IDLE_CLEANUP_DAYS`) and removes, in the runner, the `node_modules` directories of its worktree
-that `git check-ignore` reports as ignored, plus the contents of `/tmp/vibehub/<cardId>`. Code,
-branch, uncommitted work, uploads and the conversation are never touched; a worktree that is not a
-git repository keeps its `node_modules`. A card with any live process born with its
-`VIBEHUB_CARD_ID` is skipped and retried on the next pass. The card records the pass in
-`idleCleanup`; while that stamp says dependencies were removed, the board shows it on the card and
-the next open writes a notice at the top of the card's `CLAUDE.local.md` telling the agent to
-reinstall. Opening the card clears the stamp, so it is cleaned again only after another 3 idle days.
+(`services/board/idleCleanup.service.ts`, hourly, one `docker exec` per pass) takes every card
+outside `done` that has no session and has shown no sign of life for 3 days (`IDLE_CLEANUP_DAYS`)
+and removes, in the runner, the `node_modules` directories of its worktree that `git check-ignore`
+reports as ignored, plus the contents of `/tmp/vibehub/<cardId>`. Code, branch, uncommitted work,
+uploads and the conversation are never touched; a worktree that is not a git repository keeps its
+`node_modules`. A pass cleans at most 10 cards (`IDLE_CLEANUP_MAX_CARDS`); a card with any live
+process born with its `VIBEHUB_CARD_ID` is skipped without using one of those 10 and is retried on
+the next pass.
+
+The card carries the outcome in `idleCleanup`. Every card of a pass is marked `running` before the
+script goes out, and ends as `dependencies_removed`, `cleaned` (only temp files left) or unmarked
+(in use, or beyond the 10). A card found still `running` by a later pass belonged to one that died
+halfway, so that pass assumes its dependencies are gone. While the mark is `dependencies_removed`
+the board says so on the card; while it is that or `running`, every open writes a notice at the
+top of the card's `CLAUDE.local.md` telling the agent to reinstall. The agent's first turn clears
+the mark, so the card is cleaned again only after another 3 idle days.
 
 ## State
 

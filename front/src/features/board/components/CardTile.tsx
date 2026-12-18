@@ -106,7 +106,7 @@ export function CardTile({
    * the server, so its text is the one that is true.
    */
   const updatePending = !paused && !pausingWhenIdle && Boolean(card.restartPendingAt);
-  const dependenciesRemoved = card.idleCleanup?.dependenciesRemoved === true;
+  const dependenciesRemoved = card.idleCleanup === "dependencies_removed";
   const canPause = Boolean(card.openedAt) && !paused && !hibernated;
   // Same precondition: there is only a session to restart once the card has been opened.
   const canRestart = canPause;

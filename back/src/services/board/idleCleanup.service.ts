@@ -2,10 +2,10 @@ import { hostExecutor } from "../../runtime/host.js";
 import { config } from "../../config/env.js";
 import { logger } from "../../utils/logger.js";
 import { cardRegistry, hasLiveSession, listAllCards, listProjects } from "./registry.js";
-import type { Card } from "./registry.js";
+import type { Card, IdleCleanupState } from "./registry.js";
 import { cardWorkPaths, lastActivityAt } from "./workspace.js";
 import { IDLE_CLEANUP_TIMEOUT_MS, buildIdleCleanupScript, parseIdleCleanup } from "./idleCleanup.script.js";
-import type { IdleCleanupTarget } from "./idleCleanup.script.js";
+import type { IdleCleanupResult, IdleCleanupTarget } from "./idleCleanup.script.js";
 
 const DAY_MS = 24 * 60 * 60_000;
 
@@ -32,31 +32,47 @@ export const idleCleanupService = {
     const silentSince = now - IDLE_CLEANUP_DAYS * DAY_MS;
     return cards
       .filter((card) => card.column !== "done" && Boolean(card.openedAt) && !hasLiveSession(card))
-      .filter((card) => !card.idleCleanup && lastActivityAt(card) <= silentSince)
+      .filter((card) => card.idleCleanup === undefined || card.idleCleanup === "running")
+      .filter((card) => lastActivityAt(card) <= silentSince)
       .sort((earlier, later) => lastActivityAt(earlier) - lastActivityAt(later));
+  },
+
+  stateAfterPass(result: IdleCleanupResult | undefined, interruptedBefore: boolean): IdleCleanupState | undefined {
+    if (result?.outcome !== "cleaned") return interruptedBefore ? "running" : undefined;
+    return result.dependenciesRemoved || interruptedBefore ? "dependencies_removed" : "cleaned";
   },
 
   async cleanIdleCards(now: number = Date.now()): Promise<IdleCleanupSummary> {
     const [cards, projects] = await Promise.all([listAllCards(), listProjects()]);
     const idleCards = idleCleanupService.selectIdleCards(cards, now);
-    const targets = idleCards.slice(0, IDLE_CLEANUP_MAX_CARDS).flatMap((card): IdleCleanupTarget[] => {
+    const targets = idleCards.flatMap((card): Array<IdleCleanupTarget & { interruptedBefore: boolean }> => {
       const project = projects.find((candidate) => candidate.id === card.projectId);
-      return project ? [{ cardId: card.id, cwd: cardWorkPaths(project, card).cwd }] : [];
+      if (!project) return [];
+      return [{ cardId: card.id, cwd: cardWorkPaths(project, card).cwd, interruptedBefore: card.idleCleanup === "running" }];
     });
     if (targets.length === 0) {
       return { idleCards: idleCards.length, cleanedCards: 0, cardsInUse: 0, dependenciesRemoved: 0, freedBytes: 0 };
     }
-    const { stdout } = await hostExecutor().runScript(buildIdleCleanupScript(config.runner.container, targets), {
-      timeoutMs: IDLE_CLEANUP_TIMEOUT_MS,
-    });
+    await cardRegistry.saveIdleCleanupStates(targets.map((target) => ({ cardId: target.cardId, state: "running" })));
+    const { stdout } = await hostExecutor().runScript(
+      buildIdleCleanupScript(config.runner.container, targets, IDLE_CLEANUP_MAX_CARDS),
+      { timeoutMs: IDLE_CLEANUP_TIMEOUT_MS },
+    );
     const results = parseIdleCleanup(stdout);
+    const statesAfterPass = targets.map((target) => ({
+      cardId: target.cardId,
+      state: idleCleanupService.stateAfterPass(
+        results.find((result) => result.cardId === target.cardId),
+        target.interruptedBefore,
+      ),
+    }));
+    await cardRegistry.saveIdleCleanupStates(statesAfterPass);
     const cleaned = results.filter((result) => result.outcome === "cleaned");
-    await cardRegistry.saveIdleCleanups(cleaned, now);
     const summary: IdleCleanupSummary = {
       idleCards: idleCards.length,
       cleanedCards: cleaned.length,
       cardsInUse: results.length - cleaned.length,
-      dependenciesRemoved: cleaned.filter((result) => result.dependenciesRemoved).length,
+      dependenciesRemoved: statesAfterPass.filter((after) => after.state === "dependencies_removed").length,
       freedBytes: cleaned.reduce((total, result) => total + result.freedBytes, 0),
     };
     logger.info(

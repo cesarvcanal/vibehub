@@ -1,7 +1,7 @@
 import { assertSafeRemotePath, containerScriptCommand, shQuote } from "../../runtime/host.js";
 import { CARD_ID_RE } from "./cardId.js";
+import { listCardProcessIdsCommand } from "./cardProcess.script.js";
 import { cardTmpDir } from "./cardTmp.js";
-import { TMUX_SERVER_COMM } from "./workspace.js";
 
 export const IDLE_CLEANUP_TIMEOUT_MS = 10 * 60_000;
 
@@ -26,18 +26,19 @@ function isOutcome(text: string | undefined): text is IdleCleanupResult["outcome
 }
 
 const CLEAN_IDLE_CARD_FUNCTION = [
+  "CLEANED_CARDS=0",
   "clean_idle_card() {",
-  '  local CARD_ID="$1" CARD_CWD="$2" CARD_TMP="$3" FREED_KB=0 DEPENDENCIES_REMOVED=0 PROCESS_ID DEPENDENCY_DIR ENTRY_KB',
-  '  while read -r PROCESS_ID; do',
-  `    [ "$PROCESS_ID" = 1 ] || [ "$(cat "/proc/$PROCESS_ID/comm" 2>/dev/null)" = ${shQuote(TMUX_SERVER_COMM)} ] && continue`,
+  '  local CARD_ID="$1" CARD_CWD="$2" CARD_TMP="$3" CARD_PROCESS_IDS="$4" FREED_KB=0 DEPENDENCIES_REMOVED=0 DEPENDENCY_DIR ENTRY_KB',
+  '  if [ -n "$CARD_PROCESS_IDS" ]; then',
   `    printf '${RESULT_MARKER}\\t%s\\tin_use\\t0\\t0\\n' "$CARD_ID"; return 0`,
-  '  done < <(grep -lsxzF -e "VIBEHUB_CARD_ID=$CARD_ID" /proc/[0-9]*/environ | cut -d/ -f3)',
+  "  fi",
   '  if [ -d "$CARD_CWD" ]; then',
   "    while IFS= read -r -d '' DEPENDENCY_DIR; do",
   '      git -C "$CARD_CWD" check-ignore -q -- "$DEPENDENCY_DIR" 2>/dev/null || continue',
   '      ENTRY_KB=$(du -sxk -- "$DEPENDENCY_DIR" 2>/dev/null | cut -f1)',
+  "      DEPENDENCIES_REMOVED=1",
   '      rm -rf -- "$DEPENDENCY_DIR" 2>/dev/null || continue',
-  "      FREED_KB=$((FREED_KB + ${ENTRY_KB:-0})); DEPENDENCIES_REMOVED=1",
+  "      FREED_KB=$((FREED_KB + ${ENTRY_KB:-0}))",
   '    done < <(find "$CARD_CWD" -xdev -name .git -prune -o -type d -name node_modules -prune -print0 2>/dev/null)',
   "  fi",
   '  if [ -d "$CARD_TMP" ]; then',
@@ -45,15 +46,24 @@ const CLEAN_IDLE_CARD_FUNCTION = [
   '    find "$CARD_TMP" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} + 2>/dev/null || true',
   "    FREED_KB=$((FREED_KB + ${ENTRY_KB:-0}))",
   "  fi",
+  "  CLEANED_CARDS=$((CLEANED_CARDS + 1))",
   `  printf '${RESULT_MARKER}\\t%s\\tcleaned\\t%s\\t%s\\n' "$CARD_ID" "$DEPENDENCIES_REMOVED" "$FREED_KB"`,
   "}",
 ];
 
-export function buildIdleCleanupScript(containerName: string, targets: readonly IdleCleanupTarget[]): string {
+export function buildIdleCleanupScript(
+  containerName: string,
+  targets: readonly IdleCleanupTarget[],
+  maxCleanedCards: number,
+): string {
   const cleanupCalls = targets.map((target) => {
     if (!CARD_ID_RE.test(target.cardId)) throw new Error(`invalid card id for the idle cleanup: '${target.cardId}'`);
     assertSafeRemotePath(target.cwd);
-    return `clean_idle_card ${shQuote(target.cardId)} ${shQuote(target.cwd)} ${shQuote(cardTmpDir(target.cardId))}`;
+    const cleanupArguments = [target.cardId, target.cwd, cardTmpDir(target.cardId)].map(shQuote).join(" ");
+    return (
+      `[ "$CLEANED_CARDS" -ge ${maxCleanedCards} ] || ` +
+      `clean_idle_card ${cleanupArguments} "$(${listCardProcessIdsCommand([target.cardId])})"`
+    );
   });
   return [
     "set -e",

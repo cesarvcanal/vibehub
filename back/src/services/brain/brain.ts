@@ -249,7 +249,8 @@ export const brainService = {
   brainTextForCard(
     text: string, card: Pick<Card, "base" | "locked" | "pushBranch" | "reviewOf" | "idleCleanup">,
   ): string {
-    const cleanupNotices = card.idleCleanup?.dependenciesRemoved ? [brainService.dependenciesRemovedNotice()] : [];
+    const mayLackDependencies = card.idleCleanup === "dependencies_removed" || card.idleCleanup === "running";
+    const cleanupNotices = mayLackDependencies ? [brainService.dependenciesRemovedNotice()] : [];
     const branchNotices = cardRegistry.isAnalysisOrReviewerCard(card)
       ? []
       : [card.locked === true ? lockedCardNotice(card.base) : baseBranchNotice(card.base)];
