@@ -99,6 +99,18 @@ describe.runIf(process.platform === "linux")("limpeza do card parado, executada 
     expect(result).toMatchObject({ outcome: "cleaned", dependenciesRemoved: false });
   });
 
+  it("repositório clonado dentro da worktree decide pelo próprio .gitignore: o node_modules que ele não ignora fica", async () => {
+    const card = await createIdleCard();
+    await mkdir(join(card.cwd, "nested"), { recursive: true });
+    card.sh("git -C nested init -q .");
+    await writeFileIn(join(card.cwd, "nested", "node_modules", "handwritten"), "index.js", "x");
+
+    const [result] = await runCleanup([card]);
+
+    expect(existsSync(join(card.cwd, "nested", "node_modules", "handwritten", "index.js"))).toBe(true);
+    expect(result).toMatchObject({ outcome: "cleaned", dependenciesRemoved: false });
+  });
+
   it("ao apagar dependências, deixa o aviso no topo das instruções do card, antes de qualquer sessão nascer", async () => {
     const card = await createIdleCard();
     await writeFileIn(join(card.cwd, "node_modules", "left-pad"), "index.js", "x");
