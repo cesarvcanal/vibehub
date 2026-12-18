@@ -28,7 +28,6 @@ export function roundCommits(report: Pick<AnalysisReport, "analysedSha" | "since
 }
 
 export interface AnalysisConversationRounds {
-  gatheringRound: number | undefined;
   conversationRound: number;
   conversationOfAskedRound: boolean;
 }
@@ -45,17 +44,13 @@ export function conversationPredatesAskedRound(
 
 export function analysisConversationRounds(
   analysis: Pick<AnalysisReport, "round" | "nextRound"> | undefined,
-  fleetMayRun: boolean,
   conversation: Pick<AnalysisConversation, "finished" | "items"> | null | undefined,
 ): AnalysisConversationRounds {
   const reportedRound = analysis ? reportRound(analysis) : 1;
   const askedRound = analysis?.nextRound;
   const shownPredatesAskedRound = conversation ? conversationPredatesAskedRound(conversation, askedRound) : false;
-  const fleetMayStillCome = (analysis === undefined || askedRound !== undefined) && fleetMayRun;
-  const awaitsFleet = conversation !== undefined && fleetMayStillCome && (conversation === null || shownPredatesAskedRound);
   const conversationOfAskedRound = askedRound !== undefined && Boolean(conversation) && !shownPredatesAskedRound;
   return {
-    gatheringRound: awaitsFleet ? askedRound?.round ?? reportedRound : undefined,
     conversationRound: conversationOfAskedRound && askedRound ? askedRound.round : reportedRound,
     conversationOfAskedRound,
   };

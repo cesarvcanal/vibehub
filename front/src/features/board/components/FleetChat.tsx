@@ -1,6 +1,9 @@
 import * as React from "react";
-import { AlertCircle, BookCheck, Bot, Braces, Bug, ChevronRight, Combine, FlaskConical, Gauge, Scale, ShieldCheck, Telescope, type LucideIcon } from "lucide-react";
-import { ANALYSIS_DIMENSIONS, type AnalysisDimension } from "@/api/types";
+import {
+  AlertCircle, BookCheck, Bot, Braces, Bug, ChevronRight, Combine, FlaskConical, Gauge, Scale, SearchCode, ShieldCheck, Telescope, WandSparkles,
+  type LucideIcon,
+} from "lucide-react";
+import type { AnalysisDimension } from "@/api/types";
 import { Markdown } from "@/features/board/components/ChatView";
 import { TypingDots } from "@/features/board/components/PeerTypingIndicator";
 import {
@@ -24,6 +27,8 @@ const TONE_STYLE: Record<AgentTone, { icon: LucideIcon; solid: string; outline: 
   context: { icon: Telescope, solid: "bg-teal-400", outline: "border-teal-400 text-teal-300", name: "text-teal-300" },
   consolidation: { icon: Combine, solid: "bg-cyan-400", outline: "border-cyan-400 text-cyan-300", name: "text-cyan-300" },
   judge: { icon: Scale, solid: "bg-amber-400", outline: "border-amber-400 text-amber-300", name: "text-amber-300" },
+  codeReview: { icon: SearchCode, solid: "bg-sky-400", outline: "border-sky-400 text-sky-300", name: "text-sky-300" },
+  simplify: { icon: WandSparkles, solid: "bg-violet-400", outline: "border-violet-400 text-violet-300", name: "text-violet-300" },
   correctness: { icon: Bug, solid: "bg-sky-400", outline: "border-sky-400 text-sky-300", name: "text-sky-300" },
   security: { icon: ShieldCheck, solid: "bg-rose-400", outline: "border-rose-400 text-rose-300", name: "text-rose-300" },
   performance: { icon: Gauge, solid: "bg-orange-400", outline: "border-orange-400 text-orange-300", name: "text-orange-300" },
@@ -64,14 +69,13 @@ export interface FleetAgentState {
 
 type AgentDetail = (agent: FleetAgentState) => React.ReactNode;
 
-export function FleetChat({ entries, label, agentDetail, allArriveLive = false }: {
+export function FleetChat({ entries, label, agentDetail }: {
   entries: FleetChatEntry[];
   label: string;
   agentDetail?: AgentDetail;
-  allArriveLive?: boolean;
 }) {
   const [openEntryIds, setOpenEntryIds] = React.useState<ReadonlySet<string>>(new Set());
-  const [entryIdsOnOpen] = React.useState<ReadonlySet<string>>(() => new Set(allArriveLive ? [] : entries.map((entry) => entry.id)));
+  const [entryIdsOnOpen] = React.useState<ReadonlySet<string>>(() => new Set(entries.map((entry) => entry.id)));
   const toggleEntry = (entryId: string) => {
     setOpenEntryIds((open) => {
       const next = new Set(open);
@@ -140,8 +144,6 @@ export function ToneAvatar({ tone, isVerification, className, gatherIndex }: {
   );
 }
 
-const FLEET_LINEUP: readonly AgentTone[] = ["context", ...ANALYSIS_DIMENSIONS, "judge"];
-
 const GATHER_STAGGER_MS = 220;
 
 const GHOST_BUBBLES: readonly { tone: AgentTone; lineWidths: readonly string[]; fade: string }[] = [
@@ -149,32 +151,6 @@ const GHOST_BUBBLES: readonly { tone: AgentTone; lineWidths: readonly string[]; 
   { tone: "security", lineWidths: ["w-32"], fade: "opacity-70" },
   { tone: "correctness", lineWidths: ["w-44", "w-36", "w-20"], fade: "opacity-40" },
 ];
-
-export function FleetGathering({ title, body }: { title: string; body: string }) {
-  return (
-    <section role="status" aria-label={title} className="flex min-w-0 flex-col gap-5 py-6">
-      <div className="flex flex-col items-center gap-3 text-center">
-        <div className="flex -space-x-1.5">
-          {FLEET_LINEUP.map((tone, index) => (
-            <ToneAvatar
-              key={tone}
-              tone={tone}
-              isVerification={false}
-              className="ring-2 ring-background"
-              gatherIndex={index}
-            />
-          ))}
-        </div>
-        <p className="flex items-center gap-2 text-sm font-semibold">
-          <TypingDots />
-          {title}
-        </p>
-        <p className="max-w-[34ch] text-xs leading-relaxed text-muted-foreground">{body}</p>
-      </div>
-      <GhostBubbles />
-    </section>
-  );
-}
 
 export function FleetChatSkeleton() {
   const t = useT();
@@ -184,22 +160,17 @@ export function FleetChatSkeleton() {
         <span className="h-3.5 w-3.5 animate-pulse rounded-full bg-sky-400/40 motion-reduce:animate-none" />
         <span className="h-2.5 w-52 max-w-full animate-pulse rounded-full bg-muted-foreground/25 motion-reduce:animate-none" />
       </div>
-      <GhostBubbles avatarsGather />
+      <GhostBubbles />
     </section>
   );
 }
 
-function GhostBubbles({ avatarsGather = false }: { avatarsGather?: boolean }) {
+function GhostBubbles() {
   return (
     <ol aria-hidden="true" className="flex min-w-0 flex-col gap-2.5">
       {GHOST_BUBBLES.map((bubble, index) => (
         <li key={bubble.tone} className={cn("flex items-end gap-2", bubble.fade)}>
-          <ToneAvatar
-            tone={bubble.tone}
-            isVerification={false}
-            className={avatarsGather ? undefined : "opacity-60"}
-            gatherIndex={avatarsGather ? index : undefined}
-          />
+          <ToneAvatar tone={bubble.tone} isVerification={false} gatherIndex={index} />
           <div className="flex animate-pulse flex-col gap-1.5 rounded-xl rounded-bl-sm bg-muted px-2.5 py-2 motion-reduce:animate-none">
             {bubble.lineWidths.map((width, lineIndex) => (
               <span key={`${width}-${lineIndex}`} className={cn("h-2 max-w-full rounded-full bg-muted-foreground/30", width)} />

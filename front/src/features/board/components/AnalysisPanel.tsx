@@ -3,12 +3,15 @@ import { CircleCheck, CirclePause, GitMerge, Loader2, MessageCircleQuestion, Rot
 import { Badge, BADGE_TEXT, type BadgeTone } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
-  ANALYSIS_DIMENSIONS, type AnalysisFinding, type AnalysisReadModel, type AnalysisReport, type AnalysisSeverity, type AnalysisVerdict,
+  type AnalysisFinding, type AnalysisReadModel, type AnalysisReport, type AnalysisSeverity, type AnalysisVerdict,
   type DimensionHealth,
 } from "@/api/types";
+import { FindingScopeBadge } from "@/features/review/components/FindingScopeBadge.component";
 import { AnalysisPreviousRounds } from "@/features/review/components/AnalysisPreviousRounds";
 import { AnalysisRoundRequest } from "@/features/review/components/AnalysisRoundRequest";
+import { useAnalysisConversation } from "@/features/review/hooks/useAnalysisConversation.hook";
 import { reportRound } from "@/features/review/lib/analysisRounds";
+import { decisionChoiceTextMapper } from "@/features/review/mappers/decisionChoiceText.mapper";
 import * as React from "react";
 import { AnalysisConversation } from "@/features/board/components/AnalysisConversation";
 import { Markdown } from "@/features/board/components/ChatView";
@@ -50,7 +53,9 @@ function panelTitle(analysis: AnalysisReport, t: Translate): string {
 export function AnalysisPanel({ cardId, cardState, onClose }: { cardId: string; cardState?: CardState; onClose: () => void }) {
   const t = useT();
   const analysisQuery = useCardAnalysis(cardId, { enabled: true });
-  const [tab, setTab] = React.useState<"report" | "conversation">("conversation");
+  const conversationQuery = useAnalysisConversation(cardId, { followTalk: false });
+  const [chosenTab, setTab] = React.useState<"report" | "conversation">();
+  const tab = chosenTab ?? (conversationQuery.data ? "conversation" : "report");
   const read = analysisQuery.data;
   const progress = read?.analysis && cardState ? analysisProgress(read.verdict, cardState.kind) : null;
   const header = (
@@ -83,7 +88,7 @@ export function AnalysisPanel({ cardId, cardState, onClose }: { cardId: string; 
         {read && !read.analysis ? (
           cardMayRunFleet(cardState?.kind)
             ? <AnalysisReportPending />
-            : <p className="text-xs text-muted-foreground">{t("analysis.conversation.empty")}</p>
+            : <p className="text-xs text-muted-foreground">{t("analysis.fleet.title")}</p>
         ) : null}
         {read?.analysis ? <AnalysisBody read={read} /> : null}
       </div>
@@ -245,9 +250,10 @@ function AnalysisBody({ read }: { read: AnalysisReadModel }) {
     { key: "analysis.count.fixed", n: analysis.findings.filter((finding) => finding.status === "fixed").length },
     { key: "analysis.count.questions", n: openFindings.filter((finding) => finding.severity === "question").length },
     { key: "analysis.count.suggestions", n: openFindings.filter((finding) => finding.severity === "suggestion").length },
-    { key: "analysis.count.refuted", n: analysis.refutedCount },
+    ...(analysis.refutedCount === undefined ? [] : [{ key: "analysis.count.refuted", n: analysis.refutedCount }]),
   ];
   const visibleCounts = counts.filter((count) => count.n > 0);
+  const judgedDimensions = Object.entries(read.health).flatMap(([dimension, health]) => (health === undefined ? [] : [{ dimension, health }]));
   const findingGroups = SEVERITY_ORDER
     .map((severity) => ({ severity, findings: analysis.findings.filter((finding) => finding.severity === severity) }))
     .filter((group) => group.findings.length > 0);
@@ -264,8 +270,7 @@ function AnalysisBody({ read }: { read: AnalysisReadModel }) {
         </div>
       ) : null}
       <ul aria-label={t("analysis.dimensions.title")} className="grid grid-cols-2 gap-1.5">
-        {ANALYSIS_DIMENSIONS.map((dimension) => {
-          const health = read.health[dimension];
+        {judgedDimensions.map(({ dimension, health }) => {
           const reason = analysis.dimensions.find((run) => run.key === dimension)?.reason;
           return (
             <li key={dimension} className="flex flex-col gap-0.5 rounded-md border border-border/60 bg-background/40 px-2 py-1.5">
@@ -316,25 +321,32 @@ export function FindingCard({ finding }: { finding: AnalysisFinding }) {
         )}
         <span className="text-[11px] text-muted-foreground">{findingStatusText(finding, t)}</span>
       </div>
+      {finding.scope ? <div className="flex"><FindingScopeBadge scope={finding.scope} /></div> : null}
       {location ? <span className="font-mono text-[11px] text-sky-400">{location}</span> : null}
-      {finding.problem ? <p className="leading-relaxed text-foreground/90">{finding.problem}</p> : null}
-      <dl className="grid grid-cols-[6.5rem_minmax(0,1fr)] gap-x-3 gap-y-1">
-        {finding.proof ? (
-          <>
-            <dt className="text-muted-foreground">{t("analysis.finding.proof")}</dt>
-            <dd>
-              <span>{`${t(`analysis.proof.${finding.proof.kind}`)} · ${finding.proof.ref}`}</span>
-              {finding.proof.detail ? <span className="block text-foreground/80">{finding.proof.detail}</span> : null}
-            </dd>
-          </>
-        ) : null}
-        {finding.fix ? (
-          <>
-            <dt className="text-muted-foreground">{t("analysis.finding.fix")}</dt>
-            <dd>{finding.fix}</dd>
-          </>
-        ) : null}
-      </dl>
+      {finding.problem ? (
+        <div className="space-y-0.5">
+          <div className="text-[11px] text-muted-foreground">{t("review.finding.whatHappens")}</div>
+          <p className="whitespace-pre-line break-words leading-relaxed text-foreground/90">{finding.problem}</p>
+        </div>
+      ) : null}
+      {finding.proof ? (
+        <dl className="grid grid-cols-[6.5rem_minmax(0,1fr)] gap-x-3">
+          <dt className="text-muted-foreground">{t("analysis.finding.proof")}</dt>
+          <dd>
+            <span>{`${t(`analysis.proof.${finding.proof.kind}`)} · ${finding.proof.ref}`}</span>
+            {finding.proof.detail ? <span className="block text-foreground/80">{finding.proof.detail}</span> : null}
+          </dd>
+        </dl>
+      ) : null}
+      {finding.fix ? (
+        <div className="space-y-0.5 border-l-2 border-sky-500/50 pl-2.5">
+          <div className="text-[11px] text-sky-500/90">{decisionChoiceTextMapper.fixLabel(finding.status, t)}</div>
+          <p className="whitespace-pre-line break-words leading-relaxed text-foreground">{finding.fix}</p>
+        </div>
+      ) : null}
+      {finding.recommendation ? (
+        <p className="break-words leading-relaxed text-muted-foreground">{decisionChoiceTextMapper.recommendationLine(finding.recommendation, t)}</p>
+      ) : null}
     </article>
   );
 }

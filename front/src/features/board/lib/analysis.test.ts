@@ -2,12 +2,12 @@ import { describe, it, expect } from "vitest";
 import { analysisPill, analysisProgress } from "./analysis";
 import type { CardStateKind } from "./board";
 import {
-  ANALYSIS_DIMENSIONS, type AnalysisFinding, type AnalysisReadModel, type AnalysisReport, type AnalysisVerdict, type CardAnalysisResponse,
+  LEGACY_ANALYSIS_DIMENSIONS, type AnalysisFinding, type AnalysisReadModel, type AnalysisReport, type AnalysisVerdict, type CardAnalysisResponse,
 } from "@/api/types";
 
 const report = (over: Partial<AnalysisReport> = {}): AnalysisReport => ({
   cardId: "c", prUrl: "u", prNumber: 7, analysedSha: "a".repeat(40), stage: "analysed", summary: "s",
-  dimensions: ANALYSIS_DIMENSIONS.map((key) => ({ key, status: "ran" as const })), findings: [], refutedCount: 0, updatedAt: 1, ...over,
+  dimensions: LEGACY_ANALYSIS_DIMENSIONS.map((key) => ({ key, status: "ran" as const })), findings: [], refutedCount: 0, updatedAt: 1, ...over,
 });
 
 const readModel = (
@@ -81,7 +81,7 @@ describe("pílula da análise na linha da PR", () => {
     expect(analysisPill(loaded(read), { cardWorking: false })).toMatchObject({ key: "analysis.pill.notAptUnverified", vars: { n: 2 }, tone: "critical" });
   });
   it("não apta sem bloqueante aberto e com dúvida aberta: conta as dúvidas, antes das dimensões sem conferência", () => {
-    const dimensions: AnalysisReport["dimensions"] = ANALYSIS_DIMENSIONS.map((key) => (
+    const dimensions: AnalysisReport["dimensions"] = LEGACY_ANALYSIS_DIMENSIONS.map((key) => (
       key === "tests" ? { key, status: "ran" as const, unverifiedCount: 1 } : { key, status: "ran" as const }
     ));
     const findings = [fixedFinding(), openFinding({ id: "f2", severity: "question", dimension: "security" })];
@@ -91,7 +91,7 @@ describe("pílula da análise na linha da PR", () => {
   it("frota indisponível", () => {
     const read = readModel({ stage: "fleet_unavailable", unavailableReason: "x", dimensions: [] }, "not_apt", {
       correctness: "not_run", security: "not_run", performance: "not_run", contracts: "not_run", tests: "not_run", repoRules: "not_run",
-    }, [...ANALYSIS_DIMENSIONS]);
+    }, [...LEGACY_ANALYSIS_DIMENSIONS]);
     const pill = analysisPill(loaded(read), { cardWorking: false });
     expect(pill).toMatchObject({ key: "analysis.pill.fleetUnavailable", tone: "critical" });
   });

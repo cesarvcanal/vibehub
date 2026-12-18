@@ -4,7 +4,7 @@ import { cardBranch } from "../board/workspace.js";
 import {
   deliverService, deliver, gateAtCommit, readPrState, readWorktreeHead, type DeliverOpts, type DeliverResult,
 } from "../maestro/deliver.js";
-import { NO_VERIFY_SCRIPT_OUTPUT, type GateResult } from "../maestro/verify.js";
+import { NO_VERIFY_SCRIPT_OUTPUT, type GateResult } from "../maestro/verify.service.js";
 import { isBusy } from "../maestro/maestro.js";
 import { logger } from "../../utils/logger.js";
 import { analysisVerdict, type AnalysisMergeGate, type PrSeen, type AnalysisMergeRefusal, type AnalysisReport } from "./analysisModel.js";

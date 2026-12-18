@@ -68,24 +68,18 @@ describe("rodadas da análise no painel", () => {
     });
 
     it.each([
-      ["sem relatório, com o card trabalhando, espera a frota da rodada 1", undefined, true, null,
-        { gatheringRound: 1, conversationRound: 1, conversationOfAskedRound: false }],
-      ["sem relatório, com o card parado, não espera frota", undefined, false, null,
-        { gatheringRound: undefined, conversationRound: 1, conversationOfAskedRound: false }],
-      ["relatório sem rodada pedida mostra a conversa da rodada dele sem esperar", report({ round: 2 }), true, conversation(true, [10]),
-        { gatheringRound: undefined, conversationRound: 2, conversationOfAskedRound: false }],
-      ["conversa ainda não carregada não espera frota", roundTwoAsked, true, undefined,
-        { gatheringRound: undefined, conversationRound: 1, conversationOfAskedRound: false }],
-      ["rodada 2 pedida, com a conversa de antes do pedido e o card trabalhando, espera a frota da rodada 2", roundTwoAsked, true, conversation(true, [10]),
-        { gatheringRound: 2, conversationRound: 1, conversationOfAskedRound: false }],
-      ["rodada 2 pedida, com a conversa de antes do pedido e o card parado, não espera frota", roundTwoAsked, false, conversation(true, [10]),
-        { gatheringRound: undefined, conversationRound: 1, conversationOfAskedRound: false }],
-      ["rodada 2 pedida com a frota nova falando mostra a conversa da rodada 2", roundTwoAsked, true, conversation(false, [1_001]),
-        { gatheringRound: undefined, conversationRound: 2, conversationOfAskedRound: true }],
-      ["rodada 3 pedida sobre o relatório da rodada 2 espera a frota da rodada 3", report({ round: 2, nextRound: { round: 3, requestedBy: "albert", at: askedAt } }), true, conversation(true, [10]),
-        { gatheringRound: 3, conversationRound: 2, conversationOfAskedRound: false }],
-    ])("%s", (_case, analysis, fleetMayRun, shownConversation, rounds) => {
-      expect(analysisConversationRounds(analysis, fleetMayRun, shownConversation)).toEqual(rounds);
+      ["sem relatório nem conversa, a conversa é a da rodada 1", undefined, null,
+        { conversationRound: 1, conversationOfAskedRound: false }],
+      ["relatório sem rodada pedida mostra a conversa da rodada dele", report({ round: 2 }), conversation(true, [10]),
+        { conversationRound: 2, conversationOfAskedRound: false }],
+      ["conversa ainda não carregada fica na rodada do relatório", roundTwoAsked, undefined,
+        { conversationRound: 1, conversationOfAskedRound: false }],
+      ["rodada 2 pedida, com a conversa gravada de antes do pedido, mostra a conversa da rodada 1", roundTwoAsked, conversation(true, [10]),
+        { conversationRound: 1, conversationOfAskedRound: false }],
+      ["rodada 2 pedida com a frota gravada falando depois do pedido mostra a conversa da rodada 2", roundTwoAsked, conversation(false, [1_001]),
+        { conversationRound: 2, conversationOfAskedRound: true }],
+    ])("%s", (_case, analysis, shownConversation, rounds) => {
+      expect(analysisConversationRounds(analysis, shownConversation)).toEqual(rounds);
     });
   });
 

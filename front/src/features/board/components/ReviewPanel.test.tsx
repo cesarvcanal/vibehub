@@ -163,9 +163,9 @@ describe("ReviewPanel — o que mostra", () => {
   it("a conversa e a aba de achados têm overflow-y-auto com overflow-x-hidden, sem rolagem lateral", async () => {
     open("rev", review());
     await loaded();
-    expect(screen.getByRole("log")).toHaveClass("overflow-y-auto", "overflow-x-hidden");
-    await userEvent.click(screen.getByRole("tab", { name: /Achados/ }));
     expect(screen.getByRole("tabpanel")).toHaveClass("overflow-y-auto", "overflow-x-hidden");
+    await userEvent.click(screen.getByRole("tab", { name: /Agentes/ }));
+    expect(screen.getByRole("log")).toHaveClass("overflow-y-auto", "overflow-x-hidden");
   });
 
   it.each([
@@ -201,6 +201,7 @@ describe("ReviewPanel — o que mostra", () => {
     open("aut", review({ phase: "reviewing", round: 1 }));
     await loaded();
     const messages = await screen.findAllByTestId("fleet-chat-message");
+    expect(screen.getByRole("tab", { name: /Agentes/ })).toHaveAttribute("aria-selected", "true");
     expect(messages).toHaveLength(2);
     expect(messages[0]).toHaveTextContent("Revisão de Correção");
     expect(messages[0]).toHaveTextContent("sonnet");
@@ -446,24 +447,29 @@ describe("ReviewPanel — o que mostra", () => {
       expect((await screen.findByTestId("review-agents")).scrollTop).toBe(1000);
     });
 
-    it("com o revisor começando e nenhum agente ainda, diz que está reunindo a frota", async () => {
-      working = { author: false, reviewer: true };
-      open("aut", review({ phase: "reviewing", round: 1 }));
+    it.each([
+      ["com o revisor trabalhando", { author: false, reviewer: true }, "reviewing" as const],
+      ["com ninguém trabalhando", { author: false, reviewer: false }, "fixing" as const],
+    ])("revisão sem frota gravada, %s, diz que o revisor roda o /code-review, sem esperar frota nem ler conversa", async (_case, nowWorking, phase) => {
+      working = nowWorking;
+      open("aut", review({ phase, round: 1 }));
       await loaded();
-      expect(screen.getByText("Reunindo a frota de agentes")).toBeInTheDocument();
-    });
-
-    it("sem nenhum agente e ninguém trabalhando, diz que nenhum agente trabalhou ainda", async () => {
-      open("aut", review({ phase: "fixing", round: 1 }));
-      await loaded();
-      expect(screen.getByText("Nenhum agente trabalhou ainda")).toBeInTheDocument();
+      expect(screen.getByText("O revisor roda o /code-review da Anthropic; os achados aparecem na aba Achados.")).toBeInTheDocument();
+      expect(screen.queryByText("Reunindo a frota de agentes")).toBeNull();
+      expect(screen.queryByRole("status", { name: "Carregando a conversa" })).toBeNull();
+      expect(get.mock.calls.filter(([url]) => String(url).includes("/review/conversation/"))).toEqual([]);
     });
   });
 
   describe("Rodar os agentes de novo", () => {
+    const openAgentsTab = async () => {
+      await loaded();
+      await userEvent.click(screen.getByRole("tab", { name: /Agentes/ }));
+    };
+
     it("com o PR pronto, quem revisa abre a rodada seguinte pelo botão", async () => {
       open("rev", review({ phase: "ready", round: 1, lastSubmitRound: 1 }));
-      await loaded();
+      await openAgentsTab();
       expect(screen.getByText("Abre a rodada 2: os agentes leem o PR inteiro de novo, sem cancelar a revisão.")).toBeInTheDocument();
       await userEvent.click(screen.getByRole("button", { name: "Rodar os agentes de novo" }));
       expect(post).toHaveBeenCalledWith("/reviews/r1/rounds");
@@ -471,13 +477,13 @@ describe("ReviewPanel — o que mostra", () => {
 
     it("num impasse por falha antes de o revisor entregar a rodada, a dica diz que a mesma rodada roda de novo", async () => {
       open("rev", review({ phase: "impasse", impasseReason: "relay_failed", round: 2, lastSubmitRound: 1 }));
-      await loaded();
+      await openAgentsTab();
       expect(screen.getByText("Abre a rodada 2: os agentes leem o PR inteiro de novo, sem cancelar a revisão.")).toBeInTheDocument();
     });
 
     it("com o autor corrigindo, o botão espera e diz por quê", async () => {
       open("rev", review({ phase: "fixing" }));
-      await loaded();
+      await openAgentsTab();
       expect(screen.getByRole("button", { name: "Rodar os agentes de novo" })).toBeDisabled();
       expect(screen.getByText("O autor está corrigindo: libera quando ele terminar.")).toBeInTheDocument();
     });
@@ -485,14 +491,14 @@ describe("ReviewPanel — o que mostra", () => {
     it("com o PR pronto e a IA do autor aplicando sugestões, o botão espera o autor", async () => {
       working = { author: true, reviewer: false };
       open("rev", review({ phase: "ready", round: 1, lastSubmitRound: 1 }));
-      await loaded();
+      await openAgentsTab();
       expect(screen.getByRole("button", { name: "Rodar os agentes de novo" })).toBeDisabled();
       expect(screen.getByText("O autor está corrigindo: libera quando ele terminar.")).toBeInTheDocument();
     });
 
     it("com os agentes trabalhando, o botão espera e diz por quê", async () => {
       open("rev", review({ phase: "reviewing", round: 2, lastSubmitRound: 1 }));
-      await loaded();
+      await openAgentsTab();
       expect(screen.getByRole("button", { name: "Rodar os agentes de novo" })).toBeDisabled();
       expect(screen.getByText("Os agentes estão trabalhando: libera quando terminarem.")).toBeInTheDocument();
     });
@@ -511,11 +517,11 @@ describe("ReviewPanel — o que mostra", () => {
   });
 
   describe("aba Relatório", () => {
-    it("antes de o revisor entregar a primeira rodada, diz que o relatório sai quando a frota terminar", async () => {
+    it("antes de o revisor entregar a primeira rodada, diz que o relatório sai quando a revisão terminar", async () => {
       open("aut", review({ phase: "reviewing", round: 1 }));
       await loaded();
       await userEvent.click(screen.getByRole("tab", { name: "Relatório" }));
-      expect(screen.getByText("O relatório sai quando a frota terminar")).toBeInTheDocument();
+      expect(screen.getByText("O relatório sai quando a revisão terminar")).toBeInTheDocument();
     });
 
     it("depois da rodada, mostra o veredito, cada assunto revisado e a história de cada rodada", async () => {
@@ -545,6 +551,16 @@ describe("ReviewPanel — o que mostra", () => {
       expect(within(story).getByText("dono").tagName).toBe("CODE");
       expect(story).toHaveTextContent("1 bloqueia");
       expect(story).toHaveTextContent("albert (autor): corrigiu 1 (commit abc1234)");
+    });
+
+    it("revisão feita pelo /code-review, sem frota gravada, não mostra a grade de assuntos que nunca rodaram", async () => {
+      open("aut", review({ phase: "fixing", round: 1, lastSubmitRound: 1, findings: [finding({ id: "f1", title: "token no log" })] }));
+      await loaded();
+      await userEvent.click(screen.getByRole("tab", { name: "Relatório" }));
+      const report = screen.getByTestId("review-report");
+      expect(within(report).getByTestId("review-report-verdict")).toHaveTextContent("Ainda não apto: 1 item bloqueia");
+      expect(within(report).queryByTestId("review-report-dimension-tests")).toBeNull();
+      expect(within(report).queryByText("Assuntos revisados na última rodada com agentes")).toBeNull();
     });
   });
 
@@ -830,22 +846,27 @@ describe("ReviewPanel — o que mostra", () => {
     expect(screen.queryByRole("button", { name: /respostas/ })).toBeNull();
   });
 
-  it("abre em Agentes; a aba Achados mostra a lista agrupada e as duas ficam montadas", async () => {
+  it("sem frota de agentes, abre em Achados com a lista agrupada, e a aba Agentes fica montada", async () => {
     open("aut", review({
       findings: [finding({ id: "f1", title: "Bloqueio A" }), finding({ id: "f2", severity: "suggestion", title: "Sugestão B" })],
       log: [{ at: 1, round: 1, who: "reviewer", text: "achei duas coisas" }],
     }));
     await loaded();
-    expect(screen.getByRole("tab", { name: /Agentes/ })).toHaveAttribute("aria-selected", "true");
-
-    await userEvent.click(screen.getByRole("tab", { name: /Achados/ }));
     expect(screen.getByRole("tab", { name: /Achados/ })).toHaveAttribute("aria-selected", "true");
-    expect(screen.getAllByTestId("finding-group").map((g) => g.getAttribute("data-severity"))).toEqual(["blocking", "suggestion"]);
+    expect(screen.getAllByTestId("finding-group").map((group) => group.getAttribute("data-severity"))).toEqual(["blocking", "suggestion"]);
     expect(screen.getByTestId("review-agents")).toBeInTheDocument();
   });
 
-  it("abre em Agentes mesmo quando quem olha tem uma decisão a tomar, e o Decidir agora leva aos Achados", async () => {
-    open("rev", review({ phase: "reviewing", lastSubmitRound: 2, findings: [finding({ id: "q1", severity: "question", title: "dúvida" })] }));
+  it("revisão antiga com frota abre em Agentes mesmo quando quem olha tem uma decisão a tomar, e o Decidir agora leva aos Achados", async () => {
+    const persistedRun = {
+      runId: "wf_old", name: "vibehub-pr-analysis", phases: ["Revisão"], total: 1, done: 1, at: 5, finished: true,
+      agents: [{ id: "wf_old-a", label: "revisão: correctness", phase: "Revisão", model: "sonnet", status: "done" as const, endedAt: 1, toolCount: 1,
+        result: JSON.stringify({ findings: [{ title: "dúvida" }] }) }],
+    };
+    open("rev", review({
+      phase: "reviewing", lastSubmitRound: 2, fleet: [{ round: 1, runs: [persistedRun] }],
+      findings: [finding({ id: "q1", severity: "question", title: "dúvida" })],
+    }));
     await loaded();
     expect(screen.getByRole("tab", { name: /Agentes/ })).toHaveAttribute("aria-selected", "true");
     await userEvent.click(screen.getByRole("button", { name: "Decidir agora" }));
@@ -1164,7 +1185,9 @@ describe("ReviewPanel — merge", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     merging = false;
     // An open suggestion: the merger decides while waiting for the merge.
-    const withSuggestion = review({ phase: "ready", findings: [finding({ severity: "suggestion", title: "renomear" })] });
+    const withSuggestion = review({
+      phase: "ready", findings: [finding({ severity: "suggestion", title: "renomear", recommendation: { choice: "fix", reason: "nome claro" } })],
+    });
     post.mockImplementation(async (url: string) => {
       if (url.endsWith("/merge")) throw failure(409, { error: "merge já em andamento", reason: "merging" });
       return { review: current };
@@ -1179,7 +1202,7 @@ describe("ReviewPanel — merge", () => {
     expect(await screen.findByText(/O merge já está em andamento/)).toBeInTheDocument();
 
     await user.click(screen.getByRole("tab", { name: /Achados/ }));
-    await user.click(screen.getByRole("button", { name: /Fazer todas e enviar/ }));
+    await user.click(screen.getByRole("button", { name: /Seguir as recomendações e enviar/ }));
     await waitFor(() => expect(post).toHaveBeenCalledWith("/reviews/r1/suggestions", expect.anything()));
     await tick(3_100);
 
@@ -1468,11 +1491,10 @@ describe("ReviewPanel — dúvidas e impasse", () => {
     expect(screen.getByTestId("decision-banner")).toHaveTextContent("Precisa da sua decisão: 1 dúvida do revisor");
     const card = cardOf("O cálculo está certo?");
     expect(within(card).getAllByRole("radio").map((radio) => radio.closest("label")?.querySelector("[data-choice-title]")?.textContent)).toEqual([
-      "É problema: o autor corrige (recomendado)", "Aceitar o risco", "Não é problema: descartar", "Outra: comente",
+      "Corrigir", "Deixar como está", "Outra: comente",
     ]);
     // each choice says what it does
-    expect(within(card).getByText("É problema: o autor corrige (recomendado)")).toBeInTheDocument();
-    expect(within(card).getByText(/Vira bloqueante/)).toBeInTheDocument();
+    expect(within(card).getByText("A IA do autor corrige e o revisor confere.")).toBeInTheDocument();
     // without a choice, it does not confirm
     expect(within(card).getByRole("button", { name: "Confirmar decisão" })).toBeDisabled();
     cleanup();
@@ -1480,7 +1502,7 @@ describe("ReviewPanel — dúvidas e impasse", () => {
     // The owner decides too.
     open("own", review({ phase: "reviewing", findings: [doubt()] }));
     await openFindingsTab();
-    expect(within(cardOf("O cálculo está certo?")).getAllByRole("radio")).toHaveLength(4);
+    expect(within(cardOf("O cálculo está certo?")).getAllByRole("radio")).toHaveLength(3);
     cleanup();
 
     // Author, merge assignee and co-author see the doubt and whom it waits for, without the choices.
@@ -1499,27 +1521,25 @@ describe("ReviewPanel — dúvidas e impasse", () => {
   it("escolher e confirmar manda a decisão daquele achado", async () => {
     open("rev", review({ phase: "reviewing", findings: [doubt({ id: "q1" }), doubt({ id: "q2", title: "Outra dúvida" })] }));
     await openFindingsTab();
-    await decide("Outra dúvida", /É problema/);
+    await decide("Outra dúvida", /^Corrigir/);
     expect(post).toHaveBeenLastCalledWith("/reviews/r1/decide", { findingId: "q2", decision: "block" });
-    await decide("O cálculo está certo?", /Não é problema/);
+    await decide("O cálculo está certo?", /Deixar como está/);
     expect(post).toHaveBeenLastCalledWith("/reviews/r1/decide", { findingId: "q1", decision: "drop" });
-    await decide("O cálculo está certo?", /Aceitar o risco/);
-    expect(post).toHaveBeenLastCalledWith("/reviews/r1/decide", { findingId: "q1", decision: "accept_risk" });
   });
 
-  it("dúvida com respostas do revisor: elas na ordem dele, a primeira recomendada, depois descartar e 'Outra: comente'", async () => {
+  it("dúvida com respostas do revisor: elas na ordem dele, a primeira recomendada, depois deixar como está e 'Outra: comente'", async () => {
     const answerOptions = ["Recusar o CPF repetido agora", "Registrar como pendência deliberada"];
     open("rev", review({ phase: "reviewing", findings: [doubt({ answerOptions })] }));
     await openFindingsTab();
     const card = cardOf("O cálculo está certo?");
     expect(within(card).getAllByRole("radio").map((radio) => radio.closest("label")?.querySelector("[data-choice-title]")?.textContent)).toEqual([
-      "Recusar o CPF repetido agora (recomendado)", "Registrar como pendência deliberada", "Não é problema: descartar", "Outra: comente",
+      "Recusar o CPF repetido agora (recomendado)", "Registrar como pendência deliberada", "Deixar como está", "Outra: comente",
     ]);
     expect(within(card).queryByRole("radio", { name: /Aceitar o risco/ })).toBeNull();
 
     await decide("O cálculo está certo?", /Registrar como pendência deliberada/);
     expect(post).toHaveBeenLastCalledWith("/reviews/r1/decide", { findingId: "q1", decision: "block", answer: "Registrar como pendência deliberada" });
-    await decide("O cálculo está certo?", /Não é problema/);
+    await decide("O cálculo está certo?", /Deixar como está/);
     expect(post).toHaveBeenLastCalledWith("/reviews/r1/decide", { findingId: "q1", decision: "drop" });
   });
 
@@ -1620,7 +1640,7 @@ describe("ReviewPanel — dúvidas e impasse", () => {
     post.mockRejectedValue(failure(409, { error: "a revisão está em ready: não há decisão pendente" }));
     open("rev", review({ phase: "reviewing", findings: [doubt()] }));
     await openFindingsTab();
-    await decide("O cálculo está certo?", /É problema/);
+    await decide("O cálculo está certo?", /^Corrigir/);
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith("a revisão está em ready: não há decisão pendente"));
     expect(within(cardOf("O cálculo está certo?")).getByRole("button", { name: "Confirmar decisão" })).toBeEnabled();
   });
@@ -1734,8 +1754,27 @@ describe("ReviewPanel — dúvidas e impasse", () => {
     const card = cardOf("O cálculo está certo?");
     expect(within(card).getAllByText("src/a.ts:9")).toHaveLength(2);
     expect(within(card).getByText(/^Por quê:/).parentElement).toHaveTextContent("Por quê: cenário src/a.ts:9soma de centavos perde precisão");
-    expect(within(card).getByText(/^O problema:/).parentElement).toHaveTextContent("O problema: O total do pedido sai com centavos a menos.");
-    expect(within(card).getByText(/^Como resolver:/).parentElement).toHaveTextContent("Como resolver: trocar por Decimal");
+    expect(within(card).getByText(/^O que está acontecendo:/).parentElement).toHaveTextContent("O que está acontecendo: O total do pedido sai com centavos a menos.");
+    expect(within(card).getByText(/^O que a IA vai fazer se você mandar corrigir:/).parentElement)
+      .toHaveTextContent("O que a IA vai fazer se você mandar corrigir: trocar por Decimal");
+  });
+
+  it("achado que espera uma pessoa diz o que a IA vai fazer, a recomendação com o motivo e se é fora do que o PR mudou", async () => {
+    open("rev", review({
+      phase: "reviewing", findings: [doubt({
+        fix: "Recusar o segundo cadastro com o mesmo e-mail.", scope: "outside",
+        recommendation: { choice: "leave", reason: "Custo limitado: repetição tolerada pela regra." },
+      })],
+    }));
+    await openFindingsTab();
+    const card = cardOf("O cálculo está certo?");
+    expect(within(card).getByText(/^O que a IA vai fazer se você mandar corrigir:/).parentElement)
+      .toHaveTextContent("O que a IA vai fazer se você mandar corrigir: Recusar o segundo cadastro com o mesmo e-mail.");
+    expect(within(card).getByText("Recomendação: Deixar como está. Custo limitado: repetição tolerada pela regra.")).toBeInTheDocument();
+    expect(within(card).getByText("Fora do que o PR mudou")).toBeInTheDocument();
+    expect(within(card).getAllByRole("radio").map((radio) => radio.closest("label")?.querySelector("[data-choice-title]")?.textContent)).toEqual([
+      "Deixar como está (recomendado)", "Corrigir", "Outra: comente",
+    ]);
   });
 
   it("problema longo no card vem recolhido, com ver mais / ver menos", async () => {
@@ -1752,56 +1791,70 @@ describe("ReviewPanel — dúvidas e impasse", () => {
     open("rev", review({ phase: "reviewing", findings: [doubt()] }));
     await openFindingsTab();
     const card = cardOf("O cálculo está certo?");
-    expect(within(card).queryByText("O problema")).toBeNull();
-    expect(within(card).queryByText("Como resolver")).toBeNull();
+    expect(within(card).queryByText("O que está acontecendo")).toBeNull();
+    expect(within(card).queryByText("O que a IA vai fazer se você mandar corrigir")).toBeNull();
   });
 });
 
-describe("ReviewPanel — sugestões: fazer ou não fazer", () => {
+describe("ReviewPanel — sugestões: corrigir ou deixar como está", () => {
   const suggestions = [
-    finding({ id: "s1", severity: "suggestion", title: "Renomear pump" }),
-    finding({ id: "s2", severity: "suggestion", title: "Extrair helper" }),
+    finding({ id: "s1", severity: "suggestion", title: "Renomear pump", recommendation: { choice: "fix", reason: "nome diz o que faz" } }),
+    finding({ id: "s2", severity: "suggestion", title: "Extrair helper", recommendation: { choice: "fix", reason: "tira a repetição" } }),
     finding({ id: "s3", severity: "suggestion", title: "Já feita", status: "fixed" }),
   ];
   const choices = (title: string) => screen.getByRole("radiogroup", { name: `O que fazer com: ${title}` });
 
-  it("cada sugestão em aberto tem 'Fazer' e 'Não fazer', explicados; um confirmar manda as duas listas", async () => {
+  it("cada sugestão em aberto tem 'Corrigir' e 'Deixar como está', explicados; um confirmar manda as duas listas", async () => {
     open("mer", review({ phase: "ready", findings: suggestions }));
     await loaded();
     await userEvent.click(screen.getByRole("tab", { name: /Achados/ }));
     // only the open ones have a choice
     expect(screen.getAllByRole("radiogroup", { name: /O que fazer com/ })).toHaveLength(2);
-    expect(within(choices("Renomear pump")).getByText("A IA do autor aplica e o revisor confere.")).toBeInTheDocument();
-    expect(within(choices("Renomear pump")).getByText("Sai da lista; o PR segue sem ela.")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Escolha fazer ou não fazer" })).toBeDisabled();
+    expect(within(choices("Renomear pump")).getByText("A IA do autor corrige e o revisor confere.")).toBeInTheDocument();
+    expect(within(choices("Renomear pump")).getByText("Sai da lista; o PR segue sem essa mudança.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Escolha corrigir ou deixar como está" })).toBeDisabled();
 
-    await userEvent.click(within(choices("Renomear pump")).getByRole("radio", { name: /Não fazer/ }));
-    await userEvent.click(within(choices("Extrair helper")).getByRole("radio", { name: /^Fazer/ }));
-    expect(within(choices("Extrair helper")).getByRole("radio", { name: /^Fazer/ })).toHaveAttribute("aria-checked", "true");
-    await userEvent.click(screen.getByRole("button", { name: "Confirmar: 1 pra fazer, 1 pra não fazer" }));
+    await userEvent.click(within(choices("Renomear pump")).getByRole("radio", { name: /Deixar como está/ }));
+    await userEvent.click(within(choices("Extrair helper")).getByRole("radio", { name: /^Corrigir/ }));
+    expect(within(choices("Extrair helper")).getByRole("radio", { name: /^Corrigir/ })).toHaveAttribute("aria-checked", "true");
+    await userEvent.click(screen.getByRole("button", { name: "Confirmar: 1 pra corrigir, 1 deixar como está" }));
     expect(post).toHaveBeenLastCalledWith("/reviews/r1/suggestions", { apply: ["s2"], skip: ["s1"] });
-    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Enviado: 1 pro autor fazer, 1 fora da lista"));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Enviado: 1 pro autor corrigir, 1 fora da lista"));
   });
 
-  it("clicar de novo na mesma escolha desfaz; 'Fazer todas e enviar' manda todas as em aberto num clique", async () => {
+  it("'Seguir as recomendações e enviar' manda num clique a recomendada para corrigir ao autor e tira da lista a recomendada para deixar como está", async () => {
+    open("aut", review({
+      phase: "ready",
+      findings: [
+        finding({ id: "s-leave", severity: "suggestion", title: "Validação repetida", recommendation: { choice: "leave", reason: "custo limitado" } }),
+        finding({ id: "s-fix", severity: "suggestion", title: "Login sem limite", recommendation: { choice: "fix", reason: "brecha real" } }),
+      ],
+    }));
+    await loaded();
+    await userEvent.click(screen.getByRole("tab", { name: /Achados/ }));
+    await userEvent.click(screen.getByRole("button", { name: "Seguir as recomendações e enviar (2)" }));
+    expect(post).toHaveBeenLastCalledWith("/reviews/r1/suggestions", { apply: ["s-fix"], skip: ["s-leave"] });
+  });
+
+  it("clicar de novo na mesma escolha desfaz; 'Seguir as recomendações e enviar' manda todas as em aberto num clique", async () => {
     open("aut", review({ phase: "ready", findings: suggestions }));
     await loaded();
     await userEvent.click(screen.getByRole("tab", { name: /Achados/ }));
-    const skip = within(choices("Renomear pump")).getByRole("radio", { name: /Não fazer/ });
+    const skip = within(choices("Renomear pump")).getByRole("radio", { name: /Deixar como está/ });
     await userEvent.click(skip);
     await userEvent.click(skip);
     expect(skip).toHaveAttribute("aria-checked", "false");
-    await userEvent.click(screen.getByRole("button", { name: "Fazer todas e enviar (2)" }));
+    await userEvent.click(screen.getByRole("button", { name: "Seguir as recomendações e enviar (2)" }));
     expect(post).toHaveBeenLastCalledWith("/reviews/r1/suggestions", { apply: ["s1", "s2"], skip: [] });
-    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Enviado: 2 pro autor fazer, 0 fora da lista"));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Enviado: 2 pro autor corrigir, 0 fora da lista"));
   });
 
-  it("'Fazer todas e enviar' respeita as marcadas como 'Não fazer'", async () => {
+  it("'Seguir as recomendações e enviar' respeita a escolha da pessoa no lugar da recomendação", async () => {
     open("aut", review({ phase: "ready", findings: suggestions }));
     await loaded();
     await userEvent.click(screen.getByRole("tab", { name: /Achados/ }));
-    await userEvent.click(within(choices("Renomear pump")).getByRole("radio", { name: /Não fazer/ }));
-    await userEvent.click(screen.getByRole("button", { name: "Fazer todas e enviar (1)" }));
+    await userEvent.click(within(choices("Renomear pump")).getByRole("radio", { name: /Deixar como está/ }));
+    await userEvent.click(screen.getByRole("button", { name: "Seguir as recomendações e enviar (2)" }));
     expect(post).toHaveBeenLastCalledWith("/reviews/r1/suggestions", { apply: ["s2"], skip: ["s1"] });
   });
 
@@ -1817,7 +1870,7 @@ describe("ReviewPanel — sugestões: fazer ou não fazer", () => {
     expect(within(card).getByTestId("finding-requested")).toHaveTextContent("pedida ao autor por mussa");
     expect(within(card).getByTestId("finding-requested")).toHaveAttribute("title", "Pedida em 31/12/1969 21:00 (horário de Brasília)");
     expect(screen.queryByRole("radiogroup", { name: "O que fazer com: Renomear pump" })).toBeNull();
-    await userEvent.click(screen.getByRole("button", { name: "Fazer todas e enviar (1)" }));
+    await userEvent.click(screen.getByRole("button", { name: "Seguir as recomendações e enviar (1)" }));
     expect(post).toHaveBeenLastCalledWith("/reviews/r1/suggestions", { apply: ["s2"], skip: [] });
   });
 
@@ -1843,19 +1896,18 @@ describe("ReviewPanel — sugestões: fazer ou não fazer", () => {
     open("aut", review({ phase: "ready", findings: suggestions }));
     await loaded();
     await userEvent.click(screen.getByRole("tab", { name: /Achados/ }));
-    await userEvent.click(within(choices("Renomear pump")).getByRole("radio", { name: /Não fazer/ }));
-    await userEvent.click(screen.getByRole("button", { name: "Fazer todas e enviar (1)" }));
+    await userEvent.click(within(choices("Renomear pump")).getByRole("radio", { name: /Deixar como está/ }));
+    await userEvent.click(screen.getByRole("button", { name: "Seguir as recomendações e enviar (2)" }));
     await waitFor(() => expect(toast.error).toHaveBeenCalled());
-    expect(within(choices("Renomear pump")).getByRole("radio", { name: /Não fazer/ })).toHaveAttribute("aria-checked", "true");
+    expect(within(choices("Renomear pump")).getByRole("radio", { name: /Deixar como está/ })).toHaveAttribute("aria-checked", "true");
   });
 
-  it("com todas marcadas 'Não fazer', 'Fazer todas e enviar' fica desligado", async () => {
-    open("aut", review({ phase: "ready", findings: suggestions }));
+  it("sugestões antigas, sem recomendação nem escolha, deixam 'Seguir as recomendações e enviar' desligado", async () => {
+    const oldSuggestions = suggestions.map(({ recommendation: _recommendation, ...rest }) => rest);
+    open("aut", review({ phase: "ready", findings: oldSuggestions }));
     await loaded();
     await userEvent.click(screen.getByRole("tab", { name: /Achados/ }));
-    await userEvent.click(within(choices("Renomear pump")).getByRole("radio", { name: /Não fazer/ }));
-    await userEvent.click(within(choices("Extrair helper")).getByRole("radio", { name: /Não fazer/ }));
-    expect(screen.getByRole("button", { name: "Fazer todas e enviar (0)" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Seguir as recomendações e enviar (0)" })).toBeDisabled();
   });
 
   it("quem não tem papel na revisão, ou revisão encerrada, não escolhe", async () => {

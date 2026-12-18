@@ -26,56 +26,53 @@ describe("verificação do merge vermelha: o que o autor recebe", () => {
   });
 });
 
-describe("rodada 1 do revisor: a frota de agentes", () => {
-  it("roda a frota pelo script plantado no runner, com os args da PR, e espera o resultado antes de submeter", () => {
+describe("rodada 1 do revisor: o /code-review no PR inteiro", () => {
+  it("roda o /code-review pela ferramenta Skill no PR inteiro e espera o resultado antes de submeter", () => {
     const text = reviewerRoundPrompt(review());
-    expect(text).toContain('Workflow({ scriptPath: "/root/.vibehub-workflows/pr-analysis.js"');
-    expect(text).toContain('"prNumber":7');
-    expect(text).toContain('"branch":"b"');
-    expect(text).toContain('"base":"main"');
-    expect(text).toMatch(/espere a notificação/i);
-    expect(text.indexOf("Workflow({")).toBeLessThan(text.indexOf("/code-review high"));
+    expect(text).toContain('skill "code-review", args "high origin/main...HEAD"');
+    expect(text).toMatch(/espere o resultado dela/);
+    expect(text.indexOf("/code-review high")).toBeLessThan(text.indexOf("vibehub_review_submit"));
   });
 });
 
-describe("rodadas 2 e 3 do revisor: a frota só no que mudou", () => {
-  it("o comentário que virou commit volta ao revisor, que roda a frota só no diff desde o sha revisado e confere a lista fechada com ela", () => {
-    const text = reviewerDeltaPrompt({ ...review(), round: 2, reviewedSha: "a".repeat(40) });
-    expect(text).toContain('Workflow({ scriptPath: "/root/.vibehub-workflows/pr-analysis.js"');
-    expect(text).toContain(`"sinceSha":"${"a".repeat(40)}"`);
-    expect(text).toContain(`git diff ${"a".repeat(40)}..HEAD`);
+describe("rodadas 2 e 3 do revisor: o /code-review só no que mudou", () => {
+  const SHA = "a".repeat(40);
+
+  it("o comentário que virou commit volta ao revisor, que roda o /code-review só no diff desde o sha revisado e confere a lista fechada com ele", () => {
+    const text = reviewerDeltaPrompt({ ...review(), round: 2, reviewedSha: SHA });
+    expect(text).toContain(`args "high ${SHA}..HEAD"`);
+    expect(text).toContain(`git diff ${SHA}..HEAD`);
   });
 
-  it("com merge da base desde o sha revisado, o revisor tira o sinceSha e a frota lê o PR inteiro, sem o código da base", () => {
-    const text = reviewerDeltaPrompt({ ...review(), round: 2, reviewedSha: "a".repeat(40) });
-    expect(text).toMatch(new RegExp(`git rev-list --merges ${"a".repeat(40)}\\.\\.HEAD[^\\n]*tire o sinceSha do args`));
+  it("com merge da base desde o sha revisado, o revisor troca o range pelo PR inteiro, sem o código da base", () => {
+    const text = reviewerDeltaPrompt({ ...review(), round: 2, reviewedSha: SHA });
+    expect(text).toMatch(new RegExp(`git rev-list --merges ${SHA}\\.\\.HEAD[^\\n]*troque o range por origin/main\\.\\.\\.HEAD`));
   });
 
-  it("rodada 1, e rodada sem sha revisado, rodam a frota no PR inteiro, sem sinceSha", () => {
-    expect(reviewerRoundPrompt(review())).not.toContain("sinceSha");
-    expect(reviewerDeltaPrompt({ ...review(), round: 2 })).not.toContain("sinceSha");
+  it("rodada 1, e rodada sem sha revisado, rodam o /code-review no PR inteiro", () => {
+    expect(reviewerRoundPrompt(review())).toContain('args "high origin/main...HEAD"');
+    expect(reviewerDeltaPrompt({ ...review(), round: 2 })).toContain('args "high origin/main...HEAD"');
   });
 
-  it("rodada pedida pelo botão Rodar os agentes de novo manda a frota ler o PR inteiro, mesmo com sha revisado", () => {
-    const text = reviewerDeltaPrompt({ ...review(), round: 4, reviewedSha: "a".repeat(40), fullFleetRound: 4 });
-    expect(text).not.toContain("sinceSha");
-    expect(text).toContain("a frota lê o PR inteiro");
+  it("rodada pedida pelo botão Rodar os agentes de novo manda a skill ler o PR inteiro, mesmo com sha revisado", () => {
+    const text = reviewerDeltaPrompt({ ...review(), round: 4, reviewedSha: SHA, fullFleetRound: 4 });
+    expect(text).toContain('args "high origin/main...HEAD"');
+    expect(text).toContain("a skill lê o PR inteiro");
   });
 
   it("a rodada automática depois de uma pedida pelo botão volta a ler só o que mudou", () => {
-    const text = reviewerDeltaPrompt({ ...review(), round: 3, reviewedSha: "a".repeat(40), fullFleetRound: 2 });
-    expect(text).toContain(`"sinceSha":"${"a".repeat(40)}"`);
+    const text = reviewerDeltaPrompt({ ...review(), round: 3, reviewedSha: SHA, fullFleetRound: 2 });
+    expect(text).toContain(`args "high ${SHA}..HEAD"`);
   });
 });
 
-describe("frota do revisor interrompida por um deploy", () => {
+describe("/code-review do revisor interrompido por um deploy", () => {
   it.each([
     ["rodada 1", reviewerRoundPrompt(review())],
     ["rodada 2", reviewerDeltaPrompt({ ...review(), round: 2, reviewedSha: "a".repeat(40) })],
-  ])("na %s, a frota que parou sem resultado é relançada pelo runId, com os agentes já concluídos no cache", (_round, text) => {
-    expect(text).toMatch(
-      /parar sem resultado[^\n]*relance uma vez[^\n]*resumeFromRunId: "<runId do lançamento>"[^\n]*os agentes que já terminaram voltam do cache/,
-    );
+  ])("na %s, a skill que parou sem resultado roda de novo uma vez, e a que falha de novo vira revisão à mão dita no summary", (_round, text) => {
+    expect(text).toMatch(/parar sem resultado[^\n]*rode-a de novo, uma vez/);
+    expect(text).toMatch(/revise o diff você mesmo e diga no summary que o \/code-review falhou/);
   });
 });
 
@@ -84,19 +81,19 @@ describe("prompts da revisão: achado explicado", () => {
     const text = reviewerRoundPrompt(review());
     expect(text).toMatch(/title, problem,/);
     expect(text).toMatch(/- problem: o problema em português do dia a dia/);
-    expect(text).toMatch(/- fix: como resolver/);
+    expect(text).toMatch(/- fix: o que a IA vai fazer/);
   });
 
   it("o revisor escreve título e problema para quem não sabe programar: sem commit, número de achado nem termo de código", () => {
     const text = reviewerRoundPrompt(review());
     expect(text).toMatch(/Em title e problem, NUNCA: código de commit[^\n]*número de achado[^\n]*nome de função/);
-    expect(text).toMatch(/O que é técnico[^\n]*vai em file, line, proof e fix/);
+    expect(text).toMatch(/O que é técnico[^\n]*vai em file, line e proof \(o detalhe em proof\.detail\)/);
   });
 
   it("da rodada 2 em diante, o achado novo que a correção criou segue a mesma regra de escrita", () => {
     const text = reviewerDeltaPrompt({ ...review(), round: 2, reviewedSha: "a".repeat(40) });
     expect(text).toMatch(/Em title e problem, NUNCA: código de commit[^\n]*número de achado[^\n]*nome de função/);
-    expect(text).toMatch(/O que é técnico[^\n]*vai em file, line, proof e fix/);
+    expect(text).toMatch(/O que é técnico[^\n]*vai em file, line e proof \(o detalhe em proof\.detail\)/);
   });
 
   it("o autor recebe o problema e como resolver de cada sugestão pedida", () => {
@@ -158,17 +155,13 @@ describe("autonomia corretiva: bug no que o PR fez se corrige, melhoria fora do 
   it("o revisor classifica bug ou incongruência no que o PR fez como bloqueante ou dúvida, nunca como sugestão", () => {
     const text = reviewerRoundPrompt(review());
     expect(text).toContain("Bug ou incongruência no que o PR fez não é sugestão");
-    expect(text).toMatch(/melhoria opcional, o que fica fora do escopo do PR/);
+    expect(text).toMatch(/ou melhoria opcional; o que está fora do que o PR mudou leva scope outside/);
   });
 
   it("o autor corrige sem perguntar o que é bug, não amplia escopo, e na dúvida de intenção explica em vez de aplicar", () => {
-    for (const text of [
-      authorFixPrompt(review([suggestion])),
-      authorSuggestionsPrompt(review([suggestion]), [suggestion], { by: "cesar" }),
-    ]) {
-      expect(text).toContain("Bug ou incongruência no que o PR fez: corrija sem perguntar");
-      expect(text).toContain("dúvida sobre a intenção");
-    }
+    const text = authorFixPrompt(review([suggestion]));
+    expect(text).toContain("Bug ou incongruência no que o PR fez: corrija sem perguntar");
+    expect(text).toContain("dúvida sobre a intenção");
   });
 
   it("toda sugestão pedida precisa de resposta na mesma chamada", () => {
@@ -259,12 +252,9 @@ describe("quem age em cada achado: revisor e autor leem as mesmas classes", () =
     id: "f1", severity: "improvement", title: "tira a duplicação", status: "open", introducedInRound: 1, file: "src/a.ts", fix: "x",
   };
   const delta = { ...review([improvement]), round: 2, reviewedSha: "a".repeat(40) };
-  const texts = [
-    reviewerRoundPrompt(review()), reviewerDeltaPrompt(delta), authorFixPrompt(review([improvement])),
-    authorSuggestionsPrompt(review([improvement]), [improvement], { by: "cesar" }),
-  ];
+  const texts = [reviewerRoundPrompt(review()), reviewerDeltaPrompt(delta), authorFixPrompt(review([improvement]))];
 
-  it("o mesmo bloco de classes chega ao revisor (rodada e delta) e ao autor (correção e sugestões)", () => {
+  it("o mesmo bloco de classes chega ao revisor (rodada e delta) e ao autor que corrige a rodada", () => {
     for (const text of texts) {
       expect(text).toContain("Autonomia técnica não é autonomia de produto");
       expect(text).toMatch(/- improvement — a IA do autor aplica sozinha/);
@@ -282,20 +272,17 @@ describe("quem age em cada achado: revisor e autor leem as mesmas classes", () =
 
   it("estilo e nome sem regra escrita que os decida continuam sugestão", () => {
     for (const text of texts) {
-      expect(text).toContain("automática (estilo, nome ou refatoração que nenhuma regra escrita decide, o que fica fora do escopo do PR");
+      expect(text).toContain("automática (estilo, nome ou refatoração que nenhuma regra escrita decide).");
     }
   });
 
   it("o autor corrige bug com o teste que falha sem a correção, visto vermelho antes do verde", () => {
-    for (const text of [authorFixPrompt(review([improvement])), authorSuggestionsPrompt(review([improvement]), [improvement], { by: "cesar" })]) {
-      expect(text).toContain("com commit e com um teste que falha sem a correção (o vermelho visto antes do verde)");
-    }
+    expect(authorFixPrompt(review([improvement]))).toContain("com commit e com um teste que falha sem a correção (o vermelho visto antes do verde)");
   });
 
   it("o autor não recebe ordem de recusar volta desnecessária que o revisor bloqueou por regra escrita", () => {
-    for (const text of [authorFixPrompt(review([improvement])), authorSuggestionsPrompt(review([improvement]), [improvement], { by: "cesar" })]) {
-      expect(text).toContain("- Fora do escopo, feature nova ou mudança de uma decisão intencional: não faça; responda explicando.");
-    }
+    expect(authorFixPrompt(review([improvement])))
+      .toContain("- Fora do escopo, feature nova ou mudança de uma decisão intencional: não faça; responda explicando.");
   });
 
   it("dúvida só para decisão de intenção ou produto, inclusive colisão com o que já funcionava; nunca como saída fácil", () => {
@@ -316,8 +303,8 @@ describe("quem age em cada achado: revisor e autor leem as mesmas classes", () =
     expect(text).toMatch(/wontfix só em sugestão e melhoria/);
   });
 
-  it("o autor decide como resolver, não o que o sistema faz", () => {
-    expect(authorFixPrompt(review())).toMatch(/Você decide COMO resolver, não O QUE o sistema deve fazer/);
+  it("em bug e melhoria, o autor decide como resolver, não o que o sistema faz", () => {
+    expect(authorFixPrompt(review())).toMatch(/Em bug e melhoria, você decide COMO resolver, não O QUE o sistema deve fazer/);
   });
 
   it("no delta o revisor confere a melhoria aplicada e trata como bug novo a que saiu do escopo", () => {
@@ -364,15 +351,9 @@ describe("prompt da análise de PR", () => {
     expect(text).toContain("AGENTS.md");
   });
 
-  it("roda a frota de agentes pelo script plantado no runner, com os args da PR", async () => {
+  it("roda o /code-review com --fix no PR inteiro, contra a base da PR", async () => {
     const { analysisPrompt } = await import("./prompts.js");
-    const text = analysisPrompt(input);
-    expect(text).toContain("Workflow");
-    expect(text).toContain('scriptPath: "/root/.vibehub-workflows/pr-analysis.js"');
-    expect(text).toContain('"prNumber":636');
-    expect(text).toContain('"branch":"feat-x"');
-    expect(text).toContain('"base":"dev"');
-    expect(text).not.toContain("/code-review high");
+    expect(analysisPrompt(input)).toContain('args "high origin/dev...HEAD --fix"');
   });
 
   it("grava o relatório no próprio card depois do juiz e no fim", async () => {
@@ -384,9 +365,9 @@ describe("prompt da análise de PR", () => {
     expect(text).toContain('card: "card-9"');
   });
 
-  it("o relatório done repete as dimensions do passo 3, com o unverifiedCount: o veredito depende delas", async () => {
+  it("o relatório done repete o codeReview do passo 3 e só completa a simplificação: o veredito depende delas", async () => {
     const { analysisPrompt } = await import("./prompts.js");
-    expect(analysisPrompt(input)).toMatch(/stage: "done"[^\n]*as mesmas dimensions do passo 3, inclusive o unverifiedCount/);
+    expect(analysisPrompt(input)).toMatch(/stage: "done"[^\n]*as dimensions do passo 3 com o codeReview igual e o simplify no estado do passo 6/);
   });
 
   it("o relatório done leva o headSha do passo 1, não o das correções, como o servidor exige", async () => {
@@ -407,15 +388,10 @@ describe("prompt da análise de PR", () => {
     expect(analysisPrompt(input)).toMatch(/stage: "analysed"[^\n]*uma vez só/);
   });
 
-  it("args recusado pela frota é engano do card: corrige o args e roda de novo uma vez antes de reportar", async () => {
-    const { analysisPrompt } = await import("./prompts.js");
-    expect(analysisPrompt(input)).toMatch(/args inválido[^\n]*corrija o args e rode a frota de novo, uma vez; se falhar de novo, siga a linha do fleet_unavailable/);
-  });
-
-  it("frota que parou sem resultado (o processo caiu, como num deploy) é relançada uma vez pelo runId, com os agentes já concluídos no cache", async () => {
+  it("skill que parou sem resultado (o processo caiu, como num deploy) roda de novo uma vez do zero, e parando de novo vira fleet_unavailable", async () => {
     const { analysisPrompt } = await import("./prompts.js");
     expect(analysisPrompt(input)).toMatch(
-      /parar sem resultado[^\n]*relance uma vez[^\n]*resumeFromRunId: "<runId do lançamento>"[^\n]*os agentes que já terminaram voltam do cache\. Se parar de novo, siga a linha do fleet_unavailable/,
+      /parar sem resultado[^\n]*descarte o que ela deixou sem commit \(git checkout -- \.\) e rode-a de novo, uma vez; se parar de novo, siga a linha do fleet_unavailable/,
     );
   });
 
@@ -452,7 +428,7 @@ describe("prompt da análise de PR", () => {
     );
   });
 
-  it("sem Workflow, reporta fleet_unavailable e para, sem análise sozinho no lugar da frota", async () => {
+  it("sem a skill /code-review, reporta fleet_unavailable e para, sem análise sozinho no lugar dela", async () => {
     const { analysisPrompt } = await import("./prompts.js");
     const text = analysisPrompt(input);
     expect(text).toContain('stage: "fleet_unavailable"');
@@ -570,11 +546,12 @@ describe("prompt da rodada nova da análise de PR", () => {
     round: 2, sinceSha: SINCE_SHA, inherited: [inheritedBlocking],
   };
 
-  it("rodada 2 manda o sinceSha à frota e confere merge da base antes", async () => {
+  it("rodada 2 passa ao /code-review só o que mudou desde o sinceSha e confere merge da base antes", async () => {
     const { analysisPrompt } = await import("./prompts.js");
     const text = analysisPrompt(round2);
     expect(text).toMatch(/^\[vibehub · análise de PR\] rodada 2 · PR #636/);
-    expect(text).toContain(`"sinceSha":"${SINCE_SHA}"`);
+    expect(text).toContain(`args "high ${SINCE_SHA}..HEAD --fix"`);
+    expect(text).toContain("troque o range por origin/dev...HEAD e tire o sinceSha do relatório");
     expect(text).toContain(`git rev-list --merges ${SINCE_SHA}..origin/feat-x`);
     expect(text).toContain(`git merge-base --is-ancestor ${SINCE_SHA} origin/feat-x`);
     expect(text).toContain("round: 2");
@@ -620,6 +597,207 @@ describe("prompt da rodada nova da análise de PR", () => {
   });
 });
 
+describe("revisão de PR pelo /code-review da Anthropic, com cada decisão em três partes", () => {
+  const analysisInput = { cardId: "card-9", prNumber: 636, prUrl: "https://github.com/acme/erp/pull/636", branch: "feat-x", base: "dev" };
+  const suggestion: Finding = { id: "f1", severity: "suggestion", title: "t", status: "open", introducedInRound: 1, fix: "x" };
+  const SHA = "a".repeat(40);
+
+  it("na análise, o que o --fix mexeu por um item que não vira achado é desfeito, e cada commit leva só a correção dos achados registrados", () => {
+    const text = analysisPrompt(analysisInput);
+    expect(text).toMatch(/Item que não se confirma e não vira finding: desfaça tudo o que o --fix mexeu por ele, com a ferramenta Edit, devolvendo o texto original de git show HEAD:<arquivo>/);
+    expect(text).toMatch(/Antes de cada commit, rode git diff e confira que ele traz só a correção dos achados registrados: o que não for de nenhum deles, desfaça com a ferramenta Edit[^\n]*o commit leva só os arquivos dos achados que ele lista/);
+    expect(text.indexOf("Antes de cada commit, rode git diff")).toBeLessThan(text.indexOf("6. Simplificação"));
+  });
+
+  it("a análise roda o /code-review com --fix pela ferramenta Skill, sem a frota feita à mão", () => {
+    const text = analysisPrompt(analysisInput);
+    expect(text).toContain('Rode a skill /code-review pela ferramenta Skill, com args "high origin/dev...HEAD --fix"');
+    expect(text).not.toContain("Workflow(");
+  });
+
+  it.each([
+    ["o revisor", () => reviewerRoundPrompt(review()), 'args "high origin/main...HEAD"'],
+    ["a análise", () => analysisPrompt(analysisInput), 'args "high origin/dev...HEAD --fix"'],
+  ])("%s não passa ao /code-review opções que o CLI do Agent SDK não conhece e leria como alvo da revisão", (_who, buildPrompt, args) => {
+    const text = buildPrompt();
+    expect(text).toContain(args);
+    expect(text).not.toContain("--include-pre-existing");
+    expect(text).not.toContain("--include-nits");
+  });
+
+  it.each([
+    ["rodada 1", () => reviewerRoundPrompt(review()), "high origin/main...HEAD"],
+    ["rodada 2", () => reviewerDeltaPrompt({ ...review(), round: 2, reviewedSha: SHA }), `high ${SHA}..HEAD`],
+  ])("o revisor da %s roda o /code-review high só lendo, sem --fix", (_round, buildPrompt, args) => {
+    const text = buildPrompt();
+    expect(text).toContain("/code-review high");
+    expect(text).toContain(`args "${args}"`);
+    expect(text).not.toContain("--fix");
+    expect(text).not.toContain("Workflow(");
+  });
+
+  it.each([
+    ["a análise", () => analysisPrompt(analysisInput)],
+    ["o revisor", () => reviewerRoundPrompt(review())],
+  ])("%s leva cada item do /code-review para um finding pelos campos, sem depender de um formato de saída", (_who, buildPrompt) => {
+    const text = buildPrompt();
+    expect(text).toContain("file e line nos campos file e line; o defeito (summary) no problem, em palavras de quem usa o sistema");
+    expect(text).toContain('o cenário de falha no proof, kind "scenario" (ref = arquivo:linha), com o texto técnico na íntegra em proof.detail');
+    expect(text).toMatch(/O fix é você quem escreve, em palavras de quem usa o sistema: o que a correção mudou, no que a skill aplicou, ou o que mudaria, no que ela pulou e no que está fora do PR/);
+    expect(text).not.toMatch(/Fix:|Failure scenario|\bNit\b|Fix da skill/);
+  });
+
+  it("o achado fora do PR que o --fix corrigiu é desfeito antes do commit e vira pergunta com a recomendação", () => {
+    expect(analysisPrompt(analysisInput)).toMatch(
+      /Se o --fix mexeu num achado outside, desfaça só esse trecho antes de qualquer commit, com a ferramenta Edit[^\n]*question com recommendation/,
+    );
+  });
+
+  it("a análise grava o analysed com a simplificação por rodar e o done com ela rodada", () => {
+    const text = analysisPrompt(analysisInput);
+    expect(text).toMatch(/stage: "analysed"[^\n]*\{ key: "codeReview", status: "ran" \}, \{ key: "simplify", status: "not_run"/);
+    expect(text).toMatch(/stage: "done"[^\n]*simplify[^\n]*ran, ou skipped com o motivo no summary/);
+  });
+
+  it("a análise roda o /simplify sobre o diff do PR, só no código que o PR mudou, num commit próprio", () => {
+    expect(analysisPrompt(analysisInput)).toMatch(/\/simplify[^\n]*Só vale o que mexe no código que o PR mudou[^\n]*commit próprio/);
+  });
+
+  it("a correção do autor guarda o commit de partida antes de corrigir e roda o /simplify só no que mudou nesta rodada", () => {
+    const text = authorFixPrompt(review());
+    expect(text).toMatch(/Antes de corrigir, guarde o commit de partida desta rodada: git rev-parse HEAD/);
+    expect(text).toMatch(/\/simplify[^\n]*git diff <commit de partida>\.\.HEAD[^\n]*Só vale o que mexe nas linhas que você mudou nesta rodada: desfaça o resto com a ferramenta Edit[^\n]*commit próprio/);
+    expect(text).not.toContain("/simplify pela ferramenta Skill sobre o diff do PR");
+    expect(text.indexOf("Antes de corrigir, guarde o commit de partida")).toBeLessThan(text.indexOf("Lista fechada"));
+  });
+
+  it("quem corrige uma sugestão pedida faz exatamente o que foi mostrado e, se não der, responde wontfix com o motivo, que fecha a sugestão", () => {
+    const text = authorSuggestionsPrompt(review([suggestion]), [suggestion], { by: "cesar" });
+    expect(text).not.toContain("de outro jeito melhor");
+    expect(text).toMatch(/faça exatamente o que ela mostra em "como resolver", e nada além/);
+    expect(text).toMatch(/não improvise outra solução; responda wontfix com o motivo no reply/);
+    expect(text).toContain('items: [{ id, status: "fixed" (com commit) | "wontfix" (reply com o motivo), commit?, reply }]');
+    expect(text).not.toContain("contested");
+  });
+
+  it("a correção do autor faz exatamente a sugestão que a pessoa pediu no painel, ou responde wontfix com o motivo", () => {
+    const text = authorFixPrompt(review());
+    expect(text).toMatch(/- Sugestão que uma pessoa pediu no painel: faça exatamente o fix mostrado, e nada além; se não der para fazer exatamente isso, não improvise: responda wontfix com o motivo\./);
+    expect(text).not.toMatch(/Sugestão ou dúvida que uma pessoa mandou corrigir[^\n]*wontfix/);
+    expect(text).toContain('"wontfix" (wontfix só em sugestão e melhoria)');
+  });
+
+  it("dúvida que a pessoa mandou corrigir e que não dá para fazer exatamente volta como contested, que o servidor aceita em dúvida", () => {
+    expect(authorFixPrompt(review())).toMatch(
+      /- Dúvida que uma pessoa mandou corrigir no painel: faça exatamente a resposta de quem decidiu, e nada além; se não der para fazer exatamente isso, não improvise: responda contested com o motivo \(wontfix vale só para sugestão e melhoria\)\./,
+    );
+  });
+
+  it("dúvida que a pessoa mandou corrigir pelo botão Corrigir, sem resposta escrita, segue o como resolver do achado", () => {
+    expect(authorFixPrompt(review())).toMatch(
+      /Dúvida que uma pessoa mandou corrigir no painel: [^\n]*Sem resposta escrita \(ela escolheu Corrigir\), faça exatamente o que o achado mostra em "como resolver"/,
+    );
+  });
+
+  it("as sugestões pedidas na correção do autor fecham com fixed ou wontfix, nunca contested", () => {
+    const requestedSuggestion: Finding = { ...suggestion, requested: { by: "cesar", at: 1 } };
+    const text = authorFixPrompt(review([requestedSuggestion]));
+    expect(text).toMatch(/Sugestões que uma pessoa pediu no painel[^\n]*fixed com o commit, ou wontfix com o motivo de não dar para fazer exatamente isso/);
+  });
+
+  it("o que fica fora do PR deixa de ser sugestão e vira scope outside, com a recomendação", () => {
+    const text = reviewerRoundPrompt(review());
+    expect(text).not.toMatch(/suggestion[^\n]*fora do escopo do PR/);
+    expect(text).toMatch(/scope, em todo achado: "pr"[^\n]*"outside"[^\n]*nunca é blocking nem improvement/);
+    expect(text).toContain('scope: "pr" | "outside", recommendation?: { choice: "fix" | "leave", reason }');
+  });
+
+  it("achado que o próprio revisor acha aceitável não entra, e o que espera uma pessoa vem em três partes", () => {
+    const text = reviewerRoundPrompt(review());
+    expect(text).toContain("Achado que você mesmo considera aceitável (a regra tolera, custo desprezível) não é achado: não reporte");
+    expect(text).toMatch(/três partes[^\n]*problem = o que está acontecendo[^\n]*fix = o que a IA vai fazer[^\n]*recommendation = \{ choice/);
+  });
+});
+
+describe("revisão de PR: o que foi aplicado, o que espera uma pessoa e como desfazer", () => {
+  const analysisInput = { cardId: "card-9", prNumber: 636, prUrl: "https://github.com/acme/erp/pull/636", branch: "feat-x", base: "dev" };
+  const requested: Finding = {
+    id: "f1", severity: "suggestion", title: "t", status: "open", introducedInRound: 1, fix: "x", requested: { by: "cesar", at: 1 },
+  };
+  const unrequested: Finding = { id: "f2", severity: "suggestion", title: "u", status: "open", introducedInRound: 1, fix: "y" };
+
+  it.each([
+    ["a análise", () => analysisPrompt(analysisInput)],
+    ["a correção do autor", () => authorFixPrompt(review())],
+  ])("%s desfaz um trecho com a ferramenta Edit a partir do git show HEAD, nunca com git checkout -p, que sem terminal não desfaz nada", (_who, buildPrompt) => {
+    const text = buildPrompt();
+    expect(text).not.toContain("checkout -p");
+    expect(text).toContain("com a ferramenta Edit, devolvendo o texto original de git show HEAD:<arquivo>, e confira com git diff <arquivo> que o pedaço sumiu");
+  });
+
+  it("na análise, o que a skill aplicou no PR vai como corrigido, o que ela pulou espera uma pessoa sem ser aplicado, e o de fora é desfeito", () => {
+    const text = analysisPrompt(analysisInput);
+    expect(text).toMatch(/Tudo o que a skill aplicou no que o PR mudou é blocking \(bug\) ou improvement \(item menor, de qualidade\) e fecha como fixed com o commit/);
+    expect(text).toMatch(/O que ela pulou[^\n]*é question ou suggestion, open, sem aplicar/);
+    expect(text).toContain("Nada aplicado fica open");
+  });
+
+  it("o item menor do /code-review no que o PR mudou é melhoria, não sugestão", () => {
+    expect(reviewerRoundPrompt(review())).toContain("Item menor (de qualidade, não bug) no que o PR mudou é improvement");
+  });
+
+  it("a sugestão aprovada só recebe a ordem de fazer exatamente o fix: sem a liberdade de decidir como resolver", () => {
+    const text = authorSuggestionsPrompt(review([requested]), [requested], { by: "cesar" });
+    expect(text).not.toContain("decide COMO");
+    expect(text).not.toContain("Você decide");
+  });
+
+  it("a correção do autor faz as sugestões pedidas e só lista as que ninguém pediu, sem aplicá-las", () => {
+    const text = authorFixPrompt(review([requested, unrequested]));
+    expect(text).not.toContain("aplique as que valem no escopo");
+    expect(text).toMatch(/Sugestões que ninguém pediu \(não aplique: uma pessoa escolhe no painel/);
+    expect(text).toMatch(/Sugestões que uma pessoa pediu no painel \(faça exatamente o fix de cada uma/);
+    expect(text).toMatch(/- Em bug e melhoria, você decide COMO resolver/);
+  });
+
+  it("a análise escreve o achado em palavras de quem usa o sistema, com o detalhe técnico da skill na prova", () => {
+    const text = analysisPrompt(analysisInput);
+    expect(text).toMatch(/Em title e problem, NUNCA: código de commit/);
+    expect(text).toContain("com o texto técnico na íntegra em proof.detail");
+  });
+
+  it("fix tem uma definição só, e a dúvida diz a recomendada pela primeira resposta e o motivo na recommendation", () => {
+    const text = reviewerRoundPrompt(review());
+    expect(text).not.toMatch(/em qual arquivo\/função/);
+    expect(text).toMatch(/- fix: o que a IA vai fazer, numa frase concreta[^\n]*onde mudar \(arquivo, função\) vai em proof\.detail/);
+    expect(text).toMatch(/a primeira é a que você recomenda, e recommendation\.reason diz por quê; recommendation\.choice é fix se a recomendada muda o código, leave se deixa como está/);
+    expect(text).toContain("Deixar como está");
+    expect(text).not.toContain("Descartar");
+  });
+
+  it("sugestão que ninguém pediu não é aplicada nem quando é bug: volta como contested dizendo que é bug", () => {
+    const text = authorFixPrompt(review([unrequested]));
+    expect(text).not.toContain("mesmo que tenha vindo como sugestão");
+    expect(text).toMatch(/Sugestões que ninguém pediu[^\n]*se uma delas é um bug de verdade, não corrija: responda contested explicando que é bug/);
+  });
+
+  it("o motivo de a skill ter pulado um item vai em palavras de quem usa o sistema, com o técnico na prova", () => {
+    expect(analysisPrompt(analysisInput)).toContain(
+      "com o motivo dela em palavras de quem usa o sistema no problem; o técnico em proof.detail",
+    );
+  });
+
+  it("as sugestões pedidas não rodam o /simplify: a pessoa aprovou uma mudança exata, e nada além entra", () => {
+    expect(authorSuggestionsPrompt(review([requested]), [requested], { by: "cesar" })).not.toContain("/simplify");
+  });
+
+  it("o problema antigo fora do diff é scope outside, com recomendação, perguntado à pessoa", () => {
+    const text = reviewerRoundPrompt(review());
+    expect(text).not.toContain("problema antigo fora do diff)");
+    expect(text).toMatch(/Achado fora do que o PR mudou[^\n]*scope "outside" com recommendation, perguntado à pessoa/);
+  });
+});
+
 describe("correção e análise de PR seguem o fluxo de trabalho do repositório", () => {
   const analysisInput = { cardId: "card-9", prNumber: 636, prUrl: "https://github.com/acme/erp/pull/636", branch: "feat-x", base: "dev" };
 
@@ -633,6 +811,6 @@ describe("correção e análise de PR seguem o fluxo de trabalho do repositório
   });
 
   it("a reconferência da análise despacha o revisor que o repositório indica para revisão independente", () => {
-    expect(analysisPrompt(analysisInput)).toMatch(/6\. Reconferência:[^\n]*pelo agente ou pela skill de revisão independente que o repositório indica/);
+    expect(analysisPrompt(analysisInput)).toMatch(/ {3}Reconferência:[^\n]*pelo agente ou pela skill de revisão independente que o repositório indica/);
   });
 });

@@ -24,7 +24,7 @@ import { AnalysisRoundRefusal, canRequestAnalysisRound, requestAnalysisRoundFrom
 import { readCardFleetConversation } from "../services/review/analysisConversation.js";
 import { InvalidWorkflowIdError } from "../services/sdk/workflowProbe.js";
 import {
-  ANALYSIS_DIMENSIONS, analysisVerdict, dimensionHealth, uncheckedDimensions,
+  analysisVerdict, dimensionHealth, expectedDimensions, uncheckedDimensions,
 } from "../services/review/analysisModel.js";
 import { sendError, type ErrorStatusRule } from "./httpError.js";
 
@@ -179,7 +179,7 @@ export async function reviewRoutes(app: FastifyInstance): Promise<void> {
     await syncAnalysisWithGithub(req.params.id);
     const analysis = await getAnalysis(req.params.id);
     if (!analysis) return await reply.send({ analysis: null });
-    const health = Object.fromEntries(ANALYSIS_DIMENSIONS.map((dimension) => [dimension, dimensionHealth(analysis, dimension)]));
+    const health = Object.fromEntries(expectedDimensions(analysis).map((dimension) => [dimension, dimensionHealth(analysis, dimension)]));
     const card = await registry.getCard(req.params.id);
     const pr = card && analysedPr(card, analysis);
     const mergeable = pr !== undefined && isAnalysisMergeable(analysis, pr);

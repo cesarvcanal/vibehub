@@ -36,7 +36,7 @@ function reviewerRequest(technicalNote: string): string {
   return [
     "Você é o revisor de um PR. Os revisores técnicos anotaram o defeito abaixo; escreva o achado que vai para o painel.",
     ...FINDING_TEXT_RULES,
-    "- fix: como resolver, de forma concreta, para a IA do autor aplicar.",
+    "- fix: o que a IA vai fazer, numa frase concreta que a pessoa entende.",
     "",
     "A anotação técnica:",
     technicalNote,
@@ -85,7 +85,7 @@ describe.skipIf(!claudeCodeAvailable)("Claude Code de verdade escreve o achado p
   ])("%s", { timeout: SESSION_TIMEOUT_MS }, async (_case, technicalNote) => {
     const finding = await askReviewerForFinding(technicalNote);
     const parsed = reviewFinding.safeParse({
-      severity: "blocking", ...finding, proof: { kind: "scenario", ref: "arquivo:linha", detail: technicalNote },
+      severity: "blocking", scope: "pr", ...finding, proof: { kind: "scenario", ref: "arquivo:linha", detail: technicalNote },
     });
     expect(parsed.error?.issues ?? [], `título: ${finding.title}\nproblema: ${finding.problem}`).toEqual([]);
     expect(`${finding.title}\n${finding.problem}`).not.toMatch(CODE_WORDS);

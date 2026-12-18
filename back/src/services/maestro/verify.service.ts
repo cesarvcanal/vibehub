@@ -55,64 +55,83 @@ function formatDuration(seconds: number): string {
   return `${Math.floor(seconds / 60)} min ${seconds % 60} s`;
 }
 
-export function buildVerifyScript(containerName: string, target: VerifyTarget, timeoutMs: number = VERIFY_TIMEOUT_MS): string {
-  assertSafeRemotePath(target.cwd);
-  if (!FULL_SHA_RE.test(target.sha)) throw new Error("the verification is held to a full commit sha");
-  if (!CARD_ID_RE.test(target.cardId)) throw new Error(`invalid card id for the verification: '${target.cardId}'`);
-  const base = assertBranchName(target.base);
-  const sha = target.sha.toLowerCase();
-  const verifySeconds = Math.floor((timeoutMs - CONTAINER_DEADLINE_MARGIN_MS) / 1000) - VERIFY_WRAP_UP_SECONDS;
-  if (verifySeconds < 1) throw new Error(`timeout too short for the verification: ${timeoutMs}ms`);
-  const pin = shQuote(sha);
-  const pr = shQuote(target.prUrl);
-  const onPinnedCommit = `{ [ "$(git rev-parse HEAD 2>/dev/null)" = ${pin} ] && [ -z "$(git status --porcelain --untracked-files=no 2>&1)" ]; }`;
-  const readPackageScripts =
-    `const fs = require("fs"); if (!fs.existsSync("package.json")) process.exit(1); ` +
-    `const readPackage = () => { try { return JSON.parse(fs.readFileSync("package.json", "utf8")); } catch (error) { console.log(String(error.message).split("\\n")[0]); process.exit(2); } }; ` +
-    `const scripts = readPackage().scripts; process.exit(typeof scripts?.[process.argv[1]] === "string" ? 0 : 1)`;
-  const commentHeader = `**Verificação do vibehub: verde** no commit \`${sha.slice(0, 7)}\`\n\n- Comando: \`${verifyCommandLine(base)}\`\n`;
-  const ciChecksJq = 'map(.name + ": " + .bucket) | join(", ")';
-  const body = [
-    ...ghTokenPreamble(target.token),
-    `cd ${shQuote(target.cwd)} || { echo "${MARKER} error"; exit 0; }`,
-    `if ! ${onPinnedCommit}; then`,
-    `  echo "${MARKER} off_commit $(git rev-parse HEAD 2>/dev/null)"; git status --porcelain --untracked-files=no 2>&1 | head -n 20; exit 0`,
-    `fi`,
-    `PACKAGE_ERROR=$(node -e ${shQuote(readPackageScripts)} ${shQuote(VERIFY_SCRIPT_NAME)} </dev/null 2>&1)`,
-    `case $? in`,
-    `  0) ;;`,
-    `  1) echo "${MARKER} missing"; exit 0 ;;`,
-    `  *) printf '%s\n' "$PACKAGE_ERROR"; echo "${MARKER} package_unreadable"; exit 0 ;;`,
-    `esac`,
-    testWorkerExports().trim(),
-    SKIP_TEST_QUEUE_EXPORT,
-    `export VIBEHUB_CARD_ID=${shQuote(target.cardId)}`,
-    ...cardTmpEnv(target.cardId).map(([name, value]) => `export ${name}=${shQuote(value)}`),
-    CREATE_CARD_TMPDIR.trim(),
-    `VERIFY_LOG=${shQuote(verifyLogPath(target.cardId, sha, base))}`,
-    `VERIFY_START=$(date +%s)`,
-    `env -u GH_TOKEN timeout -s KILL ${verifySeconds} npm run ${shQuote(VERIFY_SCRIPT_NAME)} -- ${shQuote(`origin/${base}`)} ` +
-      `>"$VERIFY_LOG" 2>&1 </dev/null`,
-    `VERIFY_CODE=$?`,
-    `VERIFY_SECONDS=$(( $(date +%s) - VERIFY_START ))`,
-    `tail -c ${OUTPUT_TAIL_BYTES} "$VERIFY_LOG"; echo`,
-    `${onPinnedCommit} || { rm -f "$VERIFY_LOG"; echo "${MARKER} moved"; exit 0; }`,
-    `case "$VERIFY_CODE" in`,
-    `  0)`,
-    `    rm -f "$VERIFY_LOG"`,
-    `    CI_CHECKS=$(gh pr checks ${pr} --json name,bucket --jq ${shQuote(ciChecksJq)} 2>/dev/null </dev/null)`,
-    `    if { ${buildDecodeCommand(commentHeader)}; printf -- '- Tempo: %d min %d s\\n- Resultado: verde (código de saída 0)\\n' $((VERIFY_SECONDS / 60)) $((VERIFY_SECONDS % 60));`,
-    `      [ -z "$CI_CHECKS" ] || printf -- '- CI do GitHub (só informação, não barra o merge): %s\\n' "$CI_CHECKS"; } | gh pr comment ${pr} --body-file - >/dev/null; then`,
-    `      echo "${MARKER} commented"`,
-    `    fi`,
-    `    echo "${MARKER} pass $VERIFY_SECONDS" ;;`,
-    `  ${KILLED_BY_TIMEOUT_EXIT_CODE}) echo "${MARKER} timeout $VERIFY_SECONDS" ;;`,
-    `  *) echo "${MARKER} fail $VERIFY_CODE $VERIFY_SECONDS" ;;`,
-    `esac`,
-  ];
-  const delimiter = "VIBEHUB_VERIFY";
-  return [`${containerScriptCommand(containerName, timeoutMs)} <<'${delimiter}'`, ...body, delimiter].join("\n");
-}
+export const verifyService = {
+  buildVerifyScript(containerName: string, target: VerifyTarget, timeoutMs: number = VERIFY_TIMEOUT_MS): string {
+    assertSafeRemotePath(target.cwd);
+    if (!FULL_SHA_RE.test(target.sha)) throw new Error("the verification is held to a full commit sha");
+    if (!CARD_ID_RE.test(target.cardId)) throw new Error(`invalid card id for the verification: '${target.cardId}'`);
+    const base = assertBranchName(target.base);
+    const sha = target.sha.toLowerCase();
+    const verifySeconds = Math.floor((timeoutMs - CONTAINER_DEADLINE_MARGIN_MS) / 1000) - VERIFY_WRAP_UP_SECONDS;
+    if (verifySeconds < 1) throw new Error(`timeout too short for the verification: ${timeoutMs}ms`);
+    const pin = shQuote(sha);
+    const pr = shQuote(target.prUrl);
+    const onPinnedCommit = `{ [ "$(git rev-parse HEAD 2>/dev/null)" = ${pin} ] && [ -z "$(git status --porcelain --untracked-files=no 2>&1)" ]; }`;
+    const readPackageScripts =
+      `const fs = require("fs"); if (!fs.existsSync("package.json")) process.exit(1); ` +
+      `const readPackage = () => { try { return JSON.parse(fs.readFileSync("package.json", "utf8")); } catch (error) { console.log(String(error.message).split("\\n")[0]); process.exit(2); } }; ` +
+      `const scripts = readPackage().scripts; process.exit(typeof scripts?.[process.argv[1]] === "string" ? 0 : 1)`;
+    const commentHeader = `**Verificação do vibehub: verde** no commit \`${sha.slice(0, 7)}\`\n\n- Comando: \`${verifyCommandLine(base)}\`\n`;
+    const ciChecksJq = 'map(.name + ": " + .bucket) | join(", ")';
+    const body = [
+      ...ghTokenPreamble(target.token),
+      `VERIFY_DEADLINE=$(( $(date +%s) + ${verifySeconds} ))`,
+      `cd ${shQuote(target.cwd)} || { echo "${MARKER} error"; exit 0; }`,
+      `export VIBEHUB_CARD_ID=${shQuote(target.cardId)}`,
+      ...cardTmpEnv(target.cardId).map(([name, value]) => `export ${name}=${shQuote(value)}`),
+      CREATE_CARD_TMPDIR.trim(),
+      `VERIFY_LOG=${shQuote(verifyLogPath(target.cardId, sha, base))}`,
+      `VERIFY_RESULT="$VERIFY_LOG.result"`,
+      `exec 9>"$VERIFY_LOG.lock"`,
+      `if ! flock -n 9; then`,
+      `  WAIT_START=$(date +%s)`,
+      `  flock 9`,
+      `  if [ -f "$VERIFY_RESULT" ] && [ "$(stat -c %Y "$VERIFY_RESULT")" -ge "$WAIT_START" ]; then`,
+      `    cat "$VERIFY_RESULT"; exit 0`,
+      `  fi`,
+      `fi`,
+      `(`,
+      `exec 9>&-`,
+      `if ! ${onPinnedCommit}; then`,
+      `  echo "${MARKER} off_commit $(git rev-parse HEAD 2>/dev/null)"; git status --porcelain --untracked-files=no 2>&1 | head -n 20; exit 0`,
+      `fi`,
+      `PACKAGE_ERROR=$(node -e ${shQuote(readPackageScripts)} ${shQuote(VERIFY_SCRIPT_NAME)} </dev/null 2>&1)`,
+      `case $? in`,
+      `  0) ;;`,
+      `  1) echo "${MARKER} missing"; exit 0 ;;`,
+      `  *) printf '%s\n' "$PACKAGE_ERROR"; echo "${MARKER} package_unreadable"; exit 0 ;;`,
+      `esac`,
+      testWorkerExports().trim(),
+      SKIP_TEST_QUEUE_EXPORT,
+      `VERIFY_START=$(date +%s)`,
+      `VERIFY_BUDGET=$(( VERIFY_DEADLINE - VERIFY_START ))`,
+      `if [ "$VERIFY_BUDGET" -lt 1 ]; then echo "o prazo da verificação acabou na espera pela anterior do mesmo commit"; exit 0; fi`,
+      `env -u GH_TOKEN timeout -s KILL "$VERIFY_BUDGET" npm run ${shQuote(VERIFY_SCRIPT_NAME)} -- ${shQuote(`origin/${base}`)} ` +
+        `>"$VERIFY_LOG" 2>&1 </dev/null`,
+      `VERIFY_CODE=$?`,
+      `VERIFY_SECONDS=$(( $(date +%s) - VERIFY_START ))`,
+      `tail -c ${OUTPUT_TAIL_BYTES} "$VERIFY_LOG"; echo`,
+      `${onPinnedCommit} || { rm -f "$VERIFY_LOG"; echo "${MARKER} moved"; exit 0; }`,
+      `case "$VERIFY_CODE" in`,
+      `  0)`,
+      `    rm -f "$VERIFY_LOG"`,
+      `    CI_CHECKS=$(gh pr checks ${pr} --json name,bucket --jq ${shQuote(ciChecksJq)} 2>/dev/null </dev/null)`,
+      `    if { ${buildDecodeCommand(commentHeader)}; printf -- '- Tempo: %d min %d s\\n- Resultado: verde (código de saída 0)\\n' $((VERIFY_SECONDS / 60)) $((VERIFY_SECONDS % 60));`,
+      `      [ -z "$CI_CHECKS" ] || printf -- '- CI do GitHub (só informação, não barra o merge): %s\\n' "$CI_CHECKS"; } | gh pr comment ${pr} --body-file - >/dev/null; then`,
+      `      echo "${MARKER} commented"`,
+      `    fi`,
+      `    echo "${MARKER} pass $VERIFY_SECONDS" ;;`,
+      `  ${KILLED_BY_TIMEOUT_EXIT_CODE}) echo "${MARKER} timeout $VERIFY_SECONDS" ;;`,
+      `  *) echo "${MARKER} fail $VERIFY_CODE $VERIFY_SECONDS" ;;`,
+      `esac`,
+      `) >"$VERIFY_RESULT.partial" 2>&1`,
+      `mv "$VERIFY_RESULT.partial" "$VERIFY_RESULT"`,
+      `cat "$VERIFY_RESULT"`,
+    ];
+    const delimiter = "VIBEHUB_VERIFY";
+    return [`${containerScriptCommand(containerName, timeoutMs)} <<'${delimiter}'`, ...body, delimiter].join("\n");
+  },
+};
 
 export function parseVerifyRun(stdout: string, target: VerifyTarget): GateResult {
   const sha = target.sha.toLowerCase();
@@ -188,7 +207,7 @@ function forgetOldVerifications(now: number): void {
 
 async function runVerification(target: VerifyTarget, queuedAt: number): Promise<GateResult> {
   const startedAt = Date.now();
-  const result = await hostExecutor().runScript(buildVerifyScript(config.runner.container, target), { timeoutMs: VERIFY_TIMEOUT_MS })
+  const result = await hostExecutor().runScript(verifyService.buildVerifyScript(config.runner.container, target), { timeoutMs: VERIFY_TIMEOUT_MS })
     .then((out) => parseVerifyRun(`${out.stderr ?? ""}${out.stdout}`, target))
     .catch((err: unknown): GateResult => ({
       passed: false, notRun: true, output: `a verificação não chegou a rodar no runner: ${cleanOutput((err as Error).message)}`,

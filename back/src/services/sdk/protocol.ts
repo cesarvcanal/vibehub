@@ -319,9 +319,9 @@ export type { RateLimitEvent };
  */
 export type { ContextUsageEvent };
 export interface ConversationResetEvent { type: "conversation_reset"; trigger?: string }
-export interface LoginFailedEvent { type: "login_failed" }
+export interface LoginFailedEvent { type: "login_failed"; parentToolUseId?: string }
 export interface LoginRestoredEvent { type: "login_restored" }
-export interface SubscriptionDisabledEvent { type: "subscription_disabled" }
+export interface SubscriptionDisabledEvent { type: "subscription_disabled"; parentToolUseId?: string }
 export type AccountAccessLossEvent = LoginFailedEvent | SubscriptionDisabledEvent;
 export interface UsageLimitedEvent { type: "usage_limited"; rateLimit?: unknown }
 /** The driver is up and ready to accept the first user message. The back stamps `turnActive` on

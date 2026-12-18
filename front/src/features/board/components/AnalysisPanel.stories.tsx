@@ -4,7 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { AnalysisPanel } from "@/features/board/components/AnalysisPanel";
 import { cardAnalysisConversationKey, cardAnalysisKey } from "@/features/board/lib/analysis";
 import {
-  ANALYSIS_DIMENSIONS, type AnalysisConversation, type AnalysisFinding, type AnalysisReadModel, type AnalysisReport,
+  LEGACY_ANALYSIS_DIMENSIONS, type AnalysisConversation, type AnalysisFinding, type AnalysisReadModel, type AnalysisReport,
   type AnalysisTimelineEntry, type AnalysisTimelineEvent, type CardAnalysisResponse,
 } from "@/api/types";
 
@@ -27,12 +27,14 @@ const openBlocking: AnalysisFinding = {
   title: "Callback do SSO aceita state reaproveitado", problem: "Um link de login interceptado pode ser usado de novo.",
   file: "back/src/auth/sso.ts", line: 132, proof: { kind: "scenario", ref: "sso.ts:132", detail: "o mesmo state duas vezes entra duas vezes" },
   fix: "Apagar o state na primeira leitura.",
+  scope: "pr", recommendation: { choice: "fix", reason: "o PR introduziu o callback e o state fica reutilizável." },
 };
 
 const openQuestion: AnalysisFinding = {
   id: "f3", severity: "question", dimension: "security", status: "open",
   title: "Conta local continua aceitando senha?", problem: "Pode ser a intenção (acesso de emergência) ou uma brecha.",
-  fix: "Decidir se a senha local fica só para o dono da instalação.",
+  fix: "Restringir a senha local ao dono da instalação e manter o login por SSO para os demais.",
+  scope: "outside", recommendation: { choice: "leave", reason: "a senha local já existia antes do PR e não é o que ele muda." },
 };
 
 const report = (over: Partial<AnalysisReport> = {}): AnalysisReport => ({
@@ -227,7 +229,7 @@ export const FrotaIndisponivel: Story = {
       report({ stage: "fleet_unavailable", dimensions: [], findings: [], refutedCount: 0, unavailableReason: "a ferramenta Workflow não existe neste CLI" }),
       "not_apt",
       { correctness: "not_run", security: "not_run", performance: "not_run", contracts: "not_run", tests: "not_run", repoRules: "not_run" },
-      [...ANALYSIS_DIMENSIONS],
+      [...LEGACY_ANALYSIS_DIMENSIONS],
     ),
   },
 };

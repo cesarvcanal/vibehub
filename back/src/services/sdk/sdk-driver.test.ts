@@ -179,6 +179,18 @@ export function query({ prompt, options }) {
         yield { type: "result", subtype: "success", is_error: true, session_id: SESSION, result: "Failed to authenticate: OAuth session expired and could not be refreshed" };
         continue;
       }
+      if (text === "authfail-sub") {
+        yield { type: "assistant", uuid: "a-auth-sub", parent_tool_use_id: "task-sub", session_id: SESSION, error: "authentication_failed",
+          message: { content: [{ type: "text", text: "Failed to authenticate: OAuth session expired and could not be refreshed" }] } };
+        yield { type: "result", subtype: "success", is_error: true, session_id: SESSION, result: "Failed to authenticate" };
+        continue;
+      }
+      if (text === "org-disabled-sub") {
+        yield { type: "assistant", uuid: "a-org-sub", parent_tool_use_id: "task-sub", session_id: SESSION, error: "oauth_org_not_allowed",
+          message: { content: [{ type: "text", text: ORG_DISABLED_TEXT }] } };
+        yield { type: "result", subtype: "success", is_error: true, session_id: SESSION, result: ORG_DISABLED_TEXT };
+        continue;
+      }
       if (text === "org-disabled") {
         yield { type: "assistant", uuid: "a-org", parent_tool_use_id: null, session_id: SESSION, error: "oauth_org_not_allowed",
           message: { content: [{ type: "text", text: ORG_DISABLED_TEXT }] } };
@@ -648,6 +660,23 @@ describe("sdk-driver.mjs — um login novo vale na próxima mensagem, sem Reinic
     expect(types).not.toContain("login_failed");
   }, 60_000);
 
+  it.each([
+    { scenario: "authfail-sub", type: "login_failed" },
+    { scenario: "org-disabled-sub", type: "subscription_disabled" },
+  ])("a perda de acesso recusada a um ajudante sai como $type marcada com o ajudante; a do agente principal sai sem marca", async ({ scenario, type }) => {
+    const config = await profileWithToken(`profile-${scenario}`);
+    const driver = startDriver([], sandbox, config);
+    await driver.waitFor((e) => e.type === "ready");
+    driver.send({ type: "user", text: scenario });
+    await driver.waitFor((e) => e.type === "result");
+    expect(driver.events.filter((e) => e.type === type)).toEqual([{ type, parentToolUseId: "task-sub" }]);
+
+    const from = driver.events.length;
+    driver.send({ type: "user", text: type === "login_failed" ? "authfail" : "org-disabled" });
+    await driver.waitFor((e) => e.type === "result", from);
+    expect(driver.events.slice(from).filter((e) => e.type === type)).toEqual([{ type }]);
+  }, 60_000);
+
   it("login mudou com uma tarefa em segundo plano viva e o login do CLI SÃO: a tarefa segue (o CLI não é reaberto)", async () => {
     const config = await profileWithToken("profile-relogin-bg-ok");
     const driver = startDriver([], sandbox, config);
@@ -800,7 +829,7 @@ describe("sdk-driver.mjs — enviar agora", () => {
     expect(after.filter((e) => e.type === "turn_absorbed")).toHaveLength(0);
     expect(after.filter((e) => e.type === "result")).toHaveLength(2);
     expect(after.find((e) => e.type === "result")?.isError).toBe(false); // interrupted is not a failure
-    expect(driver.marks).toContain("interrupt");
+    await driver.waitMark("interrupt");
   }, 60_000);
 
   it("sem `now`, a mensagem continua esperando a ferramenta (nada é interrompido)", async () => {
@@ -832,12 +861,12 @@ describe("sdk-driver.mjs — enviar agora", () => {
     await driver.waitMark("hangtool:running");
     driver.send({ type: "interrupt" });
     await driver.waitFor((e) => e.type === "result", from);
-    const marksBefore = driver.marks.filter((m) => m === "interrupt").length;
+    await driver.waitMark("interrupt");
     driver.send({ type: "user", text: "slow" });
     await driver.waitMark("slow:running");
     driver.send({ type: "user", text: "fold", now: true });
     await driver.waitFor((e) => e.type === "turn_absorbed", from);
-    expect(driver.marks.filter((m) => m === "interrupt")).toHaveLength(marksBefore);
+    expect(driver.marks.filter((m) => m === "interrupt")).toHaveLength(1);
   }, 60_000);
 });
 

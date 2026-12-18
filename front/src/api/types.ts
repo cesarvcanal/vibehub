@@ -927,6 +927,9 @@ export interface FindingProof {
   detail?: string;
 }
 
+export type FindingScope = "pr" | "outside";
+export type FindingRecommendation = "fix" | "leave";
+
 export interface Finding {
   id: string;
   severity: FindingSeverity;
@@ -937,6 +940,8 @@ export interface Finding {
   line?: number;
   proof?: FindingProof;
   fix?: string;
+  scope?: FindingScope;
+  recommendation?: { choice: FindingRecommendation; reason: string };
   status: FindingStatus;
   introducedInRound: number;
   introducedAtSha?: string;
@@ -950,14 +955,15 @@ export interface Finding {
   requested?: { by: string; at: number };
 }
 
-export const ANALYSIS_DIMENSIONS = ["correctness", "security", "performance", "contracts", "tests", "repoRules"] as const;
-export type AnalysisDimension = (typeof ANALYSIS_DIMENSIONS)[number];
+export const ANALYSIS_DIMENSIONS = ["codeReview", "simplify"] as const;
+export const LEGACY_ANALYSIS_DIMENSIONS = ["correctness", "security", "performance", "contracts", "tests", "repoRules"] as const;
+export type AnalysisDimension = (typeof ANALYSIS_DIMENSIONS)[number] | (typeof LEGACY_ANALYSIS_DIMENSIONS)[number];
 export type AnalysisStage = "analysed" | "done" | "fleet_unavailable";
 export type AnalysisSeverity = Exclude<FindingSeverity, "refuted">;
 export type DimensionHealth = "ok" | "attention" | "problem" | "not_run" | "skipped";
 export type AnalysisVerdict = "apt" | "not_apt" | "pending";
 
-export type AnalysisFinding = Pick<Finding, "id" | "title" | "problem" | "file" | "line" | "proof" | "fix"> & {
+export type AnalysisFinding = Pick<Finding, "id" | "title" | "problem" | "file" | "line" | "proof" | "fix" | "scope" | "recommendation"> & {
   severity: AnalysisSeverity;
   dimension: AnalysisDimension;
   fromRound?: number;
@@ -984,7 +990,7 @@ export interface AnalysisReport {
   summary: string;
   dimensions: DimensionRun[];
   findings: AnalysisFinding[];
-  refutedCount: number;
+  refutedCount?: number;
   unavailableReason?: string;
   updatedAt: number;
   round?: number;
@@ -1006,7 +1012,7 @@ export interface AnalysisReadModel {
   analysis: AnalysisReport;
   previousRounds: AnalysisPreviousRound[];
   canRequestRound: boolean;
-  health: Record<AnalysisDimension, DimensionHealth>;
+  health: Partial<Record<AnalysisDimension, DimensionHealth>>;
   verdict: AnalysisVerdict;
   uncheckedDimensions: AnalysisDimension[];
   canMerge: boolean;

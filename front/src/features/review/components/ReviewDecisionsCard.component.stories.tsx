@@ -80,3 +80,34 @@ export const Autor: Story = {
   name: "O autor vê as dúvidas e responde só as sugestões",
   decorators: [(Story) => <SignedIn user={AUTHOR}><Story /></SignedIn>],
 };
+
+const loginSuggestions: Finding[] = [
+  {
+    id: "s-login-1", severity: "suggestion", status: "open", introducedInRound: 1, scope: "pr",
+    title: "Validação do e-mail no login repete a do cadastro",
+    problem: "A tela de login confere o formato do e-mail com uma expressão própria, igual à que o cadastro já usa. " +
+      "Se uma das duas mudar, o login e o cadastro passam a aceitar e-mails diferentes.",
+    fix: "Trocar a expressão do login pela validação que o cadastro já exporta, sem mudar o que a tela mostra.",
+    recommendation: {
+      choice: "leave",
+      reason: "Custo limitado: são duas linhas iguais, uma repetição pequena que a regra do projeto tolera.",
+    },
+  },
+  {
+    id: "s-login-2", severity: "suggestion", status: "open", introducedInRound: 1, scope: "outside",
+    title: "Tentativas de login sem limite no endpoint antigo",
+    problem: "O endpoint antigo de login, que este PR não mexe, aceita tentativas de senha sem limite. " +
+      "Quem descobrir um e-mail válido pode tentar senhas à vontade.",
+    fix: "Aplicar ao endpoint antigo o mesmo limite de 5 tentativas por minuto que o login novo já usa.",
+    recommendation: {
+      choice: "fix",
+      reason: "É uma brecha de segurança real e a correção reaproveita o limite que já existe.",
+    },
+  },
+];
+
+export const SugestoesDoLogin: Story = {
+  name: "Caso real: as duas sugestões do login, uma com recomendação de deixar como está e uma fora do PR",
+  args: { review: { ...review, findings: loginSuggestions } },
+  decorators: [(Story) => <SignedIn user={AUTHOR}><Story /></SignedIn>],
+};

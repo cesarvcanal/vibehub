@@ -41,6 +41,31 @@ describe("sdkDriverCommand — o driver fala NDJSON por pipes, nunca por um tty"
   });
 });
 
+describe("sdkDriverCommand — flag do /code-review embutido", () => {
+  afterEach(() => vi.mocked(hostExecutor).mockReset());
+
+  it.each([
+    ["revisor (reviewOf)", { reviewOf: "card-0001" }],
+    ["de análise (pushBranch)", { pushBranch: "review/analise-pr-12" }],
+  ])("o card %s abre o driver com a flag", async (_scenario, marker) => {
+    vi.mocked(hostExecutor).mockReturnValue({
+      pipeCommand: (line: string) => ({ file: "ssh", args: ["runner", line] }),
+    } as unknown as HostExecutor);
+    const project = { id: "p1", name: "scratch" } as unknown as Project;
+    const card = { id: "card-0002", projectId: "p1", worktreeSlug: "card-0002", ...marker } as unknown as Card;
+    expect((await sdkDriverCommand(project, card)).args.at(-1)).toContain(" --allow-builtin-code-review");
+  });
+
+  it("o card comum abre o driver sem a flag", async () => {
+    vi.mocked(hostExecutor).mockReturnValue({
+      pipeCommand: (line: string) => ({ file: "ssh", args: ["runner", line] }),
+    } as unknown as HostExecutor);
+    const project = { id: "p1", name: "scratch" } as unknown as Project;
+    const card = { id: "card-0001", projectId: "p1", worktreeSlug: "card-0001" } as unknown as Card;
+    expect((await sdkDriverCommand(project, card)).args.at(-1)).not.toContain("--allow-builtin-code-review");
+  });
+});
+
 describe("buildSdkDriverCommandLine", () => {
   const base = { containerName: "vibehub-runner", cwd: "/work/o--r-worktrees/card-1", profileDir: "/root/.claude" };
 
@@ -160,6 +185,12 @@ describe("buildSdkDriverCommandLine", () => {
     expect(buildSdkDriverCommandLine(base)).toContain("export CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=60; ");
   });
 
+  it("card de revisão de PR leva a flag que libera o /code-review embutido, e os demais não", () => {
+    expect(buildSdkDriverCommandLine({ ...base, allowBuiltinCodeReview: true })).toContain(" --allow-builtin-code-review");
+    expect(buildSdkDriverCommandLine(base)).not.toContain("--allow-builtin-code-review");
+    expect(buildSdkDriverCommandLine({ ...base, allowBuiltinCodeReview: false })).not.toContain("--allow-builtin-code-review");
+  });
+
   it("rejects an unsafe cdp/status URL or card id rather than passing it to the shell", () => {
     expect(() => buildSdkDriverCommandLine({ ...base, cdpEndpoint: "http://x'; rm -rf /" })).toThrow();
     expect(() => buildSdkDriverCommandLine({ ...base, statusUrl: "ftp://nope" })).toThrow();
@@ -236,13 +267,12 @@ describe("installCardSdkDriver — uma instalação por vez (single-flight)", ()
     expect(script.indexOf(SDK_DRIVER_PATH)).toBeLessThan(script.indexOf("npm install"));
   });
 
-  it("o connect do chat abre só os docker exec do driver e do SDK: o script da análise de PR não viaja em todo card", async () => {
+  it("o connect do chat abre só os docker exec do driver e do SDK", async () => {
     const run = installCardSdkDriver();
     await drain();
     await run;
     const script = String(runScript.mock.calls[0]![0]);
     expect(script.match(/docker exec -i/g)).toHaveLength(2);
-    expect(script).not.toContain("pr-analysis.js");
   });
 
   it("o exec único leva o orçamento dos DOIS passos (antes cada um tinha o seu EXEC_TIMEOUT_MS)", async () => {

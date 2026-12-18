@@ -103,3 +103,27 @@ describe("dimensões sem conferência da análise", () => {
     expect(uncheckedDimensions(report({ dimensions }))).toEqual(["performance", "contracts", "tests"]);
   });
 });
+
+describe("análise gravada antes do /code-review e do /simplify", () => {
+  it("análise gravada com as 6 dimensões antigas continua apta", () => {
+    const savedBeforeCodeReview = report({ refutedCount: 4, dimensions: everyDimensionAccounted().map((dimension) => ({ ...dimension, status: "ran" as const })) });
+    expect(uncheckedDimensions(savedBeforeCodeReview)).toEqual([]);
+    expect(analysisVerdict(savedBeforeCodeReview)).toBe("apt");
+  });
+});
+
+describe("análise pelo /code-review e pelo /simplify", () => {
+  const { refutedCount: _refutedCount, ...withoutRefutedCount } = report();
+  const sourcesReport = (dimensions: AnalysisReport["dimensions"]): AnalysisReport => ({ ...withoutRefutedCount, dimensions });
+
+  it("com o /code-review e o /simplify rodados, sem contagem de derrubados, sai apta", () => {
+    const read = sourcesReport([{ key: "codeReview", status: "ran" }, { key: "simplify", status: "ran" }]);
+    expect(uncheckedDimensions(read)).toEqual([]);
+    expect(analysisVerdict(read)).toBe("apt");
+  });
+  it("sem o /simplify sai não apta, com ele como a única fonte sem conferência", () => {
+    const read = sourcesReport([{ key: "codeReview", status: "ran" }]);
+    expect(uncheckedDimensions(read)).toEqual(["simplify"]);
+    expect(analysisVerdict(read)).toBe("not_apt");
+  });
+});
