@@ -233,13 +233,33 @@ export function baseBranchNotice(base: string): string {
   ].join("\n");
 }
 
-export function brainTextForCard(
-  text: string, card: Pick<Card, "base" | "locked" | "pushBranch" | "reviewOf">,
-): string {
-  if (cardRegistry.isAnalysisOrReviewerCard(card)) return text;
-  const notice = card.locked === true ? lockedCardNotice(card.base) : baseBranchNotice(card.base);
-  return text.trim() ? `${notice}\n\n${text}` : notice;
-}
+export const brainService = {
+  dependenciesRemovedNotice(): string {
+    return [
+      "## Dependencies removed (vibehub)",
+      "",
+      "This card sat with no session for days, so vibehub's idle cleanup ran on it: to free disk space it deletes the",
+      "git-ignored `node_modules` folders of the worktree and the card's temp directory. Code, branch and",
+      "uncommitted work are never touched.",
+      "",
+      "Before building, testing or running anything here, check that the dependencies are installed and, if they",
+      "are missing, reinstall the dependencies with the project's own install command.",
+    ].join("\n");
+  },
+
+  brainTextForCard(
+    text: string, card: Pick<Card, "base" | "locked" | "pushBranch" | "reviewOf" | "idleCleanup">,
+  ): string {
+    const mayLackDependencies = card.idleCleanup === "dependencies_removed" || card.idleCleanup === "running";
+    const cleanupNotices = mayLackDependencies ? [brainService.dependenciesRemovedNotice()] : [];
+    const branchNotices = cardRegistry.isAnalysisOrReviewerCard(card)
+      ? []
+      : [card.locked === true ? lockedCardNotice(card.base) : baseBranchNotice(card.base)];
+    const notices = [...cleanupNotices, ...branchNotices];
+    if (notices.length === 0) return text;
+    return [...notices, ...(text.trim() ? [text] : [])].join("\n\n");
+  },
+};
 
 /* --------------------------------------------------------------- learnings */
 

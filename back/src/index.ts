@@ -18,6 +18,7 @@ import { startPlatformFailureWatch } from "./services/platformFailures/watch.js"
 import { startCardWaitWatch } from "./services/waits/waits.js";
 import { startRunnerReaper } from "./services/reaper/reaper.js";
 import { startTmpSweep } from "./services/reaper/tmpSweep.js";
+import { idleCleanupService } from "./services/board/idleCleanup.service.js";
 import { pruneStaleInflightOwners, startInflightOwnerHeartbeat } from "./services/sdk/inflight.js";
 import { handOffSdkOnShutdown, resumeAfterDriverCrash, resumeInterruptedTurns } from "./services/sdk/resume.js";
 import { watchAccountRefusals } from "./services/sdk/backupAccountSwitch.js";
@@ -147,6 +148,7 @@ async function main(): Promise<void> {
   // for the same reason as the others: tests must not inherit a timer that kills processes.
   startRunnerReaper();
   startTmpSweep();
+  idleCleanupService.startIdleCleanup();
   // A deploy that changed what a session is born with (env, flags) restarts the board's sessions,
   // staggered: idle now, working when they go idle. Fire-and-forget, after listen. See sessionSpec.ts.
   void restartSessionsIfSpecChanged();
