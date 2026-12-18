@@ -220,6 +220,20 @@ const BLOCKER: SubmittedFinding = {
 const SUGGESTION: SubmittedFinding = { severity: "suggestion", title: "nome de variável confuso" };
 const QUESTION: SubmittedFinding = { severity: "question", title: "a sessão expira no meio do checkout?" };
 
+function installStrictlyIncreasingClock() {
+  const realDateNow = Date.now.bind(Date);
+  const clock = { lastReading: 0 };
+  beforeEach(() => {
+    vi.spyOn(Date, "now").mockImplementation(() => {
+      clock.lastReading = Math.max(realDateNow(), clock.lastReading + 1);
+      return clock.lastReading;
+    });
+  });
+  afterEach(() => {
+    vi.mocked(Date.now).mockRestore();
+  });
+}
+
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "vibehub-review-orch-"));
   calls.length = 0;
@@ -3137,6 +3151,7 @@ describe("melhoria autônoma: o autor aplica sem esperar ninguém", () => {
 });
 
 describe("ferramentas MCP", () => {
+  installStrictlyIncreasingClock();
   async function connect() {
     const { registerMaestroTools } = await import("../../mcp/tools.js");
     const server = new McpServer({ name: "t", version: "1" });
@@ -3513,6 +3528,7 @@ describe("gate do merge rodado quando a revisão fica pronta", () => {
     mergeGateVerdict.answer = verdict;
     await o.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [], headSha: SHA1, summary: "limpo" });
     await vi.waitFor(async () => expect((await o.store.getReview(review.id))?.mergeGate?.state).toBe("failed"));
+    await vi.waitFor(() => expect(o.orch.mergeGateRunning(review.id)).toBe(false));
     const situation = o.orch.reviewToolAnswer((await o.store.getReview(review.id))!, "author", 1).next;
     expect(situation).not.toMatch(/mergeia sozinho/);
     expect(situation).toMatch(/^pronto, mas o merge está parado: /);
@@ -4106,7 +4122,7 @@ describe("gate do merge rodado quando a revisão fica pronta", () => {
     expect(o.orch.mergeGateRunning(review.id)).toBe(true);
     gateHeld.resolve();
     await vi.waitFor(async () => expect((await o.store.getReview(review.id))?.mergeGate?.state).toBe("passed"));
-    expect(o.orch.mergeGateRunning(review.id)).toBe(false);
+    await vi.waitFor(() => expect(o.orch.mergeGateRunning(review.id)).toBe(false));
   });
 
   it("o PR andou enquanto o gate rodava: o veredito velho não pousa na revisão reaberta", async () => {
@@ -4291,6 +4307,7 @@ describe("o autor fica sabendo da revisão nova que o painel publicou", () => {
 });
 
 describe("decisões humanas no painel chegam ao autor numa mensagem só", () => {
+  installStrictlyIncreasingClock();
   async function impasseWithTwoBlockers(o: Loaded) {
     const { author, review } = await started(o);
     await o.store.mutateReview(review.id, (r) => {

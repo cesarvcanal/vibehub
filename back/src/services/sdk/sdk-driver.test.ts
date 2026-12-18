@@ -829,7 +829,7 @@ describe("sdk-driver.mjs — enviar agora", () => {
     expect(after.filter((e) => e.type === "turn_absorbed")).toHaveLength(0);
     expect(after.filter((e) => e.type === "result")).toHaveLength(2);
     expect(after.find((e) => e.type === "result")?.isError).toBe(false); // interrupted is not a failure
-    expect(driver.marks).toContain("interrupt");
+    await driver.waitMark("interrupt");
   }, 60_000);
 
   it("sem `now`, a mensagem continua esperando a ferramenta (nada é interrompido)", async () => {
@@ -861,12 +861,12 @@ describe("sdk-driver.mjs — enviar agora", () => {
     await driver.waitMark("hangtool:running");
     driver.send({ type: "interrupt" });
     await driver.waitFor((e) => e.type === "result", from);
-    const marksBefore = driver.marks.filter((m) => m === "interrupt").length;
+    await driver.waitMark("interrupt");
     driver.send({ type: "user", text: "slow" });
     await driver.waitMark("slow:running");
     driver.send({ type: "user", text: "fold", now: true });
     await driver.waitFor((e) => e.type === "turn_absorbed", from);
-    expect(driver.marks.filter((m) => m === "interrupt")).toHaveLength(marksBefore);
+    expect(driver.marks.filter((m) => m === "interrupt")).toHaveLength(1);
   }, 60_000);
 });
 
