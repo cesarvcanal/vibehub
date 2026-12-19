@@ -74,4 +74,29 @@ describe("workStepStore", () => {
     expect(ended).toMatchObject({ outcome: "done", actions: 7, endedAt: 500 });
     expect(await store.openStep("reviewer-1")).toBeUndefined();
   });
+
+  it("fim que chega depois da etapa seguinte não reabre a interrompida", async () => {
+    const store = await loadStore();
+    const first = await store.startStep(reviewerStep());
+    await store.startStep(reviewerStep({ kind: "fixes", startedAt: 200 }));
+    await store.endStep(first.id, { outcome: "done", actions: 4, endedAt: 300 });
+    const [interrupted] = await store.listForReview("r1");
+    expect(interrupted).toMatchObject({ id: first.id, endedAt: 200 });
+    expect(interrupted.outcome).toBeUndefined();
+    expect(interrupted.actions).toBeUndefined();
+  });
+
+  it("fim de etapa que não existe é recusado", async () => {
+    const store = await loadStore();
+    await expect(store.endStep("nenhuma", { outcome: "done", actions: 0, endedAt: 1 })).rejects.toThrow("etapa não encontrada: nenhuma");
+  });
+
+  it("fim sem contagem de ações conhecida grava o resultado sem ações", async () => {
+    const store = await loadStore();
+    const step = await store.startStep(reviewerStep());
+    await store.endStep(step.id, { outcome: "failed", endedAt: 500 });
+    const [ended] = await store.listForReview("r1");
+    expect(ended).toMatchObject({ outcome: "failed", endedAt: 500 });
+    expect(ended).not.toHaveProperty("actions");
+  });
 });
