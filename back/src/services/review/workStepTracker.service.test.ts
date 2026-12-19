@@ -1,0 +1,199 @@
+import { describe, it, expect, onTestFinished, vi } from "vitest";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { DriverEvent } from "../sdk/protocol.js";
+import type { AgentTaskEvent } from "../sdk/toolResult.js";
+import type { AnalysisReport } from "./analysisModel.js";
+import type { Review } from "./model.js";
+
+async function loadWorld() {
+  vi.resetModules();
+  const dataDir = await mkdtemp(join(tmpdir(), "vibehub-workStepTracker-"));
+  onTestFinished(() => rm(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 }));
+  const env = await import("../../config/env.js");
+  env.config.dataDir = dataDir;
+  const registry = await import("../board/registry.js");
+  registry.resetForTesting();
+  const project = await registry.createProject({ name: "widgets" });
+  const reviews = await import("./store.js");
+  const analyses = await import("./analysisStore.js");
+  const { workStepStore } = await import("./workStep.store.js");
+  const { workStepTracker } = await import("./workStepTracker.service.js");
+  const createAuthorCard = async () => await registry.createCard({ projectId: project.id, title: "Login" });
+  const createReviewerCard = async (authorCardId: string) =>
+    await registry.createCard({ projectId: project.id, title: "Revisão: Login" }, {}, { reviewOf: authorCardId });
+  const createAnalysisCard = async () => await registry.createCard({ projectId: project.id, title: "Análise: PR 7" }, {}, { pushBranch: "feat/pr-7" });
+  const observeAll = async (cardId: string, events: Array<DriverEvent | AgentTaskEvent>) => {
+    for (const event of events) await workStepTracker.observeEvent(cardId, event);
+  };
+  return { reviews, analyses, workStepStore, workStepTracker, createAuthorCard, createReviewerCard, createAnalysisCard, observeAll };
+}
+
+function review(over: Partial<Review>): Review {
+  return {
+    id: "rev-1",
+    cardId: "card-autor",
+    projectId: "proj-1",
+    prNumber: 7,
+    prUrl: "https://github.com/acme/repo/pull/7",
+    prBranch: "card/login-ab12",
+    base: "dev",
+    reviewerUserId: "u-revisor",
+    authorUserId: "u-autor",
+    mergerUserId: "u-autor",
+    reviewerCardId: "card-revisor",
+    round: 1,
+    phase: "reviewing",
+    findings: [],
+    log: [],
+    nudges: 0,
+    createdAt: 1_000,
+    updatedAt: 1_000,
+    ...over,
+  };
+}
+
+const analysisReport = (cardId: string, over: Partial<AnalysisReport>): AnalysisReport => ({
+  cardId, prUrl: "https://github.com/acme/w/pull/7", prNumber: 7, analysedSha: "a".repeat(40), stage: "analysed",
+  summary: "s", dimensions: [], findings: [], refutedCount: 0, updatedAt: 1, ...over,
+});
+
+const codeReviewStarted: DriverEvent = { type: "command_agent", agentId: "helper-1", status: "running", description: "/code-review" };
+const codeReviewEnded: DriverEvent = { type: "command_agent", agentId: "helper-1", status: "completed", description: "/code-review" };
+const toolUse = (id: string, name: string, input: unknown = {}, parentToolUseId?: string): DriverEvent => ({
+  type: "tool_use", id, name, input, ...(parentToolUseId ? { parentToolUseId } : {}),
+});
+const simplifySkill = (id: string) => toolUse(id, "Skill", { skill: "simplify" });
+const turnEnded: DriverEvent = { type: "result", isError: false };
+const agentTaskEnded = (toolUseId: string): AgentTaskEvent => ({ type: "agent_task", toolUseId, taskId: `task-${toolUseId}`, status: "completed" });
+const toolResult = (id: string) => ({ type: "tool_result", id, toolResult: {} }) as unknown as DriverEvent;
+
+describe("workStepTracker", () => {
+  it.each<[string, Array<DriverEvent | AgentTaskEvent>, string[], Array<number | undefined>]>([
+    [
+      "code review, correções de três ações e simplify até o fim do turno",
+      [codeReviewStarted, codeReviewEnded, toolUse("t1", "Read"), toolUse("t2", "Edit"), toolUse("t3", "Bash"), simplifySkill("t4"), turnEnded],
+      ["codeReview", "fixes", "simplify"],
+      [undefined, 3, 0],
+    ],
+    [
+      "simplify, rechecagem por subagente e entrega",
+      [
+        simplifySkill("t1"), toolUse("t2", "Read"), toolUse("t3", "Agent"), toolUse("s1", "Read", {}, "t3"), toolUse("s2", "Grep", {}, "t3"),
+        agentTaskEnded("t3"), toolUse("t4", "mcp__vibehub__vibehub_deliver"), toolResult("t4"),
+      ],
+      ["simplify", "recheck", "delivery"],
+      [1, 2, 0],
+    ],
+    [
+      "subagente antes do simplify da rodada conta como ação das correções",
+      [codeReviewStarted, codeReviewEnded, toolUse("t1", "Agent"), turnEnded],
+      ["codeReview", "fixes"],
+      [undefined, 1],
+    ],
+  ])("análise: %s", async (_name, events, expectedKinds, expectedActions) => {
+    const world = await loadWorld();
+    const card = await world.createAnalysisCard();
+    await world.observeAll(card.id, events);
+    const steps = await world.workStepStore.listForAnalysis(card.id);
+    expect(steps.map((step) => step.kind)).toEqual(expectedKinds);
+    expect(steps.map((step) => step.actions)).toEqual(expectedActions);
+    expect(steps.map((step) => step.outcome)).toEqual(expectedKinds.map(() => "done"));
+    expect(world.workStepTracker.liveStep(card.id)).toBeUndefined();
+  });
+
+  it("as ações do fio principal acompanham a etapa aberta com a ferramenta atual", async () => {
+    const world = await loadWorld();
+    const card = await world.createAnalysisCard();
+    await world.observeAll(card.id, [codeReviewStarted, codeReviewEnded, toolUse("t1", "Read", { file_path: "/w/a.ts", limit: 20 })]);
+    const [, fixes] = await world.workStepStore.listForAnalysis(card.id);
+    expect(world.workStepTracker.liveStep(card.id)).toEqual({ stepId: fixes.id, actions: 1, currentTool: { name: "Read", input: { file_path: "/w/a.ts" } } });
+  });
+
+  it.each<[string, Partial<AnalysisReport> | undefined, number]>([
+    ["sem relatório gravado fica na rodada 1", undefined, 1],
+    ["com relatório grava na rodada dele", { round: 2 }, 2],
+    ["com rodada pedida grava na rodada pedida", { round: 2, nextRound: { round: 3, requestedBy: "ana", at: 1 } }, 3],
+  ])("análise %s", async (_name, saved, expectedRound) => {
+    const world = await loadWorld();
+    const card = await world.createAnalysisCard();
+    if (saved) await world.analyses.saveAnalysis(card.id, () => ({ report: analysisReport(card.id, saved), archiveCurrent: false }));
+    await world.observeAll(card.id, [codeReviewStarted]);
+    const [step] = await world.workStepStore.listForAnalysis(card.id);
+    expect(step).toMatchObject({ kind: "codeReview", round: expectedRound, flow: { kind: "analysis" }, timelineId: "helper-1" });
+  });
+
+  it("card do autor com dois PRs grava a etapa só na revisão em correção", async () => {
+    const world = await loadWorld();
+    const author = await world.createAuthorCard();
+    await world.reviews.insertReview(review({ id: "rev-fixing", cardId: author.id, prNumber: 7, phase: "fixing", round: 2, createdAt: 1_000 }));
+    await world.reviews.insertReview(review({ id: "rev-reviewing", cardId: author.id, prNumber: 8, phase: "reviewing", createdAt: 2_000 }));
+    await world.observeAll(author.id, [toolUse("t1", "Edit"), toolUse("t2", "mcp__vibehub__vibehub_review_respond")]);
+    const steps = await world.workStepStore.listForReview("rev-fixing");
+    expect(steps).toEqual([expect.objectContaining({ kind: "fixes", round: 2, flow: { kind: "review", reviewId: "rev-fixing", side: "author" }, outcome: "done", actions: 2 })]);
+    expect(await world.workStepStore.listForReview("rev-reviewing")).toEqual([]);
+  });
+
+  it("card do autor sem revisão em correção não grava etapa", async () => {
+    const world = await loadWorld();
+    const author = await world.createAuthorCard();
+    await world.reviews.insertReview(review({ id: "rev-reviewing", cardId: author.id, phase: "reviewing" }));
+    await world.observeAll(author.id, [toolUse("t1", "Edit"), turnEnded]);
+    expect(await world.workStepStore.openStep(author.id)).toBeUndefined();
+    expect(await world.workStepStore.listForReview("rev-reviewing")).toEqual([]);
+  });
+
+  it("skill chamada por subagente não abre etapa", async () => {
+    const world = await loadWorld();
+    const card = await world.createAnalysisCard();
+    await world.observeAll(card.id, [codeReviewStarted, codeReviewEnded, toolUse("t1", "Skill", { skill: "simplify" }, "agent-1")]);
+    const steps = await world.workStepStore.listForAnalysis(card.id);
+    expect(steps.map((step) => step.kind)).toEqual(["codeReview", "fixes"]);
+    expect(world.workStepTracker.liveStep(card.id)).toEqual({ stepId: steps[1].id, actions: 1 });
+  });
+
+  it("ações do ajudante do /code-review que chegam depois do fim não contam na etapa seguinte", async () => {
+    const world = await loadWorld();
+    const card = await world.createAnalysisCard();
+    await world.observeAll(card.id, [codeReviewStarted, codeReviewEnded, toolUse("h1", "Read", {}, "forked-command-code-review"), toolUse("h2", "Grep", {}, "forked-command-code-review")]);
+    expect(world.workStepTracker.liveStep(card.id)?.actions).toBe(0);
+  });
+
+  it("fim do turno fecha o simplify", async () => {
+    const world = await loadWorld();
+    const card = await world.createAnalysisCard();
+    await world.observeAll(card.id, [simplifySkill("t1"), turnEnded]);
+    const [simplify] = await world.workStepStore.listForAnalysis(card.id);
+    expect(simplify).toMatchObject({ kind: "simplify", outcome: "done", actions: 0, endedAt: expect.any(Number) });
+    expect(world.workStepTracker.liveStep(card.id)).toBeUndefined();
+  });
+
+  it("/code-review interrompido fica failed", async () => {
+    const world = await loadWorld();
+    const author = await world.createAuthorCard();
+    const reviewer = await world.createReviewerCard(author.id);
+    await world.reviews.insertReview(review({ id: "rev-1", cardId: author.id, reviewerCardId: reviewer.id, round: 3 }));
+    await world.observeAll(reviewer.id, [codeReviewStarted, { ...codeReviewEnded, status: "stopped" }]);
+    const steps = await world.workStepStore.listForReview("rev-1");
+    expect(steps).toEqual([expect.objectContaining({ kind: "codeReview", round: 3, flow: { kind: "review", reviewId: "rev-1", side: "reviewer" }, outcome: "failed" })]);
+    expect(world.workStepTracker.liveStep(reviewer.id)).toBeUndefined();
+  });
+
+  it("card que não é de revisão nem de análise não grava etapa", async () => {
+    const world = await loadWorld();
+    const card = await world.createAuthorCard();
+    await world.observeAll(card.id, [codeReviewStarted, simplifySkill("t1"), turnEnded]);
+    expect(await world.workStepStore.openStep(card.id)).toBeUndefined();
+    expect(world.workStepTracker.liveStep(card.id)).toBeUndefined();
+  });
+
+  it("painel lido marca o card como visto agora", async () => {
+    const world = await loadWorld();
+    vi.useFakeTimers({ now: 5_000 });
+    onTestFinished(() => { vi.useRealTimers(); });
+    world.workStepTracker.markViewed(["card-a", "card-b"]);
+    expect(world.workStepTracker.lastViewedAt("card-b")).toBe(5_000);
+    expect(world.workStepTracker.lastViewedAt("card-c")).toBeUndefined();
+  });
+});

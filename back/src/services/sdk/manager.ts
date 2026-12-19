@@ -32,6 +32,7 @@ import type { MessageOrigin } from "../chat/provenance.js";
 import { observeDriverEvent } from "../events/cardEvents.js";
 import { noteDriverGone, noteTurnEvent, noteTurnSent, noteUserStop } from "../platformFailures/turnLatency.js";
 import { logger } from "../../utils/logger.js";
+import { workStepTracker } from "../review/workStepTracker.service.js";
 
 /**
  * SDK DRIVER MANAGER — ONE driver process per card, owned by the BACKEND, not by a websocket.
@@ -821,6 +822,9 @@ function applyDriverEvent(session: DriverSession, event: DriverEvent): void {
       session.commandAgentWatch?.stop();
     }
   }
+  void workStepTracker.observeEvent(session.cardId, event).catch((err: unknown) => {
+    logger.warn({ card: session.label, detail: (err as Error).message }, "could not record the review work step");
+  });
   if (event.type === "background_tasks") {
     // Normalised HERE, on the side that talks to the browser (like the catalog): what goes out is only what the
     // screen draws, and a crooked item from the driver does not knock down anybody's tab.
@@ -1112,7 +1116,7 @@ function startFollowingCommandAgent(session: DriverSession, agent: RunningComman
       if (!sessionId) throw new Error("command agent started before the session id");
       return await readAgentProgress(transcriptDir, sessionId, agent.agentId, offset);
     },
-    watchers: () => session.sockets.size,
+    watchers: () => session.sockets.size + (Date.now() - (workStepTracker.lastViewedAt(session.cardId) ?? 0) < FLEET_VIEWER_TTL_MS ? 1 : 0),
     publish: (progress) => {
       if (session.runningCommandAgent?.agentId !== agent.agentId) return;
       session.runningCommandAgent = { ...agent, ...progress };

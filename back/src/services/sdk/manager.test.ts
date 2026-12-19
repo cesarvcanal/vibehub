@@ -37,6 +37,7 @@ import {
   sdkManager,
 } from "./manager.js";
 import { readInflightMarker } from "./inflight.js";
+import { workStepTracker } from "../review/workStepTracker.service.js";
 import { loadQuestionDrafts, questionDraftsSettled } from "./questionDrafts.js";
 import { lastContextSettled, readLastContext } from "./lastContext.js";
 import { BTW_COMMAND } from "./protocol.js";
@@ -2994,6 +2995,16 @@ describe("background_tasks — o trabalho que segue depois do turno", () => {
       const late = fakeSocket();
       attachSocket(session, late as never);
       expect(commandAgentFrames(late)).toEqual([expect.objectContaining({ ...started, toolCount: 1, updatesStopped: true })]);
+    });
+
+    it("sem aba aberta, o painel que leu as etapas há pouco mantém o vigia lendo o progresso do ajudante", async () => {
+      followedSession();
+      spawned[0]!.stdout.emit("data", line(started));
+      await vi.advanceTimersByTimeAsync(COMMAND_AGENT_POLL_MS);
+      expect(runner.agentProgressReads).toEqual([]);
+      workStepTracker.markViewed([CARD]);
+      await vi.advanceTimersByTimeAsync(COMMAND_AGENT_POLL_MS);
+      expect(runner.agentProgressReads).toHaveLength(1);
     });
 
     it("driver que morre com o ajudante rodando para o vigia: nenhuma leitura depois", async () => {
