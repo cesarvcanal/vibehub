@@ -1,3 +1,4 @@
+import type { WorkStepKind } from "./workStep.types.js";
 import { verifyCommandLine } from "../maestro/verify.service.js";
 import { clipLine } from "../../utils/clipLine.js";
 import { defuseUltraWords } from "../../utils/ultraWords.js";
@@ -256,7 +257,7 @@ const CODE_REVIEW_OUTPUT =
 const UNDO_SNIPPET =
   "com a ferramenta Edit, devolvendo o texto original de git show HEAD:<arquivo>, e confira com git diff <arquivo> que o pedaço sumiu";
 
-function stepSummaryLine(cardId: string, step: string, when: string, example: string): string {
+function stepSummaryLine(cardId: string, step: WorkStepKind, when: string, example: string): string {
   return `   ${when}, chame vibehub_step_summary com card: "${cardId}", step "${step}" e summary: o que a etapa fez, ` +
     `numa frase de quem usa o sistema (ex.: "${example}"). Se a ferramenta recusar, siga.`;
 }
@@ -539,6 +540,7 @@ export function authorSuggestionsPrompt(r: Review, list: Finding[], opts: { by: 
       : []),
     "",
     "Depois:",
+    stepSummaryLine(r.cardId, "fixes", "Ao terminar de aplicar as sugestões, antes do passo 1", "Apliquei 2 sugestões e recusei 1"),
     "1. Rode os testes do que você mexeu.",
     `2. Faça push na branch do PR: git push origin HEAD:${r.prBranch}`,
     "3. Guarde o sha: git rev-parse HEAD",
@@ -699,6 +701,7 @@ export function authorMergeGatePrompt(r: Review): string {
     "2. Teste que falhou de verdade: corrija, com commit e teste. Teste de tempo que estoura: torne-o " +
       "robusto (sem depender do relógio da máquina), não só aumente o limite.",
     "3. Rode de novo, localmente, os testes que falharam até passarem.",
+    stepSummaryLine(r.cardId, "fixes", "Ao fim do passo 3", "Corrigi o teste que quebrava a verificação do merge"),
     `4. git push origin HEAD:${r.prBranch} (a revisão volta ao revisor conferir o que entrou, é o esperado).`,
     "A verificação roda na sua worktree: ao terminar, deixe-a no commit que subiu, sem mudança não commitada em arquivo rastreado. " +
       "Se a falha é instabilidade (passa ao rodar de novo), não há o que commitar: ao fim do seu turno o vibehub roda a verificação de novo.",
@@ -721,6 +724,7 @@ export function authorMergeConflictPrompt(r: Review): string {
     "2. Resolva cada conflito preservando as duas mudanças. Quando as duas se cruzam no comportamento, um teste da " +
       `base que passa a falhar é conflito também: ajuste para o comportamento das duas juntas.`,
     "3. Rode os testes dos arquivos em conflito e o typecheck do pacote tocado.",
+    stepSummaryLine(r.cardId, "fixes", "Ao fim do passo 3", "Resolvi o conflito com a base preservando as duas mudanças"),
     `4. git push origin HEAD:${r.prBranch} (a revisão volta ao revisor conferir o que entrou, é o esperado).`,
   ].join("\n");
 }
@@ -826,9 +830,9 @@ export function analysisPrompt(a: AnalysisInput): string {
       `outside, desfaça só esse trecho antes de qualquer commit, ${UNDO_SNIPPET}, e leve-o como question com recommendation ` +
       "(leave por padrão): fora do PR, a IA só mexe se a pessoa mandar. Nada aplicado fica open.",
     `   Item que não se confirma e não vira finding: desfaça tudo o que o --fix mexeu por ele, ${UNDO_SNIPPET}.`,
+    stepSummaryLine(a.cardId, "codeReview", "Ao fim do passo 2", "3 achados: 2 bloqueiam, 1 sugestão"),
     "   Se a skill parar sem resultado (o processo do Claude Code caiu, como num reinício do painel), descarte o que ela " +
       "deixou sem commit (git checkout -- .) e rode-a de novo, uma vez; se parar de novo, siga a linha do fleet_unavailable, abaixo.",
-    stepSummaryLine(a.cardId, "codeReview", "Ao fim do passo 2", "3 achados: 2 bloqueiam, 1 sugestão"),
     "   Se a ferramenta Skill não tiver o code-review, for recusada ou a skill falhar com erro: chame vibehub_analysis_report com " +
       `${reportTarget}, headSha, stage: "fleet_unavailable", summary e unavailableReason com o erro, diga o motivo no chat ` +
       "e pare. Não rode a análise sozinho no lugar da skill.",
