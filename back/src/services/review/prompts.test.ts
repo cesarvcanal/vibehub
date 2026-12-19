@@ -814,3 +814,18 @@ describe("correção e análise de PR seguem o fluxo de trabalho do repositório
     expect(analysisPrompt(analysisInput)).toMatch(/ {3}Reconferência:[^\n]*pelo agente ou pela skill de revisão independente que o repositório indica/);
   });
 });
+
+describe("frase de cada etapa pela ferramenta vibehub_step_summary", () => {
+  const analysisInput = { cardId: "c1", prNumber: 7, prUrl: "u", branch: "b", base: "main" } as Parameters<typeof analysisPrompt>[0];
+  it.each([
+    ["revisor, rodada 1", () => reviewerRoundPrompt(review()), ["codeReview"]],
+    ["revisor, rodada 2", () => reviewerDeltaPrompt({ ...review(), round: 2 }), ["codeReview"]],
+    ["autor, correção", () => authorFixPrompt(review(), []), ["fixes", "simplify"]],
+    ["análise", () => analysisPrompt(analysisInput), ["codeReview", "fixes", "simplify", "recheck", "delivery"]],
+  ])("%s pede a frase de cada etapa dele", (_flow, build, steps) => {
+    const text = build();
+    expect(text).toContain("vibehub_step_summary");
+    for (const step of steps) expect(text).toContain(`step "${step}"`);
+    expect(text).toMatch(/Se a ferramenta recusar, siga/);
+  });
+});
