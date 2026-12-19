@@ -14,6 +14,7 @@ import type { LogLine } from "../../utils/logger.js";
 import { writeInflightOwnerHeartbeat } from "../../testkit/inflightOwner.js";
 import { fakeDriverChild } from "../../testkit/fakeDriverChild.js";
 import { mockHostExecutor } from "../../testkit/fakeHost.js";
+import { installStrictlyIncreasingClock } from "../../testkit/clock.fixture.js";
 
 /**
  * PR REVIEW ORCHESTRATOR — the reviewer <-> author relay. The board, the reviews store and the event log
@@ -219,20 +220,6 @@ const BLOCKER: SubmittedFinding = {
 };
 const SUGGESTION: SubmittedFinding = { severity: "suggestion", title: "nome de variável confuso" };
 const QUESTION: SubmittedFinding = { severity: "question", title: "a sessão expira no meio do checkout?" };
-
-function installStrictlyIncreasingClock() {
-  const realDateNow = Date.now.bind(Date);
-  const clock = { lastReading: 0 };
-  beforeEach(() => {
-    vi.spyOn(Date, "now").mockImplementation(() => {
-      clock.lastReading = Math.max(realDateNow(), clock.lastReading + 1);
-      return clock.lastReading;
-    });
-  });
-  afterEach(() => {
-    vi.mocked(Date.now).mockRestore();
-  });
-}
 
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "vibehub-review-orch-"));
