@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { JsonStore } from "../../store/jsonStore.js";
 import { dataPath } from "../../config/env.js";
-import type { WorkStep, WorkStepKind } from "./workStep.types.js";
+import type { WorkStep, WorkStepEndingToolUse, WorkStepKind } from "./workStep.types.js";
 
 interface WorkStepsDoc {
   steps: WorkStep[];
@@ -28,7 +28,7 @@ export const workStepStore = {
     });
   },
 
-  async endStep(stepId: string, end: { outcome: "done" | "failed"; actions?: number; endedAt: number }): Promise<void> {
+  async endStep(stepId: string, end: { outcome: "done" | "failed"; actions?: number; endedAt: number; endedByToolUse?: WorkStepEndingToolUse }): Promise<void> {
     await store.mutate((doc) => {
       const found = doc.steps.find((saved) => saved.id === stepId);
       if (!found) throw new Error(`etapa não encontrada: ${stepId}`);

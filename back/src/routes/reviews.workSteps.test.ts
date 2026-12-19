@@ -265,42 +265,45 @@ describe("GET /api/cards/:id/work-steps/:stepId/timeline", () => {
     }
   });
 
+  const toolUse = (id: string, name: string, input: Record<string, string> = {}, parentToolUseId?: string) =>
+    ({ type: "tool_use", id, name, input, ...(parentToolUseId ? { parentToolUseId } : {}) });
+  const SIMPLIFY_CALL = toolUse("t-skill", "Skill", { skill: "simplify" });
+  const TURN_ENDED = { type: "result", isError: false };
+  const toolIds = (response: { json: () => { items: Array<{ id: string }> } }) => response.json().items.map(({ id }) => id);
+
+  async function driveAuthorTurn(world: World, events: object[], expectedKinds: string[]) {
+    await world.setReviewPhase("fixing");
+    const session = await openDriverSession(world.authorCardId);
+    for (const event of events) session.emit(event);
+    const { historySettled } = await import("../services/sdk/history.js");
+    return await vi.waitFor(async () => {
+      await historySettled(world.authorCardId);
+      const steps = (await world.read(world.owner, `/api/cards/${world.authorCardId}/review`)).json().steps as Array<WorkStep & { status: string }>;
+      expect(steps.map(({ kind, status }) => [kind, status])).toEqual(expectedKinds.map((kind) => [kind, "done"]));
+      return steps;
+    });
+  }
+
+  const readToolIds = async (world: World, step: WorkStep) => toolIds(await world.read(world.owner, timelineUrl(world.authorCardId, step.id)));
+
+  const FIXES_THEN_SIMPLIFY = [
+    toolUse("t-edit", "Edit", { file_path: "a.ts" }), toolUse("t-sub", "Read", {}, "agent-1"), toolUse("t-bash", "Bash", { command: "npm test" }),
+    SIMPLIFY_CALL, toolUse("t-read", "Read", { file_path: "a.ts" }), TURN_ENDED,
+  ];
+
   describe("etapa do fio principal, com o histórico e a etapa gravados pelo fluxo real do driver", () => {
     installStrictlyIncreasingClock();
 
-    async function authorFixedThenSimplified(world: World) {
-      await world.setReviewPhase("fixing");
-      const session = await openDriverSession(world.authorCardId);
-      session.emit({ type: "tool_use", id: "t-edit", name: "Edit", input: { file_path: "a.ts" } });
-      session.emit({ type: "tool_use", id: "t-sub", name: "Read", input: {}, parentToolUseId: "agent-1" });
-      session.emit({ type: "tool_use", id: "t-bash", name: "Bash", input: { command: "npm test" } });
-      session.emit({ type: "tool_use", id: "t-skill", name: "Skill", input: { skill: "simplify" } });
-      session.emit({ type: "tool_use", id: "t-read", name: "Read", input: { file_path: "a.ts" } });
-      session.emit({ type: "result", isError: false });
-      const { historySettled } = await import("../services/sdk/history.js");
-      const finishedSteps = await vi.waitFor(async () => {
-        await historySettled(world.authorCardId);
-        const steps = (await world.read(world.owner, `/api/cards/${world.authorCardId}/review`)).json().steps as Array<WorkStep & { status: string }>;
-        expect(steps.map(({ kind, status }) => [kind, status])).toEqual([["fixes", "done"], ["simplify", "done"]]);
-        return steps;
-      });
-      return { fixes: finishedSteps[0]!, simplify: finishedSteps[1]! };
-    }
-
-    const toolIds = (response: { json: () => { items: Array<{ id: string }> } }) => response.json().items.map(({ id }) => id);
-
     it("correções mostram a ação que abriu a etapa e param antes da ação que abriu a seguinte", async () => {
       const world = await createWorld();
-      const { fixes } = await authorFixedThenSimplified(world);
-      const response = await world.read(world.owner, timelineUrl(world.authorCardId, fixes.id));
-      expect(response.statusCode).toBe(200);
-      expect(toolIds(response)).toEqual(["t-edit", "t-bash"]);
+      const [fixes] = await driveAuthorTurn(world, FIXES_THEN_SIMPLIFY, ["fixes", "simplify"]);
+      expect(await readToolIds(world, fixes!)).toEqual(["t-edit", "t-bash"]);
     });
 
     it("simplify mostra a própria chamada da skill e as ações até o fim do turno", async () => {
       const world = await createWorld();
-      const { simplify } = await authorFixedThenSimplified(world);
-      const response = await world.read(world.owner, timelineUrl(world.authorCardId, simplify.id));
+      const [, simplify] = await driveAuthorTurn(world, FIXES_THEN_SIMPLIFY, ["fixes", "simplify"]);
+      const response = await world.read(world.owner, timelineUrl(world.authorCardId, simplify!.id));
       expect(response.json()).toEqual({
         items: [
           { kind: "tool", at: expect.any(Number), id: "t-skill", name: "Skill", input: { skill: "simplify" } },
@@ -310,12 +313,42 @@ describe("GET /api/cards/:id/work-steps/:stepId/timeline", () => {
     });
   });
 
-  it("janela já compactada volta 409 timeline_unavailable", async () => {
+  describe("eventos do mesmo pedaço do stdout, no mesmo milissegundo, ficam na etapa da posição deles", () => {
+    function freezeClock() {
+      const frozenAt = Date.now();
+      vi.spyOn(Date, "now").mockReturnValue(frozenAt);
+      onTestFinished(() => vi.mocked(Date.now).mockRestore());
+    }
+
+    it("a ação antes do simplify fica nas correções e a chamada do simplify fica no simplify", async () => {
+      const world = await createWorld();
+      freezeClock();
+      const [fixes, simplify] = await driveAuthorTurn(world, FIXES_THEN_SIMPLIFY, ["fixes", "simplify"]);
+      expect(await readToolIds(world, fixes!)).toEqual(["t-edit", "t-bash"]);
+      expect(await readToolIds(world, simplify!)).toEqual(["t-skill", "t-read"]);
+    });
+
+    it("a resposta ao revisor fica nas correções que ela fecha, e a ação seguinte não entra nelas", async () => {
+      const world = await createWorld();
+      freezeClock();
+      const respond = toolUse("t-respond", "mcp__vibehub__vibehub_review_respond");
+      const [fixes, simplify] = await driveAuthorTurn(world, [toolUse("t-edit", "Edit"), respond, SIMPLIFY_CALL, TURN_ENDED], ["fixes", "simplify"]);
+      expect(await readToolIds(world, fixes!)).toEqual(["t-edit", "t-respond"]);
+      expect(await readToolIds(world, simplify!)).toEqual(["t-skill"]);
+    });
+  });
+
+  it.each([
+    { opening: "sem ação de abertura, começo da janela", openedByToolUseId: undefined },
+    { opening: "ação de abertura", openedByToolUseId: "t-compactada" },
+  ])("janela já compactada ($opening fora do histórico) volta 409 timeline_unavailable", async ({ openedByToolUseId }) => {
     const world = await createWorld();
     const { appendHistory, historySettled } = await import("../services/sdk/history.js");
     void appendHistory(world.authorCardId, { type: "tool_use", id: "t-late", name: "Edit", input: {}, at: 15 });
     await historySettled(world.authorCardId);
-    const step = await world.saveStep({ cardId: world.authorCardId, flow: world.authorFlow, kind: "fixes", startedAt: 10, endedAt: 20 });
+    const step = await world.saveStep({
+      cardId: world.authorCardId, flow: world.authorFlow, kind: "fixes", startedAt: 10, endedAt: 20, ...(openedByToolUseId ? { openedByToolUseId } : {}),
+    });
     const response = await world.read(world.owner, timelineUrl(world.authorCardId, step.id));
     expect(response.statusCode).toBe(409);
     expect(response.json()).toEqual({ error: "timeline_unavailable" });

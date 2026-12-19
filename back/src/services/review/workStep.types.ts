@@ -18,6 +18,13 @@ export interface WorkStep {
   actions?: number;
   timelineId?: string;
   summary?: string;
+  openedByToolUseId?: string;
+  endedByToolUse?: WorkStepEndingToolUse;
+}
+
+export interface WorkStepEndingToolUse {
+  id: string;
+  inStep: boolean;
 }
 
 export type WorkStepStatus = "running" | "done" | "failed" | "interrupted";

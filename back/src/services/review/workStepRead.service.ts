@@ -62,22 +62,36 @@ export const workStepRead = {
 
   async readMainThread(step: WorkStep): Promise<WorkStepTimelineRead> {
     const { events } = await readHistoryTail(step.cardId, HISTORY_COMPACT_SIZE);
-    const oldestKept = events.find((event) => event.at !== undefined)?.at;
-    const windowKept = oldestKept !== undefined && oldestKept <= step.startedAt;
-    if (!windowKept) return { error: "timeline_unavailable" };
-    const nextStepOpenedAtEnd = step.endedAt !== undefined && await workStepRead.isCutByNextStep(step, step.endedAt);
-    const isInWindow = (at: number): boolean => {
-      if (at < step.startedAt) return false;
-      if (step.endedAt === undefined) return true;
-      return nextStepOpenedAtEnd ? at < step.endedAt : at <= step.endedAt;
-    };
-    const stepToolUses = events.filter((event): event is StampedToolUse => workStepRead.isMainThreadToolUse(event) && isInWindow(event.at));
+    const start = workStepRead.findWindowStart(events, step);
+    const end = start === undefined ? undefined : workStepRead.findWindowEnd(events, step, start);
+    if (start === undefined || end === undefined) return { error: "timeline_unavailable" };
+    const stepToolUses = events.slice(start, end).filter((event) => workStepRead.isMainThreadToolUse(event));
     return { items: stepToolUses.map((event) => ({ kind: "tool", at: event.at, id: event.id, name: event.name, input: event.input })) };
   },
 
-  async isCutByNextStep(step: WorkStep, endedAt: number): Promise<boolean> {
-    const flowSteps = step.flow.kind === "analysis" ? await workStepStore.listForAnalysis(step.cardId) : await workStepStore.listForReview(step.flow.reviewId);
-    return flowSteps.some((other) => other.cardId === step.cardId && other.id !== step.id && other.startedAt === endedAt);
+  findWindowStart(events: HistoryEvent[], step: WorkStep): number | undefined {
+    if (step.openedByToolUseId !== undefined) return workStepRead.findToolUse(events, step.openedByToolUseId, 0);
+    const oldestKept = events.find((event) => event.at !== undefined)?.at;
+    const windowKept = oldestKept !== undefined && oldestKept <= step.startedAt;
+    if (!windowKept) return undefined;
+    const firstInWindow = events.findIndex((event) => event.at !== undefined && event.at >= step.startedAt);
+    return firstInWindow === -1 ? events.length : firstInWindow;
+  },
+
+  findWindowEnd(events: HistoryEvent[], step: WorkStep, start: number): number | undefined {
+    if (step.endedByToolUse !== undefined) {
+      const ending = workStepRead.findToolUse(events, step.endedByToolUse.id, start);
+      return ending !== undefined && step.endedByToolUse.inStep ? ending + 1 : ending;
+    }
+    const endedAt = step.endedAt;
+    if (endedAt === undefined) return events.length;
+    const firstAfter = events.findIndex((event, index) => index >= start && event.at !== undefined && event.at > endedAt);
+    return firstAfter === -1 ? events.length : firstAfter;
+  },
+
+  findToolUse(events: HistoryEvent[], toolUseId: string, from: number): number | undefined {
+    const found = events.findIndex((event, index) => index >= from && event.type === "tool_use" && event.id === toolUseId);
+    return found === -1 ? undefined : found;
   },
 
   isMainThreadToolUse(event: HistoryEvent): event is StampedToolUse {
