@@ -21,7 +21,7 @@ import {
   isOpen, isReviewClosed, phaseAfterReviewerRound, reopensOnNewHead, IMPASSE_ROUNDS, type HeadMovedCause, type HeadMovedFrom,
   type AuthorAnswerStatus, type Finding, type FindingStatus, type IgnoredAnswer, type IgnoredAnswerReason, type Review, type ReviewEvent, type ReviewEventItem,
   type SubmittedFinding, readDistinctHubCardId, readReviewNewsSince, type ReviewNews,
-  type MergeGate, type MergeGateRetry,
+  type MergeGate, type MergeGateRetry, reviewModel,
 } from "./model.js";
 import { findActiveAnalysisCard } from "./analysisReport.js";
 import { INFLIGHT_OWNER, isInflightOwnerAlive } from "../sdk/inflight.js";
@@ -1056,12 +1056,10 @@ const answerableQuestion = (f: Finding): boolean => pendingQuestions([f]).length
 const acceptsAuthorAnswer = (finding: Finding, inFixingRound: boolean): boolean =>
   answerableSuggestion(finding) || answerableQuestion(finding) || (inFixingRound && actionableForAuthor(finding));
 
-const isInFixingRound = (review: Review): boolean => review.phase === "fixing" && review.lastRespondRound !== review.round;
-
 function readIgnoredReason(review: Review, finding: Finding | undefined, inFixingRound: boolean): IgnoredAnswerReason {
   if (!finding) return "unknown";
   if (inFixingRound || !actionableForAuthor(finding)) return "not_awaiting_author";
-  return isInFixingRound(review) ? "stale_round" : "outside_fixing_round";
+  return reviewModel.isInFixingRound(review) ? "stale_round" : "outside_fixing_round";
 }
 
 function readAwaitingReviewerIds(review: Review): Set<string> {
@@ -1075,7 +1073,7 @@ function readAwaitingReviewerIds(review: Review): Set<string> {
 
 export async function listStandingFindingsForAuthor(authorCardId: string, reviewId?: string) {
   const review = await authorReview(authorCardId, reviewId);
-  const inFixingRound = isInFixingRound(review);
+  const inFixingRound = reviewModel.isInFixingRound(review);
   const awaitingReviewerIds = readAwaitingReviewerIds(review);
   const standing = review.findings.filter((finding) => finding.severity !== "refuted" && isOpen(finding));
   return {
@@ -1134,7 +1132,7 @@ export async function submitAuthorResponse(
         "precisa de resposta nesta mesma chamada (fixed com o commit, ou wontfix com o motivo de não dar para fazer exatamente o que ela mostra)",
     );
   }
-  const fresh = (r: Review) => isInFixingRound(r) && payload.round === r.round;
+  const fresh = (r: Review) => reviewModel.isInFixingRound(r) && payload.round === r.round;
   // The improvement is the author's turn: a round that closed without answering it would leave it pending,
   // and the next phase would give the turn to the author again for the same improvement. Whoever answers the round answers them all.
   const skipped = fresh(review) ? pendingImprovements(review.findings).filter((f) => !answeredIds.has(f.id)).map((f) => f.id) : [];
