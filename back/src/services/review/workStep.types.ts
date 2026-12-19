@@ -1,3 +1,5 @@
+import type { CommandAgentTool } from "../sdk/protocol.js";
+
 export const WORK_STEP_KINDS = ["codeReview", "fixes", "simplify", "recheck", "delivery"] as const;
 export type WorkStepKind = (typeof WORK_STEP_KINDS)[number];
 
@@ -16,3 +18,7 @@ export interface WorkStep {
   timelineId?: string;
   summary?: string;
 }
+
+export type WorkStepStatus = "running" | "done" | "failed" | "interrupted";
+
+export type WorkStepView = WorkStep & { status: WorkStepStatus; currentTool?: CommandAgentTool };

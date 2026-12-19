@@ -407,6 +407,14 @@ export function hasDriverSession(cardId: string): boolean {
 }
 
 export const sdkManager = {
+  readRunningCommandAgent(cardId: string): RunningCommandAgentEvent | undefined {
+    return liveDriverSession(cardId)?.runningCommandAgent;
+  },
+
+  readLiveTranscriptDir(cardId: string): string | undefined {
+    return liveDriverSession(cardId)?.transcriptDir;
+  },
+
   restoreAccountLogin(cardId: string): boolean {
     const session = liveDriverSession(cardId);
     if (session?.turnAccessLoss === "login_failed") session.turnAccessLoss = null;
