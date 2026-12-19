@@ -152,6 +152,14 @@ describe("GET /api/cards/:id/review leva as etapas", () => {
     expect(step).toMatchObject({ kind: "codeReview", status: "interrupted" });
   });
 
+  it("etapa aberta que o acompanhamento ao vivo perdeu (deploy) volta interrompida mesmo com sessão viva", async () => {
+    const world = await createWorld();
+    await world.saveStep({ cardId: world.reviewerCardId, flow: world.reviewerFlow, kind: "codeReview", startedAt: 10, timelineId: HELPER_AGENT_ID });
+    await openDriverSession(world.reviewerCardId);
+    const [step] = (await world.read(world.owner, `/api/cards/${world.authorCardId}/review`)).json().steps;
+    expect(step).toMatchObject({ kind: "codeReview", status: "interrupted" });
+  });
+
   it("etapa fechada pela seguinte, sem resultado, volta interrompida e a falha fica falha", async () => {
     const world = await createWorld();
     await world.saveStep({ cardId: world.reviewerCardId, flow: world.reviewerFlow, kind: "codeReview", startedAt: 10, endedAt: 20, outcome: "failed" });

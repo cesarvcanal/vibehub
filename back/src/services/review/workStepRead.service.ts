@@ -20,7 +20,8 @@ export const workStepRead = {
 
   deriveStatus(step: WorkStep): WorkStepStatus {
     if (step.endedAt !== undefined) return step.outcome ?? "interrupted";
-    return hasDriverSession(step.cardId) ? "running" : "interrupted";
+    const trackedLive = workStepTracker.liveStep(step.cardId)?.stepId === step.id;
+    return trackedLive && hasDriverSession(step.cardId) ? "running" : "interrupted";
   },
 
   readLiveProgress(step: WorkStep): Pick<WorkStepView, "actions" | "currentTool"> {
