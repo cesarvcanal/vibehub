@@ -5,7 +5,7 @@ import { join } from "node:path";
 import type { DriverEvent } from "../sdk/protocol.js";
 import type { AgentTaskEvent } from "../sdk/toolResult.js";
 import type { AnalysisReport } from "./analysisModel.js";
-import type { Review } from "./model.js";
+import { buildReview } from "../../testkit/review.fixture.js";
 
 async function loadWorld() {
   vi.resetModules();
@@ -28,30 +28,6 @@ async function loadWorld() {
     for (const event of events) await workStepTracker.observeEvent(cardId, event);
   };
   return { reviews, analyses, workStepStore, workStepTracker, createAuthorCard, createReviewerCard, createAnalysisCard, observeAll };
-}
-
-function review(over: Partial<Review>): Review {
-  return {
-    id: "rev-1",
-    cardId: "card-autor",
-    projectId: "proj-1",
-    prNumber: 7,
-    prUrl: "https://github.com/acme/repo/pull/7",
-    prBranch: "card/login-ab12",
-    base: "dev",
-    reviewerUserId: "u-revisor",
-    authorUserId: "u-autor",
-    mergerUserId: "u-autor",
-    reviewerCardId: "card-revisor",
-    round: 1,
-    phase: "reviewing",
-    findings: [],
-    log: [],
-    nudges: 0,
-    createdAt: 1_000,
-    updatedAt: 1_000,
-    ...over,
-  };
 }
 
 const analysisReport = (cardId: string, over: Partial<AnalysisReport>): AnalysisReport => ({
@@ -127,8 +103,8 @@ describe("workStepTracker", () => {
   it("card do autor com dois PRs grava a etapa só na revisão em correção", async () => {
     const world = await loadWorld();
     const author = await world.createAuthorCard();
-    await world.reviews.insertReview(review({ id: "rev-fixing", cardId: author.id, prNumber: 7, phase: "fixing", round: 2, createdAt: 1_000 }));
-    await world.reviews.insertReview(review({ id: "rev-reviewing", cardId: author.id, prNumber: 8, phase: "reviewing", createdAt: 2_000 }));
+    await world.reviews.insertReview(buildReview({ id: "rev-fixing", cardId: author.id, prNumber: 7, phase: "fixing", round: 2, createdAt: 1_000 }));
+    await world.reviews.insertReview(buildReview({ id: "rev-reviewing", cardId: author.id, prNumber: 8, phase: "reviewing", createdAt: 2_000 }));
     await world.observeAll(author.id, [toolUse("t1", "Edit"), toolUse("t2", "mcp__vibehub__vibehub_review_respond")]);
     const steps = await world.workStepStore.listForReview("rev-fixing");
     expect(steps).toEqual([expect.objectContaining({ kind: "fixes", round: 2, flow: { kind: "review", reviewId: "rev-fixing", side: "author" }, outcome: "done", actions: 2 })]);
@@ -138,7 +114,7 @@ describe("workStepTracker", () => {
   it("card do autor sem revisão em correção não grava etapa", async () => {
     const world = await loadWorld();
     const author = await world.createAuthorCard();
-    await world.reviews.insertReview(review({ id: "rev-reviewing", cardId: author.id, phase: "reviewing" }));
+    await world.reviews.insertReview(buildReview({ id: "rev-reviewing", cardId: author.id, phase: "reviewing" }));
     await world.observeAll(author.id, [toolUse("t1", "Edit"), turnEnded]);
     expect(await world.workStepStore.openStep(author.id)).toBeUndefined();
     expect(await world.workStepStore.listForReview("rev-reviewing")).toEqual([]);
@@ -174,7 +150,7 @@ describe("workStepTracker", () => {
   it("card do autor que já respondeu a rodada em correção não abre correções", async () => {
     const world = await loadWorld();
     const author = await world.createAuthorCard();
-    await world.reviews.insertReview(review({ id: "rev-answered", cardId: author.id, phase: "fixing", round: 2, lastRespondRound: 2 }));
+    await world.reviews.insertReview(buildReview({ id: "rev-answered", cardId: author.id, phase: "fixing", round: 2, lastRespondRound: 2 }));
     await world.observeAll(author.id, [toolUse("t1", "Edit"), turnEnded]);
     expect(await world.workStepStore.listForReview("rev-answered")).toEqual([]);
   });
@@ -192,7 +168,7 @@ describe("workStepTracker", () => {
     const world = await loadWorld();
     const author = await world.createAuthorCard();
     const reviewer = await world.createReviewerCard(author.id);
-    await world.reviews.insertReview(review({ id: "rev-1", cardId: author.id, reviewerCardId: reviewer.id, round: 3 }));
+    await world.reviews.insertReview(buildReview({ id: "rev-1", cardId: author.id, reviewerCardId: reviewer.id, round: 3 }));
     await world.observeAll(reviewer.id, [codeReviewStarted, { ...codeReviewEnded, status: "stopped" }]);
     const steps = await world.workStepStore.listForReview("rev-1");
     expect(steps).toEqual([expect.objectContaining({ kind: "codeReview", round: 3, flow: { kind: "review", reviewId: "rev-1", side: "reviewer" }, outcome: "failed" })]);
