@@ -44,10 +44,10 @@ const viewedAt = new Map<string, number>();
 const codeReviewHelpers = new Map<string, { agentId: string; stepId: string }>();
 
 export const workStepTracker = {
-  observeEvent(cardId: string, event: ObservedEvent): Promise<void> {
+  observeEvent(cardId: string, event: ObservedEvent, observedAt: number): Promise<void> {
     if (!OBSERVED_EVENT_TYPES.has(event.type)) return Promise.resolve();
     const previous = cardQueues.get(cardId) ?? Promise.resolve();
-    const next = previous.catch(() => undefined).then(() => workStepTracker.applyEvent(cardId, event));
+    const next = previous.catch(() => undefined).then(() => workStepTracker.applyEvent(cardId, event, observedAt));
     cardQueues.set(cardId, next);
     return next;
   },
@@ -67,46 +67,46 @@ export const workStepTracker = {
     return viewedAt.get(cardId);
   },
 
-  async applyEvent(cardId: string, event: ObservedEvent): Promise<void> {
+  async applyEvent(cardId: string, event: ObservedEvent, observedAt: number): Promise<void> {
     const tracked = liveSteps.get(cardId);
     if (event.type === "command_agent") {
-      await workStepTracker.observeCommandAgent(cardId, event, tracked);
+      await workStepTracker.observeCommandAgent(cardId, event, tracked, observedAt);
       return;
     }
     if (event.type === "tool_use") {
-      await workStepTracker.observeToolUse(cardId, event, tracked);
+      await workStepTracker.observeToolUse(cardId, event, tracked, observedAt);
       return;
     }
     if (!tracked) return;
     const subagentEnded = event.type === "agent_task" && tracked.kind === "recheck" && event.toolUseId === tracked.timelineId && event.status !== "running";
     if (subagentEnded) {
-      await workStepTracker.endStep(cardId, tracked, event.status === "completed" ? "done" : "failed", tracked.actions);
+      await workStepTracker.endStep(cardId, tracked, event.status === "completed" ? "done" : "failed", tracked.actions, observedAt);
       return;
     }
     const closingToolAnswered = event.type === "tool_result" && tracked.closingToolUseId !== undefined && event.id === tracked.closingToolUseId;
     const turnEndedOnMainThread = event.type === "result" && workStepTracker.isMainThreadStep(tracked);
-    if (closingToolAnswered || turnEndedOnMainThread) await workStepTracker.endStep(cardId, tracked, "done", tracked.actions);
+    if (closingToolAnswered || turnEndedOnMainThread) await workStepTracker.endStep(cardId, tracked, "done", tracked.actions, observedAt);
   },
 
-  async observeCommandAgent(cardId: string, event: CommandAgentEvent, tracked: TrackedStep | undefined): Promise<void> {
+  async observeCommandAgent(cardId: string, event: CommandAgentEvent, tracked: TrackedStep | undefined, observedAt: number): Promise<void> {
     if (event.status === "running") {
       if (!event.description.startsWith(CODE_REVIEW_COMMAND)) return;
       const cardFlow = await workStepTracker.readCardFlow(cardId);
-      const started = cardFlow && await workStepTracker.startStep(cardId, "codeReview", { timelineId: event.agentId }, cardFlow);
+      const started = cardFlow && await workStepTracker.startStep(cardId, "codeReview", { timelineId: event.agentId }, cardFlow, observedAt);
       if (started) codeReviewHelpers.set(cardId, { agentId: event.agentId, stepId: started.stepId });
       return;
     }
     if (tracked?.kind === "codeReview" && tracked.timelineId === event.agentId) {
       const completed = event.status === "completed";
-      await workStepTracker.endStep(cardId, tracked, completed ? "done" : "failed", event.toolCount);
-      if (completed && tracked.flow.kind === "analysis") await workStepTracker.startStep(cardId, "fixes", {}, tracked);
+      await workStepTracker.endStep(cardId, tracked, completed ? "done" : "failed", event.toolCount, observedAt);
+      if (completed && tracked.flow.kind === "analysis") await workStepTracker.startStep(cardId, "fixes", {}, tracked, observedAt);
       return;
     }
     const helper = codeReviewHelpers.get(cardId);
     if (helper?.agentId === event.agentId && event.toolCount !== undefined) await workStepStore.setActions(helper.stepId, event.toolCount);
   },
 
-  async observeToolUse(cardId: string, event: ToolUseEvent, tracked: TrackedStep | undefined): Promise<void> {
+  async observeToolUse(cardId: string, event: ToolUseEvent, tracked: TrackedStep | undefined, observedAt: number): Promise<void> {
     if (event.parentToolUseId !== undefined) {
       const isCodeReviewHelperAction = codeReviewHelpers.get(cardId)?.agentId === event.parentToolUseId;
       if (tracked && !isCodeReviewHelperAction) tracked.actions += 1;
@@ -116,43 +116,43 @@ export const workStepTracker = {
     if (!cardFlow) return;
     const calledSkill = (event.input as { skill?: unknown } | null)?.skill;
     if (event.name === "Skill" && calledSkill === SIMPLIFY_SKILL) {
-      await workStepTracker.replaceStep(cardId, tracked, "simplify", {}, cardFlow);
+      await workStepTracker.replaceStep(cardId, tracked, "simplify", {}, cardFlow, observedAt);
       return;
     }
     const isAnalysis = cardFlow.flow.kind === "analysis";
     if (isAnalysis && event.name === DELIVER_TOOL) {
-      await workStepTracker.replaceStep(cardId, tracked, "delivery", { closingToolUseId: event.id }, cardFlow);
+      await workStepTracker.replaceStep(cardId, tracked, "delivery", { closingToolUseId: event.id }, cardFlow, observedAt);
       return;
     }
     if (isAnalysis && event.name === SUBAGENT_TOOL && await workStepTracker.simplifiedInRound(cardId, cardFlow.round)) {
-      await workStepTracker.replaceStep(cardId, tracked, "recheck", { timelineId: event.id }, cardFlow);
+      await workStepTracker.replaceStep(cardId, tracked, "recheck", { timelineId: event.id }, cardFlow, observedAt);
       return;
     }
     const isAuthorCard = cardFlow.flow.kind === "review" && cardFlow.flow.side === "author";
-    const current = tracked ?? (isAuthorCard ? await workStepTracker.startStep(cardId, "fixes", {}, cardFlow) : undefined);
+    const current = tracked ?? (isAuthorCard ? await workStepTracker.startStep(cardId, "fixes", {}, cardFlow, observedAt) : undefined);
     if (!current || !workStepTracker.isMainThreadStep(current)) return;
     current.actions += 1;
     current.currentTool = workStepTracker.summarizeTool(event);
-    if (event.name === REVIEW_RESPOND_TOOL && isAuthorCard) await workStepTracker.endStep(cardId, current, "done", current.actions);
+    if (event.name === REVIEW_RESPOND_TOOL && isAuthorCard) await workStepTracker.endStep(cardId, current, "done", current.actions, observedAt);
   },
 
-  async replaceStep(cardId: string, tracked: TrackedStep | undefined, kind: WorkStepKind, links: StepLinks, cardFlow: CardFlow): Promise<void> {
-    if (tracked) await workStepTracker.endStep(cardId, tracked, "done", tracked.actions);
-    await workStepTracker.startStep(cardId, kind, links, cardFlow);
+  async replaceStep(cardId: string, tracked: TrackedStep | undefined, kind: WorkStepKind, links: StepLinks, cardFlow: CardFlow, observedAt: number): Promise<void> {
+    if (tracked) await workStepTracker.endStep(cardId, tracked, "done", tracked.actions, observedAt);
+    await workStepTracker.startStep(cardId, kind, links, cardFlow, observedAt);
   },
 
-  async startStep(cardId: string, kind: WorkStepKind, links: StepLinks, cardFlow: CardFlow): Promise<TrackedStep> {
+  async startStep(cardId: string, kind: WorkStepKind, links: StepLinks, cardFlow: CardFlow, observedAt: number): Promise<TrackedStep> {
     const saved = await workStepStore.startStep({
-      cardId, flow: cardFlow.flow, round: cardFlow.round, kind, startedAt: Date.now(), ...(links.timelineId ? { timelineId: links.timelineId } : {}),
+      cardId, flow: cardFlow.flow, round: cardFlow.round, kind, startedAt: observedAt, ...(links.timelineId ? { timelineId: links.timelineId } : {}),
     });
     const tracked: TrackedStep = { stepId: saved.id, actions: 0, kind, flow: cardFlow.flow, round: cardFlow.round, ...links };
     liveSteps.set(cardId, tracked);
     return tracked;
   },
 
-  async endStep(cardId: string, tracked: TrackedStep, outcome: "done" | "failed", actions: number | undefined): Promise<void> {
+  async endStep(cardId: string, tracked: TrackedStep, outcome: "done" | "failed", actions: number | undefined, observedAt: number): Promise<void> {
     if (liveSteps.get(cardId) === tracked) liveSteps.delete(cardId);
-    await workStepStore.endStep(tracked.stepId, { outcome, endedAt: Date.now(), ...(actions !== undefined ? { actions } : {}) });
+    await workStepStore.endStep(tracked.stepId, { outcome, endedAt: observedAt, ...(actions !== undefined ? { actions } : {}) });
   },
 
   isMainThreadStep(tracked: TrackedStep): boolean {

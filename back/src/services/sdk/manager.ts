@@ -830,7 +830,8 @@ function applyDriverEvent(session: DriverSession, event: DriverEvent): void {
       session.commandAgentWatch?.stop();
     }
   }
-  void workStepTracker.observeEvent(session.cardId, event).catch((err: unknown) => {
+  const observedAt = Date.now();
+  void workStepTracker.observeEvent(session.cardId, event, observedAt).catch((err: unknown) => {
     logger.warn({ card: session.label, detail: (err as Error).message }, "could not record the review work step");
   });
   if (event.type === "background_tasks") {
@@ -1090,7 +1091,7 @@ function applyDriverEvent(session: DriverSession, event: DriverEvent): void {
   // History + mirror dedupe are MANAGER duties, not socket duties: they must keep happening while
   // no page is open — that is the whole point of the detach.
   noteDriverEventFor(session.cardId, event);
-  if (replayableHistoryEvent(event)) void appendHistory(session.cardId, { ...event, at: Date.now() });
+  if (replayableHistoryEvent(event)) void appendHistory(session.cardId, { ...event, at: observedAt });
   // What a person away from the board hears (services/events/cardEvents.ts): questions,
   // permissions and their outcome. A failure the panel is already retrying is not news yet — only
   // the one it gave up on is.

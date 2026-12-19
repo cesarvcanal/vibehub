@@ -1,3 +1,4 @@
+import type { AgentTimeline, TimelineItem } from "../sdk/detail.js";
 import type { CommandAgentTool } from "../sdk/protocol.js";
 
 export const WORK_STEP_KINDS = ["codeReview", "fixes", "simplify", "recheck", "delivery"] as const;
@@ -22,3 +23,8 @@ export interface WorkStep {
 export type WorkStepStatus = "running" | "done" | "failed" | "interrupted";
 
 export type WorkStepView = WorkStep & { status: WorkStepStatus; currentTool?: CommandAgentTool };
+
+export type WorkStepTimelineRead =
+  | { timeline: AgentTimeline }
+  | { items: TimelineItem[] }
+  | { error: "not_found" | "timeline_unavailable" | "probe_failed" };

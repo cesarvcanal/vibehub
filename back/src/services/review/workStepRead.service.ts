@@ -1,17 +1,12 @@
 import { logger } from "../../utils/logger.js";
-import { InvalidDetailIdError, readAgentTimeline, type AgentTimeline, type TimelineItem } from "../sdk/detail.js";
+import { InvalidDetailIdError, readAgentTimeline } from "../sdk/detail.js";
 import { HISTORY_COMPACT_SIZE, readHistoryTail, type HistoryEvent } from "../sdk/history.js";
 import { hasDriverSession, sdkManager } from "../sdk/manager.js";
 import type { ToolUseEvent } from "../sdk/protocol.js";
 import { getReview } from "./store.js";
 import { workStepStore } from "./workStep.store.js";
 import { workStepTracker } from "./workStepTracker.service.js";
-import type { WorkStep, WorkStepStatus, WorkStepView } from "./workStep.types.js";
-
-export type WorkStepTimelineRead =
-  | { timeline: AgentTimeline }
-  | { items: TimelineItem[] }
-  | { error: "not_found" | "timeline_unavailable" | "probe_failed" };
+import type { WorkStep, WorkStepStatus, WorkStepTimelineRead, WorkStepView } from "./workStep.types.js";
 
 type StampedToolUse = ToolUseEvent & { at: number };
 
@@ -24,8 +19,8 @@ export const workStepRead = {
   },
 
   deriveStatus(step: WorkStep): WorkStepStatus {
-    if (step.endedAt === undefined) return hasDriverSession(step.cardId) ? "running" : "interrupted";
-    return step.outcome ?? "interrupted";
+    if (step.endedAt !== undefined) return step.outcome ?? "interrupted";
+    return hasDriverSession(step.cardId) ? "running" : "interrupted";
   },
 
   readLiveProgress(step: WorkStep): Pick<WorkStepView, "actions" | "currentTool"> {
@@ -69,10 +64,19 @@ export const workStepRead = {
     const oldestKept = events.find((event) => event.at !== undefined)?.at;
     const windowKept = oldestKept !== undefined && oldestKept <= step.startedAt;
     if (!windowKept) return { error: "timeline_unavailable" };
-    const windowEnd = step.endedAt ?? Number.POSITIVE_INFINITY;
-    const stepToolUses = events.filter((event): event is StampedToolUse =>
-      workStepRead.isMainThreadToolUse(event) && event.at >= step.startedAt && event.at <= windowEnd);
+    const nextStepOpenedAtEnd = step.endedAt !== undefined && await workStepRead.isCutByNextStep(step, step.endedAt);
+    const isInWindow = (at: number): boolean => {
+      if (at < step.startedAt) return false;
+      if (step.endedAt === undefined) return true;
+      return nextStepOpenedAtEnd ? at < step.endedAt : at <= step.endedAt;
+    };
+    const stepToolUses = events.filter((event): event is StampedToolUse => workStepRead.isMainThreadToolUse(event) && isInWindow(event.at));
     return { items: stepToolUses.map((event) => ({ kind: "tool", at: event.at, id: event.id, name: event.name, input: event.input })) };
+  },
+
+  async isCutByNextStep(step: WorkStep, endedAt: number): Promise<boolean> {
+    const flowSteps = step.flow.kind === "analysis" ? await workStepStore.listForAnalysis(step.cardId) : await workStepStore.listForReview(step.flow.reviewId);
+    return flowSteps.some((other) => other.cardId === step.cardId && other.id !== step.id && other.startedAt === endedAt);
   },
 
   isMainThreadToolUse(event: HistoryEvent): event is StampedToolUse {

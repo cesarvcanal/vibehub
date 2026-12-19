@@ -25,7 +25,7 @@ async function loadWorld() {
     await registry.createCard({ projectId: project.id, title: "Revisão: Login" }, {}, { reviewOf: authorCardId });
   const createAnalysisCard = async () => await registry.createCard({ projectId: project.id, title: "Análise: PR 7" }, {}, { pushBranch: "feat/pr-7" });
   const observeAll = async (cardId: string, events: Array<DriverEvent | AgentTaskEvent>) => {
-    for (const event of events) await workStepTracker.observeEvent(cardId, event);
+    for (const event of events) await workStepTracker.observeEvent(cardId, event, Date.now());
   };
   return { reviews, analyses, workStepStore, workStepTracker, createAuthorCard, createReviewerCard, createAnalysisCard, observeAll };
 }
