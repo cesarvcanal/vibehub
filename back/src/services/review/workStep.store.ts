@@ -38,6 +38,14 @@ export const workStepStore = {
     });
   },
 
+  async setActions(stepId: string, actions: number): Promise<void> {
+    await store.mutate((doc) => {
+      const found = doc.steps.find((saved) => saved.id === stepId);
+      if (!found) throw new Error(`etapa não encontrada: ${stepId}`);
+      found.actions = actions;
+    });
+  },
+
   async setSummary(cardId: string, kind: WorkStepKind, summary: string): Promise<WorkStep> {
     return await store.mutate((doc) => {
       const latest = doc.steps.findLast((saved) => saved.cardId === cardId && saved.kind === kind);

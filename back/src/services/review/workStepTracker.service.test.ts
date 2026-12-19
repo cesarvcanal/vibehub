@@ -156,8 +156,27 @@ describe("workStepTracker", () => {
   it("ações do ajudante do /code-review que chegam depois do fim não contam na etapa seguinte", async () => {
     const world = await loadWorld();
     const card = await world.createAnalysisCard();
-    await world.observeAll(card.id, [codeReviewStarted, codeReviewEnded, toolUse("h1", "Read", {}, "forked-command-code-review"), toolUse("h2", "Grep", {}, "forked-command-code-review")]);
+    await world.observeAll(card.id, [codeReviewStarted, codeReviewEnded, toolUse("h1", "Read", {}, "helper-1"), toolUse("h2", "Grep", {}, "helper-1")]);
     expect(world.workStepTracker.liveStep(card.id)?.actions).toBe(0);
+  });
+
+  it("o fim contado do ajudante, que chega antes do fim do turno, grava as ações do code review", async () => {
+    const world = await loadWorld();
+    const card = await world.createAnalysisCard();
+    await world.observeAll(card.id, [
+      codeReviewStarted, codeReviewEnded, toolUse("h1", "Read", {}, "helper-1"), toolUse("h2", "Grep", {}, "helper-1"),
+      { ...codeReviewEnded, toolCount: 2 }, turnEnded,
+    ]);
+    const steps = await world.workStepStore.listForAnalysis(card.id);
+    expect(steps.map((step) => [step.kind, step.outcome, step.actions])).toEqual([["codeReview", "done", 2], ["fixes", "done", 0]]);
+  });
+
+  it("card do autor que já respondeu a rodada em correção não abre correções", async () => {
+    const world = await loadWorld();
+    const author = await world.createAuthorCard();
+    await world.reviews.insertReview(review({ id: "rev-answered", cardId: author.id, phase: "fixing", round: 2, lastRespondRound: 2 }));
+    await world.observeAll(author.id, [toolUse("t1", "Edit"), turnEnded]);
+    expect(await world.workStepStore.listForReview("rev-answered")).toEqual([]);
   });
 
   it("fim do turno fecha o simplify", async () => {

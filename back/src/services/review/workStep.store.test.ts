@@ -99,4 +99,18 @@ describe("workStepStore", () => {
     expect(ended).toMatchObject({ outcome: "failed", endedAt: 500 });
     expect(ended).not.toHaveProperty("actions");
   });
+
+  it("ações contadas depois do fim entram na etapa sem mudar o resultado nem o instante", async () => {
+    const store = await loadStore();
+    const step = await store.startStep(reviewerStep());
+    await store.endStep(step.id, { outcome: "done", endedAt: 500 });
+    await store.setActions(step.id, 9);
+    const [ended] = await store.listForReview("r1");
+    expect(ended).toMatchObject({ outcome: "done", endedAt: 500, actions: 9 });
+  });
+
+  it("ações de etapa que não existe são recusadas", async () => {
+    const store = await loadStore();
+    await expect(store.setActions("nenhuma", 1)).rejects.toThrow("etapa não encontrada: nenhuma");
+  });
 });
