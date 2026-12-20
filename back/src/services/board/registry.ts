@@ -4,6 +4,9 @@ import { dataPath } from "../../config/env.js";
 import { logger } from "../../utils/logger.js";
 import { allocateBrowserSlot, cardBrowserSlot, isBrowserSlotPort, rememberBrowserSlot, SLOT_SPACE } from "../browser/ports.js";
 import { UUID_RE } from "./cardId.js";
+import { cardOwnerService } from "./cardOwner.service.js";
+import { listUsers } from "../../auth/users.js";
+import { PROVENANCE_DIR } from "../chat/provenance.js";
 import { backupChainOf, nextBackupAccount, type ExhaustedAccount } from "../accounts/backupChain.js";
 import { DEFAULT_ACCOUNT_SLUG } from "../accounts/profiles.js";
 import { markWaitsReady, parseCardWait, type CardWait, type WaitFailure } from "./cardWait.js";
@@ -410,7 +413,7 @@ export interface Card {
    * account can never be borrowed. Absent = only the current actor (cards before this field).
    */
   participantUserIds?: string[];
-  ownerUserId: string | null;
+  ownerUserId?: string;
   /** Where the pending restart came from — a label for the badge only: "brain" | "mcp" | "config". */
   restartReason?: RestartReason;
   /**
@@ -755,13 +758,13 @@ const store = new JsonStore<BoardDoc>(
     config: {}, accounts: [], projects: [], cards: [], mcps: [], mcpDrops: [], browserSlotHolds: [],
     githubConnections: [], shares: [],
   }),
-  (raw) => {
+  async (raw) => {
     const doc = raw as Partial<BoardDoc> | null;
     return {
       config: doc?.config && typeof doc.config === "object" ? doc.config : {},
       accounts: Array.isArray(doc?.accounts) ? doc.accounts : [],
       projects: Array.isArray(doc?.projects) ? doc.projects : [],
-      cards: cardRegistry.assignLegacyCardOwners(
+      cards: await cardRegistry.assignLegacyCardOwners(
         assignBrowserSlots(readCardWaits(readReviewFields(readModelPins(Array.isArray(doc?.cards) ? doc.cards : [])))),
       ),
       mcps: Array.isArray(doc?.mcps) ? doc.mcps : [],
@@ -1775,7 +1778,7 @@ interface ServerCardInit {
   /** Makes this an ANALYSIS card that pushes to that branch (see `Card.pushBranch`). */
   pushBranch?: string;
   actorUserId?: string;
-  ownerUserId?: string | null;
+  ownerUserId?: string;
 }
 
 /**
@@ -1806,7 +1809,6 @@ export async function createCard(input: CreateCardInput, fields: UpdateCardInput
       worktreeSlug: worktreeSlugFor(title, id),
       status: null,
       browserSlot,
-      ownerUserId: server.ownerUserId ?? null,
       createdAt: now,
       updatedAt: now,
     };
@@ -1823,6 +1825,7 @@ export async function createCard(input: CreateCardInput, fields: UpdateCardInput
       card.reviewOf = author.id;
     }
     if (server.pushBranch !== undefined) card.pushBranch = assertBranchName(server.pushBranch);
+    if (server.ownerUserId !== undefined) card.ownerUserId = server.ownerUserId;
     if (server.actorUserId !== undefined) {
       card.actorUserId = server.actorUserId;
       card.actorAt = now;
@@ -2029,12 +2032,14 @@ export function openAnalysisCards(cards: Card[], prUrl: string): Card[] {
 }
 
 export const cardRegistry = {
-  assignLegacyCardOwners(cards: Card[]): Card[] {
-    const cardsFromBeforeOwners = cards.filter((card) => typeof card.ownerUserId !== "string" && card.ownerUserId !== null);
-    for (const card of cardsFromBeforeOwners) {
-      card.ownerUserId = card.participantUserIds?.[0] ?? card.actorUserId ?? null;
-    }
-    return cards;
+  async assignLegacyCardOwners(cards: Card[]): Promise<Card[]> {
+    if (!cards.some((card) => cardOwnerService.lacksOwner(card))) return cards;
+    const resolutions = await cardOwnerService.resolveOwners(cards, await listUsers(), dataPath(PROVENANCE_DIR));
+    const ownerByCardId = new Map(resolutions.map((resolution) => [resolution.cardId, resolution.ownerUserId]));
+    return cards.map((card) => {
+      const ownerUserId = ownerByCardId.get(card.id);
+      return ownerUserId === undefined ? card : { ...card, ownerUserId };
+    });
   },
 
   isAnalysisOrReviewerCard(card: Pick<Card, "pushBranch" | "reviewOf">): boolean {
@@ -2117,6 +2122,7 @@ export async function stampCardActor(
     card.participantUserIds = known.includes(user) ? known : [...known, user];
     card.actorUserId = user;
     card.actorAt = Date.now();
+    if (cardOwnerService.lacksOwner(card)) card.ownerUserId = user;
     return { changed: true, card: { ...card } };
   });
 }
