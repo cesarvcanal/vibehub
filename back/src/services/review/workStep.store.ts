@@ -65,6 +65,15 @@ export const workStepStore = {
     return structuredClone(steps.sort((a, b) => a.startedAt - b.startedAt));
   },
 
+  async deleteForCard(cardId: string): Promise<number> {
+    return await store.mutate((doc) => {
+      const kept = doc.steps.filter((saved) => saved.cardId !== cardId);
+      const deleted = doc.steps.length - kept.length;
+      doc.steps = kept;
+      return deleted;
+    });
+  },
+
   async readStep(stepId: string): Promise<WorkStep | undefined> {
     const found = (await store.load()).steps.find((saved) => saved.id === stepId);
     return found && structuredClone(found);

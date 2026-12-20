@@ -47,7 +47,7 @@ const cleanupSubagent = (id: string) => toolUse(id, "Agent", { description: "Reu
 const recheckSubagent = (id: string) => toolUse(id, "Agent", { description: RECHECK_SUBAGENT_DESCRIPTION, prompt: "p", subagent_type: "code-reviewer" });
 const turnEnded: DriverEvent = { type: "result", isError: false };
 const agentTaskEnded = (toolUseId: string): AgentTaskEvent => ({ type: "agent_task", toolUseId, taskId: `task-${toolUseId}`, status: "completed" });
-const toolResult = (id: string) => ({ type: "tool_result", id, toolResult: {} }) as unknown as DriverEvent;
+const toolResult = (id: string): DriverEvent => ({ type: "tool_result", id, text: "ok" });
 
 describe("workStepTracker", () => {
   it.each<[string, Array<DriverEvent | AgentTaskEvent>, string[], Array<number | undefined>]>([

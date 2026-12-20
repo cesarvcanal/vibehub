@@ -81,6 +81,13 @@ export const workStepTracker = {
     return next;
   },
 
+  forgetCard(cardId: string): void {
+    liveSteps.delete(cardId);
+    authorFixingRounds.delete(cardId);
+    cardQueues.delete(cardId);
+    codeReviewHelpers.delete(cardId);
+  },
+
   liveStep(cardId: string): LiveWorkStep | undefined {
     const tracked = liveSteps.get(cardId);
     if (!tracked) return undefined;

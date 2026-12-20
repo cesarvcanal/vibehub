@@ -32,6 +32,8 @@ import { forgetCardActor } from "./actor.js";
 import { CARD_ID_RE } from "./cardId.js";
 import { CARD_TMP_ROOT } from "./cardTmp.js";
 import { closeReviewsOfRemovedCard } from "../review/orchestrator.js";
+import { workStepStore } from "../review/workStep.store.js";
+import { workStepTracker } from "../review/workStepTracker.service.js";
 import { purgeMarkService } from "./purgeMark.service.js";
 
 /**
@@ -212,6 +214,11 @@ async function eraseEverything(card: Card, steps: PurgeStep[], by?: string, proj
   });
   await step(steps, "context", async () => {
     await removeLastContext(card.id);
+  });
+  await step(steps, "work-steps", async () => {
+    workStepTracker.forgetCard(card.id);
+    const deleted = await workStepStore.deleteForCard(card.id);
+    return deleted ? `${deleted} work step(s)` : undefined;
   });
   await step(steps, "outbox", async () => {
     const dropped = await purgeCardQueue(card.id);

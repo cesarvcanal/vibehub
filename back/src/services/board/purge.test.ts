@@ -170,6 +170,24 @@ describe("purgeCard — the card and everything that belonged to it", () => {
     expect(await dataFiles(lastContext.SDK_CONTEXT_DIR)).toEqual([]);
   });
 
+  it("apaga as etapas da aba Agentes do card e esquece a etapa viva dele; as de outro card ficam", async () => {
+    const { project, card } = await seed();
+    const other = await reg.createCard({ projectId: project.id, title: "Outro card" });
+    const { workStepStore } = await import("../review/workStep.store.js");
+    const { workStepTracker } = await import("../review/workStepTracker.service.js");
+    await workStepTracker.setAuthorFixingRound(card.id, { id: "rev-1", round: 1 });
+    await workStepTracker.observeEvent(card.id, { type: "tool_use", id: "t-edit", name: "Edit", input: {} }, 10);
+    await workStepStore.startStep({ cardId: other.id, flow: { kind: "review", reviewId: "rev-1", side: "reviewer" }, round: 1, kind: "codeReview", startedAt: 5 });
+
+    const report = await purge.purgeCard(card.id, "cesar");
+
+    expect(report?.steps).toContainEqual(expect.objectContaining({ name: "work-steps", ok: true }));
+    expect((await workStepStore.listForReview("rev-1")).map((step) => step.cardId)).toEqual([other.id]);
+    expect(workStepTracker.liveStep(card.id)).toBeUndefined();
+    await workStepTracker.observeEvent(card.id, { type: "tool_use", id: "t-late", name: "Edit", input: {} }, 20);
+    expect((await workStepStore.listForReview("rev-1")).map((step) => step.cardId)).toEqual([other.id]);
+  });
+
   it("kills every process of the card and erases its files in the runner", async () => {
     const { card, project } = await seed();
     const cwd = ws.cardWorkPaths(project, card).cwd;
