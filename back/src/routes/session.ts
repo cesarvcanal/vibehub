@@ -6,7 +6,7 @@ import type { FastifyInstance } from "fastify";
 import { WebSocket } from "ws";
 import { requestUser, requireOwner, sessionUserId } from "../auth/session.js";
 import { recordCardActor, isCardActor } from "../services/board/actor.js";
-import { requireCardAccess, requireCardWork, requestCardLevel } from "../auth/access.js";
+import { requireCardAccess, requireCardOwner, requireCardWork, requestCardLevel } from "../auth/access.js";
 import * as registry from "../services/board/registry.js";
 import * as workspace from "../services/board/workspace.js";
 import * as browser from "../services/browser/browser.js";
@@ -301,7 +301,7 @@ export async function sessionRoutes(app: FastifyInstance): Promise<void> {
    * reached must never make a card undeletable — and whatever survived is collected by the orphan
    * sweep. The UI says so instead of claiming a clean deletion.
    */
-  app.delete<{ Params: { id: string } }>("/api/cards/:id", { preHandler: requireOwner }, async (req, reply) => {
+  app.delete<{ Params: { id: string } }>("/api/cards/:id", { preHandler: requireCardOwner }, async (req, reply) => {
     const by = (await sessionUserId(req)) ?? undefined;
     const report = await purgeCard(req.params.id, by);
     if (!report) return await reply.code(404).send({ error: "card not found" });
