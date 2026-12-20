@@ -732,6 +732,18 @@ describe("rodada do revisor", () => {
     expect(after.log.some((e) => e.who === "reviewer" && e.text.includes("o token vaza no log"))).toBe(true);
   });
 
+  it("a lista entregue ao autor põe o card dele na rodada em correção, e a ação seguinte vira a linha de correções dela", async () => {
+    const o = await load();
+    const { author, review } = await started(o);
+    await o.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [BLOCKER], headSha: SHA1, summary: "r1" });
+    const { workStepTracker } = await import("./workStepTracker.service.js");
+    const { workStepStore } = await import("./workStep.store.js");
+    await workStepTracker.observeEvent(author.id, { type: "tool_use", id: "t-edit", name: "Edit", input: {} }, Date.now());
+    expect(await workStepStore.listForReview(review.id)).toEqual([
+      expect.objectContaining({ kind: "fixes", round: 1, cardId: author.id, flow: { kind: "review", reviewId: review.id, side: "author" } }),
+    ]);
+  });
+
   it("achado novo guarda o commit revisado em que nasceu; o que já existia mantém o seu", async () => {
     const o = await load();
     const { author, review } = await started(o);

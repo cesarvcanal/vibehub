@@ -113,24 +113,71 @@ describe("workStepTracker", () => {
     expect(step).toMatchObject({ kind: "codeReview", round: expectedRound, flow: { kind: "analysis" }, timelineId: "helper-1" });
   });
 
-  it("card do autor com dois PRs grava a etapa só na revisão em correção", async () => {
+  it("card do autor grava as correções na revisão em correção que o orquestrador entregou a ele", async () => {
     const world = await loadWorld();
     const author = await world.createAuthorCard();
-    await world.reviews.insertReview(buildReview({ id: "rev-fixing", cardId: author.id, prNumber: 7, phase: "fixing", round: 2, createdAt: 1_000 }));
-    await world.reviews.insertReview(buildReview({ id: "rev-reviewing", cardId: author.id, prNumber: 8, phase: "reviewing", createdAt: 2_000 }));
+    await world.workStepTracker.setAuthorFixingRound(author.id, { id: "rev-fixing", round: 2 });
     await world.observeAll(author.id, [toolUse("t1", "Edit"), toolUse("t2", "mcp__vibehub__vibehub_review_respond")]);
     const steps = await world.workStepStore.listForReview("rev-fixing");
     expect(steps).toEqual([expect.objectContaining({ kind: "fixes", round: 2, flow: { kind: "review", reviewId: "rev-fixing", side: "author" }, outcome: "done", actions: 2 })]);
-    expect(await world.workStepStore.listForReview("rev-reviewing")).toEqual([]);
   });
 
-  it("card do autor sem revisão em correção não grava etapa", async () => {
+  it("card do autor que o orquestrador não pôs em correção não grava etapa", async () => {
     const world = await loadWorld();
     const author = await world.createAuthorCard();
-    await world.reviews.insertReview(buildReview({ id: "rev-reviewing", cardId: author.id, phase: "reviewing" }));
+    await world.reviews.insertReview(buildReview({ id: "rev-fixing", cardId: author.id, phase: "fixing", round: 2 }));
     await world.observeAll(author.id, [toolUse("t1", "Edit"), turnEnded]);
-    expect(await world.workStepStore.openStep(author.id)).toBeUndefined();
-    expect(await world.workStepStore.listForReview("rev-reviewing")).toEqual([]);
+    expect(await world.workStepStore.listForReview("rev-fixing")).toEqual([]);
+    expect(world.workStepTracker.liveStep(author.id)).toBeUndefined();
+  });
+
+  it("ação comum de card sem etapa aberta não relê as revisões nem a análise", async () => {
+    const world = await loadWorld();
+    const author = await world.createAuthorCard();
+    const analysis = await world.createAnalysisCard();
+    const reviewReads = vi.spyOn(world.reviews.reviewStore, "findNewestReviewRef");
+    const analysisReads = vi.spyOn(world.analyses.analysisStore, "readAnalysisWith");
+    await world.observeAll(author.id, [toolUse("t1", "Read"), toolUse("t2", "Edit"), cleanupSubagent("t3")]);
+    await world.observeAll(analysis.id, [toolUse("t4", "Read"), toolUse("t5", "Edit"), cleanupSubagent("t6")]);
+    expect(reviewReads).not.toHaveBeenCalled();
+    expect(analysisReads).not.toHaveBeenCalled();
+  });
+
+  it("turno novo do autor na mesma rodada sem resposta continua a mesma linha de correções, que só a resposta fecha", async () => {
+    const world = await loadWorld();
+    const author = await world.createAuthorCard();
+    await world.workStepTracker.setAuthorFixingRound(author.id, { id: "rev-fixing", round: 2 });
+    await world.observeAll(author.id, [toolUse("t1", "Edit"), turnEnded]);
+    await world.workStepTracker.setAuthorFixingRound(author.id, { id: "rev-fixing", round: 2 });
+    await world.observeAll(author.id, [toolUse("t2", "Edit"), turnEnded]);
+    const [onlyStep, ...otherSteps] = await world.workStepStore.listForReview("rev-fixing");
+    expect(otherSteps).toEqual([]);
+    expect(onlyStep?.kind).toBe("fixes");
+    expect(onlyStep?.endedAt).toBeUndefined();
+    expect(world.workStepTracker.liveStep(author.id)).toMatchObject({ stepId: onlyStep!.id, actions: 2 });
+    await world.observeAll(author.id, [toolUse("t3", "mcp__vibehub__vibehub_review_respond")]);
+    expect(await world.workStepStore.listForReview("rev-fixing")).toEqual([expect.objectContaining({ kind: "fixes", outcome: "done", actions: 3 })]);
+  });
+
+  it("depois da resposta ao revisor, ação do autor não abre outra linha de correções", async () => {
+    const world = await loadWorld();
+    const author = await world.createAuthorCard();
+    await world.workStepTracker.setAuthorFixingRound(author.id, { id: "rev-fixing", round: 2 });
+    await world.observeAll(author.id, [toolUse("t1", "Edit"), toolUse("t2", "mcp__vibehub__vibehub_review_respond"), toolUse("t3", "Bash")]);
+    expect(await world.workStepStore.listForReview("rev-fixing")).toEqual([expect.objectContaining({ kind: "fixes", actions: 2 })]);
+    expect(world.workStepTracker.liveStep(author.id)).toBeUndefined();
+  });
+
+  it("rodada nova entregue ao autor larga a linha viva da rodada anterior", async () => {
+    const world = await loadWorld();
+    const author = await world.createAuthorCard();
+    await world.workStepTracker.setAuthorFixingRound(author.id, { id: "rev-fixing", round: 1 });
+    await world.observeAll(author.id, [toolUse("t1", "Edit"), turnEnded]);
+    await world.workStepTracker.setAuthorFixingRound(author.id, { id: "rev-fixing", round: 2 });
+    await world.observeAll(author.id, [toolUse("t2", "Edit")]);
+    const steps = await world.workStepStore.listForReview("rev-fixing");
+    expect(steps.map((step) => [step.round, step.actions])).toEqual([[1, undefined], [2, undefined]]);
+    expect(world.workStepTracker.liveStep(author.id)).toEqual({ stepId: steps[1]!.id, actions: 1, currentTool: { name: "Edit", input: {} } });
   });
 
   it("skill chamada por subagente não abre etapa", async () => {
@@ -158,14 +205,6 @@ describe("workStepTracker", () => {
     ]);
     const steps = await world.workStepStore.listForAnalysis(card.id);
     expect(steps.map((step) => [step.kind, step.outcome, step.actions])).toEqual([["codeReview", "done", 2], ["fixes", "done", 0]]);
-  });
-
-  it("card do autor que já respondeu a rodada em correção não abre correções", async () => {
-    const world = await loadWorld();
-    const author = await world.createAuthorCard();
-    await world.reviews.insertReview(buildReview({ id: "rev-answered", cardId: author.id, phase: "fixing", round: 2, lastRespondRound: 2 }));
-    await world.observeAll(author.id, [toolUse("t1", "Edit"), turnEnded]);
-    expect(await world.workStepStore.listForReview("rev-answered")).toEqual([]);
   });
 
   it("fim do turno fecha o simplify", async () => {

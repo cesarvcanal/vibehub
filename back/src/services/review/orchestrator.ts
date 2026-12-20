@@ -24,6 +24,7 @@ import {
   type MergeGate, type MergeGateRetry, reviewModel,
 } from "./model.js";
 import { findActiveAnalysisCard } from "./analysisReport.js";
+import { workStepTracker } from "./workStepTracker.service.js";
 import { INFLIGHT_OWNER, isInflightOwnerAlive } from "../sdk/inflight.js";
 import {
   activeReviewForPr, getReview, insertReview, listOpenReviews, listReviewsForCards, listReviewsWaitingUsageLimit, mutateReview, reviewByReviewerCard,
@@ -343,6 +344,7 @@ async function relayReview(
   }
   try {
     if (side === "author" && opts.unpause) await unpauseAuthor(r);
+    if (side === "author" && reviewModel.isInFixingRound(r)) await workStepTracker.setAuthorFixingRound(r.cardId, r);
     await sendToTerminal(cardId, text, {
       by: `review:${r.id}`,
       origin: REVIEW_ORIGIN,

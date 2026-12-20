@@ -4,7 +4,7 @@ import type { CommandAgentEvent, CommandAgentTool, DriverEvent, ToolUseEvent } f
 import type { AgentTaskEvent } from "../sdk/toolResult.js";
 import { reportRound, type AnalysisReport } from "./analysisModel.js";
 import { analysisStore } from "./analysisStore.js";
-import { reviewModel } from "./model.js";
+import type { Review } from "./model.js";
 import { reviewStore } from "./store.js";
 import { workStepStore } from "./workStep.store.js";
 import { RECHECK_SUBAGENT_DESCRIPTION } from "./workStep.constant.js";
@@ -41,6 +41,7 @@ const REVIEW_RESPOND_TOOL = "mcp__vibehub__vibehub_review_respond";
 const OBSERVED_EVENT_TYPES = new Set(["command_agent", "tool_use", "agent_task", "tool_result", "result"]);
 
 const liveSteps = new Map<string, TrackedStep>();
+const authorFixingRounds = new Map<string, CardFlow>();
 const cardQueues = new Map<string, Promise<void>>();
 const viewedAt = new Map<string, number>();
 const codeReviewHelpers = new Map<string, { agentId: string; stepId: string }>();
@@ -48,8 +49,21 @@ const codeReviewHelpers = new Map<string, { agentId: string; stepId: string }>()
 export const workStepTracker = {
   observeEvent(cardId: string, event: ObservedEvent, observedAt: number): Promise<void> {
     if (!OBSERVED_EVENT_TYPES.has(event.type)) return Promise.resolve();
+    return workStepTracker.enqueue(cardId, () => workStepTracker.applyEvent(cardId, event, observedAt));
+  },
+
+  setAuthorFixingRound(cardId: string, review: Pick<Review, "id" | "round">): Promise<void> {
+    return workStepTracker.enqueue(cardId, async () => {
+      const tracked = liveSteps.get(cardId);
+      const trackedInOtherRound = tracked !== undefined && !(tracked.flow.kind === "review" && tracked.flow.reviewId === review.id && tracked.round === review.round);
+      if (trackedInOtherRound) liveSteps.delete(cardId);
+      authorFixingRounds.set(cardId, { flow: { kind: "review", reviewId: review.id, side: "author" }, round: review.round });
+    });
+  },
+
+  enqueue(cardId: string, run: () => Promise<void>): Promise<void> {
     const previous = cardQueues.get(cardId) ?? Promise.resolve();
-    const next = previous.catch(() => undefined).then(() => workStepTracker.applyEvent(cardId, event, observedAt));
+    const next = previous.catch(() => undefined).then(run);
     cardQueues.set(cardId, next);
     return next;
   },
@@ -86,7 +100,7 @@ export const workStepTracker = {
       return;
     }
     const closingToolAnswered = event.type === "tool_result" && tracked.closingToolUseId !== undefined && event.id === tracked.closingToolUseId;
-    const turnEndedOnMainThread = event.type === "result" && workStepTracker.isMainThreadStep(tracked);
+    const turnEndedOnMainThread = event.type === "result" && workStepTracker.isMainThreadStep(tracked) && !workStepTracker.isAuthorStep(tracked);
     if (closingToolAnswered || turnEndedOnMainThread) await workStepTracker.endStep(cardId, tracked, "done", tracked.actions, observedAt);
   },
 
@@ -114,34 +128,35 @@ export const workStepTracker = {
       if (tracked && !isCodeReviewHelperAction) tracked.actions += 1;
       return;
     }
-    const cardFlow = tracked ?? await workStepTracker.readCardFlow(cardId);
-    if (!cardFlow) return;
     const toolInput = event.input as { skill?: unknown; description?: unknown } | null;
-    const calledSkill = toolInput?.skill;
-    if (event.name === "Skill" && calledSkill === SIMPLIFY_SKILL) {
-      await workStepTracker.replaceStep(cardId, tracked, "simplify", { openedByToolUseId: event.id }, cardFlow, observedAt);
+    const isSimplify = event.name === "Skill" && toolInput?.skill === SIMPLIFY_SKILL;
+    const isAnalysisStepOpening = event.name === DELIVER_TOOL || (event.name === SUBAGENT_TOOL && toolInput?.description === RECHECK_SUBAGENT_DESCRIPTION);
+    const cardFlow = tracked ?? authorFixingRounds.get(cardId) ?? (isSimplify || isAnalysisStepOpening ? await workStepTracker.readCardFlow(cardId) : undefined);
+    if (!cardFlow) return;
+    if (isSimplify) {
+      await workStepTracker.replaceStep(cardId, tracked, "simplify", { openedByToolUseId: event.id }, event.id, cardFlow, observedAt);
       return;
     }
-    const isAnalysis = cardFlow.flow.kind === "analysis";
-    if (isAnalysis && event.name === DELIVER_TOOL) {
-      await workStepTracker.replaceStep(cardId, tracked, "delivery", { closingToolUseId: event.id, openedByToolUseId: event.id }, cardFlow, observedAt);
+    if (cardFlow.flow.kind === "analysis" && isAnalysisStepOpening) {
+      const links = event.name === DELIVER_TOOL ? { closingToolUseId: event.id, openedByToolUseId: event.id } : { timelineId: event.id };
+      await workStepTracker.replaceStep(cardId, tracked, event.name === DELIVER_TOOL ? "delivery" : "recheck", links, event.id, cardFlow, observedAt);
       return;
     }
-    const isRecheckSubagent = event.name === SUBAGENT_TOOL && toolInput?.description === RECHECK_SUBAGENT_DESCRIPTION;
-    if (isAnalysis && isRecheckSubagent) {
-      await workStepTracker.replaceStep(cardId, tracked, "recheck", { timelineId: event.id, openedByToolUseId: event.id }, cardFlow, observedAt);
-      return;
-    }
-    const isAuthorCard = cardFlow.flow.kind === "review" && cardFlow.flow.side === "author";
-    const current = tracked ?? (isAuthorCard ? await workStepTracker.startStep(cardId, "fixes", { openedByToolUseId: event.id }, cardFlow, observedAt) : undefined);
+    const isAuthorFlow = cardFlow.flow.kind === "review" && cardFlow.flow.side === "author";
+    const current = tracked ?? (isAuthorFlow ? await workStepTracker.startStep(cardId, "fixes", { openedByToolUseId: event.id }, cardFlow, observedAt) : undefined);
     if (!current || !workStepTracker.isMainThreadStep(current)) return;
     current.actions += 1;
     current.currentTool = workStepTracker.summarizeTool(event);
-    if (event.name === REVIEW_RESPOND_TOOL && isAuthorCard) await workStepTracker.endStep(cardId, current, "done", current.actions, observedAt, { id: event.id, inStep: true });
+    if (event.name === REVIEW_RESPOND_TOOL && isAuthorFlow) {
+      authorFixingRounds.delete(cardId);
+      await workStepTracker.endStep(cardId, current, "done", current.actions, observedAt, { id: event.id, inStep: true });
+    }
   },
 
-  async replaceStep(cardId: string, tracked: TrackedStep | undefined, kind: WorkStepKind, links: StepLinks & { openedByToolUseId: string }, cardFlow: CardFlow, observedAt: number): Promise<void> {
-    if (tracked) await workStepTracker.endStep(cardId, tracked, "done", tracked.actions, observedAt, { id: links.openedByToolUseId, inStep: false });
+  async replaceStep(
+    cardId: string, tracked: TrackedStep | undefined, kind: WorkStepKind, links: StepLinks, openingToolUseId: string, cardFlow: CardFlow, observedAt: number,
+  ): Promise<void> {
+    if (tracked) await workStepTracker.endStep(cardId, tracked, "done", tracked.actions, observedAt, { id: openingToolUseId, inStep: false });
     await workStepTracker.startStep(cardId, kind, links, cardFlow, observedAt);
   },
 
@@ -164,6 +179,10 @@ export const workStepTracker = {
     return tracked.timelineId === undefined;
   },
 
+  isAuthorStep(tracked: TrackedStep): boolean {
+    return tracked.flow.kind === "review" && tracked.flow.side === "author";
+  },
+
   async readCardFlow(cardId: string): Promise<CardFlow | undefined> {
     const card = await registry.getCard(cardId);
     if (!card) return undefined;
@@ -172,8 +191,7 @@ export const workStepTracker = {
       return reviewed && { flow: { kind: "review", reviewId: reviewed.id, side: "reviewer" }, round: reviewed.round };
     }
     if (card.pushBranch !== undefined) return { flow: { kind: "analysis" }, round: await analysisStore.readAnalysisWith(cardId, workStepTracker.analysisStepRound) };
-    const awaitingFix = await reviewStore.findNewestReviewRef((review) => review.cardId === cardId && reviewModel.isInFixingRound(review));
-    return awaitingFix && { flow: { kind: "review", reviewId: awaitingFix.id, side: "author" }, round: awaitingFix.round };
+    return authorFixingRounds.get(cardId);
   },
 
   analysisStepRound(saved: Readonly<AnalysisReport> | undefined): number {

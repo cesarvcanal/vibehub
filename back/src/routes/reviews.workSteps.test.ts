@@ -91,14 +91,18 @@ async function createWorld() {
     runScript.mockImplementation(async (script) => (script.includes(HELPER_AGENT_ID) ? await answer() : { stdout: "", stderr: "" }));
   };
   const read = (cookie: string, url: string) => app.inject({ method: "GET", url, headers: { cookie } });
-  const setReviewPhase = (phase: "fixing") => reviewStore.mutateReview(review.id, (stored) => {
-    stored.phase = phase;
-  });
+  const handFixesToAuthor = async () => {
+    const fixing = await reviewStore.mutateReview(review.id, (stored) => {
+      stored.phase = "fixing";
+    });
+    const { workStepTracker } = await import("../services/review/workStepTracker.service.js");
+    await workStepTracker.setAuthorFixingRound(authorCardId, fixing);
+  };
   const reviewerFlow = { kind: "review" as const, reviewId: review.id, side: "reviewer" as const };
   const authorFlow = { kind: "review" as const, reviewId: review.id, side: "author" as const };
   return {
     owner, member, authorCardId, reviewerCardId, hubCardId, analysisCardId, runScript,
-    shareCard, saveStep, answerProbe, read, setReviewPhase, reviewerFlow, authorFlow,
+    shareCard, saveStep, answerProbe, read, handFixesToAuthor, reviewerFlow, authorFlow,
   };
 }
 
@@ -182,7 +186,7 @@ describe("GET /api/cards/:id/review leva as etapas", () => {
 
   it("correções em andamento no fio principal levam as ações e a ação atual contadas ao vivo", async () => {
     const world = await createWorld();
-    await world.setReviewPhase("fixing");
+    await world.handFixesToAuthor();
     const session = await openDriverSession(world.authorCardId);
     session.emit({ type: "tool_use", id: "t-edit", name: "Edit", input: { file_path: "src/auth.ts" } });
     await vi.waitFor(async () => {
@@ -268,11 +272,12 @@ describe("GET /api/cards/:id/work-steps/:stepId/timeline", () => {
   const toolUse = (id: string, name: string, input: Record<string, string> = {}, parentToolUseId?: string) =>
     ({ type: "tool_use", id, name, input, ...(parentToolUseId ? { parentToolUseId } : {}) });
   const SIMPLIFY_CALL = toolUse("t-skill", "Skill", { skill: "simplify" });
+  const RESPOND_CALL = toolUse("t-respond", "mcp__vibehub__vibehub_review_respond");
   const TURN_ENDED = { type: "result", isError: false };
   const toolIds = (response: { json: () => { items: Array<{ id: string }> } }) => response.json().items.map(({ id }) => id);
 
   async function driveAuthorTurn(world: World, events: object[], expectedKinds: string[]) {
-    await world.setReviewPhase("fixing");
+    await world.handFixesToAuthor();
     const session = await openDriverSession(world.authorCardId);
     for (const event of events) session.emit(event);
     const { historySettled } = await import("../services/sdk/history.js");
@@ -288,7 +293,7 @@ describe("GET /api/cards/:id/work-steps/:stepId/timeline", () => {
 
   const FIXES_THEN_SIMPLIFY = [
     toolUse("t-edit", "Edit", { file_path: "a.ts" }), toolUse("t-sub", "Read", {}, "agent-1"), toolUse("t-bash", "Bash", { command: "npm test" }),
-    SIMPLIFY_CALL, toolUse("t-read", "Read", { file_path: "a.ts" }), TURN_ENDED,
+    SIMPLIFY_CALL, toolUse("t-read", "Read", { file_path: "a.ts" }), RESPOND_CALL, TURN_ENDED,
   ];
 
   describe("etapa do fio principal, com o histórico e a etapa gravados pelo fluxo real do driver", () => {
@@ -300,7 +305,7 @@ describe("GET /api/cards/:id/work-steps/:stepId/timeline", () => {
       expect(await readToolIds(world, fixes!)).toEqual(["t-edit", "t-bash"]);
     });
 
-    it("simplify mostra a própria chamada da skill e as ações até o fim do turno", async () => {
+    it("simplify mostra a própria chamada da skill e as ações até a resposta ao revisor", async () => {
       const world = await createWorld();
       const [, simplify] = await driveAuthorTurn(world, FIXES_THEN_SIMPLIFY, ["fixes", "simplify"]);
       const response = await world.read(world.owner, timelineUrl(world.authorCardId, simplify!.id));
@@ -308,6 +313,7 @@ describe("GET /api/cards/:id/work-steps/:stepId/timeline", () => {
         items: [
           { kind: "tool", at: expect.any(Number), id: "t-skill", name: "Skill", input: { skill: "simplify" } },
           { kind: "tool", at: expect.any(Number), id: "t-read", name: "Read", input: { file_path: "a.ts" } },
+          { kind: "tool", at: expect.any(Number), id: "t-respond", name: "mcp__vibehub__vibehub_review_respond", input: {} },
         ],
       });
     });
@@ -325,16 +331,14 @@ describe("GET /api/cards/:id/work-steps/:stepId/timeline", () => {
       freezeClock();
       const [fixes, simplify] = await driveAuthorTurn(world, FIXES_THEN_SIMPLIFY, ["fixes", "simplify"]);
       expect(await readToolIds(world, fixes!)).toEqual(["t-edit", "t-bash"]);
-      expect(await readToolIds(world, simplify!)).toEqual(["t-skill", "t-read"]);
+      expect(await readToolIds(world, simplify!)).toEqual(["t-skill", "t-read", "t-respond"]);
     });
 
     it("a resposta ao revisor fica nas correções que ela fecha, e a ação seguinte não entra nelas", async () => {
       const world = await createWorld();
       freezeClock();
-      const respond = toolUse("t-respond", "mcp__vibehub__vibehub_review_respond");
-      const [fixes, simplify] = await driveAuthorTurn(world, [toolUse("t-edit", "Edit"), respond, SIMPLIFY_CALL, TURN_ENDED], ["fixes", "simplify"]);
+      const [fixes] = await driveAuthorTurn(world, [toolUse("t-edit", "Edit"), RESPOND_CALL, toolUse("t-after", "Read"), TURN_ENDED], ["fixes"]);
       expect(await readToolIds(world, fixes!)).toEqual(["t-edit", "t-respond"]);
-      expect(await readToolIds(world, simplify!)).toEqual(["t-skill"]);
     });
   });
 
