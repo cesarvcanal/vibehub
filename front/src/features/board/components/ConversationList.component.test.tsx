@@ -202,12 +202,12 @@ describe("ConversationList — o menu de cada conversa", () => {
     localStorage.clear();
   });
 
-  it("o dono tem no menu tudo o que o card do quadro oferecia", async () => {
+  it("o dono tem no menu as ações do card, com a troca de conta Claude", async () => {
     const user = userEvent.setup();
     renderProjectSidebarWithMockedApi(createConversations(Date.now()));
     const menu = await openRowMenu(user, "rodando os testes");
     expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
-      "Rename", "Pause", "Restart", "Hibernate", "Finish", "Lock to dev", "Share…", "Delete card",
+      "Rename", "Pause", "Restart", "Hibernate", "Finish", "Claude account…", "Lock to dev", "Share…", "Delete card",
     ]);
   });
 
@@ -304,6 +304,228 @@ describe("ConversationList — o menu de cada conversa", () => {
     await user.type(titleField, "novo nome{Enter}");
     await waitFor(() => expect(patch).toHaveBeenCalledWith("/cards/asks", { title: "novo nome" }));
     expect(await screen.findByRole("link", { name: "novo nome" })).toBeInTheDocument();
+  });
+});
+
+describe("ConversationList — o menu pelo teclado", () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    localStorage.clear();
+  });
+
+  it("o botão de ações abre com Enter, o foco entra no menu, as setas andam e o Esc devolve o foco ao botão", async () => {
+    const user = userEvent.setup();
+    renderProjectSidebarWithMockedApi(createConversations(Date.now()));
+    const actionsButton = await screen.findByRole("button", { name: "Actions for rodando os testes" });
+    expect(actionsButton).toHaveAttribute("aria-expanded", "false");
+    actionsButton.focus();
+    await user.keyboard("{Enter}");
+    const menu = await screen.findByRole("menu");
+    expect(actionsButton).toHaveAttribute("aria-expanded", "true");
+    await waitFor(() => expect(within(menu).getByRole("menuitem", { name: "Rename" })).toHaveFocus());
+    await user.keyboard("{ArrowDown}");
+    expect(within(menu).getByRole("menuitem", { name: "Pause" })).toHaveFocus();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("menu")).not.toBeInTheDocument());
+    expect(actionsButton).toHaveFocus();
+    expect(actionsButton).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("escolher um item pelo teclado executa a ação", async () => {
+    servePatchedCards(createConversations(Date.now()));
+    const user = userEvent.setup();
+    renderProjectSidebarWithMockedApi(createConversations(Date.now()));
+    (await screen.findByRole("button", { name: "Actions for rodando os testes" })).focus();
+    await user.keyboard("{Enter}");
+    await screen.findByRole("menu");
+    await user.keyboard("{End}{ArrowUp}{ArrowUp}{Enter}");
+    await waitFor(() => expect(patch).toHaveBeenCalledWith("/cards/busy", { locked: true }));
+  });
+
+  it.each([
+    ["Enter", "{Enter}"],
+    ["Esc", "{Escape}"],
+  ])("depois de renomear com %s, o foco volta para a linha da conversa", async (_label, key) => {
+    servePatchedCards(createConversations(Date.now()));
+    const user = userEvent.setup();
+    renderProjectSidebarWithMockedApi(createConversations(Date.now()));
+    await user.click(within(await openRowMenu(user, "precisa de resposta")).getByRole("menuitem", { name: "Rename" }));
+    const titleField = await screen.findByRole("textbox", { name: "Rename card" });
+    await waitFor(() => expect(titleField).toHaveFocus());
+    await user.keyboard(key);
+    await waitFor(() => expect(screen.getByRole("link", { name: "precisa de resposta" })).toHaveFocus());
+  });
+
+  it("o clique com o botão direito continua abrindo o menu de contexto da linha", async () => {
+    const user = userEvent.setup();
+    renderProjectSidebarWithMockedApi(createConversations(Date.now()));
+    await user.pointer({ keys: "[MouseRight]", target: await screen.findByRole("link", { name: "rodando os testes" }) });
+    expect(within(await screen.findByRole("menu")).getByRole("menuitem", { name: "Rename" })).toBeInTheDocument();
+  });
+});
+
+describe("ConversationList — os sinais de estado na linha", () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    localStorage.clear();
+  });
+
+  it("a pausa pendente aparece em texto e o menu não oferece pausar de novo", async () => {
+    const user = userEvent.setup();
+    const pausing = createCard({ id: "pausing", title: "pausando", column: "paused", status: "working", lastMessageAt: Date.now() });
+    renderProjectSidebarWithMockedApi([pausing]);
+    await screen.findByRole("link", { name: "pausando" });
+    expect(findRow("pausando")).toHaveTextContent("Pausing when idle…");
+    const menu = await openRowMenu(user, "pausando");
+    expect(within(menu).queryByRole("menuitem", { name: "Pause" })).not.toBeInTheDocument();
+    expect(within(menu).getByRole("menuitem", { name: "Restart" })).toBeInTheDocument();
+  });
+
+  it("a conversa que não está pausando não mostra o aviso de pausa", async () => {
+    renderProjectSidebarWithMockedApi(createConversations(Date.now()));
+    await screen.findByRole("link", { name: "rodando os testes" });
+    expect(screen.queryByText("Pausing when idle…")).not.toBeInTheDocument();
+  });
+
+  it("a espera por outro card aparece em texto com o título do card esperado", async () => {
+    const waiting = createCard({
+      id: "waits", title: "depende do outro", waitTargetTitle: "migração",
+      waitingFor: { cardId: "target", instruction: "abrir o PR", createdAt: 1, createdBy: "u1" },
+    });
+    renderProjectSidebarWithMockedApi([waiting]);
+    await screen.findByRole("link", { name: "depende do outro" });
+    const waitLine = within(findRow("depende do outro")).getByTestId("conversation-wait");
+    expect(waitLine).toHaveTextContent("Waiting for migração");
+    expect(waitLine).toHaveAttribute("data-wait", "waiting");
+    expect(within(findRow("depende do outro")).queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("a espera sem título conhecido diz que espera outro card", async () => {
+    const waiting = createCard({
+      id: "waits", title: "depende do outro",
+      waitingFor: { cardId: "target", instruction: "abrir o PR", createdAt: 1, createdBy: "u1" },
+    });
+    renderProjectSidebarWithMockedApi([waiting]);
+    await screen.findByRole("link", { name: "depende do outro" });
+    expect(within(findRow("depende do outro")).getByTestId("conversation-wait")).toHaveTextContent("Waiting for another card");
+  });
+
+  it("a espera que falhou aparece como erro, em texto, e não como estado neutro", async () => {
+    const failed = createCard({
+      id: "failed", title: "não acordou", waitTargetTitle: "migração",
+      waitingFor: {
+        cardId: "target", instruction: "abrir o PR", createdAt: 1, createdBy: "u1", readyAt: 2,
+        failure: { at: 3, reason: "runner fora do ar" },
+      },
+    });
+    renderProjectSidebarWithMockedApi([failed]);
+    await screen.findByRole("link", { name: "não acordou" });
+    const waitLine = within(findRow("não acordou")).getByRole("alert");
+    expect(waitLine).toHaveAttribute("data-wait", "failed");
+    expect(waitLine).toHaveTextContent('This card could not be woken after the card "migração" finished: runner fora do ar');
+  });
+
+  it.each([
+    ["blocked", "Blocked"],
+    ["ready", "Ready"],
+  ] as const)("o estado %s declarado pelo agente tem rótulo próprio, no tom amarelo", async (declaredState, label) => {
+    const declared = createCard({ id: "declared", title: "declarado", status: "waiting", declaredState });
+    renderProjectSidebarWithMockedApi([declared]);
+    await screen.findByRole("link", { name: "declarado" });
+    expect(within(findRow("declarado")).getByTestId("conversation-state")).toHaveTextContent(label);
+    expect(findRow("declarado")).toHaveAttribute("data-tone", "awaiting_user");
+  });
+
+  it("o ponto de cor não carrega dica que ninguém alcança", async () => {
+    renderProjectSidebarWithMockedApi(createConversations(Date.now()));
+    await screen.findByRole("link", { name: "rodando os testes" });
+    expect(findRow("rodando os testes").querySelector("span[aria-hidden][title]")).toBeNull();
+  });
+});
+
+describe("ConversationList — a conversa em exclusão", () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    localStorage.clear();
+  });
+
+  it("enquanto o servidor apaga, a linha sai da ordem de tabulação, fica desabilitada e não abre", async () => {
+    vi.mocked(del).mockReturnValue(new Promise(() => undefined));
+    const user = userEvent.setup();
+    const { props } = renderProjectSidebarWithMockedApi(createConversations(Date.now()));
+    await user.click(within(await openRowMenu(user, "rodando os testes")).getByRole("menuitem", { name: "Delete card" }));
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Delete" }));
+    const link = screen.getByRole("link", { name: "rodando os testes" });
+    await waitFor(() => expect(link).toHaveAttribute("aria-disabled", "true"));
+    expect(link).toHaveAttribute("tabindex", "-1");
+    expect(findRow("rodando os testes")).toHaveAttribute("aria-busy", "true");
+    expect(screen.getByRole("button", { name: "Actions for rodando os testes" })).toBeDisabled();
+    link.focus();
+    await user.keyboard("{Enter}");
+    expect(props.onOpenCard).not.toHaveBeenCalled();
+  });
+
+  it("a linha que não está em exclusão segue na ordem de tabulação", async () => {
+    renderProjectSidebarWithMockedApi(createConversations(Date.now()));
+    const link = await screen.findByRole("link", { name: "rodando os testes" });
+    expect(link).not.toHaveAttribute("tabindex");
+    expect(link).not.toHaveAttribute("aria-disabled");
+  });
+});
+
+describe("ConversationList — a conta Claude do card", () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    localStorage.clear();
+  });
+
+  it("o dono troca a conta pelo menu: o diálogo lista as contas e envia só o campo accountSlug", async () => {
+    servePatchedCards(createConversations(Date.now()));
+    const user = userEvent.setup();
+    renderProjectSidebarWithMockedApi(createConversations(Date.now()));
+    await user.click(within(await openRowMenu(user, "rodando os testes")).getByRole("menuitem", { name: "Claude account…" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent("Claude account for “rodando os testes”");
+    const switchButton = within(dialog).getByRole("button", { name: "Switch account" });
+    expect(switchButton).toBeDisabled();
+    await user.selectOptions(within(dialog).getByRole("combobox", { name: "Account" }), await within(dialog).findByRole("option", { name: "Team (team)" }));
+    await user.click(switchButton);
+    await waitFor(() => expect(patch).toHaveBeenCalledWith("/cards/busy", { accountSlug: "team" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  });
+
+  it("voltar para a conta padrão envia accountSlug nulo", async () => {
+    const [, , busyCard] = createConversations(Date.now());
+    const ownAccountCards = [{ ...busyCard, accountSlug: "team" }];
+    servePatchedCards(ownAccountCards);
+    const user = userEvent.setup();
+    renderProjectSidebarWithMockedApi(ownAccountCards);
+    await user.click(within(await openRowMenu(user, "rodando os testes")).getByRole("menuitem", { name: "Claude account…" }));
+    const dialog = await screen.findByRole("dialog");
+    await within(dialog).findByRole("option", { name: "Team (team)" });
+    await user.selectOptions(within(dialog).getByRole("combobox", { name: "Account" }), within(dialog).getByRole("option", { name: "Default (Runner)" }));
+    await user.click(within(dialog).getByRole("button", { name: "Switch account" }));
+    await waitFor(() => expect(patch).toHaveBeenCalledWith("/cards/busy", { accountSlug: null }));
+  });
+
+  it("a troca que o servidor recusa avisa o erro e mantém o diálogo aberto", async () => {
+    vi.mocked(patch).mockRejectedValue(apiReject(500, "boom"));
+    const { toast } = await import("sonner");
+    const user = userEvent.setup();
+    renderProjectSidebarWithMockedApi(createConversations(Date.now()));
+    await user.click(within(await openRowMenu(user, "rodando os testes")).getByRole("menuitem", { name: "Claude account…" }));
+    const dialog = await screen.findByRole("dialog");
+    await user.selectOptions(within(dialog).getByRole("combobox", { name: "Account" }), await within(dialog).findByRole("option", { name: "Team (team)" }));
+    await user.click(within(dialog).getByRole("button", { name: "Switch account" }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalled());
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+  });
+
+  it("o membro não tem a troca de conta no menu", async () => {
+    const user = userEvent.setup();
+    renderProjectSidebarWithMockedApi(createConversations(Date.now()), { role: "member" });
+    const menu = await openRowMenu(user, "rodando os testes");
+    expect(within(menu).queryByRole("menuitem", { name: "Claude account…" })).not.toBeInTheDocument();
   });
 });
 

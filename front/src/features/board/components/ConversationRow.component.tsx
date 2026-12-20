@@ -1,6 +1,7 @@
-import { Check, GitMerge, Lock, LockOpen, Moon, MoreHorizontal, Pause, Pencil, RotateCw, Share2, Trash2 } from "lucide-react";
+import { Check, GitMerge, Hourglass, Lock, LockOpen, Moon, MoreHorizontal, Pause, Pencil, RotateCw, Share2, Trash2, Users } from "lucide-react";
 import { cn, isNewTabClick } from "@/lib/utils";
 import { BADGE_TEXT } from "@/components/ui/badge";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { cardRunnerHint, type BoardCard } from "@/features/board/api";
 import {
   ContextMenu,
@@ -8,7 +9,8 @@ import {
   useLongPress,
   type ContextMenuItem,
 } from "@/features/board/components/ContextMenu";
-import { SELECTED_ROW, cardHref, cardState, cardStateTitle } from "@/features/board/lib/board";
+import { SELECTED_ROW, cardHref, cardState } from "@/features/board/lib/board";
+import { cardWaitPhase } from "@/features/board/lib/cardWait";
 import { donePurgeAt, purgeCountdown } from "@/features/board/lib/doneRetention";
 import { reviewPill } from "@/features/board/lib/review";
 import { conversationRule, type ConversationTone } from "@/features/board/rules/conversation.rule";
@@ -24,6 +26,7 @@ export interface ConversationRowActions {
   onRestart: (card: BoardCard) => void;
   onHibernate: (card: BoardCard) => void;
   onFinish: (card: BoardCard) => void;
+  onSwitchAccount: (card: BoardCard) => void;
   onToggleLock: (card: BoardCard) => void;
   onShare: (card: BoardCard) => void;
   onDelete: (card: BoardCard) => void;
@@ -84,11 +87,16 @@ export function ConversationRow({
   const contextLine = conversationRule.chooseContextLine({ purgeLabel, agentSummary: state?.summary, projectName, branch: card.branch });
 
   const hasLiveSession = Boolean(card.openedAt) && !card.pausedAt && !card.hibernatedAt;
+  const pausePending = conversationRule.isPausePending(card);
+  const waitPhase = card.waitingFor ? cardWaitPhase(card.waitingFor, card) : null;
+  const waitedCard = card.waitTargetTitle ? t("cardWait.namedCard", { title: card.waitTargetTitle }) : t("cardWait.unnamedCard");
   const menuItems: ContextMenuItem[] = [
     { key: "rename", label: t("card.rename"), icon: Pencil, onSelect: () => actions.onRename(card) },
+    ...(hasLiveSession && !pausePending
+      ? [{ key: "pause", label: t("card.pause"), icon: Pause, onSelect: () => actions.onPause(card) }]
+      : []),
     ...(hasLiveSession
       ? [
-          { key: "pause", label: t("card.pause"), icon: Pause, onSelect: () => actions.onPause(card) },
           { key: "restart", label: t("card.restart"), icon: RotateCw, onSelect: () => actions.onRestart(card) },
           { key: "hibernate", label: t("card.hibernate"), icon: Moon, onSelect: () => actions.onHibernate(card) },
         ]
@@ -98,6 +106,7 @@ export function ConversationRow({
       : []),
     ...(canManage
       ? [
+          { key: "account", label: t("card.claudeAccountMenu"), icon: Users, onSelect: () => actions.onSwitchAccount(card) },
           {
             key: "lock",
             label: card.locked ? t("card.unlockMenu") : t("card.lockMenu", { branch: card.base ?? "" }),
@@ -131,20 +140,19 @@ export function ConversationRow({
         deleting && "pointer-events-none opacity-50",
       )}
     >
-      <span
-        aria-hidden
-        title={state ? cardStateTitle(state) : undefined}
-        className={cn("mt-1.5 h-2 w-2 shrink-0 rounded-full", TONE_DOT_CLASS[tone])}
-      />
+      <span aria-hidden className={cn("mt-1.5 h-2 w-2 shrink-0 rounded-full", TONE_DOT_CLASS[tone])} />
       <div className="min-w-0 flex-1">
         <div className="flex items-baseline gap-2">
           <a
             href={cardHref(card.projectId, card.id)}
             title={`${card.title}\n${cardRunnerHint(card)}`}
             aria-current={active ? "true" : undefined}
+            aria-disabled={deleting || undefined}
+            tabIndex={deleting ? -1 : undefined}
             onClick={(event) => {
-              if (isNewTabClick(event)) return;
+              if (isNewTabClick(event) && !deleting) return;
               event.preventDefault();
+              if (deleting) return;
               if (longPress.swallowClick()) return;
               if (event.detail > 1) return;
               actions.onOpen(card);
@@ -168,26 +176,32 @@ export function ConversationRow({
             {contextLine}
           </p>
         ) : null}
-        <div className="flex items-center gap-1">
-          <p className="min-w-0 flex-1 truncate text-[11px] leading-snug text-muted-foreground">
-            <span data-testid="conversation-state" className={cn("font-medium", TONE_LABEL_CLASS[tone])}>
-              {t(conversationRule.readStateLabelKey(stateKind, card.column))}
-            </span>
-            {card.lastMessageFrom ? ` · ${t(`conversations.lastFrom.${card.lastMessageFrom}`)}` : null}
-          </p>
-          <button
-            type="button"
-            aria-label={t("card.actionsFor", { title: card.title })}
-            aria-haspopup="menu"
-            onClick={(event) => {
-              const box = event.currentTarget.getBoundingClientRect();
-              openAtPoint({ x: box.left, y: box.bottom });
-            }}
-            className="relative z-10 -my-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        <p className="truncate text-[11px] leading-snug text-muted-foreground">
+          <span data-testid="conversation-state" className={cn("font-medium", TONE_LABEL_CLASS[tone])}>
+            {t(conversationRule.readStateLabelKey(stateKind, card.column))}
+          </span>
+          {card.lastMessageFrom ? ` · ${t(`conversations.lastFrom.${card.lastMessageFrom}`)}` : null}
+        </p>
+        {pausePending ? <p className="pt-0.5 text-[11px] leading-snug text-muted-foreground">{t("card.pausingWhenIdle")}</p> : null}
+        {waitPhase === "failed" ? (
+          <p
+            role="alert"
+            data-wait={waitPhase}
+            className="flex items-start gap-1.5 pt-0.5 text-[11px] font-medium leading-snug text-destructive"
           >
-            <MoreHorizontal className="h-4 w-4" />
-          </button>
-        </div>
+            <Hourglass aria-hidden className="mt-px h-3 w-3 shrink-0" />
+            <span>{t("cardWait.failed", { card: waitedCard, reason: card.waitingFor?.failure?.reason ?? "" })}</span>
+          </p>
+        ) : waitPhase ? (
+          <p
+            data-testid="conversation-wait"
+            data-wait={waitPhase}
+            className={cn("flex items-start gap-1.5 pt-0.5 text-[11px] leading-snug", BADGE_TEXT.info)}
+          >
+            <Hourglass aria-hidden className="mt-px h-3 w-3 shrink-0" />
+            <span>{t("card.waitChip", { title: card.waitTargetTitle ?? t("cardWait.anotherCard") })}</span>
+          </p>
+        ) : null}
         {card.analysisMerging ? (
           <p className={cn("flex items-center gap-1.5 pt-0.5 text-[11px]", BADGE_TEXT.ok)}>
             <GitMerge aria-hidden className="h-3 w-3 shrink-0 animate-pulse" />
@@ -225,6 +239,30 @@ export function ConversationRow({
           </a>
         ) : null}
       </div>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <button
+            type="button"
+            aria-label={t("card.actionsFor", { title: card.title })}
+            disabled={deleting}
+            className="relative z-10 -my-1 flex h-11 w-11 shrink-0 items-center justify-center self-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 aria-expanded:bg-accent aria-expanded:text-foreground lg:h-7 lg:w-7"
+          >
+            <MoreHorizontal className="h-4 w-4" />
+          </button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="min-w-[12rem]">
+          {menuItems.map((item) => (
+            <DropdownMenuItem
+              key={item.key}
+              onSelect={item.onSelect}
+              className={cn("min-h-11 lg:min-h-0", item.danger && "text-destructive focus:text-destructive")}
+            >
+              {item.icon ? <item.icon aria-hidden /> : null}
+              {item.label}
+            </DropdownMenuItem>
+          ))}
+        </DropdownMenuContent>
+      </DropdownMenu>
       <ContextMenu point={point} items={menuItems} ariaLabel={t("card.actionsFor", { title: card.title })} onClose={close} />
     </li>
   );

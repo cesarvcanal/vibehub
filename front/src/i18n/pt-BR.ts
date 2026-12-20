@@ -310,6 +310,21 @@ export const ptBR: Record<string, string> = {
   "card.lockMenu": "Prender em {branch}",
   "card.unlockMenu": "Soltar o card",
   "card.actionsFor": "Ações de {title}",
+  "card.pausingWhenIdle": "Pausando quando ficar livre…",
+  "card.waitChip": "Aguardando {title}",
+  "cardWait.anotherCard": "outro card",
+  "card.claudeAccountMenu": "Conta Claude…",
+  "kanban.accountDialog.title": "Conta Claude do card “{title}”",
+  "kanban.accountDialog.body":
+    "Trocar a conta reinicia a sessão do Claude deste card — o trabalho no worktree fica.",
+  "kanban.accountDialog.label": "Conta",
+  "kanban.accountDialog.inherit": "Padrão (herda “{slug}” do projeto)",
+  "kanban.accountDialog.default": "Padrão ({label})",
+  "kanban.accountDialog.runnerAccount": "a conta do runner",
+  "kanban.accountDialog.switch": "Trocar conta",
+  "toast.cardAccountSwitched":
+    "Conta trocada — a sessão do Claude reinicia na próxima abertura.",
+  "toast.cardAccountSwitchError": "Não deu pra trocar a conta do card",
 
   /* ---------------------------------------------------------------- sidebar */
   "conversations.list": "Conversas",

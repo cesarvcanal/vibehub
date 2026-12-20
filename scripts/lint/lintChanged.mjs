@@ -17,6 +17,7 @@ const ALLOWED_MARKDOWN = [
 ];
 const BOARD_DIR = "front/src/features/board/";
 const APPROVED_BOARD_FILES = [
+  "front/src/features/board/components/CardAccountDialog.component.tsx",
   "front/src/features/board/components/ConversationList.component.test.tsx",
   "front/src/features/board/components/ConversationList.component.tsx",
   "front/src/features/board/components/ConversationRow.component.tsx",

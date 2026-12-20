@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { ALL_CARDS_KEY, FEATURES_KEY, boardApi, cardsKey, type BoardCard, type BoardProject } from "@/features/board/api";
+import { CardAccountDialog } from "@/features/board/components/CardAccountDialog.component";
 import { ConversationRow, type ConversationRowActions } from "@/features/board/components/ConversationRow.component";
 import { ShareDialog } from "@/features/board/components/ShareDialog";
 import { useConversationActions } from "@/features/board/hooks/useConversationActions.hook";
@@ -50,6 +51,18 @@ export function ConversationList({
   const [titleDraft, setTitleDraft] = React.useState("");
   const [sharedCard, setSharedCard] = React.useState<BoardCard | null>(null);
   const [cardToDelete, setCardToDelete] = React.useState<BoardCard | null>(null);
+  const [cardToSwitchAccount, setCardToSwitchAccount] = React.useState<BoardCard | null>(null);
+  const [renamedCardId, setRenamedCardId] = React.useState<string | null>(null);
+  const listRef = React.useRef<HTMLUListElement | null>(null);
+
+  React.useEffect(() => {
+    if (!renamedCardId) return;
+    const renamedRow = Array.from(listRef.current?.querySelectorAll<HTMLElement>("[data-conversation-row]") ?? []).find(
+      (row) => row.dataset.conversationRow === renamedCardId,
+    );
+    renamedRow?.querySelector("a")?.focus();
+    setRenamedCardId(null);
+  }, [renamedCardId]);
 
   const projectNameById = new Map(projects.map((project) => [project.id, project.name]));
   const cardsOfKnownProjects = (cardsQuery.data ?? []).filter((card) => projectNameById.has(card.projectId));
@@ -80,6 +93,7 @@ export function ConversationList({
     onRestart: conversationActions.restartCard,
     onHibernate: conversationActions.hibernateCard,
     onFinish: conversationActions.finishCard,
+    onSwitchAccount: setCardToSwitchAccount,
     onToggleLock: conversationActions.toggleCardLock,
     onShare: setSharedCard,
     onDelete: setCardToDelete,
@@ -131,7 +145,7 @@ export function ConversationList({
               : t("conversations.noMatch")}
           </p>
         ) : (
-          <ul className="divide-y divide-border/40">
+          <ul ref={listRef} className="divide-y divide-border/40">
             {conversations.map((card) =>
               renamingCardId === card.id ? (
                 <li key={card.id} className="px-2.5 py-2">
@@ -142,8 +156,10 @@ export function ConversationList({
                     value={titleDraft}
                     onChange={(event) => setTitleDraft(event.target.value)}
                     onKeyDown={(event) => {
+                      if (event.key !== "Enter" && event.key !== "Escape") return;
                       if (event.key === "Enter") saveTitleDraft(card);
-                      else if (event.key === "Escape") setRenamingCardId(null);
+                      else setRenamingCardId(null);
+                      setRenamedCardId(card.id);
                     }}
                     onBlur={() => saveTitleDraft(card)}
                     className="h-8 text-sm"
@@ -174,6 +190,15 @@ export function ConversationList({
           title={sharedCard.title}
           open
           onOpenChange={(open) => !open && setSharedCard(null)}
+        />
+      ) : null}
+
+      {cardToSwitchAccount ? (
+        <CardAccountDialog
+          card={cardToSwitchAccount}
+          project={projects.find((project) => project.id === cardToSwitchAccount.projectId)}
+          listKey={listKey}
+          onClose={() => setCardToSwitchAccount(null)}
         />
       ) : null}
 

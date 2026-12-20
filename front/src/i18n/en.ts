@@ -309,6 +309,20 @@ export const en: Record<string, string> = {
   "card.lockMenu": "Lock to {branch}",
   "card.unlockMenu": "Unlock the card",
   "card.actionsFor": "Actions for {title}",
+  "card.pausingWhenIdle": "Pausing when idle…",
+  "card.waitChip": "Waiting for {title}",
+  "cardWait.anotherCard": "another card",
+  "card.claudeAccountMenu": "Claude account…",
+  "kanban.accountDialog.title": "Claude account for “{title}”",
+  "kanban.accountDialog.body":
+    "Switching the account restarts this card's Claude session — the work in the worktree stays.",
+  "kanban.accountDialog.label": "Account",
+  "kanban.accountDialog.inherit": "Default (inherits “{slug}” from the project)",
+  "kanban.accountDialog.default": "Default ({label})",
+  "kanban.accountDialog.runnerAccount": "the runner's account",
+  "kanban.accountDialog.switch": "Switch account",
+  "toast.cardAccountSwitched": "Account switched — the Claude session restarts on the next open.",
+  "toast.cardAccountSwitchError": "Could not switch the card's account",
 
   /* ---------------------------------------------------------------- sidebar */
   "conversations.list": "Conversations",

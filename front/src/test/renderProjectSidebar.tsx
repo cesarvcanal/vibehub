@@ -28,6 +28,7 @@ export function mockSidebarApi(cards: BoardCard[] | Error, scenario: Pick<Sideba
     const projectCards = /^\/projects\/([^/]+)\/cards$/.exec(url);
     if (projectCards) return serveCards(cards instanceof Error ? [] : cards.filter((card) => card.projectId === projectCards[1]));
     if (/^\/projects\/[^/]+\/prs$/.test(url)) return Promise.resolve({ pulls: [] });
+    if (url === "/accounts") return Promise.resolve({ accounts: [{ slug: "team", name: "Team", createdAt: 1 }], defaultLabel: "Runner" });
     return Promise.reject(new Error(`unexpected GET ${url}`));
   });
 }
