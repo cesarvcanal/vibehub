@@ -72,7 +72,7 @@ beforeEach(async () => {
   other = await env.registry.createProject({ name: "bank" });
   card = await env.registry.createCard({ projectId: project.id, title: "login" });
   hidden = await env.registry.createCard({ projectId: other.id, title: "extrato" });
-  await env.registry.shareWith({ kind: "project", targetId: project.id, userId: member.id, level: "work" });
+  await env.registry.shareWith({ kind: "card", targetId: card.id, userId: member.id, level: "work" });
   live.set(sha("tok-owner"), owner.id);
   live.set(sha("tok-member"), member.id);
 });
@@ -384,7 +384,7 @@ describe("delivery — one signed event per POST", () => {
 
   it("a share taken away after subscribing stops the deliveries of that card", async () => {
     await env.webhooks.subscribeWebhook(asMember(), params({ arguments: { cardId: card.id } }));
-    await env.registry.unshare("project", project.id, member.id);
+    await env.registry.unshare("card", card.id, member.id);
     await env.events.recordMessage({ cardId: card.id, type: "info", text: "after unshare" });
     await env.webhooks.pumpWebhooks();
     expect(deliveries()).toHaveLength(0);

@@ -24,15 +24,10 @@ export interface ReviewRoles {
   mergerUserId: string;
 }
 
-/** Who reaches the card: the owners (they see everything) and whoever has a share on the card or on its project. */
 export async function reachingCard(card: registry.Card): Promise<PublicUser[]> {
-  const [users, onCard, onProject] = await Promise.all([
-    listUsers(),
-    registry.sharesForTarget("card", card.id),
-    registry.sharesForTarget("project", card.projectId),
-  ]);
-  const shared = new Set([...onCard, ...onProject].map((s) => s.userId));
-  return users.filter((u) => u.role === "owner" || shared.has(u.id));
+  const users = await listUsers();
+  const levels = await Promise.all(users.map((user) => cardLevel(user, card.id)));
+  return users.filter((_user, userIndex) => levels[userIndex] !== null);
 }
 
 /**

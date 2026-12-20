@@ -589,12 +589,6 @@ export interface Share {
   createdAt: number;
 }
 
-/** The stronger of two levels — `work` beats `view`. PURE. */
-export function strongerLevel(a: ShareLevel | null, b: ShareLevel | null): ShareLevel | null {
-  if (a === "work" || b === "work") return "work";
-  return a ?? b ?? null;
-}
-
 export type McpKind = "stdio" | "http" | "sse";
 export const MCP_KINDS: readonly McpKind[] = ["stdio", "http", "sse"] as const;
 

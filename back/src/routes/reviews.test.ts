@@ -168,8 +168,10 @@ async function world(): Promise<World> {
     expect(res.statusCode).toBe(200);
   };
   await share("cards", cardId, people.autor!, "work");
-  await share("projects", projectId, people.revisor!, "work");
-  await share("projects", projectId, people.merger!, "work");
+  for (const projectWorker of [people.revisor!, people.merger!]) {
+    await share("projects", projectId, projectWorker, "work");
+    await share("cards", cardId, projectWorker, "work");
+  }
   await share("cards", cardId, people.leitor!, "view");
   const reg = await registry();
   await reg.recordCardPr(cardId, PR);
@@ -317,9 +319,8 @@ describe("iniciar a revisão", () => {
 
   it("revisor sem conexão GitHub própria é recusado (os reviews do PR sairiam na conta de outra pessoa)", async () => {
     const w = await world();
-    // "outro" reaches the project and has their own Claude account, but no GitHub connection of their own
     await app.inject({
-      method: "POST", url: `/api/projects/${w.projectId}/shares`, headers: { cookie: w.owner.cookie }, payload: { userId: w.outro.id, level: "work" },
+      method: "POST", url: `/api/cards/${w.cardId}/shares`, headers: { cookie: w.owner.cookie }, payload: { userId: w.outro.id, level: "work" },
     });
     await app.inject({
       method: "PATCH", url: `/api/users/${w.outro.id}`, headers: { cookie: w.owner.cookie }, payload: { claudeAccountSlug: "mussa" },
@@ -434,7 +435,7 @@ describe("iniciar a revisão pela IA do card (vibehub_review_start)", () => {
     const w = await world();
     await actor(w.cardId, w.autor.id);
     await app.inject({
-      method: "POST", url: `/api/projects/${w.projectId}/shares`, headers: { cookie: w.owner.cookie }, payload: { userId: w.outro.id, level: "view" },
+      method: "POST", url: `/api/cards/${w.cardId}/shares`, headers: { cookie: w.owner.cookie }, payload: { userId: w.outro.id, level: "view" },
     });
     // the order came from the merger ("pede revisão pro revisor, coautor o outro, e mergeia quando estiver ok")
     await actor(w.cardId, w.merger.id);
@@ -1104,7 +1105,7 @@ describe("merge", () => {
     const started = await startReview(w, w.autor, { coauthorUserId: w.outro.id });
     expect(started.statusCode).toBe(400); // "outro" does not reach the card: the co-author needs to reach it
     await app.inject({
-      method: "POST", url: `/api/projects/${w.projectId}/shares`, headers: { cookie: w.owner.cookie }, payload: { userId: w.outro.id, level: "work" },
+      method: "POST", url: `/api/cards/${w.cardId}/shares`, headers: { cookie: w.owner.cookie }, payload: { userId: w.outro.id, level: "work" },
     });
     const ok = await startReview(w, w.autor, { coauthorUserId: w.outro.id });
     expect(ok.statusCode).toBe(200);
@@ -1258,9 +1259,8 @@ describe("merge", () => {
   it("responsável pelo merge que perdeu o work no card é recusado antes do deliver", async () => {
     const w = await world();
     const review = await readyReview(w);
-    // the project share drops to view after the review started
     await app.inject({
-      method: "POST", url: `/api/projects/${w.projectId}/shares`, headers: { cookie: w.owner.cookie },
+      method: "POST", url: `/api/cards/${w.cardId}/shares`, headers: { cookie: w.owner.cookie },
       payload: { userId: w.merger.id, level: "view" },
     });
     const res = await merge(review.id, w.merger);
@@ -2083,7 +2083,7 @@ describe("rodada nova da análise pela rota", () => {
 
   async function analysisCardOf(w: World, over: Partial<AnalysisReport> = {}): Promise<string> {
     const reg = await registry();
-    const card = await reg.createAnalysisCard({ projectId: w.projectId, accountSlug: undefined, prBranch: ANALYSIS_PR.branch, title: "Análise PR #7" });
+    const card = await reg.createAnalysisCard({ projectId: w.projectId, accountSlug: undefined, prBranch: ANALYSIS_PR.branch, title: "Análise PR #7", ownerUserId: w.owner.id });
     await reg.recordCardPr(card.id, ANALYSIS_PR);
     for (const [who, level] of [[w.autor, "work"], [w.leitor, "view"]] as const) {
       const res = await app.inject({

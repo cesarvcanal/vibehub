@@ -153,6 +153,16 @@ describe("who hears about it", () => {
     expect((await env.events.inboxFor(env.member)).events).toHaveLength(1);
   });
 
+  it("a member hears nothing about somebody else's card in a project shared with them, and hears about their own", async () => {
+    const env = await load();
+    await env.registry.shareWith({ kind: "project", targetId: env.project.id, userId: env.member.id, level: "work" });
+    const ownCard = await env.registry.createCard({ projectId: env.project.id, title: "mine" }, {}, { ownerUserId: env.member.id });
+    await env.events.recordCardEvent({ id: "turn:1", cardId: env.card.id, kind: "turn_finished" });
+    await env.events.recordCardEvent({ id: "turn:2", cardId: ownCard.id, kind: "turn_finished" });
+    const heardCardIds = (await env.events.inboxFor(env.member)).events.map((event) => event.cardId);
+    expect(heardCardIds).toEqual([ownCard.id]);
+  });
+
   it("a card someone else is working hears only to them, not to everyone who can see it", async () => {
     const env = await load();
     await env.registry.shareWith({ kind: "card", targetId: env.card.id, userId: env.member.id, level: "work" });
