@@ -1156,7 +1156,7 @@ function countWatchers(session: DriverSession): number {
 export function watchCardFleet(cardId: string): WorkflowRun[] {
   const session = sessions.get(cardId);
   if (!session || session.closed) return [];
-  sdkManager.markCardsViewed([cardId]);
+  session.fleetViewedAt = Date.now();
   return lastWorkflowRuns(cardId);
 }
 

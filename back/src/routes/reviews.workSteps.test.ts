@@ -201,12 +201,25 @@ describe("GET /api/cards/:id/review leva as etapas", () => {
     });
   });
 
-  it("a leitura do painel marca os cards da revisão como vistos", async () => {
+  it("a leitura do painel sem code review em andamento não marca nenhum card como visto", async () => {
     const world = await createWorld();
+    await world.saveStep({ cardId: world.reviewerCardId, flow: world.reviewerFlow, kind: "codeReview", startedAt: 10, endedAt: 20 });
     const { sdkManager } = await import("../services/sdk/manager.js");
     const markCardsViewed = vi.spyOn(sdkManager, "markCardsViewed");
     await world.read(world.owner, `/api/cards/${world.authorCardId}/review`);
-    expect(markCardsViewed).toHaveBeenCalledWith([world.authorCardId, world.reviewerCardId]);
+    expect(markCardsViewed.mock.calls.flat(2)).toEqual([]);
+  });
+
+  it("a leitura do painel com code review em andamento marca como visto só o card do ajudante", async () => {
+    const world = await createWorld();
+    const session = await openDriverSession(world.reviewerCardId);
+    session.emit({ type: "command_agent", agentId: HELPER_AGENT_ID, status: "running", description: "/code-review" });
+    const { sdkManager } = await import("../services/sdk/manager.js");
+    const markCardsViewed = vi.spyOn(sdkManager, "markCardsViewed");
+    await vi.waitFor(async () => {
+      await world.read(world.owner, `/api/cards/${world.authorCardId}/review`);
+      expect(markCardsViewed).toHaveBeenLastCalledWith([world.reviewerCardId]);
+    });
   });
 });
 
@@ -219,12 +232,13 @@ describe("GET /api/cards/:id/analysis leva as etapas", () => {
     if (status === 200) expect(response.json().steps).toEqual([expect.objectContaining({ kind: "codeReview", status: "done" })]);
   });
 
-  it("a leitura do painel marca o card da análise como visto", async () => {
+  it("a leitura do painel da análise sem code review em andamento não marca o card como visto", async () => {
     const world = await createWorld();
+    await world.saveStep({ cardId: world.analysisCardId, flow: { kind: "analysis" }, kind: "fixes", startedAt: 10, endedAt: 20 });
     const { sdkManager } = await import("../services/sdk/manager.js");
     const markCardsViewed = vi.spyOn(sdkManager, "markCardsViewed");
     await world.read(world.owner, `/api/cards/${world.analysisCardId}/analysis`);
-    expect(markCardsViewed).toHaveBeenCalledWith([world.analysisCardId]);
+    expect(markCardsViewed.mock.calls.flat(2)).toEqual([]);
   });
 });
 
@@ -283,10 +297,13 @@ describe("GET /api/cards/:id/work-steps/:stepId/timeline", () => {
   const TURN_ENDED = { type: "result", isError: false };
   const toolIds = (response: { json: () => { items: Array<{ id: string }> } }) => response.json().items.map(({ id }) => id);
 
-  async function driveAuthorTurn(world: World, events: object[], expectedKinds: string[]) {
+  async function driveAuthorTurn(world: World, events: object[], expectedKinds: string[], eventsAfterAcceptedRespond: object[] = []) {
     await world.handFixesToAuthor();
     const session = await openDriverSession(world.authorCardId);
     for (const event of events) session.emit(event);
+    const { workStepTracker } = await import("../services/review/workStepTracker.service.js");
+    await workStepTracker.closeAuthorFixingRound(world.authorCardId, "rev-steps", "done");
+    for (const event of eventsAfterAcceptedRespond) session.emit(event);
     const { historySettled } = await import("../services/sdk/history.js");
     return await vi.waitFor(async () => {
       await historySettled(world.authorCardId);
@@ -300,7 +317,7 @@ describe("GET /api/cards/:id/work-steps/:stepId/timeline", () => {
 
   const FIXES_THEN_SIMPLIFY = [
     toolUse("t-edit", "Edit", { file_path: "a.ts" }), toolUse("t-sub", "Read", {}, "agent-1"), toolUse("t-bash", "Bash", { command: "npm test" }),
-    SIMPLIFY_CALL, toolUse("t-read", "Read", { file_path: "a.ts" }), RESPOND_CALL, TURN_ENDED,
+    SIMPLIFY_CALL, toolUse("t-read", "Read", { file_path: "a.ts" }), RESPOND_CALL,
   ];
 
   describe("etapa do fio principal, com o histórico e a etapa gravados pelo fluxo real do driver", () => {
@@ -344,7 +361,7 @@ describe("GET /api/cards/:id/work-steps/:stepId/timeline", () => {
     it("a resposta ao revisor fica nas correções que ela fecha, e a ação seguinte não entra nelas", async () => {
       const world = await createWorld();
       freezeClock();
-      const [fixes] = await driveAuthorTurn(world, [toolUse("t-edit", "Edit"), RESPOND_CALL, toolUse("t-after", "Read"), TURN_ENDED], ["fixes"]);
+      const [fixes] = await driveAuthorTurn(world, [toolUse("t-edit", "Edit"), RESPOND_CALL], ["fixes"], [toolUse("t-after", "Read"), TURN_ENDED]);
       expect(await readToolIds(world, fixes!)).toEqual(["t-edit", "t-respond"]);
     });
   });

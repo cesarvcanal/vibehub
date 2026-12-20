@@ -138,7 +138,7 @@ export async function reviewRoutes(app: FastifyInstance): Promise<void> {
     const reviewerRoundOpen = (review.phase === "reviewing" || review.phase === "impasse") && review.lastSubmitRound !== review.round;
     const fleet = reviewerRoundOpen ? watchCardFleet(review.reviewerCardId).map(fleetRunForReaders) : [];
     const steps = workStepRead.listView(await workStepStore.listForReview(review.id));
-    sdkManager.markCardsViewed([review.cardId, review.reviewerCardId]);
+    sdkManager.markCardsViewed(workStepRead.listRunningHelperCards(steps));
     return await reply.send({ review, working: await sidesWorking(review), merging, fleet, steps });
   });
 
@@ -183,7 +183,7 @@ export async function reviewRoutes(app: FastifyInstance): Promise<void> {
     await syncAnalysisWithGithub(req.params.id);
     const analysis = await getAnalysis(req.params.id);
     const steps = workStepRead.listView(await workStepStore.listForAnalysis(req.params.id));
-    sdkManager.markCardsViewed([req.params.id]);
+    sdkManager.markCardsViewed(workStepRead.listRunningHelperCards(steps));
     if (!analysis) return await reply.send({ analysis: null, steps });
     const health = Object.fromEntries(expectedDimensions(analysis).map((dimension) => [dimension, dimensionHealth(analysis, dimension)]));
     const card = await registry.getCard(req.params.id);

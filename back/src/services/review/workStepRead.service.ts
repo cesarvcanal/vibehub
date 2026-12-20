@@ -20,6 +20,10 @@ export const workStepRead = {
     });
   },
 
+  listRunningHelperCards(views: WorkStepView[]): string[] {
+    return views.filter((view) => view.kind === "codeReview" && view.status === "running").map((view) => view.cardId);
+  },
+
   deriveStatus(step: WorkStep): WorkStepStatus {
     if (step.endedAt !== undefined) return step.outcome ?? "interrupted";
     const trackedLive = workStepTracker.liveStep(step.cardId)?.stepId === step.id;
