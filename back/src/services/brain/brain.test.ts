@@ -276,13 +276,13 @@ describe("projectBrainWriteLines", () => {
 describe("brainTextForCard (the locked-card notice)", () => {
   it("um card preso recebe o aviso do lock, e não o da origem: o do lock já nomeia a base", async () => {
     const { mod } = await fresh();
-    const out = mod.brainTextForCard("regras", { base: "prod", locked: true });
+    const out = mod.brainService.brainTextForCard("regras", { base: "prod", locked: true });
     expect(out).toBe(`${mod.lockedCardNotice("prod")}\n\nregras`);
   });
 
   it("a LOCKED card gets the rule FIRST, naming its base, with the project's text below it", async () => {
     const { mod } = await fresh();
-    const out = mod.brainTextForCard("# Projeto\n\nregras do erp-aux", { base: "dev", locked: true });
+    const out = mod.brainService.brainTextForCard("# Projeto\n\nregras do erp-aux", { base: "dev", locked: true });
     expect(out.startsWith("## Locked card (vibehub)")).toBe(true);
     expect(out).toContain("`dev`");
     expect(out).toContain("regras do erp-aux"); // the project's own text is never dropped
@@ -291,14 +291,14 @@ describe("brainTextForCard (the locked-card notice)", () => {
 
   it("a LOCKED card with no project brain gets the notice alone — never a stray blank document", async () => {
     const { mod } = await fresh();
-    const out = mod.brainTextForCard("   ", { base: "main", locked: true });
+    const out = mod.brainService.brainTextForCard("   ", { base: "main", locked: true });
     expect(out).toBe(mod.lockedCardNotice("main"));
     expect(out.trim()).not.toBe("");
   });
 
   it("the notice survives the heredoc guard (it is written like any other brain text)", async () => {
     const { mod } = await fresh();
-    const text = mod.brainTextForCard("", { base: "dev", locked: true });
+    const text = mod.brainService.brainTextForCard("", { base: "dev", locked: true });
     expect(() => mod.projectBrainWriteLines("/work/acme--erp-worktrees/intake", text)).not.toThrow();
   });
 });
@@ -306,7 +306,7 @@ describe("brainTextForCard (the locked-card notice)", () => {
 describe("brainTextForCard (o aviso da branch de origem)", () => {
   it("card comum recebe primeiro de onde nasceu e para onde vai o PR, com o texto do projeto embaixo", async () => {
     const { mod } = await fresh();
-    const out = mod.brainTextForCard("regras do erp-aux", { base: "prod" });
+    const out = mod.brainService.brainTextForCard("regras do erp-aux", { base: "prod" });
     expect(out.startsWith("## Card base branch (vibehub)")).toBe(true);
     expect(out).toContain("cut from `prod`");
     expect(out).toContain("pull request goes to `prod`");
@@ -317,7 +317,7 @@ describe("brainTextForCard (o aviso da branch de origem)", () => {
 
   it("sem cérebro do projeto, o aviso sai sozinho", async () => {
     const { mod } = await fresh();
-    expect(mod.brainTextForCard("  ", { base: "dev" })).toBe(mod.baseBranchNotice("dev"));
+    expect(mod.brainService.brainTextForCard("  ", { base: "dev" })).toBe(mod.baseBranchNotice("dev"));
   });
 
   it.each([
@@ -325,12 +325,12 @@ describe("brainTextForCard (o aviso da branch de origem)", () => {
     ["revisor (nunca entrega)", { base: "feat-7", reviewOf: "author-card" }],
   ])("card %s não recebe o aviso: a base dele é a branch do PR, não o destino", async (_label, card) => {
     const { mod } = await fresh();
-    expect(mod.brainTextForCard("regras", card)).toBe("regras");
+    expect(mod.brainService.brainTextForCard("regras", card)).toBe("regras");
   });
 
   it("o aviso passa pela guarda do heredoc", async () => {
     const { mod } = await fresh();
-    expect(() => mod.projectBrainWriteLines("/work/acme--erp-worktrees/intake", mod.brainTextForCard("", { base: "dev" }))).not.toThrow();
+    expect(() => mod.projectBrainWriteLines("/work/acme--erp-worktrees/intake", mod.brainService.brainTextForCard("", { base: "dev" }))).not.toThrow();
   });
 });
 
@@ -490,5 +490,39 @@ describe("appendProjectLearning (store)", () => {
     const r = await mod.appendProjectLearning("novo", "primeira lição");
     expect(r.added).toBe(true);
     expect(await mod.resolveProjectBrainText("novo")).toMatch(/^## Aprendizados\n- \d{4}-\d{2}-\d{2}: primeira lição$/);
+  });
+});
+
+describe("brainService.brainTextForCard (o aviso das dependências removidas)", () => {
+  it.each([
+    { label: "que teve as dependências removidas", idleCleanup: "dependencies_removed" as const },
+    { label: "aberto no meio de uma limpeza, que pode ter levado as dependências", idleCleanup: "running" as const },
+  ])("card $label recebe o aviso de reinstalar antes dos outros", async ({ idleCleanup }) => {
+    const { mod } = await fresh();
+    const out = mod.brainService.brainTextForCard("regras", { base: "dev", idleCleanup });
+    expect(out).toBe(`${mod.brainService.dependenciesRemovedNotice()}\n\n${mod.baseBranchNotice("dev")}\n\nregras`);
+    expect(out).toContain("reinstall the dependencies");
+  });
+
+  it("limpeza que só apagou temporários não avisa nada ao agente", async () => {
+    const { mod } = await fresh();
+    const out = mod.brainService.brainTextForCard("regras", { base: "dev", idleCleanup: "cleaned" });
+    expect(out).toBe(`${mod.baseBranchNotice("dev")}\n\nregras`);
+  });
+
+  it("card de análise de PR também recebe o aviso, sem ganhar o da branch de origem", async () => {
+    const { mod } = await fresh();
+    const out = mod.brainService.brainTextForCard("regras", {
+      base: "dev",
+      pushBranch: "feat/x",
+      idleCleanup: "dependencies_removed",
+    });
+    expect(out).toBe(`${mod.brainService.dependenciesRemovedNotice()}\n\nregras`);
+  });
+
+  it("o aviso passa pela guarda do heredoc como qualquer texto do cérebro", async () => {
+    const { mod } = await fresh();
+    const text = mod.brainService.brainTextForCard("", { base: "dev", idleCleanup: "dependencies_removed" });
+    expect(() => mod.projectBrainWriteLines("/work/acme--erp-worktrees/intake", text)).not.toThrow();
   });
 });

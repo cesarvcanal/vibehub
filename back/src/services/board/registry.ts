@@ -317,6 +317,8 @@ export interface CardPr {
   title?: string;
 }
 
+export type IdleCleanupState = "running" | "cleaned" | "dependencies_removed";
+
 export interface Card {
   id: string;
   projectId: string;
@@ -379,6 +381,7 @@ export interface Card {
    * alive again, whoever started it.
    */
   hibernatedAt?: number | null;
+  idleCleanup?: IdleCleanupState;
   /**
    * PENDING brain/MCP update: when the brain or the MCP servers are saved while Claude is WORKING on
    * this card, we do not restart right away (that would interrupt the task in flight) — we stamp the
@@ -2046,6 +2049,18 @@ export const cardRegistry = {
       ...openCards.flatMap((card) => (card.prs ?? []).map((pr) => pr.base)),
     ]);
   },
+
+  async saveIdleCleanupStates(
+    cleanups: ReadonlyArray<{ cardId: string; state: IdleCleanupState | undefined }>,
+  ): Promise<void> {
+    await store.mutate((doc) => {
+      for (const cleanup of cleanups) {
+        const card = doc.cards.find((candidate) => candidate.id === cleanup.cardId);
+        if (!card || card.idleCleanup === "dependencies_removed") continue;
+        card.idleCleanup = cleanup.state;
+      }
+    });
+  },
 };
 
 export interface UpdateCardInput {
@@ -2403,6 +2418,7 @@ export async function applyCardStatus(cardId: string, status: CardStatus): Promi
       // Same for the question the last turn closed on: a new turn is the conversation moving on
       // (an answer, or the agent going on by itself). Its end decides again.
       card.pendingQuestionAt = null;
+      card.idleCleanup = undefined;
     }
     card.status = status;
     card.statusAt = Date.now();

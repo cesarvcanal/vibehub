@@ -327,6 +327,9 @@ export const ptBR: Record<string, string> = {
   "card.pausingWhenIdle": "Pausando quando ficar livre…",
   "card.pausingWhenIdleHint":
     "A sessão encerra assim que o turno atual terminar — nada é interrompido.",
+  "card.dependenciesRemoved": "Dependências removidas para liberar espaço",
+  "card.dependenciesRemovedHint":
+    "O card ficou dias parado, então o vibehub apagou as dependências instaladas (node_modules) e os arquivos temporários dele. O código, a branch e a conversa continuam aqui. Ao reabrir, o agente é avisado para reinstalar.",
   "card.updatingWhenFinishes": "Atualizando quando terminar…",
   "card.updatingWhenFinishesHint":
     "O cérebro, os MCPs ou o modelo/conta deste card mudou enquanto ele trabalhava — reinicia sozinho no novo quando ficar livre, sem interromper.",
