@@ -415,6 +415,20 @@ describe("card sem dono", () => {
 
     expect(await registry.getCard(CARD_ID)).toMatchObject({ actorUserId: people.member, ownerUserId: null });
   });
+
+  it("passa a ser de quem já era o ator dele quando essa pessoa, promovida a dono da instalação, dá a ordem seguinte", async () => {
+    const dataDir = createDataDir();
+    await createPeople(dataDir, ["boss"]);
+    const people = await createPeople(dataDir, ["promoted"], "member");
+    writeLegacyBoard(dataDir, [legacyCard(CARD_ID, { actorUserId: people.promoted })]);
+    const { registry, users } = await bootBackend(dataDir);
+    await users.setRole(people.promoted!, "owner");
+
+    const stamped = await registry.stampCardActor(CARD_ID, people.promoted!);
+
+    expect(stamped?.changed).toBe(false);
+    expect((await registry.getCard(CARD_ID))?.ownerUserId).toBe(people.promoted);
+  });
 });
 
 describe("dono do card novo", () => {
