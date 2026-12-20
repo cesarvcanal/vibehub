@@ -80,8 +80,8 @@ describe("ConversationList — a lista de conversas do projeto", () => {
   it.each([
     ["rodando os testes", "working", "Working"],
     ["precisa de resposta", "awaiting_user", "Waiting for you"],
-    ["entregue ontem", "idle", "Finished"],
-    ["card antigo pausado", "idle", "Paused"],
+    ["entregue ontem", "finished", "Finished"],
+    ["card antigo pausado", "dormant", "Paused"],
   ])("a conversa %s tem a cor %s e o rótulo %s em texto", async (title, tone, label) => {
     renderProjectSidebarWithMockedApi(createConversations(Date.now()));
     await screen.findByRole("link", { name: title });
@@ -89,35 +89,72 @@ describe("ConversationList — a lista de conversas do projeto", () => {
     expect(within(findRow(title)).getByTestId("conversation-state")).toHaveTextContent(label);
   });
 
-  it("diz quem falou por último e há quanto tempo", async () => {
-    renderProjectSidebarWithMockedApi(createConversations(Date.now()));
-    await screen.findByRole("link", { name: "rodando os testes" });
-    expect(findRow("rodando os testes")).toHaveTextContent("Working · you last");
-    expect(findRow("rodando os testes")).toHaveTextContent("now");
-    expect(findRow("precisa de resposta")).toHaveTextContent("Waiting for you · agent last");
-    expect(findRow("precisa de resposta")).toHaveTextContent("5 min");
-    expect(findRow("card antigo pausado")).toHaveTextContent("2 d");
-    expect(findRow("card antigo pausado")).not.toHaveTextContent("last");
+  it.each([
+    ["dormindo", "dormant", "Hibernated"],
+    ["entregue e fria", "finished", "Finished"],
+  ])("a conversa hibernada %s tem o tom %s e o rótulo %s, sem se confundir com a concluída", async (title, tone, label) => {
+    const now = Date.now();
+    renderProjectSidebarWithMockedApi([
+      createCard({ id: "asleep", title: "dormindo", hibernatedAt: now - 60 * MINUTE_MS, lastMessageAt: now - 90 * MINUTE_MS }),
+      createCard({ id: "cold", title: "entregue e fria", column: "done", hibernatedAt: now - 60 * MINUTE_MS, lastMessageAt: now - 120 * MINUTE_MS }),
+    ]);
+    await screen.findByRole("link", { name: title });
+    expect(findRow(title)).toHaveAttribute("data-tone", tone);
+    expect(within(findRow(title)).getByTestId("conversation-state")).toHaveTextContent(label);
   });
 
-  it("a linha de contexto mostra o resumo do agente, a branch ou, com todos os projetos, o nome do projeto", async () => {
-    const view = renderProjectSidebarWithMockedApi(createConversations(Date.now()));
+  it.each([
+    ["rodando os testes", "Working · now"],
+    ["precisa de resposta", "Waiting for you · 5 min"],
+    ["card antigo pausado", "Paused · 2 d"],
+  ])("a linha de estado da conversa %s diz o estado e há quanto tempo foi a última fala: %s", async (title, stateLine) => {
+    renderProjectSidebarWithMockedApi(createConversations(Date.now()));
+    await screen.findByRole("link", { name: title });
+    expect(within(findRow(title)).getByTestId("conversation-meta")).toHaveTextContent(stateLine);
+  });
+
+  it("quem falou por último sai do texto da linha e fica na descrição do link", async () => {
+    renderProjectSidebarWithMockedApi(createConversations(Date.now()));
+    await screen.findByRole("link", { name: "rodando os testes" });
+    expect(findRow("rodando os testes")).not.toHaveTextContent("you last");
+    expect(screen.getByRole("link", { name: "rodando os testes" })).toHaveAccessibleDescription(expect.stringContaining("you last"));
+    expect(screen.getByRole("link", { name: "precisa de resposta" })).toHaveAccessibleDescription(expect.stringContaining("agent last"));
+    expect(screen.getByRole("link", { name: "card antigo pausado" })).not.toHaveAccessibleDescription(expect.stringContaining("last"));
+  });
+
+  it("a linha de contexto existe só na conversa em que o agente deixou um resumo, e a branch não aparece na lista", async () => {
+    renderProjectSidebarWithMockedApi(createConversations(Date.now()));
     await screen.findByRole("link", { name: "rodando os testes" });
     expect(within(findRow("precisa de resposta")).getByTestId("conversation-context")).toHaveTextContent("qual branch?");
-    expect(within(findRow("rodando os testes")).getByTestId("conversation-context")).toHaveTextContent("card/testes");
+    expect(within(findRow("rodando os testes")).queryByTestId("conversation-context")).not.toBeInTheDocument();
+    expect(findRow("rodando os testes")).not.toHaveTextContent("card/testes");
+  });
+
+  it("o resumo do agente e a branch do card ficam na descrição do link", async () => {
+    renderProjectSidebarWithMockedApi(createConversations(Date.now()));
+    expect(await screen.findByRole("link", { name: "precisa de resposta" })).toHaveAccessibleDescription(expect.stringContaining("qual branch?"));
+    expect(screen.getByRole("link", { name: "rodando os testes" })).toHaveAccessibleDescription(expect.stringContaining("card/testes"));
+  });
+
+  it("o nome do projeto vai na linha de estado só quando a lista mistura projetos", async () => {
+    const view = renderProjectSidebarWithMockedApi(createConversations(Date.now()));
+    await screen.findByRole("link", { name: "rodando os testes" });
+    expect(findRow("rodando os testes")).not.toHaveTextContent("storefront");
     view.unmount();
 
     renderProjectSidebarWithMockedApi(createConversations(Date.now()), { selectedProjectId: null });
     await screen.findByRole("link", { name: "rodando os testes" });
-    expect(within(findRow("rodando os testes")).getByTestId("conversation-context")).toHaveTextContent("storefront");
+    expect(within(findRow("rodando os testes")).getByTestId("conversation-meta")).toHaveTextContent("Working · now · storefront");
+    expect(screen.getByRole("link", { name: "rodando os testes" })).toHaveAccessibleDescription(expect.stringContaining("storefront"));
   });
 
-  it("a conversa concluída avisa quando o servidor vai apagar o card", async () => {
+  it("a conversa concluída avisa na linha de estado quando o servidor vai apagar o card", async () => {
     const now = Date.now();
     const doneCard = createCard({ id: "done", title: "entregue ontem", column: "done", doneAt: now - 60 * MINUTE_MS, openedAt: 1, lastMessageAt: now - 60 * MINUTE_MS });
     renderProjectSidebarWithMockedApi([doneCard], { doneRetentionDays: 1 });
     await screen.findByRole("link", { name: "entregue ontem" });
-    await waitFor(() => expect(within(findRow("entregue ontem")).getByTestId("conversation-context")).toHaveTextContent(/Deleted in 2[23] h/));
+    await waitFor(() => expect(within(findRow("entregue ontem")).getByTestId("conversation-meta")).toHaveTextContent(/Finished · 1 h · Deleted in 2[23] h/));
+    expect(screen.getByRole("link", { name: "entregue ontem" })).toHaveAccessibleDescription(expect.stringMatching(/Deleted in 2[23] h/));
   });
 
   it("ocultar concluídas tira da lista só as conversas concluídas", async () => {
@@ -376,6 +413,7 @@ describe("ConversationList — os sinais de estado na linha", () => {
     renderProjectSidebarWithMockedApi([pausing]);
     await screen.findByRole("link", { name: "pausando" });
     expect(findRow("pausando")).toHaveTextContent("Pausing when idle…");
+    expect(screen.getByRole("link", { name: "pausando" })).toHaveAccessibleDescription(expect.stringContaining("Pausing when idle…"));
     const menu = await openRowMenu(user, "pausando");
     expect(within(menu).queryByRole("menuitem", { name: "Pause" })).not.toBeInTheDocument();
     expect(within(menu).getByRole("menuitem", { name: "Restart" })).toBeInTheDocument();
@@ -397,6 +435,7 @@ describe("ConversationList — os sinais de estado na linha", () => {
     const waitLine = within(findRow("depende do outro")).getByTestId("conversation-wait");
     expect(waitLine).toHaveTextContent("Waiting for migração");
     expect(waitLine).toHaveAttribute("data-wait", "waiting");
+    expect(screen.getByRole("link", { name: "depende do outro" })).toHaveAccessibleDescription(expect.stringContaining("Waiting for migração"));
     expect(within(findRow("depende do outro")).queryByRole("alert")).not.toBeInTheDocument();
   });
 
@@ -423,6 +462,7 @@ describe("ConversationList — os sinais de estado na linha", () => {
     const waitLine = within(findRow("não acordou")).getByRole("alert");
     expect(waitLine).toHaveAttribute("data-wait", "failed");
     expect(waitLine).toHaveTextContent('This conversation could not be woken after the conversation "migração" finished: runner fora do ar');
+    expect(screen.getByRole("link", { name: "não acordou" })).toHaveAccessibleDescription(expect.stringContaining("runner fora do ar"));
   });
 
   it.each([
@@ -596,9 +636,9 @@ describe("ConversationList — em português", () => {
   it("a linha, o botão de nova conversa, a busca e o filtro saem traduzidos", async () => {
     renderProjectSidebarWithMockedApi(createConversations(Date.now()));
     await screen.findByRole("link", { name: "rodando os testes" });
-    expect(findRow("rodando os testes")).toHaveTextContent("Trabalhando · você por último");
-    expect(findRow("rodando os testes")).toHaveTextContent("agora");
-    expect(findRow("precisa de resposta")).toHaveTextContent("Aguardando você · agente por último");
+    expect(within(findRow("rodando os testes")).getByTestId("conversation-meta")).toHaveTextContent("Trabalhando · agora");
+    expect(screen.getByRole("link", { name: "rodando os testes" })).toHaveAccessibleDescription(expect.stringContaining("você por último"));
+    expect(within(findRow("precisa de resposta")).getByTestId("conversation-meta")).toHaveTextContent("Aguardando você · 5 min");
     expect(screen.getByRole("button", { name: "Ações de rodando os testes" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Nova conversa" })).toBeInTheDocument();
     expect(screen.getByRole("searchbox", { name: "Buscar conversas" })).toBeInTheDocument();

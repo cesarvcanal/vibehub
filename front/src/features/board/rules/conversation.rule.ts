@@ -2,35 +2,28 @@ import type { CardColumn } from "@/api/types";
 import type { BoardCard } from "@/features/board/api";
 import type { CardStateKind } from "@/features/board/lib/board";
 
-export type ConversationTone = "awaiting_user" | "working" | "idle";
+export type ConversationTone = "awaiting_user" | "working" | "dormant" | "finished" | "idle";
 
 export interface ConversationFilter {
   search: string;
   hideDone: boolean;
 }
 
-export interface ConversationContext {
-  purgeLabel?: string;
-  agentSummary?: string;
-  projectName?: string;
-  branch?: string;
-}
-
 const COMBINING_MARKS = /[\u0300-\u036f]/g;
 
 export const conversationRule = {
-  reduceStateToTone(stateKind: CardStateKind | null): ConversationTone {
+  reduceStateToTone(stateKind: CardStateKind | null, column: CardColumn): ConversationTone {
+    if (stateKind === "working") return "working";
+    if (stateKind === "needs_me" || stateKind === "blocked" || stateKind === "ready" || stateKind === "your_turn") {
+      return "awaiting_user";
+    }
+    if (column === "done") return "finished";
     switch (stateKind) {
-      case "working":
-        return "working";
-      case "needs_me":
-      case "blocked":
-      case "ready":
-      case "your_turn":
-        return "awaiting_user";
       case "done":
+        return "finished";
       case "paused":
       case "hibernated":
+        return "dormant";
       case "idle":
       case null:
         return "idle";
@@ -69,13 +62,6 @@ export const conversationRule = {
 
   isRestartPending(card: Pick<BoardCard, "column" | "openedAt" | "pausedAt" | "restartPendingAt">): boolean {
     return Boolean(card.restartPendingAt) && !card.pausedAt && !conversationRule.isPausePending(card);
-  },
-
-  chooseContextLine(context: ConversationContext): string | undefined {
-    if (context.purgeLabel) return context.purgeLabel;
-    if (context.agentSummary) return context.agentSummary;
-    if (context.projectName) return context.projectName;
-    return context.branch;
   },
 
   normalizeSearchText(text: string): string {
