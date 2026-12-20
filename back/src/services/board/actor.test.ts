@@ -56,8 +56,7 @@ afterEach(async () => { await rm(dir, { recursive: true, force: true }); vi.doUn
 
 async function seed(registry: Awaited<ReturnType<typeof load>>["registry"]) {
   const project = await registry.createProject({ name: "widgets" });
-  const card = await registry.createCard({ projectId: project.id, title: "um card" });
-  return card;
+  return await registry.createCard({ projectId: project.id, title: "um card" }, {}, { ownerUserId: owner.id });
 }
 
 describe("o ator do card decide a identidade do commit", () => {
