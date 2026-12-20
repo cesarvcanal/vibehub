@@ -502,6 +502,21 @@ describe("migração pendente", () => {
 });
 
 describe("marca da migração", () => {
+  it("ilegível: a subida falha com uma mensagem que aponta o arquivo e diz o que fazer", async () => {
+    const dataDir = createDataDir();
+    const people = await createPeople(dataDir, ["actor"]);
+    writeLegacyBoard(dataDir, [legacyCard(CARD_ID, { actorUserId: people.actor })]);
+    writeFileSync(join(dataDir, MIGRATION_MARK_FILE), "{ not json");
+    const { registry } = await loadModules(dataDir);
+
+    const startup = registry.cardRegistry.migrateLegacyCardOwners();
+
+    await expect(startup).rejects.toThrow(
+      `the card owner migration mark is unreadable (${join(dataDir, MIGRATION_MARK_FILE)}): restore it from a backup, or delete it and start again ` +
+        "(the migration then runs once more and only resolves cards that have no owner field)",
+    );
+  });
+
   it("apagada com o board já migrado: o compartilhamento de revisão tirado depois não volta na subida seguinte", async () => {
     const dataDir = createDataDir();
     const owners = await createPeople(dataDir, ["boss"]);

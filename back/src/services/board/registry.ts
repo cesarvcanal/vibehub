@@ -760,8 +760,10 @@ interface OwnerMigrationMark {
   migratedAt?: number;
 }
 
+const OWNER_MIGRATION_MARK_FILE = dataPath("card-owner-migration.json");
+
 const ownerMigrationStore = new JsonStore<OwnerMigrationMark>(
-  dataPath("card-owner-migration.json"),
+  OWNER_MIGRATION_MARK_FILE,
   () => ({}),
   (raw) => {
     const migratedAt = (raw as OwnerMigrationMark | null)?.migratedAt;
@@ -2050,8 +2052,17 @@ export function openAnalysisCards(cards: Card[], prUrl: string): Card[] {
 }
 
 export const cardRegistry = {
+  async readOwnerMigrationMark(): Promise<OwnerMigrationMark> {
+    return await ownerMigrationStore.load().catch((error: Error) => {
+      throw new Error(
+        `the card owner migration mark is unreadable (${OWNER_MIGRATION_MARK_FILE}): restore it from a backup, or delete it and start again ` +
+          `(the migration then runs once more and only resolves cards that have no owner field) — ${error.message}`,
+      );
+    });
+  },
+
   async readCardsOfMigratedBoard(cards: Card[]): Promise<Card[]> {
-    const { migratedAt } = await ownerMigrationStore.load();
+    const { migratedAt } = await cardRegistry.readOwnerMigrationMark();
     if (migratedAt === undefined) return cards;
     return cards.map((card) => {
       const wasCreatedAfterMigration = cardOwnerService.awaitsOwnerResolution(card) && card.createdAt >= migratedAt;
@@ -2060,7 +2071,7 @@ export const cardRegistry = {
   },
 
   async migrateLegacyCardOwners(): Promise<"migrated" | "already-migrated" | "failed"> {
-    const boardWasMigratedBefore = (await ownerMigrationStore.load()).migratedAt !== undefined;
+    const boardWasMigratedBefore = (await cardRegistry.readOwnerMigrationMark()).migratedAt !== undefined;
     try {
       const board = await store.load();
       if (boardWasMigratedBefore && !board.cards.some((card) => cardOwnerService.awaitsOwnerResolution(card))) return "already-migrated";
