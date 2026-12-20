@@ -488,7 +488,7 @@ connector URL is `https://<that domain>/mcp`.
 
 Tokens are stored hashed in `oauth.json` and die with the account, or when its password changes —
 the only two ways to revoke a token that never expires. `VIBEHUB_MCP_TOKEN_TTL_DAYS` (whole days,
-`0` to `99999`, default `90`; anything else stops the boot) applies to tokens issued from then on: a
+`0` to `9999`, default `90`; anything else stops the boot) applies to tokens issued from then on: a
 token keeps the lifetime it was issued with, so shortening the setting does not expire a token that
 was issued without one.
 

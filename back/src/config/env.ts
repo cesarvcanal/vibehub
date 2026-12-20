@@ -25,8 +25,8 @@ function port(name: string, fallback: number): number {
 
 function mcpTokenTtlDays(name: string, defaultDays: number): number {
   const configuredDays = str(name, String(defaultDays));
-  if (!/^\d{1,5}$/.test(configuredDays)) {
-    throw new Error(`${name} must be a whole number of days from 0 to 99999 (0 = the token never expires), not '${configuredDays}'`);
+  if (!/^\d{1,4}$/.test(configuredDays)) {
+    throw new Error(`${name} must be a whole number of days from 0 to 9999 (0 = the token never expires), not '${configuredDays}'`);
   }
   return Number(configuredDays);
 }
