@@ -869,6 +869,18 @@ export async function startReview(input: {
               "peça a revisão a quem trabalha nela",
           );
         }
+        const maySharePrBranchCard = requester?.role === "owner" || working.ownerUserId === requester?.id;
+        if (working.id !== card.id && !maySharePrBranchCard) {
+          const roleLevels = await Promise.all(
+            [input.authorUserId, input.mergerUserId].map(async (userId) => cardLevel((await findUser(userId)) ?? null, working.id)),
+          );
+          if (roleLevels.some((level) => level !== "work")) {
+            throw new Error(
+              `branch_em_outro_card: a branch do PR #${pr.number} é trabalhada por um card que não é seu, e o autor ou quem mergeia ` +
+                "não trabalha nele; peça ao dono desse card que o compartilhe com eles ou que peça a revisão",
+            );
+          }
+        }
         authorCard = working;
       } else {
         const authorAccount = await linkedAccountSlug(input.authorUserId);

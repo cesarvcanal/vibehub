@@ -701,10 +701,10 @@ describe("PR anexado cuja branch é trabalhada pelo card de outra pessoa", () =>
   const BRANCH = "feat/pr-599";
   const ATTACHED_PR = { number: 599, url: "https://github.com/acme/widgets/pull/599", base: "dev", branch: BRANCH, author: "outro-gh", title: "PR 599" };
 
-  async function attachedToBranchOfAnotherCard() {
+  async function attachedToBranchOfAnotherCard(ownerOfBranchCard: "outro" | "autor" = "outro") {
     const w = await world();
     const reg = await registry();
-    const branchCard = await reg.createCard({ projectId: w.projectId, title: "de outra pessoa" }, { branch: BRANCH }, { ownerUserId: w.outro.id });
+    const branchCard = await reg.createCard({ projectId: w.projectId, title: "de outra pessoa" }, { branch: BRANCH }, { ownerUserId: w[ownerOfBranchCard].id });
     await reg.attachCardPrs(w.cardId, [ATTACHED_PR]);
     return { w, reg, branchCard };
   }
@@ -734,26 +734,64 @@ describe("PR anexado cuja branch é trabalhada pelo card de outra pessoa", () =>
     expect(await reg.sharesForTarget("card", branchCard.id)).toEqual([expect.objectContaining({ userId: w.autor.id, level: "view" })]);
   });
 
-  it("quem trabalha nesse card consegue a revisão, e quem mergeia ganha o card para trabalhar", async () => {
+  const peopleWorkingOn = async (reg: Awaited<ReturnType<typeof registry>>, cardId: string) =>
+    (await reg.sharesForTarget("card", cardId)).map((share) => [share.userId, share.level]).sort();
+
+  it("quem só trabalha nesse card não repassa o acesso: se quem mergeia não trabalha nele, a revisão é recusada e nada é gravado", async () => {
     const { w, reg, branchCard } = await attachedToBranchOfAnotherCard();
     await reg.shareWith({ kind: "card", targetId: branchCard.id, userId: w.autor.id, level: "work" });
+    const cardsBefore = (await reg.listCards(w.projectId)).length;
+
+    const res = await startReview(w, w.autor, { prNumber: 599 });
+
+    expect(res.statusCode).toBe(400);
+    expect(res.json().error).toMatch(/^branch_em_outro_card/);
+    expect(await peopleWorkingOn(reg, branchCard.id)).toEqual([[w.autor.id, "work"]]);
+    expect((await reg.listCards(w.projectId)).length).toBe(cardsBefore);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("quem só trabalha nesse card não repassa o acesso ao autor que escolheu", async () => {
+    const { w, reg, branchCard } = await attachedToBranchOfAnotherCard();
+    await reg.shareWith({ kind: "card", targetId: branchCard.id, userId: w.merger.id, level: "work" });
+
+    const res = await startReview(w, w.merger, { prNumber: 599 });
+
+    expect(res.statusCode).toBe(400);
+    expect(await peopleWorkingOn(reg, branchCard.id)).toEqual([[w.merger.id, "work"]]);
+  });
+
+  it("quem só trabalha nesse card consegue a revisão quando autor e quem mergeia já trabalham nele, sem gravar compartilhamento", async () => {
+    const { w, reg, branchCard } = await attachedToBranchOfAnotherCard();
+    await reg.shareWith({ kind: "card", targetId: branchCard.id, userId: w.autor.id, level: "work" });
+    await reg.shareWith({ kind: "card", targetId: branchCard.id, userId: w.merger.id, level: "work" });
+    const sharesBefore = await reg.sharesForTarget("card", branchCard.id);
 
     const res = await startReview(w, w.autor, { prNumber: 599 });
 
     expect(res.statusCode).toBe(200);
     expect(res.json().review.cardId).toBe(branchCard.id);
-    expect((await reg.sharesForTarget("card", branchCard.id)).map((share) => [share.userId, share.level]).sort()).toEqual(
-      [[w.autor.id, "work"], [w.merger.id, "work"]].sort(),
-    );
+    expect(await reg.sharesForTarget("card", branchCard.id)).toEqual(sharesBefore);
   });
 
-  it("o dono da instalação consegue a revisão mesmo sem compartilhamento", async () => {
-    const { w, branchCard } = await attachedToBranchOfAnotherCard();
+  it("o dono desse card consegue a revisão, e quem mergeia ganha o card para trabalhar", async () => {
+    const { w, reg, branchCard } = await attachedToBranchOfAnotherCard("autor");
+
+    const res = await startReview(w, w.autor, { prNumber: 599 });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json().review.cardId).toBe(branchCard.id);
+    expect(await peopleWorkingOn(reg, branchCard.id)).toEqual([[w.merger.id, "work"]]);
+  });
+
+  it("o dono da instalação consegue a revisão mesmo sem compartilhamento, e autor e quem mergeia ganham o card para trabalhar", async () => {
+    const { w, reg, branchCard } = await attachedToBranchOfAnotherCard();
 
     const res = await startReview(w, w.owner, { prNumber: 599 });
 
     expect(res.statusCode).toBe(200);
     expect(res.json().review.cardId).toBe(branchCard.id);
+    expect(await peopleWorkingOn(reg, branchCard.id)).toEqual([[w.autor.id, "work"], [w.merger.id, "work"]].sort());
   });
 });
 
