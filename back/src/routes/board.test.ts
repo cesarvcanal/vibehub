@@ -485,6 +485,20 @@ describe("status callback", () => {
     expect(withCookie.statusCode).toBe(401);
   });
 
+  it("a lista de cards devolve a última fala depois que o aviso do runner abre e fecha o turno", async () => {
+    const projectId = await makeProject();
+    const cardId = await makeCard(projectId);
+    const listCards = async () => (await app.inject({ method: "GET", url: "/api/cards", headers: { cookie } })).json().cards;
+    expect((await listCards())[0].lastMessageAt).toBeUndefined();
+    await postStatus(cardId, "working", RUNNER_TOKEN);
+    const [duringTurn] = await listCards();
+    expect(duringTurn).toMatchObject({ id: cardId, lastMessageAt: expect.any(Number), lastMessageFrom: "user" });
+    await postStatus(cardId, "waiting", RUNNER_TOKEN);
+    const [afterTurn] = await listCards();
+    expect(afterTurn.lastMessageFrom).toBe("agent");
+    expect(afterTurn.lastMessageAt).toBeGreaterThanOrEqual(duringTurn.lastMessageAt);
+  });
+
   it("ignora um waiting atrasado enquanto o chat nativo tem turno rodando — e aplica quando o turno fecha", async () => {
     const projectId = await makeProject();
     const card = await makeCard(projectId);
