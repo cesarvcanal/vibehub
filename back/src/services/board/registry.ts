@@ -2033,6 +2033,16 @@ export function openAnalysisCards(cards: Card[], prUrl: string): Card[] {
 }
 
 export const cardRegistry = {
+  async saveUserMessage(cardId: string, at: number = Date.now()): Promise<Card | undefined> {
+    return store.mutate((doc) => {
+      const card = doc.cards.find((listedCard) => listedCard.id === cardId);
+      if (!card) return undefined;
+      card.lastMessageAt = at;
+      card.lastMessageFrom = "user";
+      return card;
+    });
+  },
+
   setAgentMessage(card: Card, reportedStatus: CardStatus, at: number): void {
     const turnEnded = reportedStatus !== "working" && card.status === "working";
     if (!turnEnded) return;
@@ -2676,16 +2686,6 @@ export async function takeReopenedNotice(cardId: string): Promise<boolean> {
     if (!card?.reopenedNoticeAt) return false;
     delete card.reopenedNoticeAt;
     return true;
-  });
-}
-
-export async function markCardUserMessage(cardId: string, at: number = Date.now()): Promise<Card | undefined> {
-  return store.mutate((doc) => {
-    const card = doc.cards.find((c) => c.id === cardId);
-    if (!card) return undefined;
-    card.lastMessageAt = at;
-    card.lastMessageFrom = "user";
-    return card;
   });
 }
 

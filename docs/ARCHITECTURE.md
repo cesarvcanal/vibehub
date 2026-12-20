@@ -98,7 +98,7 @@ The conversation list is ordered by `lastMessageAt`, stamped on the card togethe
 `lastMessageFrom` (`user` or `agent`) in `services/board/registry.ts`. The two authors are stamped
 at two different places, because a card can start working without anybody having spoken:
 
-- **`user`** is stamped by `markCardUserMessage`, only when the `UserPromptSubmit` hook reports
+- **`user`** is stamped by `cardRegistry.saveUserMessage`, only when the `UserPromptSubmit` hook reports
   (`POST /api/runner/status` asked as `text/plain`, which only that hook does). It is the one event
   Claude Code fires exactly when a prompt is submitted, in the terminal and in the native chat
   alike; keystrokes are not a submission, and the driver's own reports cannot tell a person's
