@@ -1511,8 +1511,10 @@ async function cancelBySystem(
     note(x, "system", text);
     cancelled = true;
   });
-  if (cancelled) logger.info({ audit: true, action: "review.cancel", review: reviewId, ...audit }, "PR review cancelled");
-  if (cancelled) await closeAuthorWorkSteps(review, "interrupted");
+  if (cancelled) {
+    logger.info({ audit: true, action: "review.cancel", review: reviewId, ...audit }, "PR review cancelled");
+    await closeAuthorWorkSteps(review, "interrupted");
+  }
   lastGithubSync.delete(reviewId);
   return { review, cancelled };
 }

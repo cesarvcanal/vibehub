@@ -69,7 +69,7 @@ export const workStepTracker = {
       const round = authorFixingRounds.get(cardId);
       if (round?.flow.kind === "review" && round.flow.reviewId === reviewId) authorFixingRounds.delete(cardId);
       const tracked = liveSteps.get(cardId);
-      const trackedInReview = tracked !== undefined && workStepTracker.isAuthorStep(tracked) && tracked.flow.kind === "review" && tracked.flow.reviewId === reviewId;
+      const trackedInReview = tracked !== undefined && workStepTracker.isAuthorFlow(tracked.flow) && tracked.flow.reviewId === reviewId;
       if (!trackedInReview) return;
       const closedAt = Date.now();
       if (outcome === "interrupted") {
@@ -150,7 +150,7 @@ export const workStepTracker = {
       return;
     }
     const closingToolAnswered = event.type === "tool_result" && tracked.closingToolUseId !== undefined && event.id === tracked.closingToolUseId;
-    const turnEndedOnMainThread = event.type === "result" && workStepTracker.isMainThreadStep(tracked) && !workStepTracker.isAuthorStep(tracked);
+    const turnEndedOnMainThread = event.type === "result" && workStepTracker.isMainThreadStep(tracked) && !workStepTracker.isAuthorFlow(tracked.flow);
     if (closingToolAnswered || turnEndedOnMainThread) await workStepTracker.endStep(cardId, tracked, "done", tracked.actions, observedAt);
   },
 
@@ -192,7 +192,7 @@ export const workStepTracker = {
       await workStepTracker.replaceStep(cardId, tracked, event.name === DELIVER_TOOL ? "delivery" : "recheck", links, event.id, cardFlow, observedAt);
       return;
     }
-    const isAuthorFlow = cardFlow.flow.kind === "review" && cardFlow.flow.side === "author";
+    const isAuthorFlow = workStepTracker.isAuthorFlow(cardFlow.flow);
     const current = tracked ?? (isAuthorFlow ? await workStepTracker.startStep(cardId, "fixes", { openedByToolUseId: event.id }, cardFlow, observedAt) : undefined);
     if (!current || !workStepTracker.isMainThreadStep(current)) return;
     current.actions += 1;
@@ -231,8 +231,8 @@ export const workStepTracker = {
     return saved.reviewId === current.reviewId && saved.side === current.side;
   },
 
-  isAuthorStep(tracked: TrackedStep): boolean {
-    return tracked.flow.kind === "review" && tracked.flow.side === "author";
+  isAuthorFlow(flow: WorkStepFlow): flow is Extract<WorkStepFlow, { kind: "review" }> {
+    return flow.kind === "review" && flow.side === "author";
   },
 
   async readCardFlow(cardId: string): Promise<CardFlow | undefined> {
