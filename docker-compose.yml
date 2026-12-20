@@ -42,6 +42,7 @@ services:
       # Behind Caddy/Traefik/nginx: name the gateway (its address/CIDR, "loopback", "uniquelocal", or
       # a hop count) so the sign-in throttle sees each client, not the gateway. See .env.example.
       VIBEHUB_TRUST_PROXY: "${VIBEHUB_TRUST_PROXY:-}"
+      VIBEHUB_MCP_TOKEN_TTL_DAYS: "${VIBEHUB_MCP_TOKEN_TTL_DAYS:-}"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - vibehub-data:/data

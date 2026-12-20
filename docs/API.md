@@ -484,9 +484,13 @@ connector URL is `https://<that domain>/mcp`.
 | POST | `/oauth/register` | **public** — RFC 7591. `{ client_name, redirect_uris }`; https, or loopback http. At most 100 clients. |
 | GET | `/oauth/authorize` | **public** — the sign-in page (vibehub username + password). An unknown client or unregistered `redirect_uri` is an error page, never a redirect. |
 | POST | `/oauth/authorize` | **public**, form — signs in, issues a 10-minute single-use code, sends the browser back with `code`, `state`, `iss`. Failures throttled per address+username. |
-| POST | `/oauth/token` | **public**, form — `grant_type=authorization_code` + `code_verifier` → `{ access_token: "vhm_…", expires_in }` (90 days, no refresh token). |
+| POST | `/oauth/token` | **public**, form — `grant_type=authorization_code` + `code_verifier` → `{ access_token: "vhm_…", expires_in }`. No refresh token. `expires_in` is the lifetime in seconds — 90 days unless the operator set `VIBEHUB_MCP_TOKEN_TTL_DAYS` — and is **absent** when that variable is `0`: the token never expires. |
 
-Tokens are stored hashed in `oauth.json` and die with the account, or when its password changes.
+Tokens are stored hashed in `oauth.json` and die with the account, or when its password changes —
+the only two ways to revoke a token that never expires. `VIBEHUB_MCP_TOKEN_TTL_DAYS` (whole days,
+`0` to `9999`, default `90`; anything else stops the boot) applies to tokens issued from then on: a
+token keeps the lifetime it was issued with, so shortening the setting does not expire a token that
+was issued without one.
 
 The tools below are the whole set an OAuth caller gets (`back/src/mcp/externalTools.ts`).
 

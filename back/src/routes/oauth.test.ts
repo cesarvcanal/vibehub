@@ -1,6 +1,6 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, onTestFinished, vi } from "vitest";
 import { createHash, randomBytes } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FastifyInstance } from "fastify";
@@ -446,6 +446,123 @@ describe("token", () => {
     const raw = await readFile(join(dir, "oauth.json"), "utf8");
     expect(raw).not.toContain(access);
     expect(raw).toContain(createHash("sha256").update(access).digest("hex"));
+  });
+});
+
+describe("token lifetime (VIBEHUB_MCP_TOKEN_TTL_DAYS)", () => {
+  const DAY_MS = 24 * 60 * 60_000;
+  const DAY_SECONDS = 24 * 60 * 60;
+  const ISSUED_AT = Date.UTC(2030, 0, 1);
+
+  const freezeClockAtIssue = () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(ISSUED_AT);
+    onTestFinished(() => { vi.useRealTimers(); });
+  };
+  const advanceClockTo = (daysAfterIssue: number) => { vi.setSystemTime(ISSUED_AT + daysAfterIssue * DAY_MS); };
+  const setTokenTtlDays = async (days: number) => {
+    (await import("../config/env.js")).config.mcpTokenTtlDays = days;
+  };
+  const redeemAsOwner = async () => {
+    const clientId = await register();
+    const { verifier, challenge } = pkce();
+    const { code } = await authorize(clientId, challenge, "owner", "supersecret");
+    const response = await token(clientId, code as string, verifier);
+    expect(response.statusCode).toBe(200);
+    return response.json() as { access_token: string; expires_in?: number };
+  };
+  const readStoredTokens = async () => {
+    const stored = JSON.parse(await readFile(join(dir, "oauth.json"), "utf8")) as {
+      tokens: { hash: string; expiresAt: number | null }[];
+    };
+    return stored.tokens;
+  };
+  const hashOf = (accessToken: string) => createHash("sha256").update(accessToken).digest("hex");
+  const mcpStatus = async (accessToken: string) => (await mcp(accessToken, "tools/list")).res.statusCode;
+
+  it("unset, a token lives 90 days and says so in expires_in", async () => {
+    await world();
+    freezeClockAtIssue();
+    const issued = await redeemAsOwner();
+    expect(issued.expires_in).toBe(90 * DAY_SECONDS);
+    expect(await readStoredTokens()).toEqual([{
+      hash: hashOf(issued.access_token), userId: expect.any(String), clientId: expect.any(String),
+      clientName: "ChatGPT", issuedAt: ISSUED_AT, expiresAt: ISSUED_AT + 90 * DAY_MS,
+    }]);
+  });
+
+  it("a token lives the number of days the operator set, and is refused after them", async () => {
+    await world();
+    freezeClockAtIssue();
+    await setTokenTtlDays(30);
+    const issued = await redeemAsOwner();
+    expect(issued.expires_in).toBe(30 * DAY_SECONDS);
+    advanceClockTo(29);
+    expect(await mcpStatus(issued.access_token)).toBe(200);
+    advanceClockTo(30);
+    expect(await mcpStatus(issued.access_token)).toBe(401);
+  });
+
+  it("set to 0, the token never expires: the answer carries no expires_in and it still opens /mcp ten years later", async () => {
+    await world();
+    freezeClockAtIssue();
+    await setTokenTtlDays(0);
+    const issued = await redeemAsOwner();
+    expect(issued).not.toHaveProperty("expires_in");
+    expect((await readStoredTokens()).map((stored) => stored.expiresAt)).toEqual([null]);
+    advanceClockTo(3650);
+    expect(await mcpStatus(issued.access_token)).toBe(200);
+  });
+
+  it("issuing a new token drops the expired ones and keeps the one that never expires", async () => {
+    await world();
+    freezeClockAtIssue();
+    await setTokenTtlDays(1);
+    const shortLived = await redeemAsOwner();
+    await setTokenTtlDays(0);
+    const neverExpiring = await redeemAsOwner();
+    advanceClockTo(2);
+    const newest = await redeemAsOwner();
+    expect((await readStoredTokens()).map((stored) => stored.hash)).toEqual([
+      hashOf(neverExpiring.access_token), hashOf(newest.access_token),
+    ]);
+    expect(await mcpStatus(shortLived.access_token)).toBe(401);
+  });
+
+  it("the longest lifetime the operator can set still fits expires_in in a signed 32-bit integer", async () => {
+    await world();
+    await setTokenTtlDays(9999);
+    expect((await redeemAsOwner()).expires_in).toBeLessThan(2 ** 31);
+  });
+
+  it("a token that never expires still dies when its user changes the password", async () => {
+    await world();
+    await setTokenTtlDays(0);
+    const issued = await redeemAsOwner();
+    expect(await mcpStatus(issued.access_token)).toBe(200);
+    const ownerSession = cookieOf(await inject({
+      method: "POST", url: "/api/auth/login", payload: { username: "owner", password: "supersecret" },
+    }));
+    await new Promise((resolveAfterIssue) => setTimeout(resolveAfterIssue, 5));
+    const passwordChange = await inject({
+      method: "POST", url: "/api/auth/password", headers: { cookie: ownerSession },
+      payload: { password: "evenmoresecret" },
+    });
+    expect(passwordChange.statusCode).toBeLessThan(300);
+    expect(await mcpStatus(issued.access_token)).toBe(401);
+  });
+
+  it("changing the setting leaves tokens already issued with the lifetime they were born with", async () => {
+    await world();
+    freezeClockAtIssue();
+    await setTokenTtlDays(1);
+    const bornWithOneDay = await redeemAsOwner();
+    await setTokenTtlDays(0);
+    const bornWithoutExpiry = await redeemAsOwner();
+    await setTokenTtlDays(1);
+    advanceClockTo(2);
+    expect(await mcpStatus(bornWithOneDay.access_token)).toBe(401);
+    expect(await mcpStatus(bornWithoutExpiry.access_token)).toBe(200);
   });
 });
 
