@@ -190,6 +190,37 @@ describe("POST /api/projects/:id/prs/:number/analysis", () => {
     expect((await list(w.member, w.projectId)).json().pulls[0].analysisCardId).toBeUndefined();
   });
 
+  it("PR já em análise no card de outra pessoa: quem trabalha no projeto é avisado, sem receber o card nem o id dele", async () => {
+    const w = await world();
+    await w.shareProject("work");
+    const ownersCardId = (await analyse(w.owner, w.projectId, 636, { reviewerUserId: w.ownerId })).json().card.id as string;
+    await vi.waitFor(() => expect(sendToTerminal).toHaveBeenCalledTimes(1));
+
+    const refused = await analyse(w.member, w.projectId, 636, { reviewerUserId: w.memberId });
+
+    expect(refused.statusCode).toBe(400);
+    expect(refused.json()).toEqual({ error: "analise_de_outra_pessoa: o PR #636 já está em análise por outra pessoa" });
+    expect(refused.body).not.toContain(ownersCardId);
+    expect(sendToTerminal).toHaveBeenCalledTimes(1);
+    const [listedToMember] = (await list(w.member, w.projectId)).json().pulls;
+    expect(listedToMember).toMatchObject({ number: 636, analysisByAnotherPerson: true });
+    expect(listedToMember).not.toHaveProperty("analysisCardId");
+    const [listedToOwner] = (await list(w.owner, w.projectId)).json().pulls;
+    expect(listedToOwner.analysisCardId).toBe(ownersCardId);
+    expect(listedToOwner).not.toHaveProperty("analysisByAnotherPerson");
+  });
+
+  it("PR em análise num card compartilhado com a pessoa: ela recebe o card, como quem pediu", async () => {
+    const w = await world();
+    await w.shareProject("work");
+    const ownersCardId = (await analyse(w.owner, w.projectId, 636, { reviewerUserId: w.ownerId })).json().card.id as string;
+    await app.inject({ method: "POST", url: `/api/cards/${ownersCardId}/shares`, headers: { cookie: w.owner }, payload: { userId: w.memberId, level: "view" } });
+
+    const again = await analyse(w.member, w.projectId, 636, { reviewerUserId: w.memberId });
+
+    expect(again.json()).toMatchObject({ created: false, card: { id: ownersCardId } });
+  });
+
   it("leitura não dispara (403), sem acesso é 404, PR inválida ou fechada é 400", async () => {
     const w = await world();
     expect((await analyse(w.member, w.projectId, 636, { reviewerUserId: w.memberId })).statusCode).toBe(404);

@@ -637,6 +637,7 @@ export interface ProjectPull {
   updatedAt: string;
   /** The card analysing it right now, when there is one. */
   analysisCardId?: string;
+  analysisByAnotherPerson?: true;
   /** Its branch has a name vibehub refuses for a card (accents, `+`, over 80 chars): it cannot be analysed. */
   unsupportedBranch?: true;
 }
