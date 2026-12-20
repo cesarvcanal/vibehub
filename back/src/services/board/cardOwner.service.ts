@@ -60,8 +60,8 @@ export const cardOwnerService = {
     return card.ownerUserId === undefined;
   },
 
-  lacksOwner(card: Pick<OwnerlessCard, "ownerUserId">): boolean {
-    return typeof card.ownerUserId !== "string";
+  isOwnerless(card: Pick<OwnerlessCard, "ownerUserId">): boolean {
+    return card.ownerUserId === null;
   },
 
   parseMessageSender(line: string): ProvenanceEntry | null {

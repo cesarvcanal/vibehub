@@ -2182,11 +2182,11 @@ export async function stampCardActor(
   if (!id || !user) return null;
   const cardBeforeOrder = (await store.load()).cards.find((candidate) => candidate.id === id);
   const takesOwnerlessCard =
-    cardBeforeOrder !== undefined && cardOwnerService.lacksOwner(cardBeforeOrder) && (await findUser(user))?.role === "owner";
+    cardBeforeOrder !== undefined && cardOwnerService.isOwnerless(cardBeforeOrder) && (await findUser(user))?.role === "owner";
   return await store.mutate((doc) => {
     const card = doc.cards.find((c) => c.id === id);
     if (!card) return null;
-    if (cardOwnerService.lacksOwner(card) && takesOwnerlessCard) card.ownerUserId = user;
+    if (cardOwnerService.isOwnerless(card) && takesOwnerlessCard) card.ownerUserId = user;
     if (card.actorUserId === user) return { changed: false, card: { ...card } };
     // The actor being REPLACED gave this card an order too (a card from before the list existed has
     // only its actor to show for it).

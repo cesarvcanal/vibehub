@@ -415,19 +415,30 @@ describe("card sem dono", () => {
 
     expect(await registry.getCard(CARD_ID)).toMatchObject({ actorUserId: people.member, ownerUserId: null });
   });
+});
 
-  it("passa a ser de quem já era o ator dele quando essa pessoa, promovida a dono da instalação, dá a ordem seguinte", async () => {
+describe("migração pendente", () => {
+  it("a ordem do dono da instalação num card ainda sem o campo não resolve o dono: fica para a migração, que mantém o membro trabalhando", async () => {
     const dataDir = createDataDir();
-    await createPeople(dataDir, ["boss"]);
-    const people = await createPeople(dataDir, ["promoted"], "member");
-    writeLegacyBoard(dataDir, [legacyCard(CARD_ID, { actorUserId: people.promoted })]);
-    const { registry, users } = await bootBackend(dataDir);
-    await users.setRole(people.promoted!, "owner");
+    const owners = await createPeople(dataDir, ["boss"]);
+    const members = await createPeople(dataDir, ["member"], "member");
+    writeLegacyBoard(
+      dataDir, [legacyCard(CARD_ID, { actorUserId: members.member, participantUserIds: [members.member!] })],
+      [shareOf("project", PROJECT.id, members.member!, "work")],
+    );
+    const unreadableLog = join(dataDir, "provenance", `${CARD_ID}.ndjson`);
+    mkdirSync(unreadableLog, { recursive: true });
+    const failedBoot = await bootBackend(dataDir);
 
-    const stamped = await registry.stampCardActor(CARD_ID, people.promoted!);
+    await failedBoot.registry.stampCardActor(CARD_ID, owners.boss!);
+    const cardWhilePending = await failedBoot.registry.getCard(CARD_ID);
+    rmSync(unreadableLog, { recursive: true });
+    const nextBoot = await bootBackend(dataDir);
 
-    expect(stamped?.changed).toBe(false);
-    expect((await registry.getCard(CARD_ID))?.ownerUserId).toBe(people.promoted);
+    expect(cardWhilePending).toMatchObject({ actorUserId: owners.boss });
+    expect(cardWhilePending).not.toHaveProperty("ownerUserId");
+    expect((await nextBoot.registry.getCard(CARD_ID))?.ownerUserId).toBe(owners.boss);
+    expect(await cardSharesOf(nextBoot.registry, [CARD_ID])).toEqual([{ targetId: CARD_ID, userId: members.member, level: "work" }]);
   });
 });
 
