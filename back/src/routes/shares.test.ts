@@ -1,8 +1,10 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, onTestFinished, vi } from "vitest";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FastifyInstance } from "fastify";
+import type { AddressInfo } from "node:net";
+import { WebSocket } from "ws";
 
 /**
  * SHARING — what a member can reach once a card (or a project) has been handed to them, and what
@@ -44,6 +46,10 @@ async function boot(): Promise<FastifyInstance> {
       applySessionChange: vi.fn(async () => null),
       killCardSession: vi.fn(async () => undefined),
     };
+  });
+  vi.doMock("../runtime/host.js", async () => {
+    const actual = await vi.importActual<typeof import("../runtime/host.js")>("../runtime/host.js");
+    return { ...actual, hostExecutor: () => ({ ...actual.hostExecutor(), pipeCommand: () => ({ file: "tail", args: ["-f", "/dev/null"] }) }) };
   });
   // The plan usage reads a credential out of the runner and calls Anthropic; neither exists here.
   vi.doMock("../services/accounts/usage.js", async () => {
@@ -413,6 +419,59 @@ describe("a card a member created", () => {
       method: "POST", url: `/api/projects/${w.projectId}/shares`, headers: { cookie: w.member }, payload: { userId: w.other.id },
     });
     expect(res.statusCode).toBe(403);
+  });
+});
+
+describe("conexões abertas quando o compartilhamento muda", () => {
+  async function openCardChat(cardId: string, cookie: string): Promise<{ socket: WebSocket; closed: Promise<void> }> {
+    if (!app.server.listening) await app.listen({ port: 0, host: "127.0.0.1" });
+    const { port } = app.server.address() as AddressInfo;
+    const socket = new WebSocket(`ws://127.0.0.1:${port}/api/cards/${cardId}/chat`, { headers: { cookie } });
+    onTestFinished(() => socket.terminate());
+    const closed = new Promise<void>((resolve) => socket.on("close", () => resolve()));
+    await new Promise<void>((resolve, reject) => {
+      socket.on("open", () => resolve());
+      socket.on("error", reject);
+    });
+    return { socket, closed };
+  }
+  const reshare = (w: World, level: string) => app.inject({
+    method: "POST", url: `/api/cards/${w.cardId}/shares`, headers: { cookie: w.owner }, payload: { userId: w.memberId, level },
+  });
+
+  it("descompartilhar encerra na hora as conexões que a pessoa tinha abertas no card", async () => {
+    const w = await world();
+    await share(w, "cards", w.cardId);
+    const members = await openCardChat(w.cardId, w.member);
+    const owners = await openCardChat(w.cardId, w.owner);
+
+    await app.inject({ method: "DELETE", url: `/api/cards/${w.cardId}/shares/${w.memberId}`, headers: { cookie: w.owner } });
+
+    await members.closed;
+    expect(owners.socket.readyState).toBe(WebSocket.OPEN);
+    await expect(app.injectWS(`/api/cards/${w.cardId}/terminal`, { headers: { cookie: w.member } })).rejects.toThrow(/404/);
+  });
+
+  it("rebaixar de trabalhar para só ler encerra as conexões abertas: a pessoa volta só lendo", async () => {
+    const w = await world();
+    await share(w, "cards", w.cardId);
+    const members = await openCardChat(w.cardId, w.member);
+
+    await reshare(w, "view");
+
+    await members.closed;
+    const pressed = await app.inject({ method: "POST", url: `/api/cards/${w.cardId}/chat/key`, headers: { cookie: w.member }, payload: { key: "Escape" } });
+    expect(pressed.statusCode).toBe(403);
+  });
+
+  it("compartilhar de novo no mesmo nível não derruba a conexão de quem está trabalhando", async () => {
+    const w = await world();
+    await share(w, "cards", w.cardId);
+    const members = await openCardChat(w.cardId, w.member);
+
+    await reshare(w, "work");
+
+    expect(members.socket.readyState).toBe(WebSocket.OPEN);
   });
 });
 

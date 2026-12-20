@@ -1,6 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { requireOwner } from "../auth/session.js";
 import { requireCardOwner } from "../auth/access.js";
+import { endCardSockets } from "../auth/sessionSockets.js";
 import { findUser, listUsers } from "../auth/users.js";
 import * as registry from "../services/board/registry.js";
 import type { ShareKind } from "../services/board/registry.js";
@@ -50,9 +51,12 @@ export async function sharesRoutes(app: FastifyInstance): Promise<void> {
           if (kind === "card" && (await registry.getCard(req.params.id))?.ownerUserId === user.id) {
             return await reply.code(400).send({ error: "this card already belongs to that person — nothing to share" });
           }
+          const previousLevel = (await registry.sharesForTarget(kind, req.params.id)).find((existing) => existing.userId === userId)?.level;
           const share = await registry.shareWith({
             kind, targetId: req.params.id, userId, level: req.body?.level ?? "work",
           });
+          const lostWork = previousLevel === "work" && share.level === "view";
+          if (kind === "card" && lostWork) endCardSockets(userId, req.params.id);
           logger.info(
             { audit: true, action: "share.add", kind, target: req.params.id, user: user.username, level: share.level },
             "shared",
@@ -68,6 +72,7 @@ export async function sharesRoutes(app: FastifyInstance): Promise<void> {
       `/api/${path}/:id/shares/:userId`, { preHandler: requireSharer },
       async (req, reply) => {
         const removed = await registry.unshare(kind, req.params.id, req.params.userId);
+        if (kind === "card") endCardSockets(req.params.userId, req.params.id);
         if (removed) {
           logger.info({ audit: true, action: "share.remove", kind, target: req.params.id, user: req.params.userId },
             "unshared");

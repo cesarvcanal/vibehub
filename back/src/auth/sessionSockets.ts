@@ -19,8 +19,12 @@ import { sessionTokenFromCookieHeader, verifySessionUser } from "./session.js";
  * anyway, and is simply closed along with the rest.
  */
 
-/** userId → (raw socket → the session token it was opened with). */
-const openSockets = new Map<string, Map<Duplex, string>>();
+interface OpenSocket {
+  token: string;
+  url: string;
+}
+
+const openSockets = new Map<string, Map<Duplex, OpenSocket>>();
 
 function claimedUserId(token: string): string {
   return token.split(".")[0] ?? "";
@@ -32,7 +36,7 @@ function track(req: IncomingMessage, socket: Duplex): void {
   if (!token || !userId || socket.destroyed) return;
   let sockets = openSockets.get(userId);
   if (!sockets) openSockets.set(userId, (sockets = new Map()));
-  sockets.set(socket, token);
+  sockets.set(socket, { token, url: req.url ?? "" });
   socket.once("close", () => {
     sockets.delete(socket);
     if (sockets.size === 0 && openSockets.get(userId) === sockets) openSockets.delete(userId);
@@ -60,7 +64,13 @@ export function trackSessionSockets(server: Server): void {
 export async function endRevokedSessionSockets(userId: string): Promise<void> {
   const sockets = openSockets.get(userId);
   if (!sockets) return;
-  await Promise.all([...sockets].map(async ([socket, token]) => {
+  await Promise.all([...sockets].map(async ([socket, { token }]) => {
     if (!(await verifySessionUser(token))) socket.destroy();
   }));
+}
+
+export function endCardSockets(userId: string, cardId: string): void {
+  const cardSocketsPath = `/api/cards/${cardId}/`;
+  const socketsOnCard = [...(openSockets.get(userId) ?? [])].filter(([, { url }]) => url.startsWith(cardSocketsPath));
+  for (const [socket] of socketsOnCard) socket.destroy();
 }
