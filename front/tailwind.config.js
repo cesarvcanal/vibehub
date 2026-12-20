@@ -44,6 +44,7 @@ export default {
           DEFAULT: "hsl(var(--card))",
           foreground: "hsl(var(--card-foreground))",
         },
+        dormant: "hsl(var(--dormant))",
       },
       borderRadius: {
         lg: "var(--radius)",

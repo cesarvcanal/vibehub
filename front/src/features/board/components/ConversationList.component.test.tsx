@@ -80,10 +80,24 @@ describe("ConversationList — a lista de conversas do projeto", () => {
   it.each([
     ["rodando os testes", "working", "Working"],
     ["precisa de resposta", "awaiting_user", "Waiting for you"],
-    ["entregue ontem", "idle", "Finished"],
-    ["card antigo pausado", "idle", "Paused"],
+    ["entregue ontem", "finished", "Finished"],
+    ["card antigo pausado", "dormant", "Paused"],
   ])("a conversa %s tem a cor %s e o rótulo %s em texto", async (title, tone, label) => {
     renderProjectSidebarWithMockedApi(createConversations(Date.now()));
+    await screen.findByRole("link", { name: title });
+    expect(findRow(title)).toHaveAttribute("data-tone", tone);
+    expect(within(findRow(title)).getByTestId("conversation-state")).toHaveTextContent(label);
+  });
+
+  it.each([
+    ["dormindo", "dormant", "Hibernated"],
+    ["entregue e fria", "finished", "Finished"],
+  ])("a conversa hibernada %s tem o tom %s e o rótulo %s, sem se confundir com a concluída", async (title, tone, label) => {
+    const now = Date.now();
+    renderProjectSidebarWithMockedApi([
+      createCard({ id: "asleep", title: "dormindo", hibernatedAt: now - 60 * MINUTE_MS, lastMessageAt: now - 90 * MINUTE_MS }),
+      createCard({ id: "cold", title: "entregue e fria", column: "done", hibernatedAt: now - 60 * MINUTE_MS, lastMessageAt: now - 120 * MINUTE_MS }),
+    ]);
     await screen.findByRole("link", { name: title });
     expect(findRow(title)).toHaveAttribute("data-tone", tone);
     expect(within(findRow(title)).getByTestId("conversation-state")).toHaveTextContent(label);

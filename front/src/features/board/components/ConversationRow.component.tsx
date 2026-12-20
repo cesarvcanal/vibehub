@@ -32,15 +32,18 @@ export interface ConversationRowActions {
   onDelete: (card: BoardCard) => void;
 }
 
-const TONE_DOT_CLASS: Record<ConversationTone, string> = {
+const TONE_DOT_CLASS: Record<Exclude<ConversationTone, "finished">, string> = {
   awaiting_user: "bg-amber-400",
   working: "animate-pulse bg-sky-400",
+  dormant: "border-[1.5px] border-dormant",
   idle: "bg-muted-foreground/40",
 };
 
 const TONE_LABEL_CLASS: Record<ConversationTone, string> = {
   awaiting_user: BADGE_TEXT.warn,
   working: BADGE_TEXT.info,
+  dormant: "text-dormant",
+  finished: BADGE_TEXT.muted,
   idle: BADGE_TEXT.muted,
 };
 
@@ -78,7 +81,7 @@ export function ConversationRow({
   const t = useT();
   const state = cardState(card);
   const stateKind = state ? state.kind : null;
-  const tone = conversationRule.reduceStateToTone(stateKind);
+  const tone = conversationRule.reduceStateToTone(stateKind, card.column);
   const lastMessageAt = conversationRule.readLastMessageAt(card);
   const elapsedTime = dateUtils.readElapsedTime(lastMessageAt, now);
   const elapsedLabel = t(`conversations.elapsed.${elapsedTime.unit}`, elapsedTime.unit === "now" ? undefined : { n: elapsedTime.value });
@@ -167,7 +170,11 @@ export function ConversationRow({
         deleting && "pointer-events-none opacity-50",
       )}
     >
-      <span aria-hidden className={cn("mt-1 h-2 w-2 shrink-0 rounded-full", TONE_DOT_CLASS[tone])} />
+      {tone === "finished" ? (
+        <Check aria-hidden strokeWidth={3} className="-mx-px mt-[3px] h-2.5 w-2.5 shrink-0 text-muted-foreground/80" />
+      ) : (
+        <span aria-hidden className={cn("mt-1 h-2 w-2 shrink-0 rounded-full", TONE_DOT_CLASS[tone])} />
+      )}
       <div className="min-w-0 flex-1">
         <a
           href={cardHref(card.projectId, card.id)}
