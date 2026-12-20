@@ -541,7 +541,6 @@ export function authorSuggestionsPrompt(r: Review, list: Finding[], opts: { by: 
       : []),
     "",
     "Depois:",
-    stepSummaryLine(r.cardId, "fixes", "Ao terminar de aplicar as sugestões, antes do passo 1", "Apliquei 2 sugestões e recusei 1"),
     "1. Rode os testes do que você mexeu.",
     `2. Faça push na branch do PR: git push origin HEAD:${r.prBranch}`,
     "3. Guarde o sha: git rev-parse HEAD",
@@ -702,7 +701,6 @@ export function authorMergeGatePrompt(r: Review): string {
     "2. Teste que falhou de verdade: corrija, com commit e teste. Teste de tempo que estoura: torne-o " +
       "robusto (sem depender do relógio da máquina), não só aumente o limite.",
     "3. Rode de novo, localmente, os testes que falharam até passarem.",
-    stepSummaryLine(r.cardId, "fixes", "Ao fim do passo 3", "Corrigi o teste que quebrava a verificação do merge"),
     `4. git push origin HEAD:${r.prBranch} (a revisão volta ao revisor conferir o que entrou, é o esperado).`,
     "A verificação roda na sua worktree: ao terminar, deixe-a no commit que subiu, sem mudança não commitada em arquivo rastreado. " +
       "Se a falha é instabilidade (passa ao rodar de novo), não há o que commitar: ao fim do seu turno o vibehub roda a verificação de novo.",
@@ -725,7 +723,6 @@ export function authorMergeConflictPrompt(r: Review): string {
     "2. Resolva cada conflito preservando as duas mudanças. Quando as duas se cruzam no comportamento, um teste da " +
       `base que passa a falhar é conflito também: ajuste para o comportamento das duas juntas.`,
     "3. Rode os testes dos arquivos em conflito e o typecheck do pacote tocado.",
-    stepSummaryLine(r.cardId, "fixes", "Ao fim do passo 3", "Resolvi o conflito com a base preservando as duas mudanças"),
     `4. git push origin HEAD:${r.prBranch} (a revisão volta ao revisor conferir o que entrou, é o esperado).`,
   ].join("\n");
 }

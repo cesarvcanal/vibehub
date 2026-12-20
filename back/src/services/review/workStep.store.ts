@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { JsonStore } from "../../store/jsonStore.js";
 import { dataPath } from "../../config/env.js";
-import type { WorkStep, WorkStepEndingToolUse, WorkStepKind } from "./workStep.types.js";
+import type { WorkStep, WorkStepEndingToolUse } from "./workStep.types.js";
 
 interface WorkStepsDoc {
   steps: WorkStep[];
@@ -46,10 +46,10 @@ export const workStepStore = {
     });
   },
 
-  async setSummary(cardId: string, kind: WorkStepKind, summary: string): Promise<WorkStep> {
+  async setSummary(isTarget: (step: Readonly<WorkStep>) => boolean, summary: string): Promise<WorkStep | undefined> {
     return await store.mutate((doc) => {
-      const latest = doc.steps.findLast((saved) => saved.cardId === cardId && saved.kind === kind);
-      if (!latest) throw new Error(`nenhuma etapa ${kind} neste card`);
+      const latest = doc.steps.findLast(isTarget);
+      if (!latest) return undefined;
       latest.summary = summary;
       return structuredClone(latest);
     });

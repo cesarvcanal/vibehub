@@ -180,6 +180,43 @@ describe("workStepTracker", () => {
     expect(world.workStepTracker.liveStep(author.id)).toEqual({ stepId: steps[1]!.id, actions: 1, currentTool: { name: "Edit", input: {} } });
   });
 
+  it("frase da etapa vai para a etapa viva do tipo no card", async () => {
+    const world = await loadWorld();
+    const card = await world.createAnalysisCard();
+    await world.observeAll(card.id, [codeReviewStarted, codeReviewEnded, toolUse("t1", "Edit")]);
+    const saved = await world.workStepTracker.setSummary(card.id, "fixes", "Corrigi 1 achado");
+    const [, fixes] = await world.workStepStore.listForAnalysis(card.id);
+    expect(saved).toMatchObject({ id: fixes!.id, summary: "Corrigi 1 achado" });
+  });
+
+  it("frase de etapa já fechada vai para a mais recente do tipo na rodada corrente do card", async () => {
+    const world = await loadWorld();
+    const card = await world.createAnalysisCard();
+    await world.observeAll(card.id, [codeReviewStarted, codeReviewEnded, toolUse("t1", "Edit"), simplifySkill("t2")]);
+    const saved = await world.workStepTracker.setSummary(card.id, "codeReview", "3 achados: 2 bloqueiam, 1 sugestão");
+    const [codeReview] = await world.workStepStore.listForAnalysis(card.id);
+    expect(saved).toMatchObject({ id: codeReview!.id, round: 1, summary: "3 achados: 2 bloqueiam, 1 sugestão" });
+  });
+
+  it("frase de etapa que só existe numa rodada anterior é recusada e não reescreve a frase dela", async () => {
+    const world = await loadWorld();
+    const card = await world.createAnalysisCard();
+    await world.observeAll(card.id, [codeReviewStarted, codeReviewEnded, toolUse("t1", "Edit"), turnEnded]);
+    await world.analyses.saveAnalysis(card.id, () => ({ report: analysisReport(card.id, { round: 2 }), archiveCurrent: false }));
+    await expect(world.workStepTracker.setSummary(card.id, "fixes", "Corrigi 2 achados")).rejects.toThrow("nenhuma etapa fixes na rodada atual deste card");
+    expect((await world.workStepStore.listForAnalysis(card.id)).map((step) => step.summary)).toEqual([undefined, undefined]);
+  });
+
+  it("frase das correções do autor não vai para a etapa de outro PR do mesmo card", async () => {
+    const world = await loadWorld();
+    const author = await world.createAuthorCard();
+    await world.workStepTracker.setAuthorFixingRound(author.id, { id: "rev-a", round: 1 });
+    await world.observeAll(author.id, [toolUse("t1", "Edit"), toolUse("t2", "mcp__vibehub__vibehub_review_respond")]);
+    await world.workStepTracker.setAuthorFixingRound(author.id, { id: "rev-b", round: 1 });
+    await expect(world.workStepTracker.setSummary(author.id, "fixes", "Corrigi 1 bloqueio")).rejects.toThrow("nenhuma etapa fixes na rodada atual deste card");
+    expect((await world.workStepStore.listForReview("rev-a")).map((step) => step.summary)).toEqual([undefined]);
+  });
+
   it("skill chamada por subagente não abre etapa", async () => {
     const world = await loadWorld();
     const card = await world.createAnalysisCard();

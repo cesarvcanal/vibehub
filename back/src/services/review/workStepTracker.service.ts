@@ -8,7 +8,7 @@ import type { Review } from "./model.js";
 import { reviewStore } from "./store.js";
 import { workStepStore } from "./workStep.store.js";
 import { RECHECK_SUBAGENT_DESCRIPTION } from "./workStep.constant.js";
-import type { WorkStepEndingToolUse, WorkStepFlow, WorkStepKind } from "./workStep.types.js";
+import type { WorkStep, WorkStepEndingToolUse, WorkStepFlow, WorkStepKind } from "./workStep.types.js";
 
 export interface LiveWorkStep {
   stepId: string;
@@ -42,7 +42,7 @@ const OBSERVED_EVENT_TYPES = new Set(["command_agent", "tool_use", "agent_task",
 
 const liveSteps = new Map<string, TrackedStep>();
 const authorFixingRounds = new Map<string, CardFlow>();
-const cardQueues = new Map<string, Promise<void>>();
+const cardQueues = new Map<string, Promise<unknown>>();
 const viewedAt = new Map<string, number>();
 const codeReviewHelpers = new Map<string, { agentId: string; stepId: string }>();
 
@@ -61,8 +61,21 @@ export const workStepTracker = {
     });
   },
 
-  enqueue(cardId: string, run: () => Promise<void>): Promise<void> {
-    const previous = cardQueues.get(cardId) ?? Promise.resolve();
+  setSummary(cardId: string, kind: WorkStepKind, summary: string): Promise<WorkStep> {
+    return workStepTracker.enqueue(cardId, async () => {
+      const tracked = liveSteps.get(cardId);
+      const cardFlow = tracked?.kind === kind ? tracked : await workStepTracker.readCardFlow(cardId);
+      const saved = cardFlow && await workStepStore.setSummary(
+        (step) => step.cardId === cardId && step.kind === kind && step.round === cardFlow.round && workStepTracker.isSameFlow(step.flow, cardFlow.flow),
+        summary,
+      );
+      if (!saved) throw new Error(`nenhuma etapa ${kind} na rodada atual deste card`);
+      return saved;
+    });
+  },
+
+  enqueue<T>(cardId: string, run: () => Promise<T>): Promise<T> {
+    const previous: Promise<unknown> = cardQueues.get(cardId) ?? Promise.resolve();
     const next = previous.catch(() => undefined).then(run);
     cardQueues.set(cardId, next);
     return next;
@@ -177,6 +190,11 @@ export const workStepTracker = {
 
   isMainThreadStep(tracked: TrackedStep): boolean {
     return tracked.timelineId === undefined;
+  },
+
+  isSameFlow(saved: WorkStepFlow, current: WorkStepFlow): boolean {
+    if (saved.kind === "analysis" || current.kind === "analysis") return saved.kind === current.kind;
+    return saved.reviewId === current.reviewId && saved.side === current.side;
   },
 
   isAuthorStep(tracked: TrackedStep): boolean {

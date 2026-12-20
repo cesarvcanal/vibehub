@@ -827,9 +827,6 @@ describe("frase de cada etapa pela ferramenta vibehub_step_summary", () => {
     ["revisor, rodada 1", () => reviewerRoundPrompt(reviewed), "reviewer-card", ["codeReview"]],
     ["revisor, rodada 2", () => reviewerDeltaPrompt({ ...reviewed, round: 2 }), "reviewer-card", ["codeReview"]],
     ["autor, correção", () => authorFixPrompt(reviewed, []), "author-card", ["fixes", "simplify"]],
-    ["autor, sugestões pedidas", () => authorSuggestionsPrompt(reviewed, [], { by: "ana" }), "author-card", ["fixes"]],
-    ["autor, verificação do merge vermelha", () => authorMergeGatePrompt(reviewed), "author-card", ["fixes"]],
-    ["autor, conflito com a base", () => authorMergeConflictPrompt(reviewed), "author-card", ["fixes"]],
     ["análise", () => analysisPrompt(analysisInput), "analysis-card", ["codeReview", "fixes", "simplify", "recheck", "delivery"]],
   ])("%s pede a frase de cada etapa dele, no card certo", (_flow, build, cardId, steps) => {
     const text = build();
@@ -838,6 +835,14 @@ describe("frase de cada etapa pela ferramenta vibehub_step_summary", () => {
       expect(text).toContain(`vibehub_step_summary com card: "${cardId}", step "${step}"`);
     }
     expect(text).toMatch(/Se a ferramenta recusar, siga/);
+  });
+
+  it.each([
+    ["sugestões pedidas", () => authorSuggestionsPrompt(review(), [], { by: "ana" })],
+    ["verificação do merge vermelha", () => authorMergeGatePrompt(review())],
+    ["conflito com a base", () => authorMergeConflictPrompt(review())],
+  ])("o trabalho do autor fora da rodada de correção (%s) não pede a frase, porque não abre etapa", (_flow, build) => {
+    expect(build()).not.toContain("vibehub_step_summary");
   });
 
   it("a frase da revisão do código da análise vem antes das linhas de contingência", () => {

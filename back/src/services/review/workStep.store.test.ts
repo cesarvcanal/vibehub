@@ -33,20 +33,22 @@ describe("workStepStore", () => {
     expect(closed.outcome).toBeUndefined();
   });
 
-  it("frase vai para a etapa mais recente do tipo", async () => {
+  it("frase vai para a etapa mais recente das escolhidas", async () => {
     const store = await loadStore();
     await store.startStep(reviewerStep({ kind: "simplify", startedAt: 100 }));
     const latest = await store.startStep(reviewerStep({ kind: "simplify", startedAt: 300 }));
-    const saved = await store.setSummary("reviewer-1", "simplify", "Simplifiquei dois blocos");
-    expect(saved.id).toBe(latest.id);
+    await store.startStep(reviewerStep({ kind: "codeReview", startedAt: 400 }));
+    const saved = await store.setSummary((step) => step.kind === "simplify", "Simplifiquei dois blocos");
+    expect(saved?.id).toBe(latest.id);
     const steps = await store.listForReview("r1");
-    expect(steps.map((step) => step.summary)).toEqual([undefined, "Simplifiquei dois blocos"]);
+    expect(steps.map((step) => step.summary)).toEqual([undefined, "Simplifiquei dois blocos", undefined]);
   });
 
-  it("frase sem etapa do tipo é recusada", async () => {
+  it("frase sem etapa escolhida não grava nada", async () => {
     const store = await loadStore();
     await store.startStep(reviewerStep({ kind: "codeReview" }));
-    await expect(store.setSummary("reviewer-1", "simplify", "x")).rejects.toThrow("nenhuma etapa simplify neste card");
+    expect(await store.setSummary((step) => step.kind === "simplify", "x")).toBeUndefined();
+    expect((await store.listForReview("r1")).map((step) => step.summary)).toEqual([undefined]);
   });
 
   it("lista da revisão só traz as etapas dela", async () => {
