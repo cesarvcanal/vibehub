@@ -12,7 +12,7 @@ export const identityPersonService = {
     const actor = card.actorUserId ? await findUser(card.actorUserId) : null;
     if (actor) return { user: actor, git: await getUserGit(actor.id) };
     const cardOwner = typeof card.ownerUserId === "string" ? await findUser(card.ownerUserId) : null;
-    if (cardOwner?.role !== "member") return { user: null, git: null };
-    return { user: cardOwner, git: await getUserGit(cardOwner.id) };
+    if (cardOwner?.role === "member") return { user: cardOwner, git: await getUserGit(cardOwner.id) };
+    return { user: null, git: card.actorUserId ? await getUserGit(card.actorUserId) : null };
   },
 };
