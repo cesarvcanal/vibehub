@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach, vi } from "vitest";
+import { describe, it, expect, afterEach, onTestFinished, vi } from "vitest";
 
 /**
  * The runner's container name is interpolated into shell scripts everywhere (`docker exec`,
@@ -166,4 +166,35 @@ describe("VIBEHUB_RUNNER_KIND and VIBEHUB_PORT", () => {
       await expect(loadWithEnv("VIBEHUB_PORT", bad)).rejects.toThrow(/VIBEHUB_PORT/);
     }
   });
+});
+
+describe("VIBEHUB_MCP_TOKEN_TTL_DAYS", () => {
+  const loadTokenTtlDays = async (value: string | undefined) => {
+    vi.resetModules();
+    vi.stubEnv("VIBEHUB_MCP_TOKEN_TTL_DAYS", value);
+    onTestFinished(() => { vi.unstubAllEnvs(); });
+    return (await import("./env.js")).config.mcpTokenTtlDays;
+  };
+
+  it.each([
+    { value: undefined, days: 90 },
+    { value: "", days: 90 },
+    { value: "90", days: 90 },
+    { value: "1", days: 1 },
+    { value: "365", days: 365 },
+    { value: "99999", days: 99999 },
+  ])("an external MCP token lives $days days when the variable is $value", async ({ value, days }) => {
+    expect(await loadTokenTtlDays(value)).toBe(days);
+  });
+
+  it("0 means the external MCP token never expires", async () => {
+    expect(await loadTokenTtlDays("0")).toBe(0);
+  });
+
+  it.each(["abc", "-1", "1.5", "90d", " 90", "1e3", "100000", "never"])(
+    "REFUSES at boot, naming the variable, the lifetime '%s' — never a silent 90 days or a silent forever",
+    async (invalidValue) => {
+      await expect(loadTokenTtlDays(invalidValue)).rejects.toThrow(/VIBEHUB_MCP_TOKEN_TTL_DAYS/);
+    },
+  );
 });
