@@ -184,11 +184,12 @@ and removes, in the runner, the `node_modules` directories of its worktree that 
 asked from the directory that holds each one, reports as ignored, plus the contents of
 `/tmp/vibehub/<cardId>`. Code, branch, uncommitted work,
 uploads and the conversation are never touched; a `node_modules` that sits in no git repository at
-all stays, since nothing says it can be reinstalled. Temp files go first, so the pass has room to
-write the notice below; if that notice cannot be written, the dependencies of that card stay and
-the card is retried on the next pass. A pass cleans at most 10 cards (`IDLE_CLEANUP_MAX_CARDS`); a card with any live
-process born with its `VIBEHUB_CARD_ID` is skipped without using one of those 10 and is retried on
-the next pass.
+all stays, since nothing says it can be reinstalled. Temp files go first, which gives the pass room
+to write the notice below when both sit on the same disk; if that notice cannot be written, the
+dependencies of that card stay and the card is retried on the next pass, so a disk with no free
+space at all gets no dependencies removed until something else frees room. A pass cleans at most 10
+cards (`IDLE_CLEANUP_MAX_CARDS`); a card with any live process born with its `VIBEHUB_CARD_ID` is
+skipped without using one of those 10 and is retried on the next pass.
 
 The card carries the outcome in `idleCleanup`. Every card of a pass is marked `running` before the
 script goes out, and ends as `dependencies_removed`, `cleaned` (only temp files left) or unmarked
