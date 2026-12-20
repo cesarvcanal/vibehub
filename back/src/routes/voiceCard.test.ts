@@ -411,7 +411,7 @@ describe("POST /api/cards/:id/voice/actions", () => {
     const body = { callId: "call_d", name: "create_card", arguments: JSON.stringify({ projectId: (await cardsOf(id))[0]!.projectId, title: "x", instruction: "Faça a tarefa." }) };
     const refused = await voiceAction(id, body, member);
     expect(refused.statusCode).toBe(403);
-    expect(refused.json().error).toContain("only the owner");
+    expect(refused.json().error).toContain("not shared with you to work on");
     expect((await voiceAction(id, body, member)).statusCode).toBe(403);
   });
 

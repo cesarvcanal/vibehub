@@ -8,7 +8,9 @@ import { config } from "../../config/env.js";
 import { runnerSettingsJson, statusUrl } from "../../runtime/runner.js";
 import { gitAuthHeaderFor, tokenFor } from "../github/client.js";
 import { resolveIdentity, type EffectiveIdentity } from "../github/identity.js";
-import { getUserGit, assertGitName, assertGitEmail } from "../../auth/userGit.js";
+import { assertGitName, assertGitEmail } from "../../auth/userGit.js";
+import type { PublicUser } from "../../auth/users.js";
+import { identityPersonService } from "../github/identityPerson.service.js";
 import {
   getCard, getCardWithProject, getProject, applyOpenTerminal, markPrepared, pauseCard as registryPauseCard,
   listGithubConnections,
@@ -738,7 +740,7 @@ async function tearDownIfDeleted(card: Card, project: Project): Promise<void> {
  * lock: the state the script uses (openedAt/pausedAt/account) is the one in force after any earlier
  * provisioning.
  */
-async function provisionWorkspace(cardId: string): Promise<ProvisionResult> {
+async function provisionWorkspace(cardId: string, actingUser?: PublicUser | null): Promise<ProvisionResult> {
   // The KEY is resolved before the queue is entered (it names the clone this script will write to);
   // the card and the project are read AGAIN inside, because what matters to the script is the state
   // in force after whoever was ahead in the queue has finished.
@@ -775,17 +777,14 @@ async function provisionWorkspace(cardId: string): Promise<ProvisionResult> {
 
     // The account's long-lived token (vault) — seeded into the profile inside the script (stdin).
     const oauthToken = await resolveAccountToken(accountSlug);
-    // The identity IN FORCE for this card: the ACTOR's (whoever sent it the latest order), falling
-    // back to the project's connection and the install's `settings.git` — see services/github/identity.ts.
-    // A card with no actor resolves to exactly what it resolved to before actors existed.
     // BEST-EFFORT: a missing/unconfigured connection must not stop a card from opening — absent
     // means the token file is removed and only then does the card fall back to the ambient login.
-    const identity = await cardIdentity(card, project);
+    const identity = await cardIdentity(card, project, actingUser);
     let ghToken: string | undefined;
     try {
       // Passed even when undefined: `tokenFor` owns the LAST resort ("the first connected account"),
       // and routing that through here instead would be the same rule written twice.
-      ghToken = await tokenFor(identity.connectionId);
+      if (!identity.ownConnectionRequired) ghToken = await tokenFor(identity.connectionId);
     } catch (e) {
       logger.warn({ card: card.worktreeSlug, detail: (e as Error).message }, "GitHub connection token not resolved on open (ambient gh login)");
     }
@@ -876,8 +875,8 @@ async function provisionWorkspace(cardId: string): Promise<ProvisionResult> {
  * lock) instead of racing — and the idempotent script that runs afterwards only confirms what is
  * already there.
  */
-export async function openCard(cardId: string, by?: string): Promise<Card> {
-  const { card, accountSlug } = await provisionWorkspace(cardId);
+export async function openCard(cardId: string, by?: string, actingUser?: PublicUser | null): Promise<Card> {
+  const { card, accountSlug } = await provisionWorkspace(cardId, actingUser);
   const updated = (await applyOpenTerminal(card.id)) ?? card;
   logger.info(
     {
@@ -2343,11 +2342,11 @@ export async function purgeCardWorkspace(
 // Identity in force on a card
 // ---------------------------------------------------------------------------
 
-/** The identity this card operates with right now (actor -> project -> install). */
-async function cardIdentity(card: Card, project: Project): Promise<EffectiveIdentity> {
-  const actor = card.actorUserId ? await getUserGit(card.actorUserId) : null;
+async function cardIdentity(card: Card, project: Project, actingUser?: PublicUser | null): Promise<EffectiveIdentity> {
+  const person = await identityPersonService.readCardIdentityPerson(card, actingUser);
   return resolveIdentity({
-    actor, project, settings: await getSettings(), connections: await listGithubConnections(),
+    actor: person.git, actorRole: person.user?.role, project, settings: await getSettings(), connections: await listGithubConnections(),
+    projectConnectionWithheld: person.projectConnectionWithheld,
   });
 }
 
@@ -2397,7 +2396,7 @@ function syncCardIdentity(cardId: string, opts: { onlyIfOpened: boolean }): Prom
     const identity = await cardIdentity(card, project);
     let token: string | undefined;
     try {
-      token = await tokenFor(identity.connectionId);
+      if (!identity.ownConnectionRequired) token = await tokenFor(identity.connectionId);
     } catch {
       /* no usable connection -> the token file is removed and the card falls back to ambient gh */
     }

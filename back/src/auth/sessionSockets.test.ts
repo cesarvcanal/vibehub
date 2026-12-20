@@ -87,3 +87,37 @@ describe("endRevokedSessionSockets", () => {
     bobs.ws.close();
   });
 });
+
+describe("endCardSockets", () => {
+  async function openTracked(sockets: Awaited<ReturnType<typeof fresh>>["sockets"], userId: string, cardId: string, token: string) {
+    const upgraded = new Promise<void>((resolve) => {
+      server.once("upgrade", (_req, rawSocket) => {
+        sockets.trackCardSocket(userId, cardId, rawSocket);
+        resolve();
+      });
+    });
+    const opened = await open(token);
+    await upgraded;
+    return opened;
+  }
+
+  it("encerra as conexões da pessoa naquele card, e só elas", async () => {
+    const { users, session, sockets } = await fresh();
+    await start(sockets.trackSessionSockets);
+    const ada = await users.createUser("ada", "supersecret");
+    const bob = await users.createUser("bob", "supersecret");
+    const adaToken = await session.issueToken(ada.id);
+    const terminal = await openTracked(sockets, ada.id, "card-1", adaToken);
+    const chat = await openTracked(sockets, ada.id, "card-1", adaToken);
+    const otherCard = await openTracked(sockets, ada.id, "card-10", adaToken);
+    const otherPerson = await openTracked(sockets, bob.id, "card-1", await session.issueToken(bob.id));
+
+    sockets.endCardSockets(ada.id, "card-1");
+
+    await Promise.all([terminal.closed, chat.closed]);
+    expect(otherCard.ws.readyState).toBe(WebSocket.OPEN);
+    expect(otherPerson.ws.readyState).toBe(WebSocket.OPEN);
+    otherCard.ws.close();
+    otherPerson.ws.close();
+  });
+});

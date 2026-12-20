@@ -2,7 +2,7 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import { requireSession, requireOwner, requestUser, tokenMatches } from "../auth/session.js";
 import { creatorAccountSlug, usersOnClaudeAccount } from "../auth/userGit.js";
 import { findUser } from "../auth/users.js";
-import { requireCardAccess, requireCardWork, visibleCards, visibleProjects } from "../auth/access.js";
+import { canAccessProject, canWorkOnProject, requireCardAccess, requireCardWork, visibleCards, visibleProjects } from "../auth/access.js";
 import * as registry from "../services/board/registry.js";
 import {
   applySessionChange, pauseCard, prepareCard, resumeCard,
@@ -142,8 +142,6 @@ function failedMergeGateState(gate: MergeGate): "fixing" | "failed" | "conflict"
 export async function boardRoutes(app: FastifyInstance): Promise<void> {
   /* ---------------------------------------------------------------- projects */
 
-  // The listings are the only board routes a member may call: they answer with what has been
-  // shared with that person (today: nothing), never with the whole install.
   app.get("/api/projects", { preHandler: requireSession }, async (req, reply) => {
     const projects = await visibleProjects(await requestUser(req), await registry.listProjects());
     return await reply.send({ projects });
@@ -233,18 +231,27 @@ export async function boardRoutes(app: FastifyInstance): Promise<void> {
   });
 
   app.post<{ Body: registry.CreateCardInput & registry.UpdateCardInput }>(
-    "/api/cards", { preHandler: requireOwner },
+    "/api/cards", { preHandler: requireSession },
     async (req, reply) => {
       const { projectId, title, ...patch } = req.body ?? ({} as registry.CreateCardInput & registry.UpdateCardInput);
+      const creator = await requestUser(req);
+      if (!creator || !(await canAccessProject(creator, projectId))) return await reply.code(404).send({ error: "project not found" });
+      if (!(await canWorkOnProject(creator, projectId))) {
+        return await reply.code(403).send({ error: "this project is not shared with you to work on" });
+      }
+      const fieldsRefusedToCreator = creator.role === "owner" ? [] : fieldsRefusedToMember(patch);
+      if (fieldsRefusedToCreator.length > 0) {
+        return await reply.code(403).send({ error: `only the owner can change: ${fieldsRefusedToCreator.join(", ")}` });
+      }
       try {
         // Optional fields (account, model, branch, imported session) are checked by the same
         // validation an edit uses, inside the creation itself: a refused one creates nothing.
         // No account picked = the CREATOR's, so a card does not land on somebody else's profile.
         if (patch.accountSlug === undefined) {
-          const mine = await creatorAccountSlug((await requestUser(req))?.id);
+          const mine = await creatorAccountSlug(creator.id);
           if (mine) patch.accountSlug = mine;
         }
-        const created = await registry.createCard({ projectId, title }, patch);
+        const created = await registry.createCard({ projectId, title }, patch, { ownerUserId: creator.id });
         // PRE-PROVISIONING, in the background and AFTER the patch (the account, the model and the
         // branch are what the script is built from): the clone, the worktree and the tmux session
         // start being built the moment the card exists, while the user is still reading the board.

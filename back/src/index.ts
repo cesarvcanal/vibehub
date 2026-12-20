@@ -6,7 +6,7 @@ import { isEntryPoint } from "./utils/entryPoint.js";
 import { buildServer } from "./server.js";
 import { startPauseReconciler, sweepCardUploads, sweepIdleCards } from "./services/board/workspace.js";
 import { reconcileStaleWorking } from "./services/board/status.js";
-import { clearStaleVoiceCalls } from "./services/board/registry.js";
+import { cardRegistry, clearStaleVoiceCalls } from "./services/board/registry.js";
 import { sweepOrphanCardData } from "./services/board/purge.js";
 import { sweepDoneCards, DONE_SWEEP_INTERVAL_MS } from "./services/board/retention.js";
 import { checkStatusHookReach } from "./runtime/runner.js";
@@ -109,6 +109,7 @@ function startDoneRetentionSweep(): NodeJS.Timeout {
 async function main(): Promise<void> {
   logUnownedRejections();
   await mkdir(config.dataDir, { recursive: true });
+  await cardRegistry.migrateLegacyCardOwners();
   const app = await buildServer();
   // The outbox backstop. Started HERE and not in buildServer(): tests build servers by the dozen
   // and none of them wants a timer poking at a runner.

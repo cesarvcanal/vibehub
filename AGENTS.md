@@ -297,7 +297,7 @@ SDK e CLI do Claude, GitHub, Docker e afins seguem a **documentação oficial do
 
 ## 10. Segurança, autorização e escopo
 
-- **Acesso decidido pelos preHandlers de `back/src/auth/`:** o que é da INSTALAÇÃO exige dono (`requireOwner`, em `session.ts`); o TRABALHO de um card segue o compartilhamento (`access.ts`): `requireCardAccess` para ler, `requireCardWork` para mudar qualquer coisa; rota do próprio usuário, sem card (`/api/me/*`, listagens), exige só sessão (`requireSession`). Toda rota nova usa um desses; filtro por usuário no handler (o que ele alcança, se é dono) só restringe o que o helper liberou.
+- **Acesso decidido pelos preHandlers de `back/src/auth/`:** o que é da INSTALAÇÃO exige dono (`requireOwner`, em `session.ts`); o TRABALHO de um card segue o compartilhamento (`access.ts`): `requireCardAccess` para ler, `requireCardWork` para mudar qualquer coisa, `requireCardOwner` para o que é só de quem criou o card (apagar, compartilhar); rota do próprio usuário, sem card (`/api/me/*`, listagens), exige só sessão (`requireSession`). Toda rota nova usa um desses; filtro por usuário no handler (o que ele alcança, se é dono) só restringe o que o helper liberou.
 - **Acesso é decidido na borda:** service recebe fatos apurados (o card, o usuário, um booleano de comportamento), sem refazer a checagem nem conhecer o preHandler.
 - Leitura (`view`) nunca autoriza mutação. Listagem filtra pelo que o usuário alcança, não pelo que existe.
 - **Recurso que o chamador não alcança responde 404, não 403:** para quem não vê o card ou o projeto, ele não existe, e um 403 confirmaria que o id é real. 403 é para o que ele vê mas não pode mudar (o `view` tentando mutar, o membro numa rota de dono).

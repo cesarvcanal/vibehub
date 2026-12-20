@@ -1,6 +1,7 @@
 import { findUser, listUsers, type PublicUser } from "../../auth/users.js";
 import { cardLevel } from "../../auth/access.js";
 import { stampCardActor, getCard } from "./registry.js";
+import { cardOwnerService } from "./cardOwner.service.js";
 import { reapplyCardIdentity } from "./workspace.js";
 import { parseSdkClientFrame } from "../sdk/protocol.js";
 import { logger } from "../../utils/logger.js";
@@ -21,11 +22,12 @@ const IDENTITY_WAIT_MS = 20_000;
  * docker exec timeout) or a back that restarted mid-switch would otherwise read "already the author"
  * forever, and the person's commits would keep going out as the previous one — silently.
  */
-const landedActors = new Map<string, string>();
+const landedActors = new Map<string, Pick<PublicUser, "id" | "role">>();
 
 /** Has this person's identity landed on the card, as far as this process saw? Sync. */
 export function isCardActor(user: PublicUser | null, cardId: string): boolean {
-  return !!user && landedActors.get(cardId) === user.id;
+  const landedActor = landedActors.get(cardId);
+  return !!user && landedActor?.id === user.id && landedActor.role === user.role;
 }
 
 /** Forgets a card (it was deleted): nothing landed is assumed for an id that may come back. */
@@ -61,7 +63,8 @@ export async function recordCardActor(
     if (isCardActor(user, cardId)) return;
     const card = await getCard(cardId);
     if (!card) return;
-    if (card.actorUserId !== user.id) {
+    const takesOwnerlessCard = user.role === "owner" && cardOwnerService.isOwnerless(card);
+    if (card.actorUserId !== user.id || takesOwnerlessCard) {
       if ((await cardLevel(user, cardId)) !== "work") return;
       if (!(await stampCardActor(cardId, user.id))) return;
     }
@@ -78,7 +81,7 @@ export async function recordCardActor(
     });
     const ok = await Promise.race([landed, late]);
     clearTimeout(timer);
-    if (ok !== false && (await getCard(cardId))?.actorUserId === user.id) landedActors.set(cardId, user.id);
+    if (ok !== false && (await getCard(cardId))?.actorUserId === user.id) landedActors.set(cardId, { id: user.id, role: user.role });
   } catch (err) {
     logger.warn({ card: cardId, detail: (err as Error).message }, "could not record the card's actor");
   }

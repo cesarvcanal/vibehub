@@ -151,10 +151,17 @@ describe("executor da voz", () => {
     await expect(refusal).rejects.toMatchObject({ status: 404, message: "card not found" });
   });
 
-  it("membro não cria card", async () => {
+  it("membro não cria card em projeto que não alcança: para ele o projeto não existe", async () => {
     const env = await load();
     const refusal = env.run(env.member, "create_card", { projectId: env.project.id, title: "x", instruction: "faça X" });
-    await expect(refusal).rejects.toMatchObject({ status: 403, message: expect.stringContaining("only the owner") });
+    await expect(refusal).rejects.toMatchObject({ status: 404, message: "project not found" });
+  });
+
+  it("membro não cria card em projeto compartilhado com ele só para leitura", async () => {
+    const env = await load();
+    await env.registry.shareWith({ kind: "project", targetId: env.project.id, userId: env.member.id, level: "view" });
+    const refusal = env.run(env.member, "create_card", { projectId: env.project.id, title: "x", instruction: "faça X" });
+    await expect(refusal).rejects.toMatchObject({ status: 403, message: expect.stringContaining("not shared with you to work on") });
   });
 
   it("notify registra o aviso no card da chamada", async () => {

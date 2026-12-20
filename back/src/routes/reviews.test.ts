@@ -168,8 +168,10 @@ async function world(): Promise<World> {
     expect(res.statusCode).toBe(200);
   };
   await share("cards", cardId, people.autor!, "work");
-  await share("projects", projectId, people.revisor!, "work");
-  await share("projects", projectId, people.merger!, "work");
+  for (const projectWorker of [people.revisor!, people.merger!]) {
+    await share("projects", projectId, projectWorker, "work");
+    await share("cards", cardId, projectWorker, "work");
+  }
   await share("cards", cardId, people.leitor!, "view");
   const reg = await registry();
   await reg.recordCardPr(cardId, PR);
@@ -317,9 +319,8 @@ describe("iniciar a revisão", () => {
 
   it("revisor sem conexão GitHub própria é recusado (os reviews do PR sairiam na conta de outra pessoa)", async () => {
     const w = await world();
-    // "outro" reaches the project and has their own Claude account, but no GitHub connection of their own
     await app.inject({
-      method: "POST", url: `/api/projects/${w.projectId}/shares`, headers: { cookie: w.owner.cookie }, payload: { userId: w.outro.id, level: "work" },
+      method: "POST", url: `/api/cards/${w.cardId}/shares`, headers: { cookie: w.owner.cookie }, payload: { userId: w.outro.id, level: "work" },
     });
     await app.inject({
       method: "PATCH", url: `/api/users/${w.outro.id}`, headers: { cookie: w.owner.cookie }, payload: { claudeAccountSlug: "mussa" },
@@ -368,7 +369,7 @@ describe("iniciar a revisão", () => {
     expect(await (await store()).activeReviewFor(w.cardId)).toBeUndefined();
   });
 
-  it("revisor com share só no card do autor ganha work no card do revisor e vira ator dele", async () => {
+  it("revisor com share só no card do autor é o dono do card do revisor e vira ator dele", async () => {
     const w = await world();
     // "outro" now reaches only the author's card (view), with their own Claude account
     const share = await app.inject({
@@ -384,9 +385,8 @@ describe("iniciar a revisão", () => {
     expect(res.statusCode).toBe(200);
     const reviewerCardId = res.json().review.reviewerCardId as string;
     const reg = await registry();
-    expect(await reg.sharesForTarget("card", reviewerCardId)).toEqual([
-      expect.objectContaining({ userId: w.outro.id, level: "work" }),
-    ]);
+    expect((await reg.getCard(reviewerCardId))?.ownerUserId).toBe(w.outro.id);
+    expect(await reg.sharesForTarget("card", reviewerCardId)).toEqual([]);
     // round 1 went out with the reviewer as their card's actor (gh pr review goes on their account)
     expect(send).toHaveBeenCalledTimes(1);
     expect((await reg.getCard(reviewerCardId))?.actorUserId).toBe(w.outro.id);
@@ -434,7 +434,7 @@ describe("iniciar a revisão pela IA do card (vibehub_review_start)", () => {
     const w = await world();
     await actor(w.cardId, w.autor.id);
     await app.inject({
-      method: "POST", url: `/api/projects/${w.projectId}/shares`, headers: { cookie: w.owner.cookie }, payload: { userId: w.outro.id, level: "view" },
+      method: "POST", url: `/api/cards/${w.cardId}/shares`, headers: { cookie: w.owner.cookie }, payload: { userId: w.outro.id, level: "view" },
     });
     // the order came from the merger ("pede revisão pro revisor, coautor o outro, e mergeia quando estiver ok")
     await actor(w.cardId, w.merger.id);
@@ -656,6 +656,184 @@ describe("PRs anexados: uma revisão por PR, acompanhada do card que anexou", ()
     const res = await startReview(w, w.autor, { prNumber: 599 });
     expect(res.statusCode).toBe(400);
     expect(res.json().error).toMatch(/autor_sem_conta/);
+  });
+});
+
+describe("o card do revisor é do revisor", () => {
+  async function startedReview() {
+    const w = await world();
+    const review = (await startReview(w)).json().review as { id: string; reviewerCardId: string };
+    return { w, review };
+  }
+  const readPhase = async (w: World) =>
+    (await app.inject({ method: "GET", url: `/api/cards/${w.cardId}/review`, headers: { cookie: w.leitor.cookie } })).json().review.phase as string;
+
+  it("quem corrige não abre, não digita, não compartilha nem apaga o card do revisor no meio da revisão", async () => {
+    const { w, review } = await startedReview();
+    const asAuthor = { cookie: w.autor.cookie };
+    const cardUrl = `/api/cards/${review.reviewerCardId}`;
+
+    const attempts = await Promise.all([
+      app.inject({ method: "GET", url: cardUrl, headers: asAuthor }),
+      app.inject({ method: "PATCH", url: cardUrl, headers: asAuthor, payload: { title: "tomado" } }),
+      app.inject({ method: "POST", url: `${cardUrl}/shares`, headers: asAuthor, payload: { userId: w.leitor.id, level: "work" } }),
+      app.inject({ method: "DELETE", url: cardUrl, headers: asAuthor }),
+    ]);
+
+    expect(attempts.map((attempt) => attempt.statusCode)).toEqual([404, 404, 404, 404]);
+    await expect(app.injectWS(`${cardUrl}/terminal`, { headers: asAuthor })).rejects.toThrow(/404/);
+    await expect(app.injectWS(`${cardUrl}/chat`, { headers: asAuthor })).rejects.toThrow(/404/);
+    expect(await (await registry()).getCard(review.reviewerCardId)).toMatchObject({ title: expect.stringContaining("Revisão PR #7") });
+    expect(await readPhase(w)).toBe("reviewing");
+  });
+
+  it("o revisor apaga o próprio card no meio da revisão, e a revisão é cancelada", async () => {
+    const { w, review } = await startedReview();
+
+    const deleted = await app.inject({ method: "DELETE", url: `/api/cards/${review.reviewerCardId}`, headers: { cookie: w.revisor.cookie } });
+
+    expect(deleted.statusCode).toBe(200);
+    expect(await readPhase(w)).toBe("cancelled");
+  });
+});
+
+describe("PR anexado cuja branch é trabalhada pelo card de outra pessoa", () => {
+  const BRANCH = "feat/pr-599";
+  const ATTACHED_PR = { number: 599, url: "https://github.com/acme/widgets/pull/599", base: "dev", branch: BRANCH, author: "outro-gh", title: "PR 599" };
+
+  async function attachedToBranchOfAnotherCard(ownerOfBranchCard: "outro" | "autor" = "outro") {
+    const w = await world();
+    const reg = await registry();
+    const branchCard = await reg.createCard({ projectId: w.projectId, title: "de outra pessoa" }, { branch: BRANCH }, { ownerUserId: w[ownerOfBranchCard].id });
+    await reg.attachCardPrs(w.cardId, [ATTACHED_PR]);
+    return { w, reg, branchCard };
+  }
+
+  it("quem não alcança esse card não consegue a revisão, e ninguém ganha acesso a ele", async () => {
+    const { w, reg, branchCard } = await attachedToBranchOfAnotherCard();
+    const cardsBefore = (await reg.listCards(w.projectId)).length;
+
+    const res = await startReview(w, w.autor, { prNumber: 599 });
+
+    expect(res.statusCode).toBe(400);
+    expect(res.json().error).toMatch(/^branch_em_outro_card/);
+    expect(res.json().error).not.toContain(branchCard.id);
+    expect(res.json().error).not.toContain(branchCard.title);
+    expect(await reg.sharesForTarget("card", branchCard.id)).toEqual([]);
+    expect((await reg.listCards(w.projectId)).length).toBe(cardsBefore);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("quem só lê esse card também não consegue a revisão", async () => {
+    const { w, reg, branchCard } = await attachedToBranchOfAnotherCard();
+    await reg.shareWith({ kind: "card", targetId: branchCard.id, userId: w.autor.id, level: "view" });
+
+    const res = await startReview(w, w.autor, { prNumber: 599 });
+
+    expect(res.statusCode).toBe(400);
+    expect(await reg.sharesForTarget("card", branchCard.id)).toEqual([expect.objectContaining({ userId: w.autor.id, level: "view" })]);
+  });
+
+  const peopleWorkingOn = async (reg: Awaited<ReturnType<typeof registry>>, cardId: string) =>
+    (await reg.sharesForTarget("card", cardId)).map((share) => [share.userId, share.level]).sort();
+
+  it("quem só trabalha nesse card não repassa o acesso: se quem mergeia não trabalha nele, a revisão é recusada e nada é gravado", async () => {
+    const { w, reg, branchCard } = await attachedToBranchOfAnotherCard();
+    await reg.shareWith({ kind: "card", targetId: branchCard.id, userId: w.autor.id, level: "work" });
+    const cardsBefore = (await reg.listCards(w.projectId)).length;
+
+    const res = await startReview(w, w.autor, { prNumber: 599 });
+
+    expect(res.statusCode).toBe(400);
+    expect(res.json().error).toMatch(/^branch_em_outro_card/);
+    expect(await peopleWorkingOn(reg, branchCard.id)).toEqual([[w.autor.id, "work"]]);
+    expect((await reg.listCards(w.projectId)).length).toBe(cardsBefore);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("quem só trabalha nesse card não repassa o acesso ao autor que escolheu", async () => {
+    const { w, reg, branchCard } = await attachedToBranchOfAnotherCard();
+    await reg.shareWith({ kind: "card", targetId: branchCard.id, userId: w.merger.id, level: "work" });
+
+    const res = await startReview(w, w.merger, { prNumber: 599 });
+
+    expect(res.statusCode).toBe(400);
+    expect(await peopleWorkingOn(reg, branchCard.id)).toEqual([[w.merger.id, "work"]]);
+  });
+
+  it("quem só trabalha nesse card consegue a revisão quando autor e quem mergeia já trabalham nele, sem gravar compartilhamento", async () => {
+    const { w, reg, branchCard } = await attachedToBranchOfAnotherCard();
+    await reg.shareWith({ kind: "card", targetId: branchCard.id, userId: w.autor.id, level: "work" });
+    await reg.shareWith({ kind: "card", targetId: branchCard.id, userId: w.merger.id, level: "work" });
+    const sharesBefore = await reg.sharesForTarget("card", branchCard.id);
+
+    const res = await startReview(w, w.autor, { prNumber: 599 });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json().review.cardId).toBe(branchCard.id);
+    expect(await reg.sharesForTarget("card", branchCard.id)).toEqual(sharesBefore);
+  });
+
+  it("o dono desse card consegue a revisão, e quem mergeia ganha o card para trabalhar", async () => {
+    const { w, reg, branchCard } = await attachedToBranchOfAnotherCard("autor");
+
+    const res = await startReview(w, w.autor, { prNumber: 599 });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json().review.cardId).toBe(branchCard.id);
+    expect(await peopleWorkingOn(reg, branchCard.id)).toEqual([[w.merger.id, "work"]]);
+  });
+
+  it("o dono da instalação consegue a revisão mesmo sem compartilhamento, e autor e quem mergeia ganham o card para trabalhar", async () => {
+    const { w, reg, branchCard } = await attachedToBranchOfAnotherCard();
+
+    const res = await startReview(w, w.owner, { prNumber: 599 });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json().review.cardId).toBe(branchCard.id);
+    expect(await peopleWorkingOn(reg, branchCard.id)).toEqual([[w.autor.id, "work"], [w.merger.id, "work"]].sort());
+  });
+});
+
+describe("rodada para quem não trabalha mais no card", () => {
+  it("a rodada do autor que perdeu o card não é entregue: a revisão para em impasse com o motivo, e o ator do card não muda", async () => {
+    const w = await world();
+    const review = (await startReview(w)).json().review as { id: string; reviewerCardId: string };
+    const reg = await registry();
+    await reg.unshare("card", w.cardId, w.autor.id);
+    const actorBefore = (await reg.getCard(w.cardId))?.actorUserId;
+    const deliveredToAuthor = vi.fn();
+    send.mockImplementation(async (cardId: string, _text: string, opts: SendOpts = {}): Promise<SendResult> => {
+      await opts.beforeDeliver?.();
+      if (cardId === w.cardId) deliveredToAuthor();
+      return { sent: true, cardId, title: "", project: "" };
+    });
+    onTestFinished(() => void send.mockImplementation(async (cardId: string, _text: string, opts: SendOpts = {}): Promise<SendResult> => {
+      await opts.beforeDeliver?.();
+      return { sent: true, cardId, title: "", project: "" };
+    }));
+
+    const afterRound = await (await orchestrator()).submitReviewerRound(review.reviewerCardId, {
+      round: 1, findings: [BLOCKER], headSha: SHA1, summary: "um bloqueante",
+    });
+
+    const stored = (await (await store()).getReview(afterRound.id))!;
+    expect(deliveredToAuthor).not.toHaveBeenCalled();
+    expect(stored.phase).toBe("impasse");
+    expect(stored.impasseReason).toMatch(/não trabalha mais no card/);
+    expect((await reg.getCard(w.cardId))?.actorUserId).toBe(actorBefore);
+  });
+
+  it("a rodada do autor que trabalha no card é entregue com ele como ator", async () => {
+    const w = await world();
+    const review = (await startReview(w)).json().review as { id: string; reviewerCardId: string };
+
+    const afterRound = await (await orchestrator()).submitReviewerRound(review.reviewerCardId, {
+      round: 1, findings: [BLOCKER], headSha: SHA1, summary: "um bloqueante",
+    });
+
+    expect((await (await store()).getReview(afterRound.id))?.phase).toBe("fixing");
+    expect((await (await registry()).getCard(w.cardId))?.actorUserId).toBe(w.autor.id);
   });
 });
 
@@ -1104,7 +1282,7 @@ describe("merge", () => {
     const started = await startReview(w, w.autor, { coauthorUserId: w.outro.id });
     expect(started.statusCode).toBe(400); // "outro" does not reach the card: the co-author needs to reach it
     await app.inject({
-      method: "POST", url: `/api/projects/${w.projectId}/shares`, headers: { cookie: w.owner.cookie }, payload: { userId: w.outro.id, level: "work" },
+      method: "POST", url: `/api/cards/${w.cardId}/shares`, headers: { cookie: w.owner.cookie }, payload: { userId: w.outro.id, level: "work" },
     });
     const ok = await startReview(w, w.autor, { coauthorUserId: w.outro.id });
     expect(ok.statusCode).toBe(200);
@@ -1258,9 +1436,8 @@ describe("merge", () => {
   it("responsável pelo merge que perdeu o work no card é recusado antes do deliver", async () => {
     const w = await world();
     const review = await readyReview(w);
-    // the project share drops to view after the review started
     await app.inject({
-      method: "POST", url: `/api/projects/${w.projectId}/shares`, headers: { cookie: w.owner.cookie },
+      method: "POST", url: `/api/cards/${w.cardId}/shares`, headers: { cookie: w.owner.cookie },
       payload: { userId: w.merger.id, level: "view" },
     });
     const res = await merge(review.id, w.merger);
@@ -2083,7 +2260,7 @@ describe("rodada nova da análise pela rota", () => {
 
   async function analysisCardOf(w: World, over: Partial<AnalysisReport> = {}): Promise<string> {
     const reg = await registry();
-    const card = await reg.createAnalysisCard({ projectId: w.projectId, accountSlug: undefined, prBranch: ANALYSIS_PR.branch, title: "Análise PR #7" });
+    const card = await reg.createAnalysisCard({ projectId: w.projectId, accountSlug: undefined, prBranch: ANALYSIS_PR.branch, title: "Análise PR #7", ownerUserId: w.owner.id });
     await reg.recordCardPr(card.id, ANALYSIS_PR);
     for (const [who, level] of [[w.autor, "work"], [w.leitor, "view"]] as const) {
       const res = await app.inject({

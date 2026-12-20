@@ -176,20 +176,73 @@ describe("a person's git identity (commit author + GitHub connection)", () => {
     expect(login.statusCode).toBe(200);
   });
 
-  it("cada um troca a PRÓPRIA identidade sem depender do owner", async () => {
+  it("cada um troca a PRÓPRIA identidade sem depender do owner, mantendo a conexão que o owner lhe deu", async () => {
     const owner = await signUpOwner(app);
-    const member = await addMember(app, owner, "mussa");
-    const connection = await connect(owner, "mussa", "wellesley-mussolini");
+    const member = await addMember(app, owner, "alex");
+    const connection = await connect(owner, "alex", "alex-gh");
+    await app.inject({
+      method: "PATCH", url: `/api/users/${await memberId(owner, "alex")}`, headers: { cookie: owner },
+      payload: { githubConnectionId: connection },
+    });
 
     const res = await app.inject({
       method: "PATCH", url: "/api/me/git", headers: { cookie: member },
-      payload: { githubConnectionId: connection, gitName: "wellesley-mussolini", gitEmail: "xerif.off@gmail.com" },
+      payload: { githubConnectionId: connection, gitName: "alex-gh", gitEmail: "alex@example.com" },
     });
     expect(res.statusCode).toBe(200);
-    expect(res.json().git.gitName).toBe("wellesley-mussolini");
+    expect(res.json().git).toMatchObject({ githubConnectionId: connection, gitName: "alex-gh" });
 
     const mine = await app.inject({ method: "GET", url: "/api/me/git", headers: { cookie: member } });
-    expect(mine.json().git.gitEmail).toBe("xerif.off@gmail.com");
+    expect(mine.json().git.gitEmail).toBe("alex@example.com");
+  });
+
+  it("o membro não escolhe por conta própria a conexão GitHub de outra pessoa, e nada do pedido é gravado", async () => {
+    const owner = await signUpOwner(app);
+    const member = await addMember(app, owner, "alex");
+    const othersConnection = await connect(owner, "owner", "owner-gh");
+
+    const taken = await app.inject({
+      method: "PATCH", url: "/api/me/git", headers: { cookie: member },
+      payload: { githubConnectionId: othersConnection, gitName: "alex-gh" },
+    });
+    const missing = await app.inject({
+      method: "PATCH", url: "/api/me/git", headers: { cookie: member }, payload: { githubConnectionId: "NOPE" },
+    });
+
+    expect(taken.statusCode).toBe(403);
+    expect(missing.statusCode).toBe(403);
+    expect(missing.json()).toEqual(taken.json());
+    const mine = await app.inject({ method: "GET", url: "/api/me/git", headers: { cookie: member } });
+    expect(mine.json().git).toBeUndefined();
+  });
+
+  it("o membro devolve a própria conexão GitHub, voltando a usar a do projeto", async () => {
+    const owner = await signUpOwner(app);
+    const member = await addMember(app, owner, "alex");
+    const connection = await connect(owner, "alex", "alex-gh");
+    await app.inject({
+      method: "PATCH", url: `/api/users/${await memberId(owner, "alex")}`, headers: { cookie: owner },
+      payload: { githubConnectionId: connection },
+    });
+
+    const cleared = await app.inject({
+      method: "PATCH", url: "/api/me/git", headers: { cookie: member }, payload: { githubConnectionId: null },
+    });
+
+    expect(cleared.statusCode).toBe(200);
+    expect(cleared.json().git.githubConnectionId).toBeUndefined();
+  });
+
+  it("o owner da instalação continua escolhendo para si qualquer conexão GitHub cadastrada", async () => {
+    const owner = await signUpOwner(app);
+    const connection = await connect(owner, "org", "org-gh");
+
+    const res = await app.inject({
+      method: "PATCH", url: "/api/me/git", headers: { cookie: owner }, payload: { githubConnectionId: connection },
+    });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json().git.githubConnectionId).toBe(connection);
   });
 
   it("o membro NÃO grava a identidade de outro, nem vira owner por essa porta", async () => {

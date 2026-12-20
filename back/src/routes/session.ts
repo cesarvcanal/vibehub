@@ -6,7 +6,7 @@ import type { FastifyInstance } from "fastify";
 import { WebSocket } from "ws";
 import { requestUser, requireOwner, sessionUserId } from "../auth/session.js";
 import { recordCardActor, isCardActor } from "../services/board/actor.js";
-import { requireCardAccess, requireCardWork, requestCardLevel } from "../auth/access.js";
+import { requireCardAccess, requireCardOwner, requireCardWork, requestCardLevel } from "../auth/access.js";
 import * as registry from "../services/board/registry.js";
 import * as workspace from "../services/board/workspace.js";
 import * as browser from "../services/browser/browser.js";
@@ -244,7 +244,7 @@ export async function sessionRoutes(app: FastifyInstance): Promise<void> {
       // Opening is NOT an order: it never stamps the author (that would take the authorship of the
       // work in flight from whoever asked for it). The open applies the identity of the card's
       // current author; the first message of whoever opened it makes them the author.
-      return await reply.send({ card: await workspace.openCard(req.params.id) });
+      return await reply.send({ card: await workspace.openCard(req.params.id, undefined, await requestUser(req)) });
     } catch (err) {
       return await sendError(reply, err, { fallback: 502 });
     }
@@ -301,7 +301,7 @@ export async function sessionRoutes(app: FastifyInstance): Promise<void> {
    * reached must never make a card undeletable — and whatever survived is collected by the orphan
    * sweep. The UI says so instead of claiming a clean deletion.
    */
-  app.delete<{ Params: { id: string } }>("/api/cards/:id", { preHandler: requireOwner }, async (req, reply) => {
+  app.delete<{ Params: { id: string } }>("/api/cards/:id", { preHandler: requireCardOwner }, async (req, reply) => {
     const by = (await sessionUserId(req)) ?? undefined;
     const report = await purgeCard(req.params.id, by);
     if (!report) return await reply.code(404).send({ error: "card not found" });
@@ -566,7 +566,7 @@ export async function sessionRoutes(app: FastifyInstance): Promise<void> {
       if (needsProvisioning(snapshot)) {
         try {
           socket.send("\r\n[vibehub] preparing this card in the runner…\r\n");
-          await workspace.openCard(card.id);
+          await workspace.openCard(card.id, undefined, typist);
         } catch (err) {
           logger.warn({ card: card.worktreeSlug, detail: (err as Error).message }, "could not prepare the card for its terminal");
           socket.send(`\r\n[vibehub] could not prepare this card: ${(err as Error).message}\r\n`);

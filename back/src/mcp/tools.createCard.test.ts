@@ -78,7 +78,7 @@ describe("maestro MCP — um card cria card em qualquer projeto", () => {
     const created = await env.registry.getCard(String(answer.cardId));
     expect(created).toMatchObject({
       projectId: env.vibehubProject.id, title: "fix: faxina de volumes de teste", column: "backlog",
-      actorUserId: env.owner.id, participantUserIds: [env.owner.id],
+      actorUserId: env.owner.id, participantUserIds: [env.owner.id], ownerUserId: env.owner.id,
     });
     await vi.waitFor(async () => expect((await env.registry.getCard(String(answer.cardId)))?.preparedAt).toBeDefined());
   });
@@ -93,11 +93,11 @@ describe("maestro MCP — um card cria card em qualquer projeto", () => {
     await vi.waitFor(async () => expect((await env.registry.getCard(String(answer.cardId)))?.preparedAt).toBeDefined());
   });
 
-  it("card cuja última ordem veio de um membro não cria card, como no board", async () => {
+  it("card cuja última ordem veio de um membro não cria card em projeto que não foi compartilhado com ele para trabalhar", async () => {
     const env = await load();
     await env.registry.stampCardActor(env.callerCard.id, env.member.id);
     const answer = await env.call("vibehub_create_card", { from: env.callerCard.id, projectId: env.vibehubProject.id, title: "x" });
-    expect(answer.error).toContain("only the owner");
+    expect(answer.error).toContain(`is not shared with '${env.member.username}' to work on`);
     expect(await env.registry.listCards(env.vibehubProject.id)).toEqual([]);
   });
 
@@ -155,8 +155,25 @@ describe("maestro MCP — a permissão de quem pediu é conferida antes de criar
     const answer = await env.call("vibehub_list_projects", { from: env.callerCard.id });
     expect(answer.requestedBy).toBe("mussa");
     const projects = answer.projects as { canCreateCard: boolean; reason: string }[];
-    expect(projects.every((project) => !project.canCreateCard && project.reason.includes("only the owner"))).toBe(true);
+    expect(projects.every((project) => !project.canCreateCard && project.reason.includes(`is not shared with '${env.member.username}' to work on`))).toBe(true);
     expect(canPushToRepo).not.toHaveBeenCalled();
+  });
+
+  it("card cuja última ordem veio de um membro cria card no projeto compartilhado com ele para trabalhar, e o card é dele", async () => {
+    const env = await load();
+    await env.registry.shareWith({ kind: "project", targetId: env.infraProject.id, userId: env.member.id, level: "work" });
+    await env.registry.stampCardActor(env.callerCard.id, env.member.id);
+
+    const listed = await env.call("vibehub_list_projects", { from: env.callerCard.id });
+    const answer = await env.call("vibehub_create_card", { from: env.callerCard.id, projectId: env.infraProject.id, title: "do membro" });
+
+    expect(listed.projects).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: env.infraProject.id, canCreateCard: true }),
+      expect.objectContaining({ id: env.vibehubProject.id, canCreateCard: false }),
+    ]));
+    expect(answer.error).toBeUndefined();
+    expect(await env.registry.getCard(String(answer.cardId))).toMatchObject({ ownerUserId: env.member.id, actorUserId: env.member.id });
+    await vi.waitFor(async () => expect((await env.registry.getCard(String(answer.cardId)))?.preparedAt).toBeDefined());
   });
 
   it("dono cujo token GitHub não dá push no repo de destino não cria card, e nada é provisionado", async () => {

@@ -61,7 +61,7 @@ async function boot() {
   const other = await registry.createProject({ name: "bank" });
   const card = await registry.createCard({ projectId: project.id, title: "login" });
   const hidden = await registry.createCard({ projectId: other.id, title: "extrato" });
-  await registry.shareWith({ kind: "project", targetId: project.id, userId: member.id, level: "work" });
+  await registry.shareWith({ kind: "card", targetId: card.id, userId: member.id, level: "work" });
   const { buildServer } = await import("../server.js");
   app = await buildServer();
   await app.listen({ port: 0, host: "127.0.0.1" });

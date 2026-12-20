@@ -46,12 +46,21 @@ describe("visibleProjects — a mesma regra de canAccessProject, numa leitura s�
     expect(await access.visibleProjects(null, projects)).toEqual([]);
   });
 
-  it("membro sem nenhum compartilhamento não vê nada (e nem lê os cards)", async () => {
+  it("membro sem nenhum compartilhamento e sem card próprio não vê nada", async () => {
     const { registry, access } = await load();
-    const p = await registry.createProject({ name: "qualquer" });
-    const spy = vi.spyOn(registry, "listAllCards");
-    expect(await access.visibleProjects(member, [p])).toEqual([]);
-    expect(spy).not.toHaveBeenCalled();
+    const project = await registry.createProject({ name: "qualquer" });
+    await registry.createCard({ projectId: project.id, title: "de outra pessoa" }, {}, { ownerUserId: owner.id });
+    expect(await access.visibleProjects(member, [project])).toEqual([]);
+    expect(await access.canAccessProject(member, project.id)).toBe(false);
+  });
+
+  it("membro vê o projeto onde tem um card próprio, mesmo sem compartilhamento, mas não trabalha no projeto", async () => {
+    const { registry, access } = await load();
+    const project = await registry.createProject({ name: "com card próprio" });
+    const ownCard = await registry.createCard({ projectId: project.id, title: "meu" }, {}, { ownerUserId: member.id });
+    expect(await access.visibleProjects(member, [project])).toEqual([project]);
+    expect(await access.cardLevel(member, ownCard.id)).toBe("work");
+    expect(await access.canWorkOnProject(member, project.id)).toBe(false);
   });
 });
 
