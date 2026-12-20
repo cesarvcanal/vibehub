@@ -207,7 +207,7 @@ describe("ConversationList — o menu de cada conversa", () => {
     renderProjectSidebarWithMockedApi(createConversations(Date.now()));
     const menu = await openRowMenu(user, "rodando os testes");
     expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
-      "Rename", "Pause", "Restart", "Hibernate", "Finish", "Claude account…", "Lock to dev", "Share…", "Delete card",
+      "Rename conversation", "Pause", "Restart", "Hibernate", "Finish", "Claude account…", "Lock to dev", "Share…", "Delete conversation",
     ]);
   });
 
@@ -216,7 +216,7 @@ describe("ConversationList — o menu de cada conversa", () => {
     renderProjectSidebarWithMockedApi(createConversations(Date.now()), { role: "member" });
     const menu = await openRowMenu(user, "rodando os testes");
     expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
-      "Rename", "Pause", "Restart", "Hibernate", "Finish",
+      "Rename conversation", "Pause", "Restart", "Hibernate", "Finish",
     ]);
   });
 
@@ -224,7 +224,7 @@ describe("ConversationList — o menu de cada conversa", () => {
     const user = userEvent.setup();
     renderProjectSidebarWithMockedApi(createConversations(Date.now()), { role: "member" });
     const pausedMenu = await openRowMenu(user, "card antigo pausado");
-    expect(within(pausedMenu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Rename", "Finish"]);
+    expect(within(pausedMenu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Rename conversation", "Finish"]);
     await user.keyboard("{Escape}");
     const doneMenu = await openRowMenu(user, "entregue ontem");
     expect(within(doneMenu).queryByRole("menuitem", { name: "Finish" })).not.toBeInTheDocument();
@@ -238,7 +238,7 @@ describe("ConversationList — o menu de cada conversa", () => {
     });
     const user = userEvent.setup();
     const { props } = renderProjectSidebarWithMockedApi(createConversations(Date.now()), { selectedCardId: "busy" });
-    await user.click(within(await openRowMenu(user, "rodando os testes")).getByRole("menuitem", { name: "Delete card" }));
+    await user.click(within(await openRowMenu(user, "rodando os testes")).getByRole("menuitem", { name: "Delete conversation" }));
     expect(del).not.toHaveBeenCalled();
     const dialog = await screen.findByRole("dialog");
     expect(dialog).toHaveTextContent("Delete “rodando os testes”?");
@@ -252,7 +252,7 @@ describe("ConversationList — o menu de cada conversa", () => {
   it("cancelar a exclusão não apaga nada", async () => {
     const user = userEvent.setup();
     renderProjectSidebarWithMockedApi(createConversations(Date.now()));
-    await user.click(within(await openRowMenu(user, "rodando os testes")).getByRole("menuitem", { name: "Delete card" }));
+    await user.click(within(await openRowMenu(user, "rodando os testes")).getByRole("menuitem", { name: "Delete conversation" }));
     await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Cancel" }));
     expect(del).not.toHaveBeenCalled();
     expect(screen.getByRole("link", { name: "rodando os testes" })).toBeInTheDocument();
@@ -265,7 +265,7 @@ describe("ConversationList — o menu de cada conversa", () => {
     await user.click(within(await openRowMenu(user, "rodando os testes")).getByRole("menuitem", { name: "Lock to dev" }));
     await waitFor(() => expect(patch).toHaveBeenCalledWith("/cards/busy", { locked: true }));
     const menuAfterLock = await openRowMenu(user, "rodando os testes");
-    expect(within(menuAfterLock).getByRole("menuitem", { name: "Unlock the card" })).toBeInTheDocument();
+    expect(within(menuAfterLock).getByRole("menuitem", { name: "Unlock the conversation" })).toBeInTheDocument();
   });
 
   it("compartilhar abre o diálogo de compartilhamento do card", async () => {
@@ -298,8 +298,8 @@ describe("ConversationList — o menu de cada conversa", () => {
     servePatchedCards(createConversations(Date.now()));
     const user = userEvent.setup();
     renderProjectSidebarWithMockedApi(createConversations(Date.now()));
-    await user.click(within(await openRowMenu(user, "precisa de resposta")).getByRole("menuitem", { name: "Rename" }));
-    const titleField = await screen.findByRole("textbox", { name: "Rename card" });
+    await user.click(within(await openRowMenu(user, "precisa de resposta")).getByRole("menuitem", { name: "Rename conversation" }));
+    const titleField = await screen.findByRole("textbox", { name: "Rename conversation" });
     await user.clear(titleField);
     await user.type(titleField, "novo nome{Enter}");
     await waitFor(() => expect(patch).toHaveBeenCalledWith("/cards/asks", { title: "novo nome" }));
@@ -322,7 +322,7 @@ describe("ConversationList — o menu pelo teclado", () => {
     await user.keyboard("{Enter}");
     const menu = await screen.findByRole("menu");
     expect(actionsButton).toHaveAttribute("aria-expanded", "true");
-    await waitFor(() => expect(within(menu).getByRole("menuitem", { name: "Rename" })).toHaveFocus());
+    await waitFor(() => expect(within(menu).getByRole("menuitem", { name: "Rename conversation" })).toHaveFocus());
     await user.keyboard("{ArrowDown}");
     expect(within(menu).getByRole("menuitem", { name: "Pause" })).toHaveFocus();
     await user.keyboard("{Escape}");
@@ -349,8 +349,8 @@ describe("ConversationList — o menu pelo teclado", () => {
     servePatchedCards(createConversations(Date.now()));
     const user = userEvent.setup();
     renderProjectSidebarWithMockedApi(createConversations(Date.now()));
-    await user.click(within(await openRowMenu(user, "precisa de resposta")).getByRole("menuitem", { name: "Rename" }));
-    const titleField = await screen.findByRole("textbox", { name: "Rename card" });
+    await user.click(within(await openRowMenu(user, "precisa de resposta")).getByRole("menuitem", { name: "Rename conversation" }));
+    const titleField = await screen.findByRole("textbox", { name: "Rename conversation" });
     await waitFor(() => expect(titleField).toHaveFocus());
     await user.keyboard(key);
     await waitFor(() => expect(screen.getByRole("link", { name: "precisa de resposta" })).toHaveFocus());
@@ -360,7 +360,7 @@ describe("ConversationList — o menu pelo teclado", () => {
     const user = userEvent.setup();
     renderProjectSidebarWithMockedApi(createConversations(Date.now()));
     await user.pointer({ keys: "[MouseRight]", target: await screen.findByRole("link", { name: "rodando os testes" }) });
-    expect(within(await screen.findByRole("menu")).getByRole("menuitem", { name: "Rename" })).toBeInTheDocument();
+    expect(within(await screen.findByRole("menu")).getByRole("menuitem", { name: "Rename conversation" })).toBeInTheDocument();
   });
 });
 
@@ -407,7 +407,7 @@ describe("ConversationList — os sinais de estado na linha", () => {
     });
     renderProjectSidebarWithMockedApi([waiting]);
     await screen.findByRole("link", { name: "depende do outro" });
-    expect(within(findRow("depende do outro")).getByTestId("conversation-wait")).toHaveTextContent("Waiting for another card");
+    expect(within(findRow("depende do outro")).getByTestId("conversation-wait")).toHaveTextContent("Waiting for another conversation");
   });
 
   it("a espera que falhou aparece como erro, em texto, e não como estado neutro", async () => {
@@ -422,7 +422,7 @@ describe("ConversationList — os sinais de estado na linha", () => {
     await screen.findByRole("link", { name: "não acordou" });
     const waitLine = within(findRow("não acordou")).getByRole("alert");
     expect(waitLine).toHaveAttribute("data-wait", "failed");
-    expect(waitLine).toHaveTextContent('This card could not be woken after the card "migração" finished: runner fora do ar');
+    expect(waitLine).toHaveTextContent('This conversation could not be woken after the conversation "migração" finished: runner fora do ar');
   });
 
   it.each([
@@ -453,7 +453,7 @@ describe("ConversationList — a conversa em exclusão", () => {
     vi.mocked(del).mockReturnValue(new Promise(() => undefined));
     const user = userEvent.setup();
     const { props } = renderProjectSidebarWithMockedApi(createConversations(Date.now()));
-    await user.click(within(await openRowMenu(user, "rodando os testes")).getByRole("menuitem", { name: "Delete card" }));
+    await user.click(within(await openRowMenu(user, "rodando os testes")).getByRole("menuitem", { name: "Delete conversation" }));
     await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Delete" }));
     const link = screen.getByRole("link", { name: "rodando os testes" });
     await waitFor(() => expect(link).toHaveAttribute("aria-disabled", "true"));
@@ -603,5 +603,23 @@ describe("ConversationList — em português", () => {
     expect(screen.getByRole("button", { name: "Nova conversa" })).toBeInTheDocument();
     expect(screen.getByRole("searchbox", { name: "Buscar conversas" })).toBeInTheDocument();
     expect(screen.getByRole("switch", { name: "Ocultar concluídas" })).toBeInTheDocument();
+  });
+
+  it("o menu e os diálogos da lista falam em conversa, não em card", async () => {
+    const user = userEvent.setup();
+    renderProjectSidebarWithMockedApi(createConversations(Date.now()));
+    await user.click(await screen.findByRole("button", { name: "Ações de rodando os testes" }));
+    const menu = await screen.findByRole("menu");
+    const itemLabels = within(menu).getAllByRole("menuitem").map((item) => item.textContent ?? "");
+    expect(itemLabels).toContain("Renomear conversa");
+    expect(itemLabels).toContain("Excluir conversa");
+    expect(itemLabels.filter((label) => /card/i.test(label))).toEqual([]);
+    await user.click(within(menu).getByRole("menuitem", { name: "Excluir conversa" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent("Apaga a conversa e TUDO dela");
+    await user.click(within(dialog).getByRole("button", { name: "Cancelar" }));
+    await user.click(await screen.findByRole("button", { name: "Ações de rodando os testes" }));
+    await user.click(within(await screen.findByRole("menu")).getByRole("menuitem", { name: "Renomear conversa" }));
+    expect(await screen.findByRole("textbox", { name: "Renomear conversa" })).toBeInTheDocument();
   });
 });

@@ -262,7 +262,7 @@ export const ptBR: Record<string, string> = {
   "status.hibernated": "Hibernado — o terminal fechou por ficar parado. Abra pra continuar.",
 
   /* ------------------------------------------------------------------ board */
-  "board.newCardHint": "Novo card (⌘K ou Ctrl+T)",
+  "board.newCardHint": "Nova conversa (⌘K ou Ctrl+T)",
   "board.noProjects": "Nenhum projeto ainda",
   "board.noProjectsBody":
     "Aponte um projeto pra um repositório e cada card vira um terminal do Claude no próprio worktree.",
@@ -278,15 +278,16 @@ export const ptBR: Record<string, string> = {
 
   "kanban.deleteCard.title": "Excluir “{title}”?",
   "kanban.deleteCard.body":
-    "Apaga o card e TUDO dele: a conversa (histórico do chat e transcript do Claude), as imagens " +
-    "anexadas, o worktree, a branch card/… que o card criou, o perfil do navegador do card e os " +
-    "servidores de preview. Não dá pra desfazer. O que já foi pro GitHub (branch empurrada, PR) " +
-    "continua lá, e uma branch que já existia antes do card (sessão importada) não é tocada.",
+    "Apaga a conversa e TUDO dela: o histórico do chat e o transcript do Claude, as imagens " +
+    "anexadas, o worktree, a branch card/… que ela criou, o perfil do navegador dela e os " +
+    "servidores de preview. Não dá pra desfazer. O que já foi pro GitHub (branch empurrada, " +
+    "PR) continua lá, e uma branch que já existia antes da conversa (sessão importada) não é " +
+    "tocada.",
 
   /* -------------------------------------------------------------- card tile */
-  "card.deleteCard": "Excluir card",
+  "card.deleteCard": "Excluir conversa",
   "card.pause": "Pausar",
-  "card.rename": "Renomear",
+  "card.rename": "Renomear conversa",
   "card.restart": "Reiniciar",
   "card.hibernate": "Hibernar",
   "card.finish": "Concluir",
@@ -296,34 +297,37 @@ export const ptBR: Record<string, string> = {
   "card.purgeHours": "{n} h",
   "card.purgeDays.one": "{n} dia",
   "card.purgeDays.other": "{n} dias",
-  "cardWait.namedCard": "o card \"{title}\"",
-  "cardWait.unnamedCard": "o card esperado",
-  "cardWait.waiting": "Este card aguarda {card} terminar e depois continua sozinho.",
-  "cardWait.paused": "Este card continua assim que sair de Pausado: {card} já terminou.",
-  "cardWait.waking": "Acordando este card: {card} já terminou.",
-  "cardWait.failed": "Não foi possível acordar este card depois que {card} terminou: {reason}",
+  "cardWait.namedCard": "a conversa \"{title}\"",
+  "cardWait.unnamedCard": "a conversa esperada",
+  "cardWait.waiting": "Esta conversa aguarda {card} terminar e depois continua sozinha.",
+  "cardWait.paused": "Esta conversa continua assim que sair de Pausado: {card} já terminou.",
+  "cardWait.waking": "Acordando esta conversa: {card} já terminou.",
+  "cardWait.failed": "Não foi possível acordar esta conversa depois que {card} terminou: {reason}",
   "cardWait.instruction": "Depois: {instruction}",
   "cardWait.cancel": "Cancelar espera",
   "cardWait.wakeNow": "Acordar agora",
   "cardWait.cancelError": "Não foi possível cancelar a espera.",
-  "cardWait.wakeError": "Não foi possível acordar o card.",
+  "cardWait.wakeError": "Não foi possível acordar a conversa.",
   "card.lockMenu": "Prender em {branch}",
-  "card.unlockMenu": "Soltar o card",
+  "card.unlockMenu": "Soltar a conversa",
   "card.actionsFor": "Ações de {title}",
   "card.pausingWhenIdle": "Pausando quando ficar livre…",
   "card.dependenciesRemoved": "Dependências removidas para liberar espaço",
   "card.dependenciesRemovedHint":
-    "O card ficou dias parado, então o vibehub apagou as dependências instaladas (node_modules) e os arquivos temporários dele. O código, a branch e a conversa continuam aqui. Ao reabrir, o agente é avisado para reinstalar.",
+    "A conversa ficou dias parada, então o vibehub apagou as dependências instaladas " +
+    "(node_modules) e os arquivos temporários dela. O código, a branch e a conversa continuam " +
+    "aqui. Ao reabrir, o agente é avisado para reinstalar.",
   "card.updatingWhenFinishes": "Atualizando quando terminar…",
   "card.updatingWhenFinishesHint":
-    "O cérebro, os MCPs ou o modelo/conta deste card mudou enquanto ele trabalhava — reinicia sozinho no novo quando ficar livre, sem interromper.",
-  "card.lockedTo": "Preso: entrega só como PR para {branch}",
+    "O cérebro, os MCPs ou o modelo/conta desta conversa mudou enquanto ela trabalhava — " +
+    "reinicia sozinha no novo quando ficar livre, sem interromper.",
+  "card.lockedTo": "Presa: entrega só como PR para {branch}",
   "card.waitChip": "Aguardando {title}",
-  "cardWait.anotherCard": "outro card",
+  "cardWait.anotherCard": "outra conversa",
   "card.claudeAccountMenu": "Conta Claude…",
-  "kanban.accountDialog.title": "Conta Claude do card “{title}”",
+  "kanban.accountDialog.title": "Conta Claude da conversa “{title}”",
   "kanban.accountDialog.body":
-    "Trocar a conta reinicia a sessão do Claude deste card — o trabalho no worktree fica.",
+    "Trocar a conta reinicia a sessão do Claude desta conversa — o trabalho no worktree fica.",
   "kanban.accountDialog.label": "Conta",
   "kanban.accountDialog.inherit": "Padrão (herda “{slug}” do projeto)",
   "kanban.accountDialog.default": "Padrão ({label})",
@@ -331,7 +335,7 @@ export const ptBR: Record<string, string> = {
   "kanban.accountDialog.switch": "Trocar conta",
   "toast.cardAccountSwitched":
     "Conta trocada — a sessão do Claude reinicia na próxima abertura.",
-  "toast.cardAccountSwitchError": "Não deu pra trocar a conta do card",
+  "toast.cardAccountSwitchError": "Não deu pra trocar a conta da conversa",
 
   /* ---------------------------------------------------------------- sidebar */
   "conversations.list": "Conversas",
@@ -398,7 +402,7 @@ export const ptBR: Record<string, string> = {
   "prs.readOnly": "Este projeto foi compartilhado com você só para leitura: você não pode iniciar uma análise",
   "prs.liveStopped": "A atualização ao vivo desta lista parou; feche e abra de novo",
   "sidebar.projectPrs": "Pull requests abertas de {name}",
-  "sidebar.renameCard": "Renomear card",
+  "sidebar.renameCard": "Renomear conversa",
   "sidebar.moveUp": "Mover pra cima",
   "sidebar.moveDown": "Mover pra baixo",
   "sidebar.deleteProject": "Excluir projeto…",
@@ -1403,23 +1407,24 @@ export const ptBR: Record<string, string> = {
   "toast.projectDeleted": "Projeto excluído.",
   "toast.projectDeleteError": "Não deu pra excluir o projeto",
   "toast.projectReorderError": "Não deu pra reordenar os projetos",
-  "toast.cardMoveError": "Não deu pra mover o card",
-  "toast.cardPaused": "Pausado — reabrir o card retoma a mesma conversa.",
-  "toast.cardPauseError": "Não deu pra pausar o card",
+  "toast.cardMoveError": "Não deu pra mover a conversa",
+  "toast.cardPaused": "Pausada — reabrir a conversa retoma de onde parou.",
+  "toast.cardPauseError": "Não deu pra pausar a conversa",
   "toast.cardRestarting": "Reiniciando o terminal… a conversa retoma na próxima abertura.",
-  "toast.cardRestartError": "Não deu pra reiniciar o card",
-  "toast.cardHibernated": "Hibernado — o card fica onde está; abrir retoma a mesma conversa.",
-  "toast.cardHibernateError": "Não deu pra hibernar o card",
-  "toast.cardDeleted": "Card excluído — conversa, anexos e arquivos apagados.",
+  "toast.cardRestartError": "Não deu pra reiniciar a conversa",
+  "toast.cardHibernated": "Hibernada — a conversa fica onde está; abrir retoma de onde parou.",
+  "toast.cardHibernateError": "Não deu pra hibernar a conversa",
+  "toast.cardDeleted": "Conversa excluída — histórico, anexos e arquivos apagados.",
   "toast.cardDeletedPartial":
-    "Card excluído, mas parte dos dados resistiu ({steps}) — a faxina automática termina o serviço.",
-  "toast.cardDeleteError": "Não deu pra excluir o card",
-  "toast.cardLocked": "Card preso — a entrega agora é só um PR para a branch de origem.",
-  "toast.cardUnlocked": "Card solto — a entrega volta a poder mergear.",
-  "toast.cardLockError": "Não deu pra mudar a trava do card",
-  "toast.cardFinished": "“{title}” concluído — parei de acompanhar o terminal.",
-  "toast.cardFinishedShort": "“{title}” concluído.",
-  "toast.cardRenameError": "Não deu pra renomear o card",
+    "Conversa excluída, mas parte dos dados resistiu ({steps}) — a faxina automática termina " +
+    "o serviço.",
+  "toast.cardDeleteError": "Não deu pra excluir a conversa",
+  "toast.cardLocked": "Conversa presa — a entrega agora é só um PR para a branch de origem.",
+  "toast.cardUnlocked": "Conversa solta — a entrega volta a poder mergear.",
+  "toast.cardLockError": "Não deu pra mudar a trava da conversa",
+  "toast.cardFinished": "“{title}” concluída — parei de acompanhar o terminal.",
+  "toast.cardFinishedShort": "“{title}” concluída.",
+  "toast.cardRenameError": "Não deu pra renomear a conversa",
   "toast.projectSaved": "Projeto “{name}” salvo.",
   "toast.projectCreated": "Projeto “{name}” criado.",
   "toast.projectSaveError": "Não deu pra salvar o projeto",

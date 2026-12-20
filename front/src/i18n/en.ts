@@ -261,7 +261,7 @@ export const en: Record<string, string> = {
   "status.hibernated": "Hibernated — the terminal was closed after sitting idle. Open it to carry on.",
 
   /* ------------------------------------------------------------------ board */
-  "board.newCardHint": "New card (⌘K or Ctrl+T)",
+  "board.newCardHint": "New conversation (⌘K or Ctrl+T)",
   "board.noProjects": "No projects yet",
   "board.noProjectsBody":
     "Point a project at a repository and every card becomes a Claude terminal in its own worktree.",
@@ -277,15 +277,16 @@ export const en: Record<string, string> = {
 
   "kanban.deleteCard.title": "Delete “{title}”?",
   "kanban.deleteCard.body":
-    "Erases the card and EVERYTHING of it: the conversation (chat history and Claude transcript), " +
-    "the attached images, the worktree, the card/… branch the card created, the card's browser " +
-    "profile and its preview servers. This cannot be undone. What was already pushed to GitHub " +
-    "(branch, PR) stays there, and a branch that existed before the card is left alone.",
+    "Erases the conversation and EVERYTHING of it: the chat history and the Claude " +
+    "transcript, the attached images, the worktree, the card/… branch it created, its browser " +
+    "profile and its preview servers. This cannot be undone. What was already pushed to " +
+    "GitHub (branch, PR) stays there, and a branch that existed before the conversation is " +
+    "left alone.",
 
   /* -------------------------------------------------------------- card tile */
-  "card.deleteCard": "Delete card",
+  "card.deleteCard": "Delete conversation",
   "card.pause": "Pause",
-  "card.rename": "Rename",
+  "card.rename": "Rename conversation",
   "card.restart": "Restart",
   "card.hibernate": "Hibernate",
   "card.finish": "Finish",
@@ -295,41 +296,45 @@ export const en: Record<string, string> = {
   "card.purgeHours": "{n} h",
   "card.purgeDays.one": "{n} day",
   "card.purgeDays.other": "{n} days",
-  "cardWait.namedCard": "the card \"{title}\"",
-  "cardWait.unnamedCard": "the awaited card",
-  "cardWait.waiting": "This card is waiting for {card} to finish, then goes on by itself.",
-  "cardWait.paused": "This card goes on as soon as it leaves Paused: {card} already finished.",
-  "cardWait.waking": "Waking this card: {card} already finished.",
-  "cardWait.failed": "This card could not be woken after {card} finished: {reason}",
+  "cardWait.namedCard": "the conversation \"{title}\"",
+  "cardWait.unnamedCard": "the awaited conversation",
+  "cardWait.waiting": "This conversation is waiting for {card} to finish, then goes on by itself.",
+  "cardWait.paused": "This conversation goes on as soon as it leaves Paused: {card} already finished.",
+  "cardWait.waking": "Waking this conversation: {card} already finished.",
+  "cardWait.failed": "This conversation could not be woken after {card} finished: {reason}",
   "cardWait.instruction": "Then: {instruction}",
   "cardWait.cancel": "Cancel wait",
   "cardWait.wakeNow": "Wake now",
   "cardWait.cancelError": "Could not cancel the wait.",
-  "cardWait.wakeError": "Could not wake the card.",
+  "cardWait.wakeError": "Could not wake the conversation.",
   "card.lockMenu": "Lock to {branch}",
-  "card.unlockMenu": "Unlock the card",
+  "card.unlockMenu": "Unlock the conversation",
   "card.actionsFor": "Actions for {title}",
   "card.pausingWhenIdle": "Pausing when idle…",
   "card.dependenciesRemoved": "Dependencies removed to free disk space",
   "card.dependenciesRemovedHint":
-    "The card sat idle for days, so vibehub deleted its installed dependencies (node_modules) and temp files. The code, the branch and the conversation are still here. On reopening, the agent is told to reinstall.",
+    "The conversation sat idle for days, so vibehub deleted its installed dependencies " +
+    "(node_modules) and temp files. The code, the branch and the conversation are still here. " +
+    "On reopening, the agent is told to reinstall.",
   "card.updatingWhenFinishes": "Updating when it finishes…",
   "card.updatingWhenFinishesHint":
-    "The brain, the MCP set or this card's model/account changed while it was working — it restarts onto the new one once it goes idle, without interrupting.",
+    "The brain, the MCP set or this conversation's model/account changed while it was working " +
+    "— it restarts onto the new one once it goes idle, without interrupting.",
   "card.lockedTo": "Locked: delivers only as a PR against {branch}",
   "card.waitChip": "Waiting for {title}",
-  "cardWait.anotherCard": "another card",
+  "cardWait.anotherCard": "another conversation",
   "card.claudeAccountMenu": "Claude account…",
   "kanban.accountDialog.title": "Claude account for “{title}”",
   "kanban.accountDialog.body":
-    "Switching the account restarts this card's Claude session — the work in the worktree stays.",
+    "Switching the account restarts this conversation's Claude session — the work in the " +
+    "worktree stays.",
   "kanban.accountDialog.label": "Account",
   "kanban.accountDialog.inherit": "Default (inherits “{slug}” from the project)",
   "kanban.accountDialog.default": "Default ({label})",
   "kanban.accountDialog.runnerAccount": "the runner's account",
   "kanban.accountDialog.switch": "Switch account",
   "toast.cardAccountSwitched": "Account switched — the Claude session restarts on the next open.",
-  "toast.cardAccountSwitchError": "Could not switch the card's account",
+  "toast.cardAccountSwitchError": "Could not switch the conversation's account",
 
   /* ---------------------------------------------------------------- sidebar */
   "conversations.list": "Conversations",
@@ -396,7 +401,7 @@ export const en: Record<string, string> = {
   "prs.readOnly": "This project is shared with you read-only: you cannot start an analysis",
   "prs.liveStopped": "Live updates of this list stopped; close and reopen it",
   "sidebar.projectPrs": "Open pull requests of {name}",
-  "sidebar.renameCard": "Rename card",
+  "sidebar.renameCard": "Rename conversation",
   "sidebar.moveUp": "Move up",
   "sidebar.moveDown": "Move down",
   "sidebar.deleteProject": "Delete project…",
@@ -1393,23 +1398,24 @@ export const en: Record<string, string> = {
   "toast.projectDeleted": "Project deleted.",
   "toast.projectDeleteError": "Could not delete the project",
   "toast.projectReorderError": "Could not reorder the projects",
-  "toast.cardMoveError": "Could not move the card",
-  "toast.cardPaused": "Paused — reopening the card resumes the same conversation.",
-  "toast.cardPauseError": "Could not pause the card",
+  "toast.cardMoveError": "Could not move the conversation",
+  "toast.cardPaused": "Paused — reopening the conversation resumes where it left off.",
+  "toast.cardPauseError": "Could not pause the conversation",
   "toast.cardRestarting": "Restarting the terminal… the conversation resumes on the next open.",
-  "toast.cardRestartError": "Could not restart the card",
-  "toast.cardHibernated": "Hibernated — the card stays where it is; opening it resumes the same conversation.",
-  "toast.cardHibernateError": "Could not hibernate the card",
-  "toast.cardDeleted": "Card deleted — conversation, attachments and files erased.",
+  "toast.cardRestartError": "Could not restart the conversation",
+  "toast.cardHibernated": "Hibernated — the conversation stays where it is; opening it resumes where it left off.",
+  "toast.cardHibernateError": "Could not hibernate the conversation",
+  "toast.cardDeleted": "Conversation deleted — history, attachments and files erased.",
   "toast.cardDeletedPartial":
-    "Card deleted, but part of its data survived ({steps}) — the automatic sweep will finish the job.",
-  "toast.cardDeleteError": "Could not delete the card",
-  "toast.cardLocked": "Card locked — delivering is now only a PR against the branch it was cut from.",
-  "toast.cardUnlocked": "Card unlocked — delivering can merge again.",
-  "toast.cardLockError": "Could not change the card's lock",
+    "Conversation deleted, but part of its data survived ({steps}) — the automatic sweep will " +
+    "finish the job.",
+  "toast.cardDeleteError": "Could not delete the conversation",
+  "toast.cardLocked": "Conversation locked — delivering is now only a PR against the branch it was cut from.",
+  "toast.cardUnlocked": "Conversation unlocked — delivering can merge again.",
+  "toast.cardLockError": "Could not change the conversation's lock",
   "toast.cardFinished": "“{title}” finished — stopped following the terminal.",
   "toast.cardFinishedShort": "“{title}” finished.",
-  "toast.cardRenameError": "Could not rename the card",
+  "toast.cardRenameError": "Could not rename the conversation",
   "toast.projectSaved": "Project “{name}” saved.",
   "toast.projectCreated": "Project “{name}” created.",
   "toast.projectSaveError": "Could not save the project",

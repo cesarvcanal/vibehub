@@ -147,9 +147,9 @@ describe("pt-BR — settings", () => {
 describe("pt-BR — the sentences that only ever appear in a toast", () => {
   it("translates the card toasts, interpolation included", () => {
     setLanguage("pt-BR");
-    expect(t("toast.cardPaused")).toBe("Pausado — reabrir o card retoma a mesma conversa.");
+    expect(t("toast.cardPaused")).toBe("Pausada — reabrir a conversa retoma de onde parou.");
     expect(t("toast.cardFinished", { title: "corrigir os totais" })).toBe(
-      "“corrigir os totais” concluído — parei de acompanhar o terminal.",
+      "“corrigir os totais” concluída — parei de acompanhar o terminal.",
     );
     expect(t("confirm.restartWorking")).toBe(
       "O Claude está trabalhando — reiniciar vai interromper. Continuar?",

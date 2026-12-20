@@ -37,7 +37,7 @@ function renderNotice(wait: CardWait, waitTargetTitle?: string, column: BoardCar
 describe("CardWaitNotice", () => {
   it("diz quem o card aguarda e o que fará depois, com o botão de cancelar", () => {
     renderNotice(WAIT, "Captura de falhas");
-    expect(screen.getByTestId("card-wait-notice")).toHaveTextContent('This card is waiting for the card "Captura de falhas" to finish');
+    expect(screen.getByTestId("card-wait-notice")).toHaveTextContent('This conversation is waiting for the conversation "Captura de falhas" to finish');
     expect(screen.getByText(/faça o PR complementar/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Cancel wait" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Wake now" })).toBeNull();
@@ -45,7 +45,7 @@ describe("CardWaitNotice", () => {
 
   it("sem acesso ao card esperado fala de outro card, sem o título", () => {
     renderNotice(WAIT);
-    expect(screen.getByTestId("card-wait-notice")).toHaveTextContent("This card is waiting for the awaited card to finish");
+    expect(screen.getByTestId("card-wait-notice")).toHaveTextContent("This conversation is waiting for the awaited conversation to finish");
   });
 
   it("cancelar chama a rota do card e atualiza o board", async () => {
@@ -82,7 +82,7 @@ describe("CardWaitNotice", () => {
   it("card esperado terminou e o card fora de Pausado: diz que está acordando, sem falar de Pausado, e oferece acordar agora", () => {
     renderNotice({ ...WAIT, readyAt: 2, outcome: "concluded" }, "Captura de falhas", "working");
     const notice = screen.getByTestId("card-wait-notice");
-    expect(notice).toHaveTextContent('Waking this card: the card "Captura de falhas" already finished.');
+    expect(notice).toHaveTextContent('Waking this conversation: the conversation "Captura de falhas" already finished.');
     expect(notice).not.toHaveTextContent(/Paused/);
     expect(screen.getByRole("button", { name: "Wake now" })).toBeInTheDocument();
   });
