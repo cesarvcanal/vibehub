@@ -37,6 +37,7 @@ import {
 } from "../brain/brain.js";
 import { logger } from "../../utils/logger.js";
 import { testWorkerTmuxArgs } from "../../runtime/testWorkers.js";
+import { installNodeWrapperLines } from "../../runtime/testQueue.script.js";
 import { CARD_ID_RE } from "./cardId.js";
 import { CREATE_CARD_TMPDIR, cardTmpDir, cardTmpEnv } from "./cardTmp.js";
 import { applyLiveEffort, cardDriverActivity } from "./agentState.js";
@@ -269,6 +270,7 @@ export function buildIdentityScript(opts: {
     ...writeCardGitConfigLines(cardId, identity, !!token),
     // LAST and never fatal: everything above already holds without it.
     ...installGhWrapperLines(),
+    ...installNodeWrapperLines(),
   ];
   const DELIM = "VIBEHUB_IDENTITY";
   return ["set -e", `docker exec -i ${shQuote(containerName)} bash -s <<'${DELIM}'`, ...body, DELIM].join("\n");

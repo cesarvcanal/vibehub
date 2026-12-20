@@ -1,4 +1,5 @@
 import { shQuote } from "../../runtime/host.js";
+import { installCommandWrapperLines } from "../../runtime/commandWrapper.script.js";
 import { assertGitName, assertGitEmail } from "../../auth/userGit.js";
 import { GH_TOKEN_DIR, assertCardFileId, ghTokenPath } from "../accounts/token.js";
 
@@ -118,13 +119,7 @@ export function ghWrapperSource(): string {
  * rename, so a card calling `gh` at that instant never runs half a script. PURE.
  */
 export function installGhWrapperLines(): string[] {
-  const src = shQuote(ghWrapperSource());
-  const target = shQuote(GH_WRAPPER_PATH);
-  return [
-    `if [ -x ${shQuote(REAL_GH_PATH)} ] && { [ ! -e ${target} ] || grep -q ${WRAPPER_MARKER} ${target}; } &&` +
-      ` ! printf '%s' ${src} | cmp -s - ${target}; then`,
-    `  T=$(mktemp ${shQuote(`${GH_WRAPPER_PATH}.XXXXXX`)}) && printf '%s' ${src} > "$T" && chmod 755 "$T" &&` +
-      ` mv -f "$T" ${target} || rm -f "$T"`,
-    "fi",
-  ];
+  return installCommandWrapperLines({
+    realPath: REAL_GH_PATH, wrapperPath: GH_WRAPPER_PATH, marker: WRAPPER_MARKER, source: ghWrapperSource(),
+  });
 }

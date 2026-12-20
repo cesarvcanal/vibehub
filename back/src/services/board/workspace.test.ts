@@ -3116,6 +3116,11 @@ describe("aplicar identidade na worktree", () => {
     expect(s).toContain("VIBEHUB_GH_WRAPPER");
   });
 
+  it("runner que já existe ganha a fila de rodadas de teste ao abrir um card, sem reprovisionar", async () => {
+    const { buildIdentityScript } = await import("./workspace.js");
+    expect(buildIdentityScript(base)).toContain("VIBEHUB_NODE_WRAPPER");
+  });
+
   it("o helper LÊ o arquivo a cada chamada; o token não entra no script do helper", async () => {
     const { buildIdentityScript } = await import("./workspace.js");
     const s = buildIdentityScript({ ...base, token: TOKEN });
