@@ -466,6 +466,7 @@ export async function boardRoutes(app: FastifyInstance): Promise<void> {
     // that was reopened out of `done` (by this report or by the native-chat driver just before it)
     // tells its agent once, from the board — not from the memory of a `vibehub_move_cards` turns ago.
     if (req.headers.accept === "text/plain") {
+      if (status === "working") await registry.cardRegistry.saveUserMessage(cardId);
       return await reply.type("text/plain").send((await registry.takeReopenedNotice(cardId)) ? CARD_REOPENED_NOTICE : "");
     }
     return await reply.send({ ok: true, applied: Boolean(card) });

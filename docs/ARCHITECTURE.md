@@ -90,7 +90,29 @@ Two deliberate exceptions:
   so a `done` card stays done while the session merely exists, and the tool calls an agent makes
   after concluding its own card mid-turn do not pull it back. A hook never takes a card out of
   `paused`: the dying session's own hooks land after the pause, so leaving it is always a person's
-  action (opening or dragging the card).
+  action (opening the card).
+
+## Who spoke last
+
+The conversation list is ordered by `lastMessageAt`, stamped on the card together with
+`lastMessageFrom` (`user` or `agent`) in `services/board/registry.ts`. The two authors are stamped
+at two different places, because a card can start working without anybody having spoken:
+
+- **`user`** is stamped by `cardRegistry.saveUserMessage`, only when the `UserPromptSubmit` hook reports
+  (`POST /api/runner/status` asked as `text/plain`, which only that hook does). It is the one event
+  Claude Code fires exactly when a prompt is submitted, in the terminal and in the native chat
+  alike; keystrokes are not a submission, and the driver's own reports cannot tell a person's
+  message from a task resuming. A prompt the board itself delivers (a queued message, another
+  card's message) fires the same hook and counts as a message received.
+- **`agent`** is stamped by `setAgentMessage`, on the first report that is not `working` on a card
+  that was working: the end of a turn, or the agent stopping to ask for permission.
+
+A `working` report by itself never changes the author or the time: a session that resumes after a
+permission request, a background task that holds the card at work, or the first keystroke that
+revives a finished card are not somebody speaking. Reports in the middle of a turn do not move the
+stamp, so `board.json` is not rewritten per tool call, and pausing or hibernating a card keeps it
+(unlike `statusAt`, which those clear). A card written before the fields existed has neither: the
+list falls back to its activity stamps and shows no author.
 
 ## Two ways to read one session
 
@@ -137,7 +159,7 @@ Switching cards in the browser is a change of which pane is VISIBLE, not a recon
 open joins a deck of live panes (`front/src/features/board/lib/deck.ts`): the pane stays mounted
 with its socket — the terminal's, or the chat's — and the scrollback (or the transcript, and the
 half-written message in the field) stays where you left it. Hopping between agents costs nothing,
-and going back to the kanban parks the whole deck off screen, still connected.
+and going back to the conversation list parks the whole deck off screen, still connected.
 
 Three consequences worth knowing:
 

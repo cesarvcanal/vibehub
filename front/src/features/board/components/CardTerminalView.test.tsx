@@ -1967,3 +1967,42 @@ describe("CardTerminalView — merge guardado esperando a verificação", () => 
     expect(screen.queryByText("merge queued")).not.toBeInTheDocument();
   });
 });
+
+describe("CardTerminalView — avisos de estado no cabeçalho da conversa", () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    serve();
+  });
+
+  it("com o reinício marcado para o fim do turno, o cabeçalho diz que a conversa atualiza quando terminar", async () => {
+    renderWithCache([card({ openedAt: 10, status: "working", restartPendingAt: 20 })]);
+    const notice = await screen.findByText("Updating when it finishes…");
+    expect(notice.closest("[title]")?.getAttribute("title")).toContain("restart");
+  });
+
+  it("com a pausa pendente, o cabeçalho não fala em atualizar, porque a pausa vence", async () => {
+    renderWithCache([card({ openedAt: 10, column: "paused", status: "working", restartPendingAt: 20 })]);
+    await screen.findByTestId("xterm");
+    expect(screen.queryByText("Updating when it finishes…")).not.toBeInTheDocument();
+  });
+
+  it("com as dependências removidas pela faxina, o cabeçalho avisa", async () => {
+    renderWithCache([card({ openedAt: 10, idleCleanup: "dependencies_removed" })]);
+    expect(await screen.findByText("Dependencies removed to free disk space")).toBeInTheDocument();
+  });
+
+  it("com a branch presa na base, o cabeçalho mostra a base e explica que a entrega é só por PR", async () => {
+    renderWithCache([card({ openedAt: 10, locked: true, base: "release" })]);
+    const lock = await screen.findByTestId("card-locked-base");
+    expect(lock).toHaveTextContent("release");
+    expect(lock).toHaveAttribute("title", "Locked: delivers only as a PR against release");
+  });
+
+  it("a conversa sem nenhum desses estados não mostra aviso nenhum no cabeçalho", async () => {
+    renderWithCache([card({ openedAt: 10, base: "release" })]);
+    await screen.findByTestId("xterm");
+    expect(screen.queryByText("Updating when it finishes…")).not.toBeInTheDocument();
+    expect(screen.queryByText("Dependencies removed to free disk space")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("card-locked-base")).not.toBeInTheDocument();
+  });
+});

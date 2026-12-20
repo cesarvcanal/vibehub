@@ -436,6 +436,8 @@ export type CardColumn = "backlog" | "waiting" | "working" | "paused" | "done";
 /** What the Claude hook callback (`POST /api/runner/status`) reports. */
 export type CardStatus = "working" | "waiting";
 
+export type MessageAuthor = "user" | "agent";
+
 export interface Project {
   id: string;
   name: string;
@@ -497,6 +499,8 @@ export interface Card {
   /** Live hook status. Absent/null = no running Claude process. */
   status?: CardStatus | null;
   statusAt?: number;
+  lastMessageAt?: number;
+  lastMessageFrom?: MessageAuthor;
   accountSlug?: string;
   accountLoan?: AccountLoan;
   /** Family alias the card pins (`opus`); the CLI resolves it to the newest release. */

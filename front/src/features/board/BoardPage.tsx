@@ -2,7 +2,7 @@ import * as React from "react";
 import { useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { Code2, Loader2, Menu, Plus } from "lucide-react";
+import { Code2, Loader2, Menu, MessagesSquare, Plus } from "lucide-react";
 import { apiErrorMessage } from "@/lib/apiError";
 import { Button } from "@/components/ui/button";
 import {
@@ -13,15 +13,14 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { AllProjectsBoard } from "@/features/board/components/AllProjectsBoard";
-import { KanbanBoard } from "@/features/board/components/KanbanBoard";
 import { NewCardDialog } from "@/features/board/components/NewCardDialog";
 import { ProjectFormDialog } from "@/features/board/components/ProjectFormDialog";
-import { ProjectSidebar } from "@/features/board/components/ProjectSidebar";
+import { ProjectSidebar } from "@/features/board/components/ProjectSidebar.component";
 import { RunnerBanner } from "@/features/board/components/RunnerBanner";
 import { TerminalDeck } from "@/features/board/components/TerminalDeck";
 import { REVIEW_PARAM, moveProjectLocal, readLocation, sortProjects, writeLocation } from "@/features/board/lib/board";
 import { deckLimit, dropFromDeck, pruneDeck, touchDeck, type DeckEntry } from "@/features/board/lib/deck";
+import { boardTitle, useDocumentTitle } from "@/features/board/lib/documentTitle";
 import { cardViewHeight } from "@/features/board/lib/focusMode";
 import { cn } from "@/lib/utils";
 import { useIsMobile } from "@/lib/useIsMobile";
@@ -32,6 +31,7 @@ import {
 } from "@/features/board/lib/newCardShortcut";
 import {
   ACCOUNTS_KEY,
+  ALL_CARDS_KEY,
   PROJECTS_KEY,
   boardApi,
   cardKey,
@@ -43,29 +43,6 @@ import type { NewCard } from "@/api/types";
 import { t as translate, useT } from "@/i18n";
 import { PlatformFailuresButton } from "@/features/platformFailures/components/PlatformFailuresButton";
 
-/**
- * The board.
- *
- * ONE frame, two middles. The sidebar IS the page's chrome — brand at its top, account row at its
- * bottom, everything else in between — and the column beside it runs from the very top of the
- * viewport to the bottom. Opening a card does not take the screen over, it swaps the kanban for
- * that card's terminal and leaves everything else exactly where it was. Nothing moves under the
- * cursor, and the list you use to reach the next agent is still there while you read this one.
- *
- * Where you are lives in the URL (`?project=…&card=…`), never in component state, so a refresh, a
- * second tab and a pasted link all land in the same place, including inside a terminal. NO project
- * is a destination too: it is the aggregated board across everything.
- *
- * ## One layout, and the deck inside it
- *
- * The page renders ONE element tree in both states. The board and the card view are not two screens
- * that replace each other; they are the same frame with a different middle. That is what lets the
- * TERMINAL DECK — every card you have opened, still mounted, still connected — sit at a fixed spot
- * in that tree and survive every navigation: React reconciles by position, so a deck that moved
- * between two branches would be a deck that unmounts, and unmounting is exactly the cost this is
- * here to remove. Switching cards is now a change of which pane is visible; going back to the board
- * parks the deck off screen with its sockets intact.
- */
 export function BoardPage() {
   const t = useT();
   // What this person may do to the BOARD itself (create a project, create a card, reach the
@@ -95,19 +72,6 @@ export function BoardPage() {
     [setSearchParams],
   );
 
-  /**
-   * The project's NAME navigates — unfolding its cards is the chevron's job now, and no longer
-   * costs you the terminal you had open.
-   *
-   * Clicking the project you are ALREADY on goes up exactly one level: out of a card to that
-   * project's board, and from that board to the aggregated one. It used to jump straight to the
-   * aggregated board from inside a card, which threw away two levels for one click.
-   */
-  const selectProject = (id: string) => {
-    if (id !== selected?.id) return go(id);
-    return go(cardId ? id : null);
-  };
-  // Clicking a card opens it; clicking the one already open closes it (back to that project's board).
   const openCard = (nextProjectId: string, nextCardId: string) =>
     go(nextProjectId, projectId === nextProjectId && cardId === nextCardId ? null : nextCardId);
   // The PR line under a card: open it WITH the review's panel. It never toggles — landing on the card
@@ -139,12 +103,8 @@ export function BoardPage() {
 
   const [newProjectOpen, setNewProjectOpen] = React.useState(false);
   const [deleteTarget, setDeleteTarget] = React.useState<BoardProject | null>(null);
-  // A new-card request in flight. `project` is null when it came from a no-project context (the
-  // homepage / a global "+"): the dialog asks which. `open` = jump into the card once it is created
-  // — true for the prominent "New card" buttons, false for the Backlog column's "+", which is for
-  // jotting down work without leaving the board.
-  const [newCard, setNewCard] = React.useState<{ project: BoardProject | null; open: boolean } | null>(null);
-  const askCard = (project: BoardProject | null, open: boolean) => setNewCard({ project, open });
+  const [newCardProject, setNewCardProject] = React.useState<{ project: BoardProject | null } | null>(null);
+  const askCard = (project: BoardProject | null) => setNewCardProject({ project });
   // The drawer, on screens where the sidebar is not part of the page.
   const [menuOpen, setMenuOpen] = React.useState(false);
   // Any navigation closes it: on a phone the drawer covers the thing it just navigated to.
@@ -160,21 +120,19 @@ export function BoardPage() {
   });
 
   const createCardMutation = useMutation({
-    mutationFn: ({ input }: { input: NewCard; open: boolean }) => boardApi.createCard(input),
-    onSuccess: (card, { open }) => {
-      // WRITE IT INTO THE CACHE FIRST. Invalidating alone means the card only shows up after a
-      // round trip, and in that gap the sidebar has no row for the card the user just named — you
-      // click where it should be, nothing is there, and if you land in it anyway the terminal opens
-      // against a workspace nobody has admitted exists yet. Insert it, then let the poll confirm.
-      queryClient.setQueryData<BoardCard[]>(cardsKey(card.projectId), (previous) =>
-        previous ? (previous.some((c) => c.id === card.id) ? previous : [...previous, card]) : previous,
-      );
-      queryClient.setQueryData(cardKey(card.id), card);
-      void queryClient.invalidateQueries({ queryKey: cardsKey(card.projectId) });
-      // The dialog already closed itself on submit — several cards can be queued up back to back.
-      // Whether to jump into the new card is the CALLER's choice (see `newCard.open`): the prominent
-      // "New card" buttons open it; the Backlog column's "+" leaves it on the board.
-      if (open) go(card.projectId, card.id);
+    mutationFn: (input: NewCard) => boardApi.createCard(input),
+    onSuccess: (createdCard) => {
+      const listKeysShowingTheCard = [cardsKey(createdCard.projectId), ALL_CARDS_KEY];
+      for (const listKey of listKeysShowingTheCard) {
+        queryClient.setQueryData<BoardCard[]>(listKey, (listedCards) =>
+          listedCards && !listedCards.some((listedCard) => listedCard.id === createdCard.id)
+            ? [...listedCards, createdCard]
+            : listedCards,
+        );
+        void queryClient.invalidateQueries({ queryKey: listKey });
+      }
+      queryClient.setQueryData(cardKey(createdCard.id), createdCard);
+      go(createdCard.projectId, createdCard.id);
     },
     onError: (error) => toast.error(apiErrorMessage(error, translate("toast.cardCreateError"))),
   });
@@ -247,12 +205,13 @@ export function BoardPage() {
     () =>
       attachNewCardShortcut(() => {
         if (!ownerRef.current) return;
-        askCard(selectedRef.current, true);
+        askCard(selectedRef.current);
       }),
     [],
   );
 
   const cardOpen = Boolean(selected && cardId);
+  useDocumentTitle(boardTitle(selected?.name), !cardOpen);
   React.useEffect(() => {
     if (!cardOpen) return;
     return attachLeaveFocusShortcut(() => go(selectedRef.current?.id ?? null));
@@ -264,9 +223,8 @@ export function BoardPage() {
   // header. They moved into Settings — they are the install's configuration, not the day's work —
   // which leaves the board's bar to the board (César, 2026-09-01).
 
-  // `inline` swaps the drawer for an in-flow panel: on a phone with nothing open, the project/card
-  // list IS the page rather than a menu behind a handle (see `showInlineMenu` below). Same instance
-  // wherever it renders, so only one poll is ever alive.
+  const platformFailuresButton = isOwner ? <PlatformFailuresButton /> : undefined;
+
   const sidebar = (inline = false) => (
     <ProjectSidebar
       projects={projects}
@@ -274,21 +232,18 @@ export function BoardPage() {
       selectedCardId={selected ? cardId : null}
       mobileOpen={menuOpen}
       onCloseMobile={() => setMenuOpen(false)}
-      onSelectProject={selectProject}
+      onSelectProject={(selectedId) => go(selectedId)}
       onOpenCard={openCard}
       onOpenReview={openReview}
       onReorder={(id, position) => reorderMutation.mutate({ id, position })}
       onNewProject={() => setNewProjectOpen(true)}
-      // From the BOARD the sidebar's `+` jots work down without leaving the board (the card still
-      // shows up at once, at the top of the list). From inside a CARD, creating one means starting
-      // the next conversation — so it opens on the spot instead of hiding behind the terminal.
-      onNewCard={(project) => askCard(project, cardOpen)}
-      onNewGlobalCard={isOwner ? () => askCard(null, true) : undefined}
+      onNewConversation={isOwner ? () => askCard(selected) : undefined}
       canManage={isOwner}
       onDeleteProject={setDeleteTarget}
       onShowAllProjects={() => go(null)}
       onClosePane={closePane}
       inline={inline}
+      brandAction={inline ? platformFailuresButton : undefined}
     />
   );
 
@@ -311,7 +266,6 @@ export function BoardPage() {
       <Menu className="h-4 w-4" />
     </button>
   );
-  const platformFailuresButton = isOwner ? <PlatformFailuresButton /> : undefined;
 
   const dialogs = (
     <>
@@ -321,16 +275,16 @@ export function BoardPage() {
         onCreated={(project) => go(project.id)}
       />
 
-      {newCard ? (
+      {newCardProject ? (
         <NewCardDialog
           open
-          onOpenChange={(next) => !next && setNewCard(null)}
+          onOpenChange={(next) => !next && setNewCardProject(null)}
           projects={projects}
-          initialProjectId={newCard.project?.id ?? null}
+          initialProjectId={newCardProject.project?.id ?? null}
           accounts={accountsData?.accounts ?? []}
           defaultAccountLabel={accountsData?.defaultLabel || t("board.defaultAccountFallback")}
           ownAccountSlug={user?.claudeAccountSlug}
-          onSubmit={(input) => createCardMutation.mutate({ input, open: newCard.open })}
+          onSubmit={(input) => createCardMutation.mutate(input)}
         />
       ) : null}
 
@@ -366,10 +320,6 @@ export function BoardPage() {
 
   /* -------------------------------------------------------- board and card */
 
-  /**
-   * The board's middle. Not rendered while a card is open — the deck is standing in that slot — so
-   * the kanban stops polling and gets out of the way, exactly as it did when these were two screens.
-   */
   const boardMiddle = isLoading ? (
     <div className="flex justify-center py-12">
       <Loader2 className="h-7 w-7 animate-spin text-muted-foreground" />
@@ -396,37 +346,35 @@ export function BoardPage() {
         </div>
       ) : null}
     </div>
-  ) : selected ? (
-    <KanbanBoard
-      project={selected}
-      onOpenCard={(card) => go(selected.id, card.id)}
-      onNewCard={() => askCard(selected, true)}
-      onNewBacklogCard={() => askCard(selected, false)}
-      onClosePane={closePane}
-      headerLead={menuButton}
-      headerExtra={platformFailuresButton}
-    />
   ) : (
-    // Nothing selected: every project's cards at once. Opening one goes to ITS project.
-    <AllProjectsBoard
-      projects={projects}
-      onOpenCard={(card) => go(card.projectId, card.id)}
-      onNewCard={isOwner ? () => askCard(null, true) : undefined}
-      headerLead={menuButton}
-      headerExtra={platformFailuresButton}
-    />
+    <section aria-labelledby="pick-conversation-title" className="panel flex min-h-[60vh] flex-col">
+      <div className="flex items-center justify-between gap-2 px-3 py-2">
+        {menuButton}
+        <span className="flex-1" />
+        {platformFailuresButton}
+      </div>
+      <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 pb-12 text-center">
+        <div className="grid h-11 w-11 place-items-center rounded-xl bg-primary/10 text-primary">
+          <MessagesSquare className="h-5 w-5" />
+        </div>
+        <div className="max-w-sm">
+          <h1 id="pick-conversation-title" className="font-medium">
+            {t("conversations.pick.title")}
+          </h1>
+          <p className="text-sm leading-relaxed text-muted-foreground">
+            {isOwner ? t("conversations.pick.body") : t("conversations.pick.memberBody")}
+          </p>
+        </div>
+        {isOwner ? (
+          <Button onClick={() => askCard(selected)}>
+            <Plus /> {t("conversations.new")}
+          </Button>
+        ) : null}
+      </div>
+    </section>
   );
 
-  /**
-   * The phone homepage shows the MENU, not the kanban.
-   *
-   * On a narrow screen with nothing open, the aggregated board is five columns squeezed into one —
-   * not what you reach for on a phone, where the question is "which project / which card". So the
-   * sidebar becomes the main view, in-flow instead of a drawer, and the board middle stands aside.
-   * Above `lg`, and whenever a project or card is open, nothing changes: the sidebar is the drawer
-   * it always was and the board fills the column beside it.
-   */
-  const showInlineMenu = isMobile && !cardOpen && !selected && projects.length > 0;
+  const showInlineMenu = isMobile && !cardOpen && projects.length > 0;
 
   return (
     <div className={cardOpen ? "h-full" : "space-y-5"}>
