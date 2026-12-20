@@ -90,7 +90,18 @@ Two deliberate exceptions:
   so a `done` card stays done while the session merely exists, and the tool calls an agent makes
   after concluding its own card mid-turn do not pull it back. A hook never takes a card out of
   `paused`: the dying session's own hooks land after the pause, so leaving it is always a person's
-  action (opening or dragging the card).
+  action (opening the card).
+
+## Who spoke last
+
+The conversation list is ordered by `lastMessageAt`, stamped on the card together with
+`lastMessageFrom` (`user` or `agent`) by `setLastMessage` in `services/board/registry.ts`. Both are
+written at the two edges of a turn, from the same status reports that drive the mirror rule: a
+`working` report on a card that was not working is the person's message, and the first report that
+is not `working` on a card that was working is the agent's answer. Reports in the middle of a turn
+do not move the stamp, so `board.json` is not rewritten per tool call, and pausing or hibernating a
+card keeps it (unlike `statusAt`, which those clear). A card written before the fields existed has
+neither: the list falls back to the latest of its other stamps and shows no author.
 
 ## Two ways to read one session
 
@@ -137,7 +148,7 @@ Switching cards in the browser is a change of which pane is VISIBLE, not a recon
 open joins a deck of live panes (`front/src/features/board/lib/deck.ts`): the pane stays mounted
 with its socket — the terminal's, or the chat's — and the scrollback (or the transcript, and the
 half-written message in the field) stays where you left it. Hopping between agents costs nothing,
-and going back to the kanban parks the whole deck off screen, still connected.
+and going back to the conversation list parks the whole deck off screen, still connected.
 
 Three consequences worth knowing:
 

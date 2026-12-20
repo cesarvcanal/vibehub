@@ -1,6 +1,6 @@
 <h1 align="center">vibehub</h1>
 
-<p align="center"><strong>A kanban board where every card is a live Claude Code terminal — running on your server, not your laptop.</strong></p>
+<p align="center"><strong>A list of conversations where every card is a live Claude Code terminal — running on your server, not your laptop.</strong></p>
 
 <p align="center">
   <a href="https://github.com/cesarvcanal/vibehub/blob/main/LICENSE"><img src="https://img.shields.io/github/license/cesarvcanal/vibehub" alt="License" /></a>
@@ -18,12 +18,14 @@ forty minutes.
 vibehub is a small web app that fixes that. Point it at a machine with Docker, open it in a browser,
 and you get:
 
-- **A board.** Projects on the left, cards in columns. Every card is a real Claude Code session in
-  its own git worktree.
-- **Columns that move themselves.** Claude Code hooks report back on every prompt, stop, and
-  permission request, so a card sits in **Working** while the agent runs and slides to **Waiting**
-  the moment it needs you. `Backlog` and `Paused` never move on their own; a card in `Done` goes
-  back to **Working** only when a new turn starts in it.
+- **A list of conversations.** A project picker at the top of the sidebar, and under it every
+  card of that project, ordered by who spoke last. Every card is a real Claude Code session in its
+  own git worktree, and it opens beside the list.
+- **Three colours that keep themselves up to date.** Claude Code hooks report back on every prompt,
+  stop, and permission request, so a conversation is blue (**Working**) while the agent runs and
+  turns amber (**Waiting for you**) the moment it needs you. Everything that is stopped (finished,
+  paused, hibernated, not started) is grey, and the state is always written beside the colour. A
+  finished card goes back to **Working** only when a new turn starts in it.
 - **A native chat per card.** A card opens on its **Chat** tab, which by default is the native
   chat: the agent runs through the Claude Agent SDK (a driver process inside the runner) and its
   tools, questions and permission requests arrive as structured messages. The owner can switch it
@@ -32,12 +34,11 @@ and you get:
 - **A terminal that is actually a terminal.** The **Terminal** tab is xterm over a websocket into
   tmux: colours, copy on select, paste, image paste, links. Close the tab, open it on another
   machine, the session is still there.
-- **The conversations you were just in, one click away.** On the all-projects view, the top of the
-  sidebar lists every card you have opened that is not in `Done`, across every project, newest
-  first: ten at a time, with "show more" for the next ten. Opening a project, or a card in it,
-  swaps that list for the project switcher.
+- **Every project at once, when you want it.** Pick "All projects" in the picker and the list shows
+  the conversations of every project you can reach, newest first, with a search box and a switch
+  that hides the finished ones.
 - **Terminals that go cold on their own.** A card nobody has touched for a few hours (three, by
-  default) has its session closed and turns grey where it stands — same column, same place, same
+  default) has its session closed and turns grey where it stands — same place in the list, same
   conversation when you open it again. What you are working on now stops looking like what you
   walked away from yesterday.
 - **The people you work with.** Create an account for a teammate and hand them one card — or a
