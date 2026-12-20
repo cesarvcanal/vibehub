@@ -795,6 +795,48 @@ describe("PR anexado cuja branch é trabalhada pelo card de outra pessoa", () =>
   });
 });
 
+describe("rodada para quem não trabalha mais no card", () => {
+  it("a rodada do autor que perdeu o card não é entregue: a revisão para em impasse com o motivo, e o ator do card não muda", async () => {
+    const w = await world();
+    const review = (await startReview(w)).json().review as { id: string; reviewerCardId: string };
+    const reg = await registry();
+    await reg.unshare("card", w.cardId, w.autor.id);
+    const actorBefore = (await reg.getCard(w.cardId))?.actorUserId;
+    const deliveredToAuthor = vi.fn();
+    send.mockImplementation(async (cardId: string, _text: string, opts: SendOpts = {}): Promise<SendResult> => {
+      await opts.beforeDeliver?.();
+      if (cardId === w.cardId) deliveredToAuthor();
+      return { sent: true, cardId, title: "", project: "" };
+    });
+    onTestFinished(() => void send.mockImplementation(async (cardId: string, _text: string, opts: SendOpts = {}): Promise<SendResult> => {
+      await opts.beforeDeliver?.();
+      return { sent: true, cardId, title: "", project: "" };
+    }));
+
+    const afterRound = await (await orchestrator()).submitReviewerRound(review.reviewerCardId, {
+      round: 1, findings: [BLOCKER], headSha: SHA1, summary: "um bloqueante",
+    });
+
+    const stored = (await (await store()).getReview(afterRound.id))!;
+    expect(deliveredToAuthor).not.toHaveBeenCalled();
+    expect(stored.phase).toBe("impasse");
+    expect(stored.impasseReason).toMatch(/não trabalha mais no card/);
+    expect((await reg.getCard(w.cardId))?.actorUserId).toBe(actorBefore);
+  });
+
+  it("a rodada do autor que trabalha no card é entregue com ele como ator", async () => {
+    const w = await world();
+    const review = (await startReview(w)).json().review as { id: string; reviewerCardId: string };
+
+    const afterRound = await (await orchestrator()).submitReviewerRound(review.reviewerCardId, {
+      round: 1, findings: [BLOCKER], headSha: SHA1, summary: "um bloqueante",
+    });
+
+    expect((await (await store()).getReview(afterRound.id))?.phase).toBe("fixing");
+    expect((await (await registry()).getCard(w.cardId))?.actorUserId).toBe(w.autor.id);
+  });
+});
+
 describe("GET da revisão: quem está trabalhando agora", () => {
   it("diz se a IA do autor e a do revisor estão num turno, pelo status de cada card", async () => {
     const w = await world();

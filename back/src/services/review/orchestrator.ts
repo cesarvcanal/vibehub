@@ -357,7 +357,12 @@ async function relayReview(
       // With the native chat in use, the text becomes a driver turn; typed into tmux it would go to ANOTHER
       // Claude process and the conversation would fork.
       viaNativeChat: true,
-      beforeDeliver: async () => recordCardActor(await findUser(userId), cardId),
+      beforeDeliver: async () => {
+        await recordCardActor(await findUser(userId), cardId);
+        if ((await getCard(cardId))?.actorUserId !== userId) {
+          throw new Error(`o ${side === "author" ? "autor" : "revisor"} da revisão não trabalha mais no card; compartilhe o card com essa pessoa para trabalhar e tente de novo`);
+        }
+      },
     });
     if (opts.carriesNews) {
       await mutateReview(r.id, (x) => {

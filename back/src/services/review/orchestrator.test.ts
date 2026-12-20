@@ -60,6 +60,7 @@ const send = vi.fn(async (cardId: string, _text: string, opts: SendOpts = {}): P
 });
 const actor = vi.fn(async (user: PublicUser | null, cardId: string): Promise<void> => {
   calls.push(`actor:${user?.id ?? "null"}:${cardId}`);
+  if (user) await (await import("../board/registry.js")).stampCardActor(cardId, user.id);
 });
 let reopen: ((cardId: string) => Promise<unknown>) | null = null;
 const loadedOrchestrator: { module: typeof import("./orchestrator.js") | null } = { module: null };
