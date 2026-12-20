@@ -5,7 +5,7 @@ import { logger } from "../../utils/logger.js";
 import { allocateBrowserSlot, cardBrowserSlot, isBrowserSlotPort, rememberBrowserSlot, SLOT_SPACE } from "../browser/ports.js";
 import { UUID_RE } from "./cardId.js";
 import { cardOwnerService } from "./cardOwner.service.js";
-import { listUsers } from "../../auth/users.js";
+import { findUser, listUsers } from "../../auth/users.js";
 import { PROVENANCE_DIR } from "../chat/provenance.js";
 import { backupChainOf, nextBackupAccount, type ExhaustedAccount } from "../accounts/backupChain.js";
 import { DEFAULT_ACCOUNT_SLUG } from "../accounts/profiles.js";
@@ -2146,6 +2146,7 @@ export async function stampCardActor(
   const id = String(cardId ?? "");
   const user = String(userId ?? "");
   if (!id || !user) return null;
+  const takesOwnerlessCard = (await findUser(user))?.role === "owner";
   return await store.mutate((doc) => {
     const card = doc.cards.find((c) => c.id === id);
     if (!card) return null;
@@ -2156,7 +2157,7 @@ export async function stampCardActor(
     card.participantUserIds = known.includes(user) ? known : [...known, user];
     card.actorUserId = user;
     card.actorAt = Date.now();
-    if (cardOwnerService.lacksOwner(card)) card.ownerUserId = user;
+    if (cardOwnerService.lacksOwner(card) && takesOwnerlessCard) card.ownerUserId = user;
     return { changed: true, card: { ...card } };
   });
 }

@@ -141,7 +141,7 @@ describe("dono dos cards anteriores ao campo", () => {
     expect((await registry.getCard(CARD_ID))?.ownerUserId).toBeNull();
   });
 
-  it("o card sem dono passa a ser de quem der a primeira ordem nele", async () => {
+  it("o card sem dono passa a ser do dono da instalação que der a primeira ordem nele", async () => {
     const dataDir = createDataDir();
     const people = await createPeople(dataDir, ["late"]);
     writeLegacyBoard(dataDir, [legacyCard(CARD_ID, {})]);
@@ -150,6 +150,18 @@ describe("dono dos cards anteriores ao campo", () => {
     await registry.stampCardActor(CARD_ID, people.late!);
 
     expect((await registry.getCard(CARD_ID))?.ownerUserId).toBe(people.late);
+  });
+
+  it("o card sem dono não passa a ser do membro que dá uma ordem nele", async () => {
+    const dataDir = createDataDir();
+    const people = await createPeople(dataDir, ["member"], "member");
+    writeLegacyBoard(dataDir, [legacyCard(CARD_ID, {})]);
+    const { registry } = await loadBackend(dataDir);
+    await registry.shareWith({ kind: "card", targetId: CARD_ID, userId: people.member!, level: "work" });
+
+    await registry.stampCardActor(CARD_ID, people.member!);
+
+    expect(await registry.getCard(CARD_ID)).toMatchObject({ actorUserId: people.member, ownerUserId: null });
   });
 
   it("o card que ficou sem dono na migração não ganha dono depois, quando um membro que deu ordem nele recebe o card", async () => {
