@@ -8,8 +8,8 @@ import { config } from "../../config/env.js";
 import { runnerSettingsJson, statusUrl } from "../../runtime/runner.js";
 import { gitAuthHeaderFor, tokenFor } from "../github/client.js";
 import { resolveIdentity, type EffectiveIdentity } from "../github/identity.js";
-import { getUserGit, assertGitName, assertGitEmail } from "../../auth/userGit.js";
-import { findUser } from "../../auth/users.js";
+import { assertGitName, assertGitEmail } from "../../auth/userGit.js";
+import { identityPersonService } from "../github/identityPerson.service.js";
 import {
   getCard, getCardWithProject, getProject, applyOpenTerminal, markPrepared, pauseCard as registryPauseCard,
   listGithubConnections,
@@ -2342,10 +2342,9 @@ export async function purgeCardWorkspace(
 // ---------------------------------------------------------------------------
 
 async function cardIdentity(card: Card, project: Project): Promise<EffectiveIdentity> {
-  const actor = card.actorUserId ? await getUserGit(card.actorUserId) : null;
-  const actorUser = card.actorUserId ? await findUser(card.actorUserId) : undefined;
+  const person = await identityPersonService.readCardIdentityPerson(card);
   return resolveIdentity({
-    actor, actorRole: actorUser?.role, project, settings: await getSettings(), connections: await listGithubConnections(),
+    actor: person.git, actorRole: person.user?.role, project, settings: await getSettings(), connections: await listGithubConnections(),
   });
 }
 

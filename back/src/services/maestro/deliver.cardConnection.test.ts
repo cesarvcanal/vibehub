@@ -24,7 +24,9 @@ async function loadInstall() {
     return (await registry.getCard(card.id))!;
   };
   const currentProject = async () => (await registry.getProject(project.id))!;
-  return { registry, users, userGit, deliver, createCard, projectAccount, currentProject, cardOrderedBy };
+  const cardNeverOrdered = async (ownerUserId: string) =>
+    await registry.createCard({ projectId: project.id, title: "Tarefa" }, {}, { ownerUserId });
+  return { registry, users, userGit, deliver, createCard, projectAccount, currentProject, cardOrderedBy, cardNeverOrdered };
 }
 
 describe("conta GitHub com que o card empurra e abre PR", () => {
@@ -55,6 +57,36 @@ describe("conta GitHub com que o card empurra e abre PR", () => {
     const install = await loadInstall();
     const owner = await install.users.createUser("root", "supersecret1", "owner");
     const card = await install.cardOrderedBy(owner.id);
+
+    expect(await install.deliver.cardConnectionId(card, await install.currentProject())).toBe(install.projectAccount.id);
+  });
+
+  it("card novo de um membro sem conta GitHub própria, ainda sem ordem nenhuma, é recusado como o card em que ele já deu ordem", async () => {
+    const install = await loadInstall();
+    const member = await install.users.createUser("alex", "supersecret1", "member");
+    const card = await install.cardNeverOrdered(member.id);
+
+    const refusal = install.deliver.cardConnectionId(card, await install.currentProject());
+
+    await expect(refusal).rejects.toThrow("alex has no GitHub account of their own linked on vibehub");
+  });
+
+  it("card novo de um membro com conta própria, ainda sem ordem nenhuma, empurra com a dele", async () => {
+    const install = await loadInstall();
+    const member = await install.users.createUser("alex", "supersecret1", "member");
+    const ownAccount = await install.registry.addGithubConnection({ label: "alex", login: "alex-gh" });
+    await install.userGit.setUserGit(member.id, { githubConnectionId: ownAccount.id });
+    const card = await install.cardNeverOrdered(member.id);
+
+    expect(await install.deliver.cardConnectionId(card, await install.currentProject())).toBe(ownAccount.id);
+  });
+
+  it("card novo do dono da instalação, ainda sem ordem nenhuma, continua com a conta do projeto mesmo que ele tenha uma própria", async () => {
+    const install = await loadInstall();
+    const owner = await install.users.createUser("root", "supersecret1", "owner");
+    const ownAccount = await install.registry.addGithubConnection({ label: "root", login: "root-gh" });
+    await install.userGit.setUserGit(owner.id, { githubConnectionId: ownAccount.id });
+    const card = await install.cardNeverOrdered(owner.id);
 
     expect(await install.deliver.cardConnectionId(card, await install.currentProject())).toBe(install.projectAccount.id);
   });

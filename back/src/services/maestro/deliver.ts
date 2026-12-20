@@ -6,8 +6,7 @@ import {
 import { cardWorkPaths, cardBranch, provisionMissingWorktree } from "../board/workspace.js";
 import { tokenFor } from "../github/client.js";
 import { githubIdentity, resolveIdentity } from "../github/identity.js";
-import { getUserGit } from "../../auth/userGit.js";
-import { findUser } from "../../auth/users.js";
+import { identityPersonService } from "../github/identityPerson.service.js";
 import { getSettings } from "../settings/settings.js";
 import { redactSecrets } from "../../utils/redactSecrets.js";
 import { FULL_SHA_RE, cleanOutput, buildDecodeCommand, ghTokenPreamble } from "./runnerScript.js";
@@ -351,14 +350,13 @@ export async function cardConnectionToken(card: Card, project: Project): Promise
 }
 
 export async function cardConnectionId(card: Card, project: Project): Promise<string | undefined> {
-  const [actor, actorUser, settings, connections] = await Promise.all([
-    card.actorUserId ? getUserGit(card.actorUserId) : null,
-    card.actorUserId ? findUser(card.actorUserId) : undefined,
+  const [person, settings, connections] = await Promise.all([
+    identityPersonService.readCardIdentityPerson(card),
     getSettings(),
     listGithubConnections(),
   ]);
-  const identity = resolveIdentity({ actor, actorRole: actorUser?.role, project, settings, connections });
-  if (actorUser && identity.ownConnectionRequired) throw new Error(githubIdentity.describeMissingOwnConnection(actorUser.username));
+  const identity = resolveIdentity({ actor: person.git, actorRole: person.user?.role, project, settings, connections });
+  if (person.user && identity.ownConnectionRequired) throw new Error(githubIdentity.describeMissingOwnConnection(person.user.username));
   return identity.connectionId;
 }
 
