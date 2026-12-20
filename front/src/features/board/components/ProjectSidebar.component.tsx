@@ -75,7 +75,7 @@ export function ProjectSidebar({
             ? "panel flex h-[calc(100dvh-1.5rem)] w-full min-w-0 shrink-0 flex-col overflow-hidden"
             : cn(
                 "panel fixed inset-y-0 left-0 z-40 flex w-80 max-w-[85vw] shrink-0 flex-col overflow-hidden shadow-2xl transition-transform duration-200 ease-out",
-                "lg:sticky lg:top-0 lg:z-auto lg:h-[calc(100vh-1.5rem)] lg:w-80 lg:max-w-none lg:translate-x-0 lg:shadow-none lg:transition-none",
+                "lg:sticky lg:top-0 lg:z-auto lg:h-[calc(100vh-1.5rem)] lg:w-80 lg:max-w-none xl:w-[22rem] lg:translate-x-0 lg:shadow-none lg:transition-none",
                 mobileOpen ? "translate-x-0" : "-translate-x-full",
               ),
         )}

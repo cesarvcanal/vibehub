@@ -9,13 +9,6 @@ export interface ConversationFilter {
   hideDone: boolean;
 }
 
-export interface ConversationContext {
-  purgeLabel?: string;
-  agentSummary?: string;
-  projectName?: string;
-  branch?: string;
-}
-
 const COMBINING_MARKS = /[\u0300-\u036f]/g;
 
 export const conversationRule = {
@@ -69,13 +62,6 @@ export const conversationRule = {
 
   isRestartPending(card: Pick<BoardCard, "column" | "openedAt" | "pausedAt" | "restartPendingAt">): boolean {
     return Boolean(card.restartPendingAt) && !card.pausedAt && !conversationRule.isPausePending(card);
-  },
-
-  chooseContextLine(context: ConversationContext): string | undefined {
-    if (context.purgeLabel) return context.purgeLabel;
-    if (context.agentSummary) return context.agentSummary;
-    if (context.projectName) return context.projectName;
-    return context.branch;
   },
 
   normalizeSearchText(text: string): string {
