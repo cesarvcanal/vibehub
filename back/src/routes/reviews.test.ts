@@ -369,7 +369,7 @@ describe("iniciar a revisão", () => {
     expect(await (await store()).activeReviewFor(w.cardId)).toBeUndefined();
   });
 
-  it("revisor com share só no card do autor ganha work no card do revisor e vira ator dele", async () => {
+  it("revisor com share só no card do autor é o dono do card do revisor e vira ator dele", async () => {
     const w = await world();
     // "outro" now reaches only the author's card (view), with their own Claude account
     const share = await app.inject({
@@ -385,9 +385,8 @@ describe("iniciar a revisão", () => {
     expect(res.statusCode).toBe(200);
     const reviewerCardId = res.json().review.reviewerCardId as string;
     const reg = await registry();
-    expect(await reg.sharesForTarget("card", reviewerCardId)).toEqual([
-      expect.objectContaining({ userId: w.outro.id, level: "work" }),
-    ]);
+    expect((await reg.getCard(reviewerCardId))?.ownerUserId).toBe(w.outro.id);
+    expect(await reg.sharesForTarget("card", reviewerCardId)).toEqual([]);
     // round 1 went out with the reviewer as their card's actor (gh pr review goes on their account)
     expect(send).toHaveBeenCalledTimes(1);
     expect((await reg.getCard(reviewerCardId))?.actorUserId).toBe(w.outro.id);
@@ -657,6 +656,44 @@ describe("PRs anexados: uma revisão por PR, acompanhada do card que anexou", ()
     const res = await startReview(w, w.autor, { prNumber: 599 });
     expect(res.statusCode).toBe(400);
     expect(res.json().error).toMatch(/autor_sem_conta/);
+  });
+});
+
+describe("o card do revisor é do revisor", () => {
+  async function startedReview() {
+    const w = await world();
+    const review = (await startReview(w)).json().review as { id: string; reviewerCardId: string };
+    return { w, review };
+  }
+  const readPhase = async (w: World) =>
+    (await app.inject({ method: "GET", url: `/api/cards/${w.cardId}/review`, headers: { cookie: w.leitor.cookie } })).json().review.phase as string;
+
+  it("quem corrige não abre, não digita, não compartilha nem apaga o card do revisor no meio da revisão", async () => {
+    const { w, review } = await startedReview();
+    const asAuthor = { cookie: w.autor.cookie };
+    const cardUrl = `/api/cards/${review.reviewerCardId}`;
+
+    const attempts = await Promise.all([
+      app.inject({ method: "GET", url: cardUrl, headers: asAuthor }),
+      app.inject({ method: "PATCH", url: cardUrl, headers: asAuthor, payload: { title: "tomado" } }),
+      app.inject({ method: "POST", url: `${cardUrl}/shares`, headers: asAuthor, payload: { userId: w.leitor.id, level: "work" } }),
+      app.inject({ method: "DELETE", url: cardUrl, headers: asAuthor }),
+    ]);
+
+    expect(attempts.map((attempt) => attempt.statusCode)).toEqual([404, 404, 404, 404]);
+    await expect(app.injectWS(`${cardUrl}/terminal`, { headers: asAuthor })).rejects.toThrow(/404/);
+    await expect(app.injectWS(`${cardUrl}/chat`, { headers: asAuthor })).rejects.toThrow(/404/);
+    expect(await (await registry()).getCard(review.reviewerCardId)).toMatchObject({ title: expect.stringContaining("Revisão PR #7") });
+    expect(await readPhase(w)).toBe("reviewing");
+  });
+
+  it("o revisor apaga o próprio card no meio da revisão, e a revisão é cancelada", async () => {
+    const { w, review } = await startedReview();
+
+    const deleted = await app.inject({ method: "DELETE", url: `/api/cards/${review.reviewerCardId}`, headers: { cookie: w.revisor.cookie } });
+
+    expect(deleted.statusCode).toBe(200);
+    expect(await readPhase(w)).toBe("cancelled");
   });
 });
 

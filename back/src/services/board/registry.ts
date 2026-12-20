@@ -1988,6 +1988,7 @@ export async function markCardPrMerged(cardId: string, base: string, number: num
  */
 export async function createReviewerCard(input: {
   authorCard: Card;
+  reviewerUserId: string;
   reviewerAccountSlug: string | undefined;
   prBranch: string;
   title: string;
@@ -1996,7 +1997,7 @@ export async function createReviewerCard(input: {
   return createCard(
     { projectId: authorCard.projectId, title: input.title },
     { base: input.prBranch, accountSlug: input.reviewerAccountSlug, column: "waiting" },
-    { reviewOf: authorCard.id, branchFor: (slug) => `review/${slug}`, ownerUserId: authorCard.ownerUserId },
+    { reviewOf: authorCard.id, branchFor: (slug) => `review/${slug}`, ownerUserId: input.reviewerUserId },
   );
 }
 

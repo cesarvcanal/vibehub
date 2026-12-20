@@ -875,7 +875,7 @@ export async function startReview(input: {
     let reviewerCard: Card | undefined;
     try {
       reviewerCard = await createReviewerCard({
-        authorCard, reviewerAccountSlug: cardAccountSlug(reviewerAccount), prBranch: pr.branch, title: `Revisão PR #${pr.number} · ${pr.title || card.title}`,
+        authorCard, reviewerUserId: input.reviewerUserId, reviewerAccountSlug: cardAccountSlug(reviewerAccount), prBranch: pr.branch, title: `Revisão PR #${pr.number} · ${pr.title || card.title}`,
       });
       const now = Date.now();
       const fresh: Review = {
@@ -904,10 +904,6 @@ export async function startReview(input: {
       if (input.orders) applyReviewOrders(fresh, input.orders, card.id);
       if (fixCard) note(fresh, "system", `A correção roda no card "${fixCard.title}", na conta Claude do autor.`);
       else if (authorCard.id !== card.id) note(fresh, "system", `A correção roda no card "${authorCard.title}", que já trabalha a branch do PR.`);
-      // The reviewer acts on their card through the relay's `recordCardActor`, which only lands with `work`.
-      // Owner and project share already give that; someone who only reaches the author's card gets a `work`
-      // share on the reviewer's card — otherwise `gh pr review` would go out on another person's account.
-      await ensureWork(input.reviewerUserId, reviewerCard.id);
       // The fix on a card that is not the one that asked: the author (actor at each relay) and the merger
       // (the merge operates on the author's card) need `work` there too — the route only checked the asking card.
       if (authorCard.id !== card.id) {

@@ -403,27 +403,17 @@ describe("iniciar a revisão", () => {
     expect(approve).toContain("chame vibehub_report mesmo assim, com o erro no summary");
   });
 
-  it("revisor member sem work no card do revisor ganha um share work nele antes da rodada 1; owner não", async () => {
+  it("o card do revisor nasce do revisor, sem compartilhamento, e o card do autor não ganha nenhum", async () => {
     const o = await load();
     const { author } = await seed(o);
+
     const review = await o.orch.startReview({
       cardId: author.id, prNumber: 7, reviewerUserId: "u-revisor", authorUserId: "u-autor", mergerUserId: "u-merger", by: "u-autor",
     });
-    // the share exists before the send: the relay's recordCardActor needs work to land
-    expect(await o.registry.sharesForTarget("card", review.reviewerCardId)).toEqual([
-      expect.objectContaining({ kind: "card", targetId: review.reviewerCardId, userId: "u-revisor", level: "work" }),
-    ]);
-    // and nothing beyond the reviewer's card: the author's card got no share at all
-    expect(await o.registry.sharesForTarget("card", author.id)).toEqual([]);
 
-    // an owner already has work on everything: no share is written
-    accountOf = { "u-merger": "mussa" };
-    const other = await o.registry.createCard({ projectId: author.projectId, title: "Outro" });
-    await o.registry.recordCardPr(other.id, { ...PR, number: 8, url: "https://github.com/acme/widgets/pull/8" });
-    const byOwner = await o.orch.startReview({
-      cardId: other.id, prNumber: 8, reviewerUserId: "u-merger", authorUserId: "u-autor", mergerUserId: "u-merger", by: "u-autor",
-    });
-    expect(await o.registry.sharesForTarget("card", byOwner.reviewerCardId)).toEqual([]);
+    expect((await o.registry.getCard(review.reviewerCardId))?.ownerUserId).toBe("u-revisor");
+    expect(await o.registry.sharesForTarget("card", review.reviewerCardId)).toEqual([]);
+    expect(await o.registry.sharesForTarget("card", author.id)).toEqual([]);
   });
 
   it("PR mergeado não pode ser revisado", async () => {

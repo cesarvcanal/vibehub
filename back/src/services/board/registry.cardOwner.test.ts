@@ -196,16 +196,16 @@ describe("dono do card novo", () => {
     expect(card).not.toHaveProperty("ownerUserId");
   });
 
-  it("o card do revisor de um PR nasce com o dono do card revisado", async () => {
+  it("o card do revisor nasce com o revisor como dono, não com o dono do card revisado", async () => {
     const { registry } = await loadBackend(createDataDir());
     const project = await registry.createProject({ name: "Shop" });
     const authorCard = await registry.createCard({ projectId: project.id, title: "Tarefa" }, {}, { ownerUserId: "user-author" });
 
     const reviewerCard = await registry.createReviewerCard({
-      authorCard, reviewerAccountSlug: undefined, prBranch: "card/tarefa", title: "Revisão",
+      authorCard, reviewerUserId: "user-reviewer", reviewerAccountSlug: undefined, prBranch: "card/tarefa", title: "Revisão",
     });
 
-    expect(reviewerCard.ownerUserId).toBe("user-author");
+    expect(reviewerCard.ownerUserId).toBe("user-reviewer");
   });
 
   it("o card de análise de PR nasce com quem pediu a análise como dono", async () => {
