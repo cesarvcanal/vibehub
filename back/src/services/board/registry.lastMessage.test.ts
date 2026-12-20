@@ -41,24 +41,64 @@ describe("última fala da conversa no card (lastMessageAt / lastMessageFrom)", (
     expect(card?.lastMessageFrom).toBeUndefined();
   });
 
-  it("o turno que começa grava a fala do usuário", async () => {
+  it("o prompt enviado pelo usuário grava a fala do usuário", async () => {
+    const { registry, cardId } = await createOpenedCard();
+    const card = await registry.markCardUserMessage(cardId);
+    expect(card).toMatchObject({ lastMessageAt: TURN_STARTED_AT, lastMessageFrom: "user" });
+  });
+
+  it("o prompt enviado a um card que não existe não grava nada", async () => {
+    const { registry } = await createOpenedCard();
+    expect(await registry.markCardUserMessage("card-que-nao-existe")).toBeUndefined();
+  });
+
+  it("o prompt enviado não conta como edição do card", async () => {
+    const { registry, cardId } = await createOpenedCard();
+    const before = (await registry.getCard(cardId))?.updatedAt;
+    const card = await registry.markCardUserMessage(cardId);
+    expect(card?.updatedAt).toBe(before);
+  });
+
+  it("o card que passa a trabalhar sem prompt do usuário não ganha fala do usuário", async () => {
     const { registry, cardId } = await createOpenedCard();
     const card = await registry.applyCardStatus(cardId, "working");
-    expect(card).toMatchObject({ lastMessageAt: TURN_STARTED_AT, lastMessageFrom: "user" });
+    expect(card?.lastMessageAt).toBeUndefined();
+    expect(card?.lastMessageFrom).toBeUndefined();
   });
 
   it("o turno que termina grava a fala do agente", async () => {
     const { registry, cardId } = await createOpenedCard();
+    await registry.markCardUserMessage(cardId);
     await registry.applyCardStatus(cardId, "working");
     vi.setSystemTime(TURN_STARTED_AT + ONE_MINUTE_MS);
     const card = await registry.applyCardStatus(cardId, "waiting");
     expect(card).toMatchObject({ lastMessageAt: TURN_STARTED_AT + ONE_MINUTE_MS, lastMessageFrom: "agent" });
   });
 
+  it("a retomada sozinha depois de um pedido de permissão mantém o autor e a hora da última fala", async () => {
+    const { registry, cardId } = await createOpenedCard();
+    await registry.applyCardStatus(cardId, "working");
+    await registry.applyCardStatus(cardId, "waiting");
+    vi.setSystemTime(TURN_STARTED_AT + ONE_MINUTE_MS);
+    const card = await registry.applyCardStatus(cardId, "working");
+    expect(card).toMatchObject({ status: "working", lastMessageAt: TURN_STARTED_AT, lastMessageFrom: "agent" });
+  });
+
+  it("o card concluído que volta a trabalhar sem prompt mantém a última fala", async () => {
+    const { registry, cardId } = await createOpenedCard();
+    await registry.applyCardStatus(cardId, "working");
+    await registry.applyCardStatus(cardId, "waiting");
+    await registry.updateCard(cardId, { column: "done" });
+    vi.setSystemTime(TURN_STARTED_AT + ONE_MINUTE_MS);
+    const card = await registry.applyCardStatus(cardId, "working");
+    expect(card).toMatchObject({ column: "working", lastMessageAt: TURN_STARTED_AT, lastMessageFrom: "agent" });
+  });
+
   it.each(["working", "waiting"] as const)(
     "o aviso repetido de %s no mesmo turno não move a última fala",
     async (repeatedStatus) => {
       const { registry, cardId } = await createOpenedCard();
+      await registry.markCardUserMessage(cardId);
       await registry.applyCardStatus(cardId, "working");
       if (repeatedStatus === "waiting") await registry.applyCardStatus(cardId, "waiting");
       vi.setSystemTime(TURN_STARTED_AT + ONE_MINUTE_MS);
@@ -115,7 +155,7 @@ describe("última fala da conversa no card (lastMessageAt / lastMessageFrom)", (
 
   it("a última fala fica gravada no board.json e volta depois de reiniciar o servidor", async () => {
     const { registry, cardId } = await createOpenedCard();
-    await registry.applyCardStatus(cardId, "working");
+    await registry.markCardUserMessage(cardId);
     const dataDir = (await import("../../config/env.js")).config.dataDir;
     const reloaded = await loadRegistry(dataDir);
     expect(await reloaded.getCard(cardId)).toMatchObject({ lastMessageAt: TURN_STARTED_AT, lastMessageFrom: "user" });

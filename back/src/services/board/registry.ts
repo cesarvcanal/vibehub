@@ -2033,12 +2033,11 @@ export function openAnalysisCards(cards: Card[], prUrl: string): Card[] {
 }
 
 export const cardRegistry = {
-  setLastMessage(card: Card, reportedStatus: CardStatus, at: number): void {
-    const turnStarted = reportedStatus === "working" && card.status !== "working";
+  setAgentMessage(card: Card, reportedStatus: CardStatus, at: number): void {
     const turnEnded = reportedStatus !== "working" && card.status === "working";
-    if (!turnStarted && !turnEnded) return;
+    if (!turnEnded) return;
     card.lastMessageAt = at;
-    card.lastMessageFrom = turnStarted ? "user" : "agent";
+    card.lastMessageFrom = "agent";
   },
 
   isAnalysisOrReviewerCard(card: Pick<Card, "pushBranch" | "reviewOf">): boolean {
@@ -2397,7 +2396,7 @@ export async function applyCardStatus(cardId: string, status: CardStatus): Promi
     // CARRIES OUT the pause (stamps pausedAt, clears the dot). Killing the tmux session is the
     // caller's job (see shouldEndSessionOnStatus).
     if (card.column === "paused" && hasLiveSession(card)) {
-      cardRegistry.setLastMessage(card, status, Date.now());
+      cardRegistry.setAgentMessage(card, status, Date.now());
       if (status === "working") {
         card.status = status;
         card.statusAt = Date.now();
@@ -2425,7 +2424,7 @@ export async function applyCardStatus(cardId: string, status: CardStatus): Promi
     // incoherence the board must not show. A report made DURING this turn arrives while the status
     // is already `working`, so it survives the hooks that keep firing until the turn ends.
     const reactivate = reactivatesOnActivity(card, status); // read BEFORE the status is overwritten
-    cardRegistry.setLastMessage(card, status, Date.now());
+    cardRegistry.setAgentMessage(card, status, Date.now());
     if (status === "working" && card.status !== "working") {
       card.declaredState = undefined;
       card.declaredSummary = undefined;
@@ -2677,6 +2676,16 @@ export async function takeReopenedNotice(cardId: string): Promise<boolean> {
     if (!card?.reopenedNoticeAt) return false;
     delete card.reopenedNoticeAt;
     return true;
+  });
+}
+
+export async function markCardUserMessage(cardId: string, at: number = Date.now()): Promise<Card | undefined> {
+  return store.mutate((doc) => {
+    const card = doc.cards.find((c) => c.id === cardId);
+    if (!card) return undefined;
+    card.lastMessageAt = at;
+    card.lastMessageFrom = "user";
+    return card;
   });
 }
 

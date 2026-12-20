@@ -475,6 +475,14 @@ describe("status callback", () => {
     });
   }
 
+  async function postPromptSubmitted(card: string) {
+    return await app.inject({
+      method: "POST", url: "/api/runner/status",
+      headers: { "x-vibehub-token": RUNNER_TOKEN, accept: "text/plain" },
+      payload: { card, status: "working" },
+    });
+  }
+
   it("401s without the service token — and a session cookie is NOT enough", async () => {
     const projectId = await makeProject();
     const card = await makeCard(projectId);
@@ -485,18 +493,46 @@ describe("status callback", () => {
     expect(withCookie.statusCode).toBe(401);
   });
 
-  it("a lista de cards devolve a última fala depois que o aviso do runner abre e fecha o turno", async () => {
+  it("a lista de cards devolve a última fala depois que o prompt do usuário abre o turno e o agente o fecha", async () => {
     const projectId = await makeProject();
     const cardId = await makeCard(projectId);
     const listCards = async () => (await app.inject({ method: "GET", url: "/api/cards", headers: { cookie } })).json().cards;
     expect((await listCards())[0].lastMessageAt).toBeUndefined();
-    await postStatus(cardId, "working", RUNNER_TOKEN);
+    await postPromptSubmitted(cardId);
     const [duringTurn] = await listCards();
     expect(duringTurn).toMatchObject({ id: cardId, lastMessageAt: expect.any(Number), lastMessageFrom: "user" });
     await postStatus(cardId, "waiting", RUNNER_TOKEN);
     const [afterTurn] = await listCards();
     expect(afterTurn.lastMessageFrom).toBe("agent");
     expect(afterTurn.lastMessageAt).toBeGreaterThanOrEqual(duringTurn.lastMessageAt);
+  });
+
+  it("o aviso de trabalhando que não vem do envio de um prompt não grava fala do usuário", async () => {
+    const projectId = await makeProject();
+    const cardId = await makeCard(projectId);
+    await postStatus(cardId, "working", RUNNER_TOKEN);
+    const card = await (await registry()).getCard(cardId);
+    expect(card?.status).toBe("working");
+    expect(card?.lastMessageFrom).toBeUndefined();
+  });
+
+  it("o prompt enviado no meio de um turno já aberto também grava a fala do usuário", async () => {
+    const projectId = await makeProject();
+    const cardId = await makeCard(projectId);
+    await postStatus(cardId, "working", RUNNER_TOKEN);
+    await postPromptSubmitted(cardId);
+    expect((await (await registry()).getCard(cardId))?.lastMessageFrom).toBe("user");
+  });
+
+  it("o prompt com token errado não grava fala nenhuma", async () => {
+    const projectId = await makeProject();
+    const cardId = await makeCard(projectId);
+    const refused = await app.inject({
+      method: "POST", url: "/api/runner/status",
+      headers: { "x-vibehub-token": "token-errado", accept: "text/plain" }, payload: { card: cardId, status: "working" },
+    });
+    expect(refused.statusCode).toBe(401);
+    expect((await (await registry()).getCard(cardId))?.lastMessageAt).toBeUndefined();
   });
 
   it("ignora um waiting atrasado enquanto o chat nativo tem turno rodando — e aplica quando o turno fecha", async () => {

@@ -95,13 +95,24 @@ Two deliberate exceptions:
 ## Who spoke last
 
 The conversation list is ordered by `lastMessageAt`, stamped on the card together with
-`lastMessageFrom` (`user` or `agent`) by `setLastMessage` in `services/board/registry.ts`. Both are
-written at the two edges of a turn, from the same status reports that drive the mirror rule: a
-`working` report on a card that was not working is the person's message, and the first report that
-is not `working` on a card that was working is the agent's answer. Reports in the middle of a turn
-do not move the stamp, so `board.json` is not rewritten per tool call, and pausing or hibernating a
-card keeps it (unlike `statusAt`, which those clear). A card written before the fields existed has
-neither: the list falls back to the latest of its other stamps and shows no author.
+`lastMessageFrom` (`user` or `agent`) in `services/board/registry.ts`. The two authors are stamped
+at two different places, because a card can start working without anybody having spoken:
+
+- **`user`** is stamped by `markCardUserMessage`, only when the `UserPromptSubmit` hook reports
+  (`POST /api/runner/status` asked as `text/plain`, which only that hook does). It is the one event
+  Claude Code fires exactly when a prompt is submitted, in the terminal and in the native chat
+  alike; keystrokes are not a submission, and the driver's own reports cannot tell a person's
+  message from a task resuming. A prompt the board itself delivers (a queued message, another
+  card's message) fires the same hook and counts as a message received.
+- **`agent`** is stamped by `setAgentMessage`, on the first report that is not `working` on a card
+  that was working: the end of a turn, or the agent stopping to ask for permission.
+
+A `working` report by itself never changes the author or the time: a session that resumes after a
+permission request, a background task that holds the card at work, or the first keystroke that
+revives a finished card are not somebody speaking. Reports in the middle of a turn do not move the
+stamp, so `board.json` is not rewritten per tool call, and pausing or hibernating a card keeps it
+(unlike `statusAt`, which those clear). A card written before the fields existed has neither: the
+list falls back to its activity stamps and shows no author.
 
 ## Two ways to read one session
 
