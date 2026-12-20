@@ -67,14 +67,12 @@ describe("workStepStore", () => {
     expect((await store.listForAnalysis("analysis-1")).map((step) => step.cardId)).toEqual(["analysis-1"]);
   });
 
-  it("fim da etapa grava resultado, ações e instante, e a etapa deixa de estar aberta", async () => {
+  it("fim da etapa grava resultado, ações e instante", async () => {
     const store = await loadStore();
     const step = await store.startStep(reviewerStep());
-    expect((await store.openStep("reviewer-1"))?.id).toBe(step.id);
     await store.endStep(step.id, { outcome: "done", actions: 7, endedAt: 500 });
     const [ended] = await store.listForReview("r1");
     expect(ended).toMatchObject({ outcome: "done", actions: 7, endedAt: 500 });
-    expect(await store.openStep("reviewer-1")).toBeUndefined();
   });
 
   it("fim que chega depois da etapa seguinte não reabre a interrompida", async () => {

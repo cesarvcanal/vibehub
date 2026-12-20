@@ -1,4 +1,5 @@
 import { describe, it, expect, onTestFinished, vi } from "vitest";
+import { existsSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -28,7 +29,7 @@ async function loadWorld() {
   const observeAll = async (cardId: string, events: Array<DriverEvent | AgentTaskEvent>) => {
     for (const event of events) await workStepTracker.observeEvent(cardId, event, Date.now());
   };
-  return { reviews, analyses, workStepStore, workStepTracker, createAuthorCard, createReviewerCard, createAnalysisCard, observeAll };
+  return { dataDir, reviews, analyses, workStepStore, workStepTracker, createAuthorCard, createReviewerCard, createAnalysisCard, observeAll };
 }
 
 const analysisReport = (cardId: string, over: Partial<AnalysisReport>): AnalysisReport => ({
@@ -268,7 +269,7 @@ describe("workStepTracker", () => {
     const world = await loadWorld();
     const card = await world.createAuthorCard();
     await world.observeAll(card.id, [codeReviewStarted, simplifySkill("t1"), turnEnded]);
-    expect(await world.workStepStore.openStep(card.id)).toBeUndefined();
+    expect(existsSync(join(world.dataDir, "workSteps.json"))).toBe(false);
     expect(world.workStepTracker.liveStep(card.id)).toBeUndefined();
   });
 

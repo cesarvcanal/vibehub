@@ -69,9 +69,4 @@ export const workStepStore = {
     const found = (await store.load()).steps.find((saved) => saved.id === stepId);
     return found && structuredClone(found);
   },
-
-  async openStep(cardId: string): Promise<WorkStep | undefined> {
-    const found = (await store.load()).steps.findLast((saved) => saved.cardId === cardId && saved.endedAt === undefined);
-    return found && structuredClone(found);
-  },
 };
