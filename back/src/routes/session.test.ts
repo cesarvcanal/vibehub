@@ -151,7 +151,7 @@ describe("card lifecycle routes", () => {
     openCard.mockResolvedValueOnce({ id, column: "waiting" });
     const res = await app.inject({ method: "POST", url: `/api/cards/${id}/open`, headers: { cookie } });
     expect(res.statusCode).toBe(200);
-    expect(openCard).toHaveBeenCalledWith(id);
+    expect(openCard).toHaveBeenCalledWith(id, undefined, expect.objectContaining({ username: "owner", role: "owner" }));
   });
 
   it("404s an unknown card and 502s a runner that is down", async () => {
@@ -527,7 +527,7 @@ describe("terminal websocket setup", () => {
     await settle();
     release();
     await settle();
-    expect(openCard).toHaveBeenCalledWith(id);
+    expect(openCard).toHaveBeenCalledWith(id, undefined, expect.objectContaining({ username: "owner", role: "owner" }));
     expect(ptySpawn).not.toHaveBeenCalled();
   });
 

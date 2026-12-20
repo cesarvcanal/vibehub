@@ -26,7 +26,8 @@ async function loadInstall() {
   const currentProject = async () => (await registry.getProject(project.id))!;
   const cardNeverOrdered = async (ownerUserId: string) =>
     await registry.createCard({ projectId: project.id, title: "Tarefa" }, {}, { ownerUserId });
-  return { registry, users, userGit, deliver, createCard, projectAccount, currentProject, cardOrderedBy, cardNeverOrdered };
+  const cardWithoutOwner = async () => await registry.createCard({ projectId: project.id, title: "Tarefa" }, {}, { ownerUserId: null });
+  return { registry, users, userGit, deliver, createCard, projectAccount, currentProject, cardOrderedBy, cardNeverOrdered, cardWithoutOwner };
 }
 
 describe("conta GitHub com que o card empurra e abre PR", () => {
@@ -102,6 +103,62 @@ describe("conta GitHub com que o card empurra e abre PR", () => {
 
     expect(orderedByRemovedUser.actorUserId).toBe("user-removed");
     await expect(refusal).rejects.toThrow("alex has no GitHub account of their own linked on vibehub");
+  });
+
+  it("card sem dono em que ninguém deu ordem, compartilhado com um membro para trabalhar, não usa a conta do projeto", async () => {
+    const install = await loadInstall();
+    const member = await install.users.createUser("alex", "supersecret1", "member");
+    const card = await install.cardWithoutOwner();
+    await install.registry.shareWith({ kind: "card", targetId: card.id, userId: member.id, level: "work" });
+
+    const refusal = install.deliver.cardConnectionId(card, await install.currentProject());
+
+    await expect(refusal).rejects.toThrow(
+      "this card has no owner and nobody who still has a user gave it an order, so it cannot push or open a PR with the project's GitHub account " +
+        "while a member can work on it: an owner of this vibehub takes the card by giving it an order",
+    );
+  });
+
+  it("card sem dono em que a última ordem foi de alguém que não é mais usuário, compartilhado com um membro para trabalhar, não usa a conta do projeto", async () => {
+    const install = await loadInstall();
+    const member = await install.users.createUser("alex", "supersecret1", "member");
+    const card = await install.cardWithoutOwner();
+    await install.registry.shareWith({ kind: "card", targetId: card.id, userId: member.id, level: "work" });
+    await install.registry.stampCardActor(card.id, "user-removed");
+    const orderedByRemovedUser = (await install.registry.getCard(card.id))!;
+
+    const refusal = install.deliver.cardConnectionId(orderedByRemovedUser, await install.currentProject());
+
+    await expect(refusal).rejects.toThrow("this card has no owner and nobody who still has a user gave it an order");
+  });
+
+  it("card sem dono em que nenhum membro trabalha continua com a conta do projeto: membro que só lê não conta", async () => {
+    const install = await loadInstall();
+    const reader = await install.users.createUser("alex", "supersecret1", "member");
+    const card = await install.cardWithoutOwner();
+    await install.registry.shareWith({ kind: "card", targetId: card.id, userId: reader.id, level: "view" });
+
+    expect(await install.deliver.cardConnectionId(card, await install.currentProject())).toBe(install.projectAccount.id);
+  });
+
+  it("card sem dono aberto pelo dono da instalação continua com a conta do projeto, mesmo compartilhado com um membro para trabalhar", async () => {
+    const install = await loadInstall();
+    const owner = await install.users.createUser("root", "supersecret1", "owner");
+    const member = await install.users.createUser("alex", "supersecret1", "member");
+    const card = await install.cardWithoutOwner();
+    await install.registry.shareWith({ kind: "card", targetId: card.id, userId: member.id, level: "work" });
+
+    expect(await install.deliver.cardConnectionId(card, await install.currentProject(), owner)).toBe(install.projectAccount.id);
+  });
+
+  it("card sem dono aberto por um membro não usa a conta do projeto", async () => {
+    const install = await loadInstall();
+    const member = await install.users.createUser("alex", "supersecret1", "member");
+    const card = await install.cardWithoutOwner();
+
+    const refusal = install.deliver.cardConnectionId(card, await install.currentProject(), member);
+
+    await expect(refusal).rejects.toThrow("this card has no owner and nobody who still has a user gave it an order");
   });
 
   it("criar card pelo assistente avisa o membro sem conta própria, sem conferir o push com a conta do projeto", async () => {

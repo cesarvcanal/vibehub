@@ -17,6 +17,12 @@ describe("identidade em vigor", () => {
     });
   });
 
+  it("com a conta do projeto retida, nenhuma conta é usada e o autor continua o da instalação", () => {
+    expect(resolveIdentity({ project, settings, connections, projectConnectionWithheld: true })).toEqual({
+      ownConnectionRequired: true, name: settings.git.name, email: settings.git.email,
+    });
+  });
+
   it("ator completo ganha do projeto nos três campos", () => {
     const actor = {
       userId: "u2", githubConnectionId: "c-mussa",

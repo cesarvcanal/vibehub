@@ -44,7 +44,7 @@ async function settleWithin<T>(work: Promise<T>, ms: number, what: string, cardI
 }
 
 export async function openCardFor(user: PublicUser, card: registry.Card) {
-  const opening = await settleWithin(workspace.openCard(card.id, user.id), OPEN_WAIT_MS, "open for a user", card.id);
+  const opening = await settleWithin(workspace.openCard(card.id, user.id, user), OPEN_WAIT_MS, "open for a user", card.id);
   if (!opening.done) {
     return {
       cardId: card.id,

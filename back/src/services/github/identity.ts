@@ -25,12 +25,14 @@ export function resolveIdentity(opts: {
   project: Pick<Project, "githubConnectionId">;
   settings: Pick<Settings, "git">;
   connections: Pick<GithubConnection, "id">[];
+  projectConnectionWithheld?: boolean;
 }): EffectiveIdentity {
   const { actor, project, settings, connections } = opts;
   const live = (id?: string | null): string | undefined =>
     id && connections.some((c) => c.id === id) ? id : undefined;
   const ownConnectionId = live(actor?.githubConnectionId);
-  if (opts.actorRole === "member" && ownConnectionId === undefined) {
+  const mayUseOnlyOwnConnection = opts.actorRole === "member" || opts.projectConnectionWithheld === true;
+  if (mayUseOnlyOwnConnection && ownConnectionId === undefined) {
     return { ownConnectionRequired: true, name: actor?.gitName ?? settings.git.name, email: actor?.gitEmail ?? settings.git.email };
   }
   return {
@@ -43,6 +45,13 @@ export function resolveIdentity(opts: {
 }
 
 export const githubIdentity = {
+  describeWithheldProjectConnection(): string {
+    return (
+      "this card has no owner and nobody who still has a user gave it an order, so it cannot push or open a PR with the project's GitHub account " +
+      "while a member can work on it: an owner of this vibehub takes the card by giving it an order"
+    );
+  },
+
   describeMissingOwnConnection(username: string): string {
     return (
       `${username} has no GitHub account of their own linked on vibehub, so their cards cannot push or open a PR: ` +

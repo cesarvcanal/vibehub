@@ -4,6 +4,7 @@ import {
   cardRegistry, getCard, getCardWithProject, getProject, listCards, assertBranchName, listGithubConnections, recordCardPr, markCardPrMerged, type Card, type Project,
 } from "../board/registry.js";
 import { cardWorkPaths, cardBranch, provisionMissingWorktree } from "../board/workspace.js";
+import type { PublicUser } from "../../auth/users.js";
 import { tokenFor } from "../github/client.js";
 import { githubIdentity, resolveIdentity } from "../github/identity.js";
 import { identityPersonService } from "../github/identityPerson.service.js";
@@ -349,13 +350,16 @@ export async function cardConnectionToken(card: Card, project: Project): Promise
   return await tokenFor(await cardConnectionId(card, project));
 }
 
-export async function cardConnectionId(card: Card, project: Project): Promise<string | undefined> {
+export async function cardConnectionId(card: Card, project: Project, actingUser?: PublicUser | null): Promise<string | undefined> {
   const [person, settings, connections] = await Promise.all([
-    identityPersonService.readCardIdentityPerson(card),
+    identityPersonService.readCardIdentityPerson(card, actingUser),
     getSettings(),
     listGithubConnections(),
   ]);
-  const identity = resolveIdentity({ actor: person.git, actorRole: person.user?.role, project, settings, connections });
+  const identity = resolveIdentity({
+    actor: person.git, actorRole: person.user?.role, project, settings, connections, projectConnectionWithheld: person.projectConnectionWithheld,
+  });
+  if (person.projectConnectionWithheld && identity.ownConnectionRequired) throw new Error(githubIdentity.describeWithheldProjectConnection());
   if (person.user && identity.ownConnectionRequired) throw new Error(githubIdentity.describeMissingOwnConnection(person.user.username));
   return identity.connectionId;
 }
