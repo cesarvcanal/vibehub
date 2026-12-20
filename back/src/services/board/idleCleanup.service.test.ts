@@ -121,7 +121,7 @@ describe("idleCleanupService.cleanIdleCards", () => {
     expect(String(board.runScript.mock.calls[0]![0])).toContain(
       `clean_idle_card '${card.id}' '/work/acme--erp-aux-worktrees/${card.worktreeSlug}' '/tmp/vibehub/${card.id}'`,
     );
-    expect(summary).toEqual({ idleCards: 1, cleanedCards: 1, cardsInUse: 0, dependenciesRemoved: 1, freedBytes: 2048 * 1024 });
+    expect(summary).toEqual({ idleCards: 1, cleanedCards: 1, cardsInUse: 0, noticeFailures: 0, dependenciesRemoved: 1, freedBytes: 2048 * 1024 });
     expect((await board.registry.getCard(card.id))!.idleCleanup).toBe("dependencies_removed");
     expect(infoSpy.mock.calls.map((call) => call[0])).toContainEqual(
       expect.objectContaining({ audit: true, action: "card.idle_cleanup", cleanedCards: 1, freedBytes: 2048 * 1024 }),
@@ -137,6 +137,22 @@ describe("idleCleanupService.cleanIdleCards", () => {
 
     expect(board.runScript).not.toHaveBeenCalled();
     expect(summary).toMatchObject({ idleCards: 0, cleanedCards: 0 });
+  });
+
+  it("card cujo aviso não pôde ser gravado fica sem marca, entra na passada seguinte e aparece no resumo", async () => {
+    const board = await createBoard((script) =>
+      Promise.resolve(`VIBEHUB_IDLE_CLEANUP_RESULT\t${script.match(/clean_idle_card '([^']+)'/)![1]}\tnotice_failed\t0\t512`),
+    );
+    const card = await board.createHibernatedCard("Disco cheio na hora do aviso");
+    board.runScript.mockClear();
+    const now = inDays(board.IDLE_CLEANUP_DAYS + 1);
+
+    const summary = await board.idleCleanupService.cleanIdleCards(now);
+    await board.idleCleanupService.cleanIdleCards(now);
+
+    expect(summary).toMatchObject({ cleanedCards: 0, cardsInUse: 0, noticeFailures: 1, dependenciesRemoved: 0, freedBytes: 512 * 1024 });
+    expect((await board.registry.getCard(card.id))!.idleCleanup).toBeUndefined();
+    expect(board.runScript).toHaveBeenCalledTimes(2);
   });
 
   it("card que o runner diz estar em uso fica sem marca e entra de novo na passada seguinte", async () => {
@@ -284,7 +300,7 @@ describe("idleCleanupService.startIdleCleanup", () => {
     });
     const pendingPasses: Array<() => void> = [];
     const cleanSpy = vi.spyOn(board.idleCleanupService, "cleanIdleCards").mockImplementation(
-      () => new Promise((done) => pendingPasses.push(() => done({ idleCards: 0, cleanedCards: 0, cardsInUse: 0, dependenciesRemoved: 0, freedBytes: 0 }))),
+      () => new Promise((done) => pendingPasses.push(() => done({ idleCards: 0, cleanedCards: 0, cardsInUse: 0, noticeFailures: 0, dependenciesRemoved: 0, freedBytes: 0 }))),
     );
     const stop = board.idleCleanupService.startIdleCleanup(1000);
     onTestFinished(stop);
@@ -310,7 +326,7 @@ describe("idleCleanupService.startIdleCleanup", () => {
     ];
     const cleanSpy = vi.spyOn(board.idleCleanupService, "cleanIdleCards").mockImplementation(() =>
       outcomes[cleanSpy.mock.calls.length - 1] === "ok"
-        ? Promise.resolve({ idleCards: 0, cleanedCards: 0, cardsInUse: 0, dependenciesRemoved: 0, freedBytes: 0 })
+        ? Promise.resolve({ idleCards: 0, cleanedCards: 0, cardsInUse: 0, noticeFailures: 0, dependenciesRemoved: 0, freedBytes: 0 })
         : Promise.reject(new Error("runner down")),
     );
     const errorSpy = vi.spyOn(board.logger, "error").mockImplementation(() => undefined);

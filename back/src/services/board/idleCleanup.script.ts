@@ -8,7 +8,7 @@ export const IDLE_CLEANUP_TIMEOUT_MS = 10 * 60_000;
 
 const SCRIPT_DELIMITER = "VIBEHUB_IDLE_CLEANUP";
 const RESULT_MARKER = "VIBEHUB_IDLE_CLEANUP_RESULT";
-const OUTCOMES = ["cleaned", "in_use"] as const;
+const OUTCOMES = ["cleaned", "in_use", "notice_failed"] as const;
 
 export interface IdleCleanupTarget {
   cardId: string;
@@ -31,29 +31,36 @@ const NOTICE_DELIMITER = "VIBEHUB_IDLE_CLEANUP_NOTICE";
 const CLEAN_IDLE_CARD_FUNCTION = [
   "CLEANED_CARDS=0",
   "save_dependencies_notice() {",
-  `  local BRAIN_FILE="$1/${PROJECT_BRAIN_FILE}"`,
+  `  local BRAIN_FILE="$1/${PROJECT_BRAIN_FILE}" DRAFT_FILE="$1/${PROJECT_BRAIN_FILE}.idle-cleanup"`,
   '  grep -qxF -- "$DEPENDENCIES_NOTICE_HEADING" "$BRAIN_FILE" 2>/dev/null && return 0',
-  `  { printf '%s\\n\\n' "$DEPENDENCIES_NOTICE"; cat "$BRAIN_FILE" 2>/dev/null || true; } > "$BRAIN_FILE.idle-cleanup" && mv -f "$BRAIN_FILE.idle-cleanup" "$BRAIN_FILE"`,
+  `  { printf '%s\\n\\n' "$DEPENDENCIES_NOTICE" > "$DRAFT_FILE"; } 2>/dev/null || { rm -f -- "$DRAFT_FILE" 2>/dev/null; return 1; }`,
+  '  if [ -e "$BRAIN_FILE" ] && ! cat -- "$BRAIN_FILE" >> "$DRAFT_FILE" 2>/dev/null; then rm -f -- "$DRAFT_FILE" 2>/dev/null; return 1; fi',
+  '  mv -f -- "$DRAFT_FILE" "$BRAIN_FILE" 2>/dev/null && return 0',
+  '  rm -f -- "$DRAFT_FILE"',
+  "  return 1",
   "}",
   "clean_idle_card() {",
-  '  local CARD_ID="$1" CARD_CWD="$2" CARD_TMP="$3" CARD_PROCESS_IDS="$4" FREED_KB=0 DEPENDENCIES_REMOVED=0 DEPENDENCY_DIR ENTRY_KB',
+  '  local CARD_ID="$1" CARD_CWD="$2" CARD_TMP="$3" CARD_PROCESS_IDS="$4" FREED_KB=0 DEPENDENCIES_REMOVED=0 NOTICE_FAILED=0 DEPENDENCY_DIR ENTRY_KB',
   '  if [ -n "$CARD_PROCESS_IDS" ]; then',
   `    printf '${RESULT_MARKER}\\t%s\\tin_use\\t0\\t0\\n' "$CARD_ID"; return 0`,
-  "  fi",
-  '  if [ -d "$CARD_CWD" ]; then',
-  "    while IFS= read -r -d '' DEPENDENCY_DIR; do",
-  '      git -C "$(dirname -- "$DEPENDENCY_DIR")" check-ignore -q -- "$DEPENDENCY_DIR" 2>/dev/null || continue',
-  '      ENTRY_KB=$(du -sxk -- "$DEPENDENCY_DIR" 2>/dev/null | cut -f1)',
-  '      [ "$DEPENDENCIES_REMOVED" = 1 ] || save_dependencies_notice "$CARD_CWD"',
-  "      DEPENDENCIES_REMOVED=1",
-  '      rm -rf -- "$DEPENDENCY_DIR" 2>/dev/null || continue',
-  "      FREED_KB=$((FREED_KB + ${ENTRY_KB:-0}))",
-  '    done < <(find "$CARD_CWD" -xdev -name .git -prune -o -type d -name node_modules -prune -print0 2>/dev/null)',
   "  fi",
   '  if [ -d "$CARD_TMP" ]; then',
   '    ENTRY_KB=$(du -sxk -- "$CARD_TMP" 2>/dev/null | cut -f1)',
   '    find "$CARD_TMP" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} + 2>/dev/null || true',
   "    FREED_KB=$((FREED_KB + ${ENTRY_KB:-0}))",
+  "  fi",
+  '  if [ -d "$CARD_CWD" ]; then',
+  "    while IFS= read -r -d '' DEPENDENCY_DIR; do",
+  '      git -C "$(dirname -- "$DEPENDENCY_DIR")" check-ignore -q -- "$DEPENDENCY_DIR" 2>/dev/null || continue',
+  '      if [ "$DEPENDENCIES_REMOVED" = 0 ] && ! save_dependencies_notice "$CARD_CWD"; then NOTICE_FAILED=1; break; fi',
+  '      ENTRY_KB=$(du -sxk -- "$DEPENDENCY_DIR" 2>/dev/null | cut -f1)',
+  "      DEPENDENCIES_REMOVED=1",
+  '      rm -rf -- "$DEPENDENCY_DIR" 2>/dev/null || continue',
+  "      FREED_KB=$((FREED_KB + ${ENTRY_KB:-0}))",
+  '    done < <(find "$CARD_CWD" -xdev -name .git -prune -o -type d -name node_modules -prune -print0 2>/dev/null)',
+  "  fi",
+  '  if [ "$NOTICE_FAILED" = 1 ]; then',
+  `    printf '${RESULT_MARKER}\\t%s\\tnotice_failed\\t0\\t%s\\n' "$CARD_ID" "$FREED_KB"; return 0`,
   "  fi",
   "  CLEANED_CARDS=$((CLEANED_CARDS + 1))",
   `  printf '${RESULT_MARKER}\\t%s\\tcleaned\\t%s\\t%s\\n' "$CARD_ID" "$DEPENDENCIES_REMOVED" "$FREED_KB"`,

@@ -18,6 +18,7 @@ export interface IdleCleanupSummary {
   idleCards: number;
   cleanedCards: number;
   cardsInUse: number;
+  noticeFailures: number;
   dependenciesRemoved: number;
   freedBytes: number;
 }
@@ -51,7 +52,7 @@ export const idleCleanupService = {
       return [{ cardId: card.id, cwd: cardWorkPaths(project, card).cwd, interruptedBefore: card.idleCleanup === "running" }];
     });
     if (targets.length === 0) {
-      return { idleCards: idleCards.length, cleanedCards: 0, cardsInUse: 0, dependenciesRemoved: 0, freedBytes: 0 };
+      return { idleCards: idleCards.length, cleanedCards: 0, cardsInUse: 0, noticeFailures: 0, dependenciesRemoved: 0, freedBytes: 0 };
     }
     await cardRegistry.saveIdleCleanupStates(targets.map((target) => ({ cardId: target.cardId, state: "running" })));
     const { stdout } = await hostExecutor().runScript(
@@ -71,9 +72,10 @@ export const idleCleanupService = {
     const summary: IdleCleanupSummary = {
       idleCards: idleCards.length,
       cleanedCards: cleaned.length,
-      cardsInUse: results.length - cleaned.length,
+      cardsInUse: results.filter((result) => result.outcome === "in_use").length,
+      noticeFailures: results.filter((result) => result.outcome === "notice_failed").length,
       dependenciesRemoved: statesAfterPass.filter((after) => after.state === "dependencies_removed").length,
-      freedBytes: cleaned.reduce((total, result) => total + result.freedBytes, 0),
+      freedBytes: results.reduce((total, result) => total + result.freedBytes, 0),
     };
     logger.info(
       { audit: true, action: "card.idle_cleanup", idleDays: IDLE_CLEANUP_DAYS, ...summary },

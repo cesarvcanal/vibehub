@@ -141,6 +141,38 @@ describe.runIf(process.platform === "linux")("limpeza do card parado, executada 
     expect(existsSync(join(card.cwd, PROJECT_BRAIN_FILE))).toBe(false);
   });
 
+  it.each([
+    { label: "o rascunho do aviso não pôde ser criado", blockedName: `${PROJECT_BRAIN_FILE}.idle-cleanup` },
+    { label: "as instruções atuais não puderam ser lidas", blockedName: PROJECT_BRAIN_FILE },
+  ])("quando $label, as dependências ficam, nada sobra na worktree e o card volta como aviso não gravado", async ({ blockedName }) => {
+    const card = await createIdleCard();
+    await writeFileIn(join(card.cwd, "node_modules", "left-pad"), "index.js", "x");
+    await writeFileIn(card.tmpDir, "jest.log", "z".repeat(8192));
+    await mkdir(join(card.cwd, blockedName));
+    const filesBefore = card.sh("ls -A");
+
+    const [result] = await runCleanup([card]);
+
+    expect(existsSync(join(card.cwd, "node_modules", "left-pad", "index.js"))).toBe(true);
+    expect(card.sh("ls -A")).toBe(filesBefore);
+    expect(existsSync(join(card.tmpDir, "jest.log"))).toBe(false);
+    expect(result).toMatchObject({ outcome: "notice_failed", dependenciesRemoved: false });
+    expect(result!.freedBytes).toBeGreaterThanOrEqual(8192);
+  });
+
+  it("card com o aviso não gravado não gasta vaga do teto: o vizinho é limpo na mesma passada", async () => {
+    const blockedCard = await createIdleCard();
+    const idleCard = await createIdleCard();
+    await writeFileIn(join(blockedCard.cwd, "node_modules", "a"), "index.js", "x");
+    await writeFileIn(join(idleCard.cwd, "node_modules", "a"), "index.js", "x");
+    await mkdir(join(blockedCard.cwd, `${PROJECT_BRAIN_FILE}.idle-cleanup`));
+
+    const results = await runCleanup([blockedCard, idleCard], 1);
+
+    expect(results.map((result) => result.outcome)).toEqual(["notice_failed", "cleaned"]);
+    expect(existsSync(join(idleCard.cwd, "node_modules"))).toBe(false);
+  });
+
   it("instruções que já trazem o aviso não ganham um segundo", async () => {
     const card = await createIdleCard();
     await writeFileIn(join(card.cwd, "node_modules", "left-pad"), "index.js", "x");
@@ -284,10 +316,12 @@ describe("parseIdleCleanup", () => {
       "ruído do shell",
       "VIBEHUB_IDLE_CLEANUP_RESULT\tcard-0001-aaaa\tcleaned\t1\t2048",
       "VIBEHUB_IDLE_CLEANUP_RESULT\tcard-0002-bbbb\tin_use\t0\t0",
+      "VIBEHUB_IDLE_CLEANUP_RESULT\tcard-0003-cccc\tnotice_failed\t0\t16",
     ].join("\n");
     expect(parseIdleCleanup(stdout)).toEqual([
       { cardId: "card-0001-aaaa", outcome: "cleaned", dependenciesRemoved: true, freedBytes: 2048 * 1024 },
       { cardId: "card-0002-bbbb", outcome: "in_use", dependenciesRemoved: false, freedBytes: 0 },
+      { cardId: "card-0003-cccc", outcome: "notice_failed", dependenciesRemoved: false, freedBytes: 16 * 1024 },
     ]);
   });
 
