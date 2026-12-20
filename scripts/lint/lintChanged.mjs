@@ -27,6 +27,7 @@ const APPROVED_BOARD_FILES = [
   "front/src/features/board/components/ProjectSidebar.component.test.tsx",
   "front/src/features/board/components/ProjectSidebar.component.tsx",
   "front/src/features/board/hooks/useConversationActions.hook.ts",
+  "front/src/features/board/hooks/useHideDoneConversations.hook.ts",
   "front/src/features/board/rules/conversation.rule.test.ts",
   "front/src/features/board/rules/conversation.rule.ts",
 ];

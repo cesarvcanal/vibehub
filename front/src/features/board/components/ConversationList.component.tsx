@@ -11,6 +11,7 @@ import { CardAccountDialog } from "@/features/board/components/CardAccountDialog
 import { ConversationRow, type ConversationRowActions } from "@/features/board/components/ConversationRow.component";
 import { ShareDialog } from "@/features/board/components/ShareDialog";
 import { useConversationActions } from "@/features/board/hooks/useConversationActions.hook";
+import { useHideDoneConversations } from "@/features/board/hooks/useHideDoneConversations.hook";
 import { conversationRule } from "@/features/board/rules/conversation.rule";
 import { useT } from "@/i18n";
 
@@ -46,7 +47,7 @@ export function ConversationList({
   const featuresQuery = useQuery({ queryKey: FEATURES_KEY, queryFn: boardApi.features, staleTime: FEATURES_STALE_MS });
 
   const [search, setSearch] = React.useState("");
-  const [hideDone, setHideDone] = React.useState(false);
+  const [hideDone, setHideDone] = useHideDoneConversations();
   const [renamingCardId, setRenamingCardId] = React.useState<string | null>(null);
   const [titleDraft, setTitleDraft] = React.useState("");
   const [sharedCard, setSharedCard] = React.useState<BoardCard | null>(null);

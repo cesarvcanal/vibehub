@@ -529,6 +529,58 @@ describe("ConversationList — a conta Claude do card", () => {
   });
 });
 
+describe("ConversationList — o filtro de concluídas entre recargas", () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    localStorage.clear();
+  });
+
+  it("a escolha de ocultar concluídas volta ligada depois de recarregar", async () => {
+    const user = userEvent.setup();
+    const firstVisit = renderProjectSidebarWithMockedApi(createConversations(Date.now()));
+    await screen.findByRole("link", { name: "entregue ontem" });
+    await user.click(screen.getByRole("switch", { name: "Hide finished" }));
+    expect(screen.queryByRole("link", { name: "entregue ontem" })).not.toBeInTheDocument();
+    firstVisit.unmount();
+
+    renderProjectSidebarWithMockedApi(createConversations(Date.now()));
+    await screen.findByRole("link", { name: "rodando os testes" });
+    await waitFor(() => expect(screen.getByRole("switch", { name: "Hide finished" })).toBeChecked());
+    expect(screen.queryByRole("link", { name: "entregue ontem" })).not.toBeInTheDocument();
+  });
+
+  it("desligar o filtro também fica guardado", async () => {
+    const user = userEvent.setup();
+    const firstVisit = renderProjectSidebarWithMockedApi(createConversations(Date.now()));
+    await screen.findByRole("link", { name: "entregue ontem" });
+    await user.click(screen.getByRole("switch", { name: "Hide finished" }));
+    await user.click(screen.getByRole("switch", { name: "Hide finished" }));
+    firstVisit.unmount();
+
+    renderProjectSidebarWithMockedApi(createConversations(Date.now()));
+    expect(await screen.findByRole("link", { name: "entregue ontem" })).toBeInTheDocument();
+    expect(screen.getByRole("switch", { name: "Hide finished" })).not.toBeChecked();
+  });
+
+  it("a escolha é de cada usuário: outra pessoa no mesmo navegador começa vendo as concluídas", async () => {
+    const user = userEvent.setup();
+    const firstVisit = renderProjectSidebarWithMockedApi(createConversations(Date.now()), { userId: "u1" });
+    await screen.findByRole("link", { name: "entregue ontem" });
+    await user.click(screen.getByRole("switch", { name: "Hide finished" }));
+    firstVisit.unmount();
+
+    renderProjectSidebarWithMockedApi(createConversations(Date.now()), { userId: "u2" });
+    expect(await screen.findByRole("link", { name: "entregue ontem" })).toBeInTheDocument();
+    expect(screen.getByRole("switch", { name: "Hide finished" })).not.toBeChecked();
+  });
+
+  it("um valor estragado no navegador não quebra a lista: o filtro começa desligado", async () => {
+    localStorage.setItem("vibehub.conversations.hideDone.u1", "{não é json");
+    renderProjectSidebarWithMockedApi(createConversations(Date.now()));
+    expect(await screen.findByRole("link", { name: "entregue ontem" })).toBeInTheDocument();
+  });
+});
+
 describe("ConversationList — em português", () => {
   beforeEach(() => {
     vi.resetAllMocks();

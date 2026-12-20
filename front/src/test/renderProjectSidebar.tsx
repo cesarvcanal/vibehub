@@ -14,15 +14,16 @@ interface SidebarScenario {
   selectedProjectId?: string | null;
   selectedCardId?: string | null;
   role?: "owner" | "member";
+  userId?: string;
   doneRetentionDays?: number;
   props?: Partial<SidebarProps>;
 }
 
-export function mockSidebarApi(cards: BoardCard[] | Error, scenario: Pick<SidebarScenario, "role" | "doneRetentionDays"> = {}): void {
+export function mockSidebarApi(cards: BoardCard[] | Error, scenario: Pick<SidebarScenario, "role" | "userId" | "doneRetentionDays"> = {}): void {
   const serveCards = (servedCards: BoardCard[]) => (cards instanceof Error ? Promise.reject(cards) : Promise.resolve({ cards: servedCards }));
   vi.mocked(get).mockImplementation((url: string) => {
     if (url === "/setup/state") return Promise.resolve(setupState());
-    if (url === "/auth/me") return Promise.resolve({ user: { id: "u1", username: "sam", role: scenario.role ?? "owner" } });
+    if (url === "/auth/me") return Promise.resolve({ user: { id: scenario.userId ?? "u1", username: "sam", role: scenario.role ?? "owner" } });
     if (url === "/features") return Promise.resolve({ doneRetentionDays: scenario.doneRetentionDays ?? 0 });
     if (url === "/cards") return serveCards(cards instanceof Error ? [] : cards);
     const projectCards = /^\/projects\/([^/]+)\/cards$/.exec(url);
