@@ -58,7 +58,7 @@ const ANALYSIS_ROUND: WorkStepView[] = [
   analysis({ endedAt: minute(9) + 2_000, actions: 63, summary: "5 achados, 3 corrigidos na hora" }),
   analysis({ id: "a-fixes", kind: "fixes", startedAt: minute(10), endedAt: minute(18) + 15_000, actions: 44, summary: "3 commits com teste vermelho antes do verde" }),
   analysis({ id: "a-simplify", kind: "simplify", startedAt: minute(19), endedAt: minute(19) + 48_000, actions: 6 }),
-  analysis({ id: "a-recheck", kind: "recheck", startedAt: minute(20), status: "interrupted", actions: 12 }),
+  analysis({ id: "a-recheck", kind: "recheck", startedAt: minute(20), status: "interrupted", actions: 12, summary: "Reconferi 2 dos 3 commits" }),
 ];
 
 const LONG_SUMMARY: WorkStepView[] = [
@@ -86,5 +86,5 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const RevisaoDuasRodadas: Story = { name: "Revisão: rodada 2 em andamento (Correções sem linha do tempo)" };
-export const Analise: Story = { name: "Análise: reconferência interrompida", args: { steps: ANALYSIS_ROUND, sides: undefined } };
+export const Analise: Story = { name: "Análise: reconferência interrompida com frase", args: { steps: ANALYSIS_ROUND, sides: undefined } };
 export const FraseLonga: Story = { name: "Frase longa quebra a linha", args: { steps: LONG_SUMMARY } };
