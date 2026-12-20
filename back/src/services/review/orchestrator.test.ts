@@ -408,7 +408,7 @@ describe("iniciar a revisão", () => {
     const { author } = await seed(o);
 
     const review = await o.orch.startReview({
-      cardId: author.id, prNumber: 7, reviewerUserId: "u-revisor", authorUserId: "u-autor", mergerUserId: "u-merger", by: "u-autor",
+      cardId: author.id, prNumber: 7, reviewerUserId: "u-revisor", authorUserId: "u-autor", mergerUserId: "u-merger", requesterUserId: "u-autor", by: "u-autor",
     });
 
     expect((await o.registry.getCard(review.reviewerCardId))?.ownerUserId).toBe("u-revisor");
@@ -466,7 +466,7 @@ describe("PR anexado: a correção roda no card da branch do PR, ou num card de 
   const ATTACHED = {
     number: 599, url: "https://github.com/acme/widgets/pull/599", base: "dev", branch: "feat/aviso", author: "albert-gh", title: "Aviso não saiu",
   };
-  const ROLES = { prNumber: 599, reviewerUserId: "u-revisor", authorUserId: "u-autor", mergerUserId: "u-merger", by: "u-merger" };
+  const ROLES = { prNumber: 599, reviewerUserId: "u-revisor", authorUserId: "u-autor", mergerUserId: "u-merger", requesterUserId: "u-merger", by: "u-merger" };
 
   async function seedHub(o: Loaded) {
     const project = await o.registry.createProject({

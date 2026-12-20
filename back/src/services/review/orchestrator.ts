@@ -829,6 +829,7 @@ export async function startReview(input: {
   mergerUserId: string;
   /** What whoever merges already ordered for the end (`Review.mergeAuthorized`, `Review.concludeWhenMerged`). */
   orders?: ReviewOrders;
+  requesterUserId: string;
   by: string;
 }): Promise<Review> {
   const review = await serialStart(async () => {
@@ -861,6 +862,13 @@ export async function startReview(input: {
     if (pr.attached) {
       const working = await cardOnBranch(card.projectId, pr.branch);
       if (working) {
+        const requester = (await findUser(input.requesterUserId)) ?? null;
+        if (working.id !== card.id && (await cardLevel(requester, working.id)) !== "work") {
+          throw new Error(
+            `branch_em_outro_card: a branch do PR #${pr.number} já é trabalhada por um card que você não alcança para trabalhar; ` +
+              "peça a revisão a quem trabalha nela",
+          );
+        }
         authorCard = working;
       } else {
         const authorAccount = await linkedAccountSlug(input.authorUserId);

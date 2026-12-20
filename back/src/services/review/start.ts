@@ -79,6 +79,7 @@ export async function startReviewChecked(input: {
   return await startReview({
     cardId: card.id, prNumber, ...required, ...(roles.coauthorUserId ? { coauthorUserId: roles.coauthorUserId } : {}),
     ...(input.orders ? { orders: input.orders } : {}),
+    requesterUserId: requester.id,
     by: requester.username,
   });
 }

@@ -697,6 +697,66 @@ describe("o card do revisor é do revisor", () => {
   });
 });
 
+describe("PR anexado cuja branch é trabalhada pelo card de outra pessoa", () => {
+  const BRANCH = "feat/pr-599";
+  const ATTACHED_PR = { number: 599, url: "https://github.com/acme/widgets/pull/599", base: "dev", branch: BRANCH, author: "outro-gh", title: "PR 599" };
+
+  async function attachedToBranchOfAnotherCard() {
+    const w = await world();
+    const reg = await registry();
+    const branchCard = await reg.createCard({ projectId: w.projectId, title: "de outra pessoa" }, { branch: BRANCH }, { ownerUserId: w.outro.id });
+    await reg.attachCardPrs(w.cardId, [ATTACHED_PR]);
+    return { w, reg, branchCard };
+  }
+
+  it("quem não alcança esse card não consegue a revisão, e ninguém ganha acesso a ele", async () => {
+    const { w, reg, branchCard } = await attachedToBranchOfAnotherCard();
+    const cardsBefore = (await reg.listCards(w.projectId)).length;
+
+    const res = await startReview(w, w.autor, { prNumber: 599 });
+
+    expect(res.statusCode).toBe(400);
+    expect(res.json().error).toMatch(/^branch_em_outro_card/);
+    expect(res.json().error).not.toContain(branchCard.id);
+    expect(res.json().error).not.toContain(branchCard.title);
+    expect(await reg.sharesForTarget("card", branchCard.id)).toEqual([]);
+    expect((await reg.listCards(w.projectId)).length).toBe(cardsBefore);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("quem só lê esse card também não consegue a revisão", async () => {
+    const { w, reg, branchCard } = await attachedToBranchOfAnotherCard();
+    await reg.shareWith({ kind: "card", targetId: branchCard.id, userId: w.autor.id, level: "view" });
+
+    const res = await startReview(w, w.autor, { prNumber: 599 });
+
+    expect(res.statusCode).toBe(400);
+    expect(await reg.sharesForTarget("card", branchCard.id)).toEqual([expect.objectContaining({ userId: w.autor.id, level: "view" })]);
+  });
+
+  it("quem trabalha nesse card consegue a revisão, e quem mergeia ganha o card para trabalhar", async () => {
+    const { w, reg, branchCard } = await attachedToBranchOfAnotherCard();
+    await reg.shareWith({ kind: "card", targetId: branchCard.id, userId: w.autor.id, level: "work" });
+
+    const res = await startReview(w, w.autor, { prNumber: 599 });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json().review.cardId).toBe(branchCard.id);
+    expect((await reg.sharesForTarget("card", branchCard.id)).map((share) => [share.userId, share.level]).sort()).toEqual(
+      [[w.autor.id, "work"], [w.merger.id, "work"]].sort(),
+    );
+  });
+
+  it("o dono da instalação consegue a revisão mesmo sem compartilhamento", async () => {
+    const { w, branchCard } = await attachedToBranchOfAnotherCard();
+
+    const res = await startReview(w, w.owner, { prNumber: 599 });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json().review.cardId).toBe(branchCard.id);
+  });
+});
+
 describe("GET da revisão: quem está trabalhando agora", () => {
   it("diz se a IA do autor e a do revisor estão num turno, pelo status de cada card", async () => {
     const w = await world();
