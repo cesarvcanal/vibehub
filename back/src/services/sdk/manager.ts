@@ -407,6 +407,14 @@ export function hasDriverSession(cardId: string): boolean {
 }
 
 export const sdkManager = {
+  markCardsViewed(cardIds: string[]): void {
+    const viewedAt = Date.now();
+    for (const cardId of cardIds) {
+      const session = liveDriverSession(cardId);
+      if (session) session.fleetViewedAt = viewedAt;
+    }
+  },
+
   readRunningCommandAgent(cardId: string): RunningCommandAgentEvent | undefined {
     return liveDriverSession(cardId)?.runningCommandAgent;
   },
@@ -1121,7 +1129,7 @@ function startFollowingCommandAgent(session: DriverSession, agent: RunningComman
       if (!sessionId) throw new Error("command agent started before the session id");
       return await readAgentProgress(transcriptDir, sessionId, agent.agentId, offset);
     },
-    watchers: () => session.sockets.size + (Date.now() - (workStepTracker.lastViewedAt(session.cardId) ?? 0) < FLEET_VIEWER_TTL_MS ? 1 : 0),
+    watchers: () => countWatchers(session),
     publish: (progress) => {
       if (session.runningCommandAgent?.agentId !== agent.agentId) return;
       session.runningCommandAgent = { ...agent, ...progress };
@@ -1135,15 +1143,20 @@ function startWorkflowWatch(session: DriverSession): void {
   watchCardWorkflows(session.cardId, {
     label: session.label,
     dirs: () => workflowDirs(session),
-    watchers: () => session.sockets.size + (Date.now() - (session.fleetViewedAt ?? 0) < FLEET_VIEWER_TTL_MS ? 1 : 0),
+    watchers: () => countWatchers(session),
     publish: (run) => broadcast(session, { type: "workflow_progress", ...run }),
   });
+}
+
+function countWatchers(session: DriverSession): number {
+  const viewedRecently = Date.now() - (session.fleetViewedAt ?? 0) < FLEET_VIEWER_TTL_MS;
+  return session.sockets.size + (viewedRecently ? 1 : 0);
 }
 
 export function watchCardFleet(cardId: string): WorkflowRun[] {
   const session = sessions.get(cardId);
   if (!session || session.closed) return [];
-  session.fleetViewedAt = Date.now();
+  sdkManager.markCardsViewed([cardId]);
   return lastWorkflowRuns(cardId);
 }
 

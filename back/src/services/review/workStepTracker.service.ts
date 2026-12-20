@@ -43,7 +43,6 @@ const OBSERVED_EVENT_TYPES = new Set(["command_agent", "tool_use", "agent_task",
 const liveSteps = new Map<string, TrackedStep>();
 const authorFixingRounds = new Map<string, CardFlow>();
 const cardQueues = new Map<string, Promise<unknown>>();
-const viewedAt = new Map<string, number>();
 const codeReviewHelpers = new Map<string, { agentId: string; stepId: string }>();
 
 export const workStepTracker = {
@@ -92,15 +91,6 @@ export const workStepTracker = {
     const tracked = liveSteps.get(cardId);
     if (!tracked) return undefined;
     return { stepId: tracked.stepId, actions: tracked.actions, ...(tracked.currentTool ? { currentTool: tracked.currentTool } : {}) };
-  },
-
-  markViewed(cardIds: string[]): void {
-    const now = Date.now();
-    for (const cardId of cardIds) viewedAt.set(cardId, now);
-  },
-
-  lastViewedAt(cardId: string): number | undefined {
-    return viewedAt.get(cardId);
   },
 
   async applyEvent(cardId: string, event: ObservedEvent, observedAt: number): Promise<void> {

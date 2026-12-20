@@ -10,7 +10,7 @@ import {
 import { reachingCard, startReviewChecked } from "../services/review/start.js";
 import { mergeReviewedPr } from "../services/review/merge.js";
 import { isBusy } from "../services/maestro/maestro.js";
-import { readCardAgentFeed, watchCardFleet } from "../services/sdk/manager.js";
+import { readCardAgentFeed, sdkManager, watchCardFleet } from "../services/sdk/manager.js";
 import { activeReviewFor, getReview, listReviewsFollowedBy, listReviewsForCards, newest } from "../services/review/store.js";
 import { canMergeReview, fleetRunForReaders, isReviewClosed, type Review } from "../services/review/model.js";
 import {
@@ -28,7 +28,6 @@ import {
 } from "../services/review/analysisModel.js";
 import { workStepStore } from "../services/review/workStep.store.js";
 import { workStepRead } from "../services/review/workStepRead.service.js";
-import { workStepTracker } from "../services/review/workStepTracker.service.js";
 import { sendError, type ErrorStatusRule } from "./httpError.js";
 
 /**
@@ -139,7 +138,7 @@ export async function reviewRoutes(app: FastifyInstance): Promise<void> {
     const reviewerRoundOpen = (review.phase === "reviewing" || review.phase === "impasse") && review.lastSubmitRound !== review.round;
     const fleet = reviewerRoundOpen ? watchCardFleet(review.reviewerCardId).map(fleetRunForReaders) : [];
     const steps = workStepRead.listView(await workStepStore.listForReview(review.id));
-    workStepTracker.markViewed([review.cardId, review.reviewerCardId]);
+    sdkManager.markCardsViewed([review.cardId, review.reviewerCardId]);
     return await reply.send({ review, working: await sidesWorking(review), merging, fleet, steps });
   });
 
@@ -184,7 +183,7 @@ export async function reviewRoutes(app: FastifyInstance): Promise<void> {
     await syncAnalysisWithGithub(req.params.id);
     const analysis = await getAnalysis(req.params.id);
     const steps = workStepRead.listView(await workStepStore.listForAnalysis(req.params.id));
-    workStepTracker.markViewed([req.params.id]);
+    sdkManager.markCardsViewed([req.params.id]);
     if (!analysis) return await reply.send({ analysis: null, steps });
     const health = Object.fromEntries(expectedDimensions(analysis).map((dimension) => [dimension, dimensionHealth(analysis, dimension)]));
     const card = await registry.getCard(req.params.id);

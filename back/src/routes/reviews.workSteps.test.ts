@@ -203,10 +203,10 @@ describe("GET /api/cards/:id/review leva as etapas", () => {
 
   it("a leitura do painel marca os cards da revisão como vistos", async () => {
     const world = await createWorld();
+    const { sdkManager } = await import("../services/sdk/manager.js");
+    const markCardsViewed = vi.spyOn(sdkManager, "markCardsViewed");
     await world.read(world.owner, `/api/cards/${world.authorCardId}/review`);
-    const { workStepTracker } = await import("../services/review/workStepTracker.service.js");
-    expect(workStepTracker.lastViewedAt(world.authorCardId)).toEqual(expect.any(Number));
-    expect(workStepTracker.lastViewedAt(world.reviewerCardId)).toEqual(expect.any(Number));
+    expect(markCardsViewed).toHaveBeenCalledWith([world.authorCardId, world.reviewerCardId]);
   });
 });
 
@@ -221,9 +221,10 @@ describe("GET /api/cards/:id/analysis leva as etapas", () => {
 
   it("a leitura do painel marca o card da análise como visto", async () => {
     const world = await createWorld();
+    const { sdkManager } = await import("../services/sdk/manager.js");
+    const markCardsViewed = vi.spyOn(sdkManager, "markCardsViewed");
     await world.read(world.owner, `/api/cards/${world.analysisCardId}/analysis`);
-    const { workStepTracker } = await import("../services/review/workStepTracker.service.js");
-    expect(workStepTracker.lastViewedAt(world.analysisCardId)).toEqual(expect.any(Number));
+    expect(markCardsViewed).toHaveBeenCalledWith([world.analysisCardId]);
   });
 });
 

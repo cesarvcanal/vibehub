@@ -272,13 +272,4 @@ describe("workStepTracker", () => {
     expect(existsSync(join(world.dataDir, "workSteps.json"))).toBe(false);
     expect(world.workStepTracker.liveStep(card.id)).toBeUndefined();
   });
-
-  it("painel lido marca o card como visto agora", async () => {
-    const world = await loadWorld();
-    vi.useFakeTimers({ now: 5_000 });
-    onTestFinished(() => { vi.useRealTimers(); });
-    world.workStepTracker.markViewed(["card-a", "card-b"]);
-    expect(world.workStepTracker.lastViewedAt("card-b")).toBe(5_000);
-    expect(world.workStepTracker.lastViewedAt("card-c")).toBeUndefined();
-  });
 });
