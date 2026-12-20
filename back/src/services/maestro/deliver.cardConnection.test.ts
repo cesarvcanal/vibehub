@@ -1,0 +1,71 @@
+import { describe, it, expect, onTestFinished, vi } from "vitest";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+async function loadInstall() {
+  const dataDir = mkdtempSync(join(tmpdir(), "vibehub-card-connection-"));
+  onTestFinished(() => rmSync(dataDir, { recursive: true, force: true }));
+  vi.resetModules();
+  const env = await import("../../config/env.js");
+  env.config.dataDir = dataDir;
+  env.config.secretKey = "";
+  const registry = await import("../board/registry.js");
+  const users = await import("../../auth/users.js");
+  const userGit = await import("../../auth/userGit.js");
+  const deliver = await import("./deliver.js");
+  const createCard = await import("./createCard.js");
+  const projectAccount = await registry.addGithubConnection({ label: "project", login: "project-gh" });
+  const project = await registry.createProject({ name: "Shop", repoFullName: "acme/shop", cloneUrl: "https://github.com/acme/shop.git" });
+  await registry.updateProject(project.id, { githubConnectionId: projectAccount.id });
+  const cardOrderedBy = async (userId: string) => {
+    const card = await registry.createCard({ projectId: project.id, title: "Tarefa" }, {}, { ownerUserId: userId });
+    await registry.stampCardActor(card.id, userId);
+    return (await registry.getCard(card.id))!;
+  };
+  const currentProject = async () => (await registry.getProject(project.id))!;
+  return { registry, users, userGit, deliver, createCard, projectAccount, currentProject, cardOrderedBy };
+}
+
+describe("conta GitHub com que o card empurra e abre PR", () => {
+  it("card em que um membro sem conta GitHub própria deu a ordem é recusado, dizendo o que resolve", async () => {
+    const install = await loadInstall();
+    const member = await install.users.createUser("alex", "supersecret1", "member");
+    const card = await install.cardOrderedBy(member.id);
+
+    const refusal = install.deliver.cardConnectionToken(card, await install.currentProject());
+
+    await expect(refusal).rejects.toThrow(
+      "alex has no GitHub account of their own linked on vibehub, so their cards cannot push or open a PR: " +
+        "ask the owner of this vibehub to connect your GitHub account and link it to your user",
+    );
+  });
+
+  it("membro com conta própria empurra com a dele", async () => {
+    const install = await loadInstall();
+    const member = await install.users.createUser("alex", "supersecret1", "member");
+    const ownAccount = await install.registry.addGithubConnection({ label: "alex", login: "alex-gh" });
+    await install.userGit.setUserGit(member.id, { githubConnectionId: ownAccount.id });
+    const card = await install.cardOrderedBy(member.id);
+
+    expect(await install.deliver.cardConnectionId(card, await install.currentProject())).toBe(ownAccount.id);
+  });
+
+  it("dono da instalação sem conta própria continua empurrando com a conta do projeto", async () => {
+    const install = await loadInstall();
+    const owner = await install.users.createUser("root", "supersecret1", "owner");
+    const card = await install.cardOrderedBy(owner.id);
+
+    expect(await install.deliver.cardConnectionId(card, await install.currentProject())).toBe(install.projectAccount.id);
+  });
+
+  it("criar card pelo assistente avisa o membro sem conta própria, sem conferir o push com a conta do projeto", async () => {
+    const install = await loadInstall();
+    const member = await install.users.createUser("alex", "supersecret1", "member");
+    const project = await install.currentProject();
+
+    const refusals = await install.createCard.repoPushRefusals({ id: member.id, username: "alex", role: "member", createdAt: "" }, [project]);
+
+    expect(refusals.get(project.id)).toContain("alex has no GitHub account of their own linked on vibehub");
+  });
+});

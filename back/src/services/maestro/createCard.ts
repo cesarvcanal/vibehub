@@ -3,7 +3,7 @@ import { creatorAccountSlug, getUserGit } from "../../auth/userGit.js";
 import { createCard, listGithubConnections, type Card, type CreateCardInput, type Project } from "../board/registry.js";
 import { prepareCard } from "../board/workspace.js";
 import { canPushToRepo } from "../github/client.js";
-import { resolveIdentity } from "../github/identity.js";
+import { githubIdentity, resolveIdentity } from "../github/identity.js";
 import { getSettings } from "../settings/settings.js";
 import { logger } from "../../utils/logger.js";
 
@@ -18,7 +18,8 @@ export async function repoPushRefusals(creator: PublicUser, projects: Project[])
   };
   const refusalFor = async (project: Project): Promise<string | null> => {
     if (!project.repoFullName) return null;
-    const { connectionId } = resolveIdentity({ actor, project, settings, connections });
+    const { connectionId, ownConnectionRequired } = resolveIdentity({ actor, actorRole: creator.role, project, settings, connections });
+    if (ownConnectionRequired) return githubIdentity.describeMissingOwnConnection(creator.username);
     const connection = connections.find((candidate) => candidate.id === connectionId);
     if (!connection) {
       return `no GitHub account is connected on vibehub, so a card of '${project.name}' could not push to ${project.repoFullName}`;

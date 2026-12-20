@@ -5,8 +5,9 @@ import {
 } from "../board/registry.js";
 import { cardWorkPaths, cardBranch, provisionMissingWorktree } from "../board/workspace.js";
 import { tokenFor } from "../github/client.js";
-import { resolveIdentity } from "../github/identity.js";
+import { githubIdentity, resolveIdentity } from "../github/identity.js";
 import { getUserGit } from "../../auth/userGit.js";
+import { findUser } from "../../auth/users.js";
 import { getSettings } from "../settings/settings.js";
 import { redactSecrets } from "../../utils/redactSecrets.js";
 import { FULL_SHA_RE, cleanOutput, buildDecodeCommand, ghTokenPreamble } from "./runnerScript.js";
@@ -345,23 +346,20 @@ function reasonForStage(stage: string): DeliverReason {
   }
 }
 
-/**
- * The connection token of the identity IN FORCE on this card: the ACTOR's (whoever worked it last),
- * falling back to the project's and the install's — the SAME resolution the card's open uses, so a
- * PR opens (or is read) under the account whose name is already on the commits. A card with no actor
- * behaves exactly as before: the project's connection.
- */
 export async function cardConnectionToken(card: Card, project: Project): Promise<string> {
   return await tokenFor(await cardConnectionId(card, project));
 }
 
 export async function cardConnectionId(card: Card, project: Project): Promise<string | undefined> {
-  const [actor, settings, connections] = await Promise.all([
+  const [actor, actorUser, settings, connections] = await Promise.all([
     card.actorUserId ? getUserGit(card.actorUserId) : null,
+    card.actorUserId ? findUser(card.actorUserId) : undefined,
     getSettings(),
     listGithubConnections(),
   ]);
-  return resolveIdentity({ actor, project, settings, connections }).connectionId;
+  const identity = resolveIdentity({ actor, actorRole: actorUser?.role, project, settings, connections });
+  if (actorUser && identity.ownConnectionRequired) throw new Error(githubIdentity.describeMissingOwnConnection(actorUser.username));
+  return identity.connectionId;
 }
 
 /** `owner/repo` and the number out of a GitHub pull request's URL; null when it is not one. PURE. */

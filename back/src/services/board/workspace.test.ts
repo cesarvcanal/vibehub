@@ -2734,6 +2734,23 @@ describe("card push as the project's GitHub connection (GH_TOKEN)", () => {
     expect(gh.tokenFor).toHaveBeenCalledWith(conn.id);
   });
 
+  it("card em que um membro sem conta GitHub própria deu a ordem abre sem token: nem o do projeto nem o da primeira conta vão para o runner", async () => {
+    const gh = await import("../github/client.js");
+    vi.mocked(gh.tokenFor).mockResolvedValue(GH);
+    onTestFinished(() => void vi.mocked(gh.tokenFor).mockReset());
+    const member = await (await import("../../auth/users.js")).createUser("alex", "supersecret1", "member");
+    const projectAccount = await reg.addGithubConnection({ login: "project-gh" });
+    const { project, card } = await seed();
+    await reg.updateProject(project.id, { githubConnectionId: projectAccount.id });
+    await reg.stampCardActor(card.id, member.id);
+
+    await ws.openCard(card.id);
+
+    expect(gh.tokenFor).not.toHaveBeenCalled();
+    expect(lastScript()).toContain(`rm -f '/root/.vibehub/gh/${card.id}.token'`);
+    expect(lastScript()).not.toContain(GH);
+  });
+
   it("openCard with NO GitHub account at all (tokenFor throws): opens anyway and removes the token file", async () => {
     const gh = await import("../github/client.js");
     vi.mocked(gh.tokenFor).mockRejectedValueOnce(new Error("GitHub is not connected"));

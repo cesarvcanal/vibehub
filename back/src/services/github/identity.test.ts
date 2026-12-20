@@ -63,3 +63,44 @@ describe("identidade em vigor", () => {
     expect(resolveIdentity({ project: {}, settings, connections: [] }).connectionId).toBeUndefined();
   });
 });
+
+describe("conexão GitHub de um membro", () => {
+  const sharedAccounts = [{ id: "c-project" }, { id: "c-first" }, { id: "c-own" }];
+  const projectWithAccount = { githubConnectionId: "c-project" };
+
+  it.each([
+    { situation: "sem conexão própria", actor: { userId: "u-member" } },
+    { situation: "com a conexão própria apagada", actor: { userId: "u-member", githubConnectionId: "apagada" } },
+  ])("membro $situation não usa a conexão do projeto nem a primeira da instalação", ({ actor }) => {
+    const identity = resolveIdentity({ actor, actorRole: "member", project: projectWithAccount, settings, connections: sharedAccounts });
+
+    expect(identity.connectionId).toBeUndefined();
+    expect(identity.ownConnectionRequired).toBe(true);
+  });
+
+  it("membro com conexão própria usa a dele", () => {
+    const actor = { userId: "u-member", githubConnectionId: "c-own" };
+
+    const identity = resolveIdentity({ actor, actorRole: "member", project: projectWithAccount, settings, connections: sharedAccounts });
+
+    expect(identity).toMatchObject({ connectionId: "c-own" });
+    expect(identity).not.toHaveProperty("ownConnectionRequired");
+  });
+
+  it("dono da instalação sem conexão própria continua na conexão do projeto", () => {
+    const identity = resolveIdentity({
+      actor: { userId: "u-owner" }, actorRole: "owner", project: projectWithAccount, settings, connections: sharedAccounts,
+    });
+
+    expect(identity).toMatchObject({ connectionId: "c-project" });
+    expect(identity).not.toHaveProperty("ownConnectionRequired");
+  });
+
+  it("membro sem nome de commit próprio mantém o autor da instalação", () => {
+    const identity = resolveIdentity({
+      actor: { userId: "u-member" }, actorRole: "member", project: projectWithAccount, settings, connections: sharedAccounts,
+    });
+
+    expect(identity).toMatchObject({ name: settings.git.name, email: settings.git.email });
+  });
+});
