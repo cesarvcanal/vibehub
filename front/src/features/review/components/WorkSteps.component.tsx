@@ -12,8 +12,9 @@ import { useT, type Translate } from "@/i18n";
 
 function nowColumnText(step: WorkStepView, t: Translate): string {
   if (step.status === "running") return step.currentTool ? toolHeadline(step.currentTool.name, step.currentTool.input).title : "";
-  if (step.status === "interrupted") return t("review.workSteps.status.interrupted");
-  return step.summary ?? "";
+  if (step.summary !== undefined) return step.summary;
+  if (step.status === "interrupted" || step.status === "failed") return t(`review.workSteps.status.${step.status}`);
+  return "";
 }
 
 export function WorkSteps({ steps, sides, timeline }: {
@@ -24,7 +25,8 @@ export function WorkSteps({ steps, sides, timeline }: {
   const t = useT();
   const [openStepId, setOpenStepId] = React.useState<string | null>(null);
   const anyRunning = steps.some((step) => step.status === "running");
-  const now = useNow(anyRunning && usePageVisible());
+  const visible = usePageVisible();
+  const now = useNow(anyRunning && visible);
   const rounds = workStepsRule.groupByRound(steps);
   const openStep = steps.find((step) => step.id === openStepId);
   const sideLabel = (side: WorkStepSide | undefined): string | null =>

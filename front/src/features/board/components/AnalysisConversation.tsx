@@ -16,19 +16,18 @@ import { useT } from "@/i18n";
 export function AnalysisConversation({ cardId, read, steps, cardState }: {
   cardId: string;
   read?: AnalysisReadModel;
-  steps: WorkStepView[];
+  steps: WorkStepView[] | undefined;
   cardState: CardStateKind | undefined;
 }) {
   const conversationQuery = useAnalysisConversation(cardId, { followTalk: true });
   const conversation = conversationQuery.data;
   const rounds = analysisConversationRounds(read?.analysis, conversation);
   const entries = conversation ? analysisFleetChat(conversation) : [];
-  const stepsSeen = steps.map((step) => `${step.id}:${step.status}`).join("|");
+  const stepsShown = steps !== undefined && steps.length > 0;
+  const stepsSeen = stepsShown ? steps.map((step) => `${step.id}:${step.status}`).join("|") : "";
   const bottomContent = `${entries.map((entry) => entry.id).join("|")}:${read?.timeline.length ?? 0}:${stepsSeen}`;
   const stick = useStickToBottom(bottomContent, { smooth: true });
-  const fleet = steps.length > 0 ? (
-    <WorkSteps steps={steps} sides={undefined} timeline={(step) => <WorkStepTimeline cardId={cardId} step={step} />} />
-  ) : (
+  const fleet = stepsShown ? null : (
     <FleetSection
       isPending={conversationQuery.isPending}
       error={conversationQuery.error}
@@ -45,6 +44,7 @@ export function AnalysisConversation({ cardId, read, steps, cardState }: {
         data-testid="analysis-conversation-scroller"
         className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-y-auto overflow-x-hidden pr-1"
       >
+        {stepsShown ? <WorkSteps steps={steps} sides={undefined} timeline={(step) => <WorkStepTimeline cardId={cardId} step={step} />} /> : null}
         {rounds.conversationOfAskedRound ? null : fleet}
         {read ? <AnalysisTimeline timeline={read.timeline} analysis={read.analysis} cardState={cardState} /> : null}
         {rounds.conversationOfAskedRound ? fleet : null}

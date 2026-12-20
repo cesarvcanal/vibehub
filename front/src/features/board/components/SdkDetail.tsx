@@ -1,5 +1,5 @@
 import * as React from "react";
-import { Bot, Brain, ChevronLeft, ChevronRight, CircleCheck, CircleX, Copy, FileDiff, GitBranch, Loader2, Maximize2, Wrench } from "lucide-react";
+import { Bot, Brain, ChevronLeft, ChevronRight, Circle, CircleCheck, CircleX, Copy, FileDiff, GitBranch, Loader2, Maximize2, Wrench } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
 import { useNow, usePageVisible } from "@/lib/useNow";
@@ -72,6 +72,7 @@ export function StatusIcon({ status, className }: { status: ToolStatus; classNam
   if (status === "running") return <Loader2 aria-hidden className={cn("h-3 w-3 shrink-0 animate-spin text-primary", className)} />;
   if (status === "ok") return <CircleCheck aria-hidden className={cn("h-3 w-3 shrink-0 text-emerald-500", className)} />;
   if (status === "error") return <CircleX aria-hidden className={cn("h-3 w-3 shrink-0 text-red-500", className)} />;
+  if (status === "stopped") return <Circle aria-hidden className={cn("h-3 w-3 shrink-0 text-muted-foreground", className)} />;
   return <Wrench aria-hidden className={cn("h-3 w-3 shrink-0 opacity-70", className)} />;
 }
 
@@ -81,7 +82,7 @@ function statusLabel(status: ToolStatus, t: Translate): string {
 
 function StatusPill({ status }: { status: ToolStatus }) {
   const t = useT();
-  if (status === "unknown") return null;
+  if (status === "unknown" || status === "stopped") return null;
   return (
     <span
       data-testid="sdk-detail-status"
@@ -328,18 +329,27 @@ export function FleetRow({
 }) {
   const t = useT();
   const cls = cn(
-    "grid w-full gap-2 rounded px-1 py-1 text-left",
-    nowWraps ? "grid-cols-[1rem_7rem_minmax(0,1fr)_auto_0.75rem] items-start" : "grid-cols-[1rem_minmax(7rem,12rem)_minmax(0,1fr)_auto_0.75rem] items-center",
+    "grid w-full items-center rounded px-1 py-1 text-left",
+    nowWraps ? "grid-cols-[1rem_minmax(0,1fr)_auto_0.75rem] gap-x-2 gap-y-0.5" : "grid-cols-[1rem_minmax(7rem,12rem)_minmax(0,1fr)_auto_0.75rem] gap-2",
+  );
+  const nowCell = (
+    <span
+      data-testid={`${testId}-now`}
+      className={cn("min-w-0 text-muted-foreground", nowWraps ? cn("col-span-2 col-start-2 text-[11px] leading-snug [overflow-wrap:anywhere]", !now && "hidden") : "truncate")}
+    >
+      {now}
+    </span>
   );
   const cells = (
     <>
-      <StatusIcon status={status} className={cn("h-3.5 w-3.5", nowWraps && "mt-px")} />
+      <StatusIcon status={status} className="h-3.5 w-3.5" />
       <span className="min-w-0 truncate font-medium text-foreground/90">{name}</span>
-      <span data-testid={`${testId}-now`} className={cn("min-w-0 text-muted-foreground", nowWraps ? "[overflow-wrap:anywhere]" : "truncate")}>{now}</span>
+      {nowWraps ? null : nowCell}
       <span className="shrink-0 tabular-nums text-[11px] text-muted-foreground/80">
         {[actions ? t("sdk.result.actions", { n: actions }) : null, durationMs ? formatDuration(durationMs) : null].filter(Boolean).join(" · ")}
       </span>
-      {onClick ? <ChevronRight className={cn("h-3 w-3 text-muted-foreground/60", nowWraps && "mt-0.5")} /> : <span />}
+      {onClick ? <ChevronRight className="h-3 w-3 text-muted-foreground/60" /> : <span />}
+      {nowWraps ? nowCell : null}
     </>
   );
   if (!onClick) return <div data-testid={testId} data-status={status} className={cls}>{cells}</div>;

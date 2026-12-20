@@ -22,8 +22,13 @@ const step = (overrides: Partial<WorkStepView> = {}): WorkStepView => ({
   startedAt: 1_000, endedAt: 61_000, actions: 12, status: "done", ...overrides,
 });
 
-const renderSteps = (steps: WorkStepView[]) =>
-  renderApp(<WorkSteps steps={steps} sides={SIDES} timeline={(shown) => <WorkStepTimeline cardId="c1" step={shown} />} />);
+const stepsOnPanel = (steps: WorkStepView[]) => (
+  <WorkSteps steps={steps} sides={SIDES} timeline={(shown) => <WorkStepTimeline cardId="c1" step={shown} />} />
+);
+
+const renderSteps = (steps: WorkStepView[]) => renderApp(stepsOnPanel(steps));
+
+const timelineReads = () => get.mock.calls.filter(([url]) => url === "/cards/c1/work-steps/s1/timeline").length;
 
 const stepRow = () => screen.getByTestId("work-step");
 
@@ -67,10 +72,34 @@ describe("WorkSteps — as etapas de cada rodada na aba Agentes", () => {
     expect(screen.getByTestId("work-step-now")).toBeEmptyDOMElement();
   });
 
-  it("etapa cortada aparece interrompida", () => {
+  it("etapa cortada aparece interrompida, com o ícone de parado e não o de falha", () => {
     renderSteps([step({ status: "interrupted", endedAt: undefined })]);
-    expect(stepRow()).toHaveAttribute("data-status", "error");
+    expect(stepRow()).toHaveAttribute("data-status", "stopped");
     expect(screen.getByTestId("work-step-now")).toHaveTextContent("interrompida");
+  });
+
+  it("etapa que falhou sem frase diz que falhou", () => {
+    renderSteps([step({ status: "failed" })]);
+    expect(stepRow()).toHaveAttribute("data-status", "error");
+    expect(screen.getByTestId("work-step-now")).toHaveTextContent("falhou");
+  });
+
+  it("etapa que termina com o painel aberto continua na tela", () => {
+    const running = step({ status: "running", endedAt: undefined });
+    const view = renderSteps([running]);
+    view.rerender(stepsOnPanel([step({ summary: "2 commits" })]));
+    expect(stepRow()).toHaveTextContent("2 commits");
+    view.rerender(stepsOnPanel([step({ summary: "2 commits" }), step({ id: "s2", round: 2, status: "running", endedAt: undefined })]));
+    expect(screen.getAllByTestId("work-step")).toHaveLength(2);
+  });
+
+  it("linha do tempo aberta lê de novo quando a etapa termina", async () => {
+    const view = renderSteps([step({ status: "running", endedAt: undefined })]);
+    await userEvent.click(stepRow());
+    await screen.findByRole("dialog", { name: "Correções · rodada 1" });
+    await vi.waitFor(() => expect(timelineReads()).toBe(1));
+    view.rerender(stepsOnPanel([step({ summary: "2 commits" })]));
+    await vi.waitFor(() => expect(timelineReads()).toBe(2));
   });
 
   it("clique abre a linha do tempo", async () => {

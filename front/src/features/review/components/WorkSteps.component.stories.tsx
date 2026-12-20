@@ -1,11 +1,9 @@
 import * as React from "react";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useQueryClient } from "@tanstack/react-query";
-import { AxiosError, type AxiosAdapter, type InternalAxiosRequestConfig } from "axios";
 import type { WorkStepTimelineResponse, WorkStepView } from "@/api/types";
 import { WorkSteps } from "@/features/review/components/WorkSteps.component";
 import { WorkStepTimeline } from "@/features/review/components/WorkStepTimeline.component";
-import { api } from "@/lib/api";
 
 const T0 = Date.UTC(2026, 11, 19, 17, 2, 0);
 const minute = (n: number) => T0 + n * 60_000;
@@ -20,18 +18,17 @@ const TIMELINE: WorkStepTimelineResponse = {
   ],
 };
 
-const fakeTimelineAdapter: AxiosAdapter = async (config: InternalAxiosRequestConfig) => {
-  const unavailable = config.url?.includes(`/work-steps/${UNAVAILABLE_STEP_ID}/`) === true;
-  const response = { data: unavailable ? { error: "timeline_unavailable" } : TIMELINE, status: unavailable ? 409 : 200, statusText: "", headers: {}, config };
-  if (unavailable) throw new AxiosError("Request failed with status code 409", AxiosError.ERR_BAD_REQUEST, config, undefined, response);
-  return response;
-};
+const UNAVAILABLE = Object.assign(new Error("Request failed with status code 409"), { response: { status: 409, data: { error: "timeline_unavailable" } } });
 
-function FakeTimelineServer({ children }: { children: React.ReactNode }) {
+function SeededTimelines({ steps, children }: { steps: WorkStepView[]; children: React.ReactNode }) {
   const client = useQueryClient();
   const [ready] = React.useState(() => {
-    api.defaults.adapter = fakeTimelineAdapter;
-    client.setQueryDefaults(["work-step-timeline"], { enabled: true });
+    client.setQueryDefaults(["work-step-timeline"], { staleTime: Infinity });
+    for (const step of steps) {
+      const queryKey = ["work-step-timeline", "c1", step.id, step.status === "running"];
+      if (step.id === UNAVAILABLE_STEP_ID) void client.prefetchQuery({ queryKey, queryFn: () => Promise.reject(UNAVAILABLE), retry: false });
+      else client.setQueryData(queryKey, TIMELINE);
+    }
     return true;
   });
   return ready ? <>{children}</> : null;
@@ -79,7 +76,11 @@ const meta = {
     sides: { reviewer: "albert", author: "mussa" },
     timeline: (step) => <WorkStepTimeline cardId="c1" step={step} />,
   },
-  decorators: [(Story) => <FakeTimelineServer><div className="flex w-full max-w-[40rem] flex-col gap-2"><Story /></div></FakeTimelineServer>],
+  decorators: [(Story, context) => (
+    <SeededTimelines steps={context.args.steps}>
+      <div className="flex w-full max-w-[40rem] flex-col gap-2"><Story /></div>
+    </SeededTimelines>
+  )],
 } satisfies Meta<typeof WorkSteps>;
 export default meta;
 type Story = StoryObj<typeof meta>;

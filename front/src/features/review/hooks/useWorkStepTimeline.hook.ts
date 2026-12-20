@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import type { WorkStepView } from "@/api/types";
 import { AGENT_POLL_MS } from "@/features/board/components/SdkDetail";
 import { workStepsService } from "@/features/review/services/workSteps.service";
@@ -11,10 +11,12 @@ function isTimelineUnavailable(error: unknown): boolean {
 }
 
 export function useWorkStepTimeline(cardId: string, step: WorkStepView) {
+  const stepRunning = step.status === "running";
   const query = useQuery({
-    queryKey: ["work-step-timeline", cardId, step.id],
+    queryKey: ["work-step-timeline", cardId, step.id, stepRunning],
     queryFn: () => workStepsService.readTimeline(cardId, step.id),
-    refetchInterval: step.status === "running" ? AGENT_POLL_MS : false,
+    refetchInterval: stepRunning ? AGENT_POLL_MS : false,
+    placeholderData: keepPreviousData,
     retry: false,
   });
   return { query, unavailable: query.isError && isTimelineUnavailable(query.error) };

@@ -69,7 +69,7 @@ export interface ReviewPanelViewProps {
   /** The tab to open on, instead of the one the review calls for (the Storybook tour shows each). */
   initialTab?: Tab;
   fleet?: ReviewFleetRun[];
-  steps?: WorkStepView[];
+  steps: WorkStepView[];
   stepTimeline: (step: WorkStepView) => React.ReactNode;
   conversations?: ReadonlyMap<string, RunConversationRead>;
   onAgentsTabShown?: (shown: boolean) => void;
@@ -77,11 +77,10 @@ export interface ReviewPanelViewProps {
 }
 
 const NO_FLEET: ReviewFleetRun[] = [];
-const NO_STEPS: WorkStepView[] = [];
 
 export function ReviewPanelView(props: ReviewPanelViewProps) {
   const {
-    review, working, fleet = NO_FLEET, steps = NO_STEPS, stepTimeline, nameOf, actions, busy, mergeBusy, notice, onMerge, onRetry, onRerun, onCancel, onDecide, onDecideSuggestions, onClose,
+    review, working, fleet = NO_FLEET, steps, stepTimeline, nameOf, actions, busy, mergeBusy, notice, onMerge, onRetry, onRerun, onCancel, onDecide, onDecideSuggestions, onClose,
     initialTab, conversations, onAgentsTabShown, agentDetail,
   } = props;
   const t = useT();

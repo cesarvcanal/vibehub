@@ -73,7 +73,8 @@ export function ReviewPanel({ cardId, prNumber: pr, onClose }: {
   const { query: reviewQuery, review, working, fleet, steps, merging, readSeq, apply } = useLiveReview(cardId, { fast: mergeBusy, pr });
   const fleetRuns = review ? [...fleetsByRound(review, fleet).values()].flat() : [];
   const [agentsTabShown, setAgentsTabShown] = React.useState(false);
-  const conversations = useReviewConversations(cardId, pr, fleetRuns, agentsTabShown);
+  const agentsTabShowsFleet = agentsTabShown && steps !== undefined && steps.length === 0;
+  const conversations = useReviewConversations(cardId, pr, fleetRuns, agentsTabShowsFleet);
 
   // The review carries user ids; the roles read better as names. Same key and shape as the request dialog's.
   const people = useQuery({
@@ -186,7 +187,7 @@ export function ReviewPanel({ cardId, prNumber: pr, onClose }: {
     return () => window.clearTimeout(timer);
   }, [unconfirmed]);
 
-  if (!review) {
+  if (!review || steps === undefined) {
     return (
       <PanelFrame label={t("review.panel.title")} onClose={onClose}>
         {reviewQuery.isError ? (

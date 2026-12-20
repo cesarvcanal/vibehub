@@ -1024,7 +1024,7 @@ export interface AnalysisReadModel {
   lastMergeRefusal?: AnalysisMergeRefusal;
   mergeGate?: AnalysisMergeGate;
   timeline: AnalysisTimelineEntry[];
-  steps?: WorkStepView[];
+  steps: WorkStepView[];
 }
 
 export const DELIVER_REASONS = [
@@ -1061,7 +1061,7 @@ export interface AnalysisMergeRefusal {
   at: number;
 }
 
-export type CardAnalysisResponse = AnalysisReadModel | { analysis: null; steps?: WorkStepView[] };
+export type CardAnalysisResponse = AnalysisReadModel | { analysis: null; steps: WorkStepView[] };
 
 export interface AnalysisRoundAsked {
   round: number;
@@ -1241,7 +1241,7 @@ export interface ReviewResponse {
    */
   merging?: boolean;
   fleet?: ReviewFleetRun[];
-  steps?: WorkStepView[];
+  steps: WorkStepView[];
   /**
    * Client-side only: which read from the server this answer is (`useLiveReview` numbers them as they
    * start). An action's answer put in the cache keeps the number of the read it replaced.

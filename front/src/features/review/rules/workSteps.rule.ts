@@ -28,8 +28,9 @@ export const workStepsRule = {
       case "done":
         return "ok";
       case "failed":
-      case "interrupted":
         return "error";
+      case "interrupted":
+        return "stopped";
     }
   },
 

@@ -56,7 +56,7 @@ const readModel = (
   canRequestRound: false,
   canMerge: false,
   merging: false,
-  timeline: [],
+  timeline: [], steps: [],
 });
 
 function renderPanel(
@@ -262,7 +262,7 @@ describe("painel da análise de PR", () => {
   });
 
   it("card sem relatório ainda mostra as duas fontes que vão ser julgadas, sem mandar acompanhar frota na Conversa", async () => {
-    renderPanel({ analysis: null });
+    renderPanel({ analysis: null, steps: [] });
     await userEvent.click(await screen.findByRole("tab", { name: "Relatório" }));
     const pending = await screen.findByRole("status", { name: "O relatório sai quando a revisão terminar" });
     expect(within(pending).getByText("A revisão de código e a simplificação recebem aqui o veredito de cada uma.")).toBeInTheDocument();
@@ -273,7 +273,7 @@ describe("painel da análise de PR", () => {
   it.each<[string, CardStateKind]>([["parado", "paused"], ["concluído", "done"]])(
     "card %s sem relatório não anima o relatório saindo: diz que a análise não rodou",
     async (_case, kind) => {
-      renderPanel({ analysis: null }, undefined, undefined, { kind, label: kind });
+      renderPanel({ analysis: null, steps: [] }, undefined, undefined, { kind, label: kind });
       await userEvent.click(await screen.findByRole("tab", { name: "Relatório" }));
       expect(await screen.findByText("A análise não rodou neste card")).toBeInTheDocument();
       expect(screen.queryByRole("status", { name: "O relatório sai quando a revisão terminar" })).not.toBeInTheDocument();
@@ -619,7 +619,7 @@ describe("aba Conversa: a frota conversando como um chat em grupo", () => {
     async (_case, kind) => {
       vi.useFakeTimers({ shouldAdvanceTime: true });
       onTestFinished(() => { vi.useRealTimers(); });
-      renderPanel({ analysis: null }, undefined, () => ({ conversation: null }), stateOf(kind));
+      renderPanel({ analysis: null, steps: [] }, undefined, () => ({ conversation: null }), stateOf(kind));
       expect(await screen.findByRole("tab", { name: "Relatório" })).toHaveAttribute("aria-selected", "true");
       await openConversation();
       expect(await screen.findByText("O revisor roda o /code-review da Anthropic; os achados aparecem no Relatório.")).toBeInTheDocument();
@@ -676,7 +676,7 @@ describe("aba Conversa: a frota conversando como um chat em grupo", () => {
       },
     };
     const answers = [bothTyping];
-    renderPanel({ analysis: null }, undefined, () => answers[answers.length - 1]!, stateOf("working"));
+    renderPanel({ analysis: null, steps: [] }, undefined, () => answers[answers.length - 1]!, stateOf("working"));
     expect(await screen.findAllByTestId("fleet-chat-typing")).toHaveLength(2);
     const scroller = screen.getByTestId("analysis-conversation-scroller");
     const layout = { scrollHeight: 1_000, scrollTop: 600 };
@@ -734,6 +734,20 @@ describe("aba Conversa: a frota conversando como um chat em grupo", () => {
       renderPanel({ ...readModel(roundTwoAsked, "pending"), timeline: [roundOneFix] }, undefined, () => roundTwoTalk, stateOf("working"));
       expect(await screen.findByText("Lendo o que mudou.")).toBeInTheDocument();
       expect(precedes(screen.getByRole("heading", { name: "Correção" }), screen.getByRole("separator", { name: "Rodada 2" }))).toBe(true);
+    });
+
+    it("com etapas, elas ficam acima da linha do tempo mesmo quando a conversa gravada é a da rodada 2", async () => {
+      const roundTwoTalk: AnalysisConversationResponse = {
+        conversation: {
+          runId: "wf_2", finished: false,
+          agents: [{ id: "b1", label: "revisão:correctness", phase: "Revisão", status: "running" }],
+          items: [{ agentId: "b1", at: roundTwoAskedAt + 1, kind: "text", text: "Lendo o que mudou." }],
+        },
+      };
+      const codeReview = { id: "s1", flow: { kind: "analysis" as const }, round: 2, kind: "codeReview" as const, startedAt: roundTwoAskedAt, status: "running" as const };
+      renderPanel({ ...readModel(roundTwoAsked, "pending"), timeline: [roundOneFix], steps: [codeReview] }, undefined, () => roundTwoTalk, stateOf("working"));
+      const row = await screen.findByTestId("work-step");
+      expect(precedes(row, screen.getByRole("heading", { name: "Correção" }))).toBe(true);
     });
 
     it("frota da rodada 1 com agente que nunca respondeu continua sendo da rodada 1, sem divisória da rodada 2 nem frota se reunindo", async () => {
