@@ -46,7 +46,7 @@ describe("pílula da análise na linha da PR", () => {
     ["card trabalhando: analisando", true, "analysis.pill.running", "info"],
     ["card ocioso: sem relatório, nunca analisando para sempre", false, "analysis.pill.noReport", "warn"],
   ] as const)("sem relatório e %s", (_scenario, cardWorking, key, tone) => {
-    expect(analysisPill(loaded({ analysis: null, steps: [] }), { cardWorking })).toMatchObject({ key, tone });
+    expect(analysisPill(loaded({ analysis: null }), { cardWorking })).toMatchObject({ key, tone });
   });
   it("depois do juiz: conta os achados e diz que está corrigindo", () => {
     const pill = analysisPill(loaded(readModel({ findings: [openFinding(), openFinding({ id: "f2" })] }, "pending", { tests: "problem" })), { cardWorking: true });

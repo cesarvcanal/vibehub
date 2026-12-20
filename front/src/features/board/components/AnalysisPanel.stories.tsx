@@ -236,7 +236,7 @@ export const FrotaIndisponivel: Story = {
 
 export const SemRelatorio: Story = {
   name: "Sem relatório ainda",
-  parameters: { analysis: { analysis: null, steps: [] } satisfies CardAnalysisResponse },
+  parameters: { analysis: { analysis: null } satisfies CardAnalysisResponse },
 };
 
 const fleetConversation: AnalysisConversation = {
@@ -265,7 +265,7 @@ export const Conversa: Story = {
 
 export const FrotaSeReunindo: Story = {
   name: "Conversa · frota se reunindo, antes da primeira fala",
-  parameters: { analysis: { analysis: null, steps: [] } satisfies CardAnalysisResponse },
+  parameters: { analysis: { analysis: null } satisfies CardAnalysisResponse },
 };
 
 const LIVE_SPEECHES = [
@@ -296,7 +296,7 @@ function LiveFleetSpeeches({ children }: { children: React.ReactNode }) {
 
 export const ConversaAoVivo: Story = {
   name: "Conversa · falas chegando ao vivo",
-  parameters: { analysis: { analysis: null, steps: [] } satisfies CardAnalysisResponse, conversation: fleetConversation },
+  parameters: { analysis: { analysis: null } satisfies CardAnalysisResponse, conversation: fleetConversation },
   decorators: [(StoryComponent) => <LiveFleetSpeeches><StoryComponent /></LiveFleetSpeeches>],
 };
 

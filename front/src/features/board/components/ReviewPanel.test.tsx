@@ -63,7 +63,7 @@ function serve() {
     if (url === "/setup/state") return setupState();
     if (url === "/cards/c1/review") {
       reviewGets += 1;
-      if (!current) return { steps: [], review: null };
+      if (!current) return { review: null };
       return merging === undefined ? { steps: [], review: current, working } : { steps: [], review: current, working, merging };
     }
     if (url.startsWith("/cards/c1/review/conversation/")) return { conversation: null };

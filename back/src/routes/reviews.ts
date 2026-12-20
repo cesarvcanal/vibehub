@@ -133,7 +133,7 @@ export async function reviewRoutes(app: FastifyInstance): Promise<void> {
     const pr = parsePrQuery(req.query?.pr);
     if (pr === null) return await reply.code(400).send({ error: "pr inválido" });
     const found = await findCardReview(req.params.id, pr);
-    if (!found) return await reply.send({ review: null, steps: [] });
+    if (!found) return await reply.send({ review: null });
     const { review, merging } = await reviewForRead(found);
     const reviewerRoundOpen = (review.phase === "reviewing" || review.phase === "impasse") && review.lastSubmitRound !== review.round;
     const fleet = reviewerRoundOpen ? watchCardFleet(review.reviewerCardId).map(fleetRunForReaders) : [];
@@ -184,7 +184,7 @@ export async function reviewRoutes(app: FastifyInstance): Promise<void> {
     const analysis = await getAnalysis(req.params.id);
     const steps = workStepRead.listView(await workStepStore.listForAnalysis(req.params.id));
     sdkManager.markCardsViewed(workStepRead.listRunningHelperCards(steps));
-    if (!analysis) return await reply.send({ analysis: null, steps });
+    if (!analysis) return await reply.send(steps.length > 0 ? { analysis: null, steps } : { analysis: null });
     const health = Object.fromEntries(expectedDimensions(analysis).map((dimension) => [dimension, dimensionHealth(analysis, dimension)]));
     const card = await registry.getCard(req.params.id);
     const pr = card && analysedPr(card, analysis);

@@ -1061,7 +1061,7 @@ export interface AnalysisMergeRefusal {
   at: number;
 }
 
-export type CardAnalysisResponse = AnalysisReadModel | { analysis: null; steps: WorkStepView[] };
+export type CardAnalysisResponse = AnalysisReadModel | { analysis: null } | { analysis: null; steps: WorkStepView[] };
 
 export interface AnalysisRoundAsked {
   round: number;
@@ -1231,9 +1231,8 @@ export interface ReviewWorking {
   reviewer: boolean;
 }
 
-export interface ReviewResponse {
-  review: Review | null;
-  /** Absent when there is no review (and from a server that predates it: read as nobody working). */
+interface OpenReviewResponse {
+  review: Review;
   working?: ReviewWorking;
   /**
    * Whether a merge of the review is running on the server right now. False after a deploy killed one
@@ -1248,6 +1247,8 @@ export interface ReviewResponse {
    */
   readSeq?: number;
 }
+
+export type ReviewResponse = OpenReviewResponse | { review: null; readSeq?: number };
 
 /** Somebody who can take a role in a review. `canReview` = has a Claude account of their own. */
 export interface Person {

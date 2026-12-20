@@ -262,7 +262,7 @@ describe("painel da análise de PR", () => {
   });
 
   it("card sem relatório ainda mostra as duas fontes que vão ser julgadas, sem mandar acompanhar frota na Conversa", async () => {
-    renderPanel({ analysis: null, steps: [] });
+    renderPanel({ analysis: null });
     await userEvent.click(await screen.findByRole("tab", { name: "Relatório" }));
     const pending = await screen.findByRole("status", { name: "O relatório sai quando a revisão terminar" });
     expect(within(pending).getByText("A revisão de código e a simplificação recebem aqui o veredito de cada uma.")).toBeInTheDocument();
@@ -273,7 +273,7 @@ describe("painel da análise de PR", () => {
   it.each<[string, CardStateKind]>([["parado", "paused"], ["concluído", "done"]])(
     "card %s sem relatório não anima o relatório saindo: diz que a análise não rodou",
     async (_case, kind) => {
-      renderPanel({ analysis: null, steps: [] }, undefined, undefined, { kind, label: kind });
+      renderPanel({ analysis: null }, undefined, undefined, { kind, label: kind });
       await userEvent.click(await screen.findByRole("tab", { name: "Relatório" }));
       expect(await screen.findByText("A análise não rodou neste card")).toBeInTheDocument();
       expect(screen.queryByRole("status", { name: "O relatório sai quando a revisão terminar" })).not.toBeInTheDocument();
@@ -619,7 +619,7 @@ describe("aba Conversa: a frota conversando como um chat em grupo", () => {
     async (_case, kind) => {
       vi.useFakeTimers({ shouldAdvanceTime: true });
       onTestFinished(() => { vi.useRealTimers(); });
-      renderPanel({ analysis: null, steps: [] }, undefined, () => ({ conversation: null }), stateOf(kind));
+      renderPanel({ analysis: null }, undefined, () => ({ conversation: null }), stateOf(kind));
       expect(await screen.findByRole("tab", { name: "Relatório" })).toHaveAttribute("aria-selected", "true");
       await openConversation();
       expect(await screen.findByText("O revisor roda o /code-review da Anthropic; os achados aparecem no Relatório.")).toBeInTheDocument();
@@ -684,7 +684,7 @@ describe("aba Conversa: a frota conversando como um chat em grupo", () => {
       },
     };
     const answers = [bothTyping];
-    renderPanel({ analysis: null, steps: [] }, undefined, () => answers[answers.length - 1]!, stateOf("working"));
+    renderPanel({ analysis: null }, undefined, () => answers[answers.length - 1]!, stateOf("working"));
     expect(await screen.findAllByTestId("fleet-chat-typing")).toHaveLength(2);
     const scroller = screen.getByTestId("analysis-conversation-scroller");
     const layout = { scrollHeight: 1_000, scrollTop: 600 };

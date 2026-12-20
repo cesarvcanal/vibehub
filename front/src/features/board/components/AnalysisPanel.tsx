@@ -55,7 +55,8 @@ export function AnalysisPanel({ cardId, cardState, onClose }: { cardId: string; 
   const analysisQuery = useCardAnalysis(cardId, { enabled: true });
   const [chosenTab, setTab] = React.useState<"report" | "conversation">();
   const read = analysisQuery.data;
-  const stepsRecorded = read !== undefined && read.steps.length > 0;
+  const steps = read !== undefined && "steps" in read ? read.steps : undefined;
+  const stepsRecorded = steps !== undefined && steps.length > 0;
   const conversationQuery = useAnalysisConversation(cardId, { followTalk: false, enabled: read !== undefined && !stepsRecorded });
   const tab = chosenTab ?? (conversationQuery.data || stepsRecorded ? "conversation" : "report");
   const progress = read?.analysis && cardState ? analysisProgress(read.verdict, cardState.kind) : null;
@@ -95,7 +96,7 @@ export function AnalysisPanel({ cardId, cardState, onClose }: { cardId: string; 
       </div>
       {tab === "conversation" ? (
         <div role="tabpanel" className="flex min-h-0 flex-1 flex-col">
-          <AnalysisConversation cardId={cardId} read={read?.analysis ? read : undefined} steps={read?.steps} cardState={cardState?.kind} />
+          <AnalysisConversation cardId={cardId} read={read?.analysis ? read : undefined} steps={steps} cardState={cardState?.kind} />
         </div>
       ) : null}
     </PanelFrame>

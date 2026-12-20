@@ -59,14 +59,14 @@ const aptAnalysis: AnalysisReadModel = {
 /** What the server answers to the live read of the card's review; tests change it between polls. */
 let live: ReviewResponse;
 let reviewGets = 0;
-const analysisServer: { answer: CardAnalysisResponse | Promise<CardAnalysisResponse>; reads: number } = { answer: { analysis: null, steps: [] }, reads: 0 };
+const analysisServer: { answer: CardAnalysisResponse | Promise<CardAnalysisResponse>; reads: number } = { answer: { analysis: null }, reads: 0 };
 
 beforeEach(() => {
   vi.clearAllMocks();
   setLanguage("pt-BR");
-  live = { steps: [], review: null };
+  live = { review: null };
   reviewGets = 0;
-  analysisServer.answer = { analysis: null, steps: [] };
+  analysisServer.answer = { analysis: null };
   analysisServer.reads = 0;
   get.mockImplementation(async (url: string) => {
     if (url === "/auth/me") return { user: { id: "u1", username: "mussa", role: "member" } };
@@ -123,7 +123,7 @@ describe("PrReviewBlock", () => {
     expect(await screen.findByText("Carregando")).toBeInTheDocument();
     expect(screen.queryByText("sem relatório")).toBeNull();
 
-    act(() => answerRead.current?.({ analysis: null, steps: [] }));
+    act(() => answerRead.current?.({ analysis: null }));
 
     expect(await screen.findByText("sem relatório")).toBeInTheDocument();
     expect(screen.queryByText("Carregando")).toBeNull();

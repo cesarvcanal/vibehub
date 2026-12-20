@@ -69,8 +69,8 @@ const analysisStory = (name: string, answer: CardAnalysisResponse, cardWorking =
   decorators: [(Story) => <SeededAnalysis answer={answer}><Story /></SeededAnalysis>],
 });
 
-export const AnaliseAnalisando = analysisStory("Análise · a frota está rodando", { analysis: null, steps: [] }, true);
-export const AnaliseSemRelatorio = analysisStory("Análise · card parou sem relatório", { analysis: null, steps: [] });
+export const AnaliseAnalisando = analysisStory("Análise · a frota está rodando", { analysis: null }, true);
+export const AnaliseSemRelatorio = analysisStory("Análise · card parou sem relatório", { analysis: null });
 export const AnaliseCorrigindo = analysisStory("Análise · depois do juiz, corrigindo", {
   analysis: analysisReport({ stage: "analysed", findings: [openFinding] }),
   health: { ...healthOk, tests: "problem" },
