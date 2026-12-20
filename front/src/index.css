@@ -54,6 +54,7 @@
     --destructive-foreground: 210 16% 98%;
     --success: 158 74% 44%;
     --warning: 38 92% 55%;
+    --dormant: 252 38% 74%;
     --border: 220 10% 15%;
     --input: 220 10% 16%;
     --ring: 205 90% 55%;
@@ -96,6 +97,7 @@
     --destructive-foreground: 0 0% 100%;
     --success: 158 68% 32%;
     --warning: 32 88% 42%;
+    --dormant: 255 32% 46%;
     --border: 220 16% 85%;
     --input: 220 16% 84%;
     --ring: 205 88% 40%;

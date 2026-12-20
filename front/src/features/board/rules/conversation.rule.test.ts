@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { CardColumn } from "@/api/types";
 import type { BoardCard } from "@/features/board/api";
 import type { CardStateKind } from "@/features/board/lib/board";
 import { conversationRule } from "@/features/board/rules/conversation.rule";
@@ -18,19 +19,30 @@ function createCard(overrides: Partial<BoardCard> = {}): BoardCard {
 }
 
 describe("conversationRule.reduceStateToTone", () => {
-  it.each<[CardStateKind | null, string]>([
+  it.each<[CardStateKind | null, CardColumn, string]>([
+    ["working", "working", "working"],
+    ["needs_me", "waiting", "awaiting_user"],
+    ["blocked", "waiting", "awaiting_user"],
+    ["ready", "waiting", "awaiting_user"],
+    ["your_turn", "waiting", "awaiting_user"],
+    ["hibernated", "waiting", "dormant"],
+    ["paused", "paused", "dormant"],
+    ["done", "done", "finished"],
+    ["idle", "waiting", "idle"],
+    [null, "backlog", "idle"],
+  ])("o estado %s do card na coluna %s vira o tom %s", (stateKind, column, tone) => {
+    expect(conversationRule.reduceStateToTone(stateKind, column)).toBe(tone);
+  });
+
+  it("a conversa concluída que hibernou segue com o tom de concluída, igual ao rótulo dela", () => {
+    expect(conversationRule.reduceStateToTone("hibernated", "done")).toBe("finished");
+  });
+
+  it.each<[CardStateKind, string]>([
     ["working", "working"],
     ["needs_me", "awaiting_user"],
-    ["blocked", "awaiting_user"],
-    ["ready", "awaiting_user"],
-    ["your_turn", "awaiting_user"],
-    ["done", "idle"],
-    ["paused", "idle"],
-    ["hibernated", "idle"],
-    ["idle", "idle"],
-    [null, "idle"],
-  ])("o estado %s do card vira a cor %s", (stateKind, tone) => {
-    expect(conversationRule.reduceStateToTone(stateKind)).toBe(tone);
+  ])("a conversa concluída no estado %s mostra o tom %s, do que ainda acontece nela", (stateKind, tone) => {
+    expect(conversationRule.reduceStateToTone(stateKind, "done")).toBe(tone);
   });
 });
 
