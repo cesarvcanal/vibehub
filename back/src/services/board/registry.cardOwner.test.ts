@@ -442,6 +442,28 @@ describe("migração pendente", () => {
   });
 });
 
+describe("marca da migração", () => {
+  it("apagada com o board já migrado: o compartilhamento de revisão tirado depois não volta na subida seguinte", async () => {
+    const dataDir = createDataDir();
+    const owners = await createPeople(dataDir, ["boss"]);
+    const members = await createPeople(dataDir, ["author"], "member");
+    writeLegacyBoard(
+      dataDir, [legacyCard(CARD_ID, { actorUserId: owners.boss }), legacyCard(REVIEWER_CARD_ID, { actorUserId: owners.boss })],
+      [shareOf("project", PROJECT.id, members.author!, "work")],
+    );
+    writeReviews(dataDir, [reviewOf("fixing", { reviewerUserId: owners.boss!, authorUserId: members.author!, mergerUserId: owners.boss! })]);
+    const firstBoot = await bootBackend(dataDir);
+    const sharesAfterMigration = await cardSharesOf(firstBoot.registry, [CARD_ID]);
+    await firstBoot.registry.unshare("card", CARD_ID, members.author!);
+    rmSync(join(dataDir, MIGRATION_MARK_FILE));
+
+    const secondBoot = await bootBackend(dataDir);
+
+    expect(sharesAfterMigration).toEqual([{ targetId: CARD_ID, userId: members.author, level: "work" }]);
+    expect(await cardSharesOf(secondBoot.registry, [CARD_ID])).toEqual([]);
+  });
+});
+
 describe("dono do card novo", () => {
   it("o card nasce com o dono que o servidor informa", async () => {
     const { registry } = await loadModules(createDataDir());

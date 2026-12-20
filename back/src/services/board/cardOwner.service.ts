@@ -137,12 +137,13 @@ export const cardOwnerService = {
     const resolutions = await cardOwnerService.resolveOwners(cards, users, provenanceDir);
     const memberCandidateGrants = resolutions.flatMap((resolution) =>
       resolution.memberCandidateUserIds.map((userId) => ({ cardId: resolution.cardId, userId })));
+    const resolvedCardIds = new Set(resolutions.map((resolution) => resolution.cardId));
     const reviewRoleGrants = reviews.flatMap((review) => [
       { cardId: review.cardId, userId: review.authorUserId },
       { cardId: review.cardId, userId: review.coauthorUserId },
       { cardId: review.cardId, userId: review.mergerUserId },
       { cardId: review.reviewerCardId, userId: review.reviewerUserId },
-    ]);
+    ]).filter((grant) => resolvedCardIds.has(grant.cardId));
     return {
       resolutions,
       workGrants: cardOwnerService.workGrantsKeepingProjectAccess([...memberCandidateGrants, ...reviewRoleGrants], cards, users, shares),
