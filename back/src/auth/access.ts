@@ -1,5 +1,6 @@
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { currentUser, stampSessionUser } from "./session.js";
+import { trackCardSocket } from "./sessionSockets.js";
 import type { PublicUser } from "./users.js";
 import * as registry from "../services/board/registry.js";
 import type { Card, Project, ShareLevel } from "../services/board/registry.js";
@@ -148,6 +149,8 @@ export async function requireCardOwner(req: FastifyRequest, reply: FastifyReply)
 function stamp(req: FastifyRequest, user: PublicUser, level: ShareLevel): void {
   stampSessionUser(req, user);
   (req as FastifyRequest & { cardLevel?: ShareLevel }).cardLevel = level;
+  const cardId = String((req.params as { id?: string } | undefined)?.id ?? "");
+  if (req.ws) trackCardSocket(user.id, cardId, req.raw.socket);
 }
 
 /**

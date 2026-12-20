@@ -48,8 +48,8 @@ async function start(track: (s: Server) => void): Promise<void> {
   port = (server.address() as AddressInfo).port;
 }
 
-async function open(token: string, path = "/"): Promise<{ ws: WebSocket; closed: Promise<void> }> {
-  const ws = new WebSocket(`ws://127.0.0.1:${port}${path}`, { headers: { cookie: `vibehub_session=${token}` } });
+async function open(token: string): Promise<{ ws: WebSocket; closed: Promise<void> }> {
+  const ws = new WebSocket(`ws://127.0.0.1:${port}/`, { headers: { cookie: `vibehub_session=${token}` } });
   const closed = new Promise<void>((r) => ws.on("close", () => r()));
   await new Promise<void>((resolve, reject) => { ws.on("open", () => resolve()); ws.on("error", reject); });
   return { ws, closed };
@@ -89,16 +89,28 @@ describe("endRevokedSessionSockets", () => {
 });
 
 describe("endCardSockets", () => {
+  async function openTracked(sockets: Awaited<ReturnType<typeof fresh>>["sockets"], userId: string, cardId: string, token: string) {
+    const upgraded = new Promise<void>((resolve) => {
+      server.once("upgrade", (_req, rawSocket) => {
+        sockets.trackCardSocket(userId, cardId, rawSocket);
+        resolve();
+      });
+    });
+    const opened = await open(token);
+    await upgraded;
+    return opened;
+  }
+
   it("encerra as conexões da pessoa naquele card, e só elas", async () => {
     const { users, session, sockets } = await fresh();
     await start(sockets.trackSessionSockets);
     const ada = await users.createUser("ada", "supersecret");
     const bob = await users.createUser("bob", "supersecret");
     const adaToken = await session.issueToken(ada.id);
-    const terminal = await open(adaToken, "/api/cards/card-1/terminal?shell=1");
-    const chat = await open(adaToken, "/api/cards/card-1/chat");
-    const otherCard = await open(adaToken, "/api/cards/card-10/chat");
-    const otherPerson = await open(await session.issueToken(bob.id), "/api/cards/card-1/chat");
+    const terminal = await openTracked(sockets, ada.id, "card-1", adaToken);
+    const chat = await openTracked(sockets, ada.id, "card-1", adaToken);
+    const otherCard = await openTracked(sockets, ada.id, "card-10", adaToken);
+    const otherPerson = await openTracked(sockets, bob.id, "card-1", await session.issueToken(bob.id));
 
     sockets.endCardSockets(ada.id, "card-1");
 

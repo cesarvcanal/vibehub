@@ -72,7 +72,7 @@ export async function sharesRoutes(app: FastifyInstance): Promise<void> {
       `/api/${path}/:id/shares/:userId`, { preHandler: requireSharer },
       async (req, reply) => {
         const removed = await registry.unshare(kind, req.params.id, req.params.userId);
-        if (kind === "card") endCardSockets(req.params.userId, req.params.id);
+        if (kind === "card" && removed) endCardSockets(req.params.userId, req.params.id);
         if (removed) {
           logger.info({ audit: true, action: "share.remove", kind, target: req.params.id, user: req.params.userId },
             "unshared");

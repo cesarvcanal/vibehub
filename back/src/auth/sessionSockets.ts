@@ -19,12 +19,10 @@ import { sessionTokenFromCookieHeader, verifySessionUser } from "./session.js";
  * anyway, and is simply closed along with the rest.
  */
 
-interface OpenSocket {
-  token: string;
-  url: string;
-}
+/** userId → (raw socket → the session token it was opened with). */
+const openSockets = new Map<string, Map<Duplex, string>>();
 
-const openSockets = new Map<string, Map<Duplex, OpenSocket>>();
+const cardSocketsByUser = new Map<string, Map<Duplex, string>>();
 
 function claimedUserId(token: string): string {
   return token.split(".")[0] ?? "";
@@ -36,7 +34,7 @@ function track(req: IncomingMessage, socket: Duplex): void {
   if (!token || !userId || socket.destroyed) return;
   let sockets = openSockets.get(userId);
   if (!sockets) openSockets.set(userId, (sockets = new Map()));
-  sockets.set(socket, { token, url: req.url ?? "" });
+  sockets.set(socket, token);
   socket.once("close", () => {
     sockets.delete(socket);
     if (sockets.size === 0 && openSockets.get(userId) === sockets) openSockets.delete(userId);
@@ -64,13 +62,23 @@ export function trackSessionSockets(server: Server): void {
 export async function endRevokedSessionSockets(userId: string): Promise<void> {
   const sockets = openSockets.get(userId);
   if (!sockets) return;
-  await Promise.all([...sockets].map(async ([socket, { token }]) => {
+  await Promise.all([...sockets].map(async ([socket, token]) => {
     if (!(await verifySessionUser(token))) socket.destroy();
   }));
 }
 
+export function trackCardSocket(userId: string, cardId: string, socket: Duplex): void {
+  if (socket.destroyed) return;
+  const cardIdBySocket = cardSocketsByUser.get(userId) ?? new Map<Duplex, string>();
+  cardSocketsByUser.set(userId, cardIdBySocket);
+  cardIdBySocket.set(socket, cardId);
+  socket.once("close", () => {
+    cardIdBySocket.delete(socket);
+    if (cardIdBySocket.size === 0 && cardSocketsByUser.get(userId) === cardIdBySocket) cardSocketsByUser.delete(userId);
+  });
+}
+
 export function endCardSockets(userId: string, cardId: string): void {
-  const cardSocketsPath = `/api/cards/${cardId}/`;
-  const socketsOnCard = [...(openSockets.get(userId) ?? [])].filter(([, { url }]) => url.startsWith(cardSocketsPath));
+  const socketsOnCard = [...(cardSocketsByUser.get(userId) ?? [])].filter(([, socketCardId]) => socketCardId === cardId);
   for (const [socket] of socketsOnCard) socket.destroy();
 }

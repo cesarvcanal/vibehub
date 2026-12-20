@@ -452,6 +452,30 @@ describe("conexões abertas quando o compartilhamento muda", () => {
     await expect(app.injectWS(`/api/cards/${w.cardId}/terminal`, { headers: { cookie: w.member } })).rejects.toThrow(/404/);
   });
 
+  it("descompartilhar encerra também a conexão aberta com o id do card escrito com escape de URL", async () => {
+    const w = await world();
+    await share(w, "cards", w.cardId);
+    const escapedCardId = w.cardId.replace(/^./, (firstCharacter) => `%${firstCharacter.charCodeAt(0).toString(16)}`);
+    const members = await openCardChat(escapedCardId, w.member);
+
+    await app.inject({ method: "DELETE", url: `/api/cards/${w.cardId}/shares/${w.memberId}`, headers: { cookie: w.owner } });
+
+    await members.closed;
+  });
+
+  it("descompartilhar de quem não tinha o card compartilhado não derruba conexão nenhuma", async () => {
+    const w = await world();
+    const owners = await openCardChat(w.cardId, w.owner);
+    const ownerId = (await app.inject({ method: "GET", url: "/api/auth/me", headers: { cookie: w.owner } })).json().user.id as string;
+
+    const unshared = await app.inject({ method: "DELETE", url: `/api/cards/${w.cardId}/shares/${ownerId}`, headers: { cookie: w.owner } });
+
+    expect(unshared.json()).toEqual({ ok: true, removed: false });
+    const answeredPing = new Promise<void>((resolve) => owners.socket.once("pong", () => resolve()));
+    owners.socket.ping();
+    await answeredPing;
+  });
+
   it("rebaixar de trabalhar para só ler encerra as conexões abertas: a pessoa volta só lendo", async () => {
     const w = await world();
     await share(w, "cards", w.cardId);
