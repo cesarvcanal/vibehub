@@ -138,7 +138,6 @@ export const en: Record<string, string> = {
   "share.granted": "{name} now has \u201c{title}\u201d",
   "share.revoked": "Access removed",
   "card.share": "Share…",
-  "project.share": "Share…",
 
   /* ------------------------------------------------------------------ theme */
   "theme.system": "System",
@@ -249,16 +248,6 @@ export const en: Record<string, string> = {
   "log.finished": "— provisioning finished —",
 
   /* ---------------------------------------------------------------- columns */
-  "column.backlog": "Backlog",
-  "column.paused": "Paused",
-  "column.waiting": "Waiting",
-  "column.working": "Working",
-  "column.done": "Done",
-  "column.backlog.hint": "Not started. Opening a card moves it out of here.",
-  "column.paused.hint": "Session killed on request — reopening resumes it.",
-  "column.waiting.hint": "The agent is waiting for you. Moved here by the runner.",
-  "column.working.hint": "The agent is working. Moved here by the runner.",
-  "column.done.hint": "Finished. Always a manual move.",
 
   "status.working": "Working",
   "status.done": "Done",
@@ -272,18 +261,7 @@ export const en: Record<string, string> = {
   "status.hibernated": "Hibernated — the terminal was closed after sitting idle. Open it to carry on.",
 
   /* ------------------------------------------------------------------ board */
-  "board.newCard": "New card",
-  "board.addToBacklog": "Add to backlog",
   "board.newCardHint": "New card (⌘K or Ctrl+T)",
-  "board.cards.one": "{n} card",
-  "board.cards.other": "{n} cards",
-  "board.dragCount.one": "{n} card",
-  "board.dragCount.other": "{n} cards",
-  "board.projects.one": "{n} project",
-  "board.projects.other": "{n} projects",
-  "board.empty": "empty",
-  "board.showMore": "Show more ({n})",
-  "board.showLess": "Show less",
   "board.noProjects": "No projects yet",
   "board.noProjectsBody":
     "Point a project at a repository and every card becomes a Claude terminal in its own worktree.",
@@ -297,14 +275,6 @@ export const en: Record<string, string> = {
     "Every card in this project goes with it: their sessions are killed and their worktrees are dropped. Branches and commits stay in the repository.",
   "board.deleteProject.confirm": "Delete project",
 
-  "kanban.accountDialog.title": "Claude account for “{title}”",
-  "kanban.accountDialog.body":
-    "Switching the account restarts this card's Claude session — the work in the worktree stays.",
-  "kanban.accountDialog.label": "Account",
-  "kanban.accountDialog.inherit": "Default (inherits “{slug}” from the project)",
-  "kanban.accountDialog.default": "Default ({label})",
-  "kanban.accountDialog.runnerAccount": "the runner's account",
-  "kanban.accountDialog.switch": "Switch account",
   "kanban.deleteCard.title": "Delete “{title}”?",
   "kanban.deleteCard.body":
     "Erases the card and EVERYTHING of it: the conversation (chat history and Claude transcript), " +
@@ -313,41 +283,18 @@ export const en: Record<string, string> = {
     "(branch, PR) stays there, and a branch that existed before the card is left alone.",
 
   /* -------------------------------------------------------------- card tile */
-  "card.finishToDone": "Finish (move to Done)",
-  "card.pauseEndsSession": "Pause (ends the session)",
-  "card.hibernateEndsSession": "Hibernate (closes the terminal, keeps the card here)",
-  "card.claudeAccountMenu": "Claude account…",
   "card.deleteCard": "Delete card",
   "card.pause": "Pause",
   "card.rename": "Rename",
   "card.restart": "Restart",
   "card.hibernate": "Hibernate",
   "card.finish": "Finish",
-  "card.pausingWhenIdle": "Pausing when idle…",
-  "card.pausingWhenIdleHint":
-    "The session ends as soon as the current turn finishes — nothing is interrupted.",
-  "card.dependenciesRemoved": "Dependencies removed to free disk space",
-  "card.dependenciesRemovedHint":
-    "The card sat idle for days, so vibehub deleted its installed dependencies (node_modules) and temp files. The code, the branch and the conversation are still here. On reopening, the agent is told to reinstall.",
-  "card.updatingWhenFinishes": "Updating when it finishes…",
-  "card.updatingWhenFinishesHint":
-    "The brain, the MCP set or this card's model/account changed while it was working — it restarts onto the new one once it goes idle, without interrupting.",
-  "card.projectChip": "Project: {name}",
   "card.purgeIn": "Deleted in {time}",
   "card.purgeSoon": "Deleted any moment now",
   "card.purgeMinutes": "{n} min",
   "card.purgeHours": "{n} h",
   "card.purgeDays.one": "{n} day",
   "card.purgeDays.other": "{n} days",
-  "card.purgeHint.one":
-    "Done cards are deleted — with their worktree, branch and attachments on the server — after {n} day without activity. Activity on the card (talking to the agent, typing in the terminal, a rename) restarts the count — just opening it does not.",
-  "card.purgeHint.other":
-    "Done cards are deleted — with their worktree, branch and attachments on the server — after {n} days without activity. Activity on the card (talking to the agent, typing in the terminal, a rename) restarts the count — just opening it does not.",
-  "card.ownAccount": "This card's Claude account",
-  "card.lockedTo": "Locked: delivers only as a PR against {branch}",
-  "card.waitChip": "Waiting for {title}",
-  "card.waitChipTooltip": "When it finishes: {instruction}",
-  "cardWait.anotherCard": "another card",
   "cardWait.namedCard": "the card \"{title}\"",
   "cardWait.unnamedCard": "the awaited card",
   "cardWait.waiting": "This card is waiting for {card} to finish, then goes on by itself.",
@@ -362,10 +309,6 @@ export const en: Record<string, string> = {
   "card.lockMenu": "Lock to {branch}",
   "card.unlockMenu": "Unlock the card",
   "card.actionsFor": "Actions for {title}",
-  "card.declaredState.working": "On it",
-  "card.declaredState.ready": "Ready",
-  "card.declaredState.needs_me": "Needs you",
-  "card.declaredState.blocked": "Blocked",
 
   /* ---------------------------------------------------------------- sidebar */
   "conversations.list": "Conversations",
@@ -393,11 +336,9 @@ export const en: Record<string, string> = {
   "conversations.pick.body": "Open one from the list, or start a new one.",
   "conversations.pick.memberBody": "Open one from the list.",
   "sidebar.projects": "Projects",
-  "sidebar.recent": "Recent",
   "sidebar.newProject": "New project",
   "sidebar.switchProject": "Switch project",
   "sidebar.allProjects": "All projects",
-  "sidebar.newGlobalCard": "New card…",
   "sidebar.shareProject": "Share project {name}",
   "prs.title": "Open pull requests",
   "prs.hint": "Pick a PR to analyse. Each one gets its own card.",
@@ -432,20 +373,11 @@ export const en: Record<string, string> = {
   "prs.readOnly": "This project is shared with you read-only: you cannot start an analysis",
   "prs.liveStopped": "Live updates of this list stopped; close and reopen it",
   "sidebar.projectPrs": "Open pull requests of {name}",
-  "sidebar.newCardIn": "New card in {name}",
-  "sidebar.newCardHint": "New card (⌘K on the selected project)",
-  "sidebar.noProjects": "No projects yet.",
-  "sidebar.noRepository": "no repository",
   "sidebar.renameCard": "Rename card",
-  "sidebar.showLess": "show less",
-  "sidebar.showMore": "show more ({n})",
-  "sidebar.noActiveCards": "No active cards",
   "sidebar.moveUp": "Move up",
   "sidebar.moveDown": "Move down",
   "sidebar.deleteProject": "Delete project…",
   "sidebar.actionsForProject": "Actions for {name}",
-  "sidebar.expandProject": "Show {name}'s cards",
-  "sidebar.collapseProject": "Hide {name}'s cards",
 
   /* ----------------------------------------------------------- card view */
   "cardView.refreshError": "Could not refresh the card in the runner",
@@ -1449,8 +1381,6 @@ export const en: Record<string, string> = {
   "toast.cardDeletedPartial":
     "Card deleted, but part of its data survived ({steps}) — the automatic sweep will finish the job.",
   "toast.cardDeleteError": "Could not delete the card",
-  "toast.cardAccountSwitched": "Account switched — the Claude session restarts on the next open.",
-  "toast.cardAccountSwitchError": "Could not switch the card's account",
   "toast.cardLocked": "Card locked — delivering is now only a PR against the branch it was cut from.",
   "toast.cardUnlocked": "Card unlocked — delivering can merge again.",
   "toast.cardLockError": "Could not change the card's lock",

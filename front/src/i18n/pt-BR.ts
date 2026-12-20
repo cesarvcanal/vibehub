@@ -138,7 +138,6 @@ export const ptBR: Record<string, string> = {
   "share.granted": "{name} agora tem \u201c{title}\u201d",
   "share.revoked": "Acesso removido",
   "card.share": "Compartilhar…",
-  "project.share": "Compartilhar…",
 
   /* ------------------------------------------------------------------ theme */
   "theme.system": "Sistema",
@@ -250,16 +249,6 @@ export const ptBR: Record<string, string> = {
   "log.finished": "— provisionamento concluído —",
 
   /* ---------------------------------------------------------------- columns */
-  "column.backlog": "Backlog",
-  "column.paused": "Pausados",
-  "column.waiting": "Aguardando",
-  "column.working": "Trabalhando",
-  "column.done": "Feito",
-  "column.backlog.hint": "Ainda não começou. Abrir um card tira ele daqui.",
-  "column.paused.hint": "Sessão encerrada a pedido — reabrir retoma.",
-  "column.waiting.hint": "O agente está esperando você. Movido pra cá pelo runner.",
-  "column.working.hint": "O agente está trabalhando. Movido pra cá pelo runner.",
-  "column.done.hint": "Concluído. Sempre um movimento manual.",
 
   "status.working": "Trabalhando",
   "status.done": "Concluído",
@@ -273,18 +262,7 @@ export const ptBR: Record<string, string> = {
   "status.hibernated": "Hibernado — o terminal fechou por ficar parado. Abra pra continuar.",
 
   /* ------------------------------------------------------------------ board */
-  "board.newCard": "Novo card",
-  "board.addToBacklog": "Adicionar ao backlog",
   "board.newCardHint": "Novo card (⌘K ou Ctrl+T)",
-  "board.cards.one": "{n} card",
-  "board.cards.other": "{n} cards",
-  "board.dragCount.one": "{n} card",
-  "board.dragCount.other": "{n} cards",
-  "board.projects.one": "{n} projeto",
-  "board.projects.other": "{n} projetos",
-  "board.empty": "vazio",
-  "board.showMore": "Ver mais ({n})",
-  "board.showLess": "Ver menos",
   "board.noProjects": "Nenhum projeto ainda",
   "board.noProjectsBody":
     "Aponte um projeto pra um repositório e cada card vira um terminal do Claude no próprio worktree.",
@@ -298,14 +276,6 @@ export const ptBR: Record<string, string> = {
     "Todo card deste projeto vai junto: as sessões são encerradas e os worktrees, descartados. As branches e os commits continuam no repositório.",
   "board.deleteProject.confirm": "Excluir projeto",
 
-  "kanban.accountDialog.title": "Conta Claude do card “{title}”",
-  "kanban.accountDialog.body":
-    "Trocar a conta reinicia a sessão do Claude deste card — o trabalho no worktree fica.",
-  "kanban.accountDialog.label": "Conta",
-  "kanban.accountDialog.inherit": "Padrão (herda “{slug}” do projeto)",
-  "kanban.accountDialog.default": "Padrão ({label})",
-  "kanban.accountDialog.runnerAccount": "a conta do runner",
-  "kanban.accountDialog.switch": "Trocar conta",
   "kanban.deleteCard.title": "Excluir “{title}”?",
   "kanban.deleteCard.body":
     "Apaga o card e TUDO dele: a conversa (histórico do chat e transcript do Claude), as imagens " +
@@ -314,41 +284,18 @@ export const ptBR: Record<string, string> = {
     "continua lá, e uma branch que já existia antes do card (sessão importada) não é tocada.",
 
   /* -------------------------------------------------------------- card tile */
-  "card.finishToDone": "Concluir (mover pra Feito)",
-  "card.pauseEndsSession": "Pausar (encerra a sessão)",
-  "card.hibernateEndsSession": "Hibernar (fecha o terminal, o card fica aqui)",
-  "card.claudeAccountMenu": "Conta Claude…",
   "card.deleteCard": "Excluir card",
   "card.pause": "Pausar",
   "card.rename": "Renomear",
   "card.restart": "Reiniciar",
   "card.hibernate": "Hibernar",
   "card.finish": "Concluir",
-  "card.pausingWhenIdle": "Pausando quando ficar livre…",
-  "card.pausingWhenIdleHint":
-    "A sessão encerra assim que o turno atual terminar — nada é interrompido.",
-  "card.dependenciesRemoved": "Dependências removidas para liberar espaço",
-  "card.dependenciesRemovedHint":
-    "O card ficou dias parado, então o vibehub apagou as dependências instaladas (node_modules) e os arquivos temporários dele. O código, a branch e a conversa continuam aqui. Ao reabrir, o agente é avisado para reinstalar.",
-  "card.updatingWhenFinishes": "Atualizando quando terminar…",
-  "card.updatingWhenFinishesHint":
-    "O cérebro, os MCPs ou o modelo/conta deste card mudou enquanto ele trabalhava — reinicia sozinho no novo quando ficar livre, sem interromper.",
-  "card.projectChip": "Projeto: {name}",
   "card.purgeIn": "Apagado em {time}",
   "card.purgeSoon": "Será apagado a qualquer momento",
   "card.purgeMinutes": "{n} min",
   "card.purgeHours": "{n} h",
   "card.purgeDays.one": "{n} dia",
   "card.purgeDays.other": "{n} dias",
-  "card.purgeHint.one":
-    "Cards em Feito são apagados — com worktree, branch e anexos no servidor — após {n} dia sem atividade. Atividade no card (conversar com o agente, digitar no terminal, renomear) reinicia a contagem — só abrir não conta.",
-  "card.purgeHint.other":
-    "Cards em Feito são apagados — com worktree, branch e anexos no servidor — após {n} dias sem atividade. Atividade no card (conversar com o agente, digitar no terminal, renomear) reinicia a contagem — só abrir não conta.",
-  "card.ownAccount": "A conta Claude deste card",
-  "card.lockedTo": "Preso: entrega só como PR para {branch}",
-  "card.waitChip": "Aguardando {title}",
-  "card.waitChipTooltip": "Quando terminar: {instruction}",
-  "cardWait.anotherCard": "outro card",
   "cardWait.namedCard": "o card \"{title}\"",
   "cardWait.unnamedCard": "o card esperado",
   "cardWait.waiting": "Este card aguarda {card} terminar e depois continua sozinho.",
@@ -363,10 +310,6 @@ export const ptBR: Record<string, string> = {
   "card.lockMenu": "Prender em {branch}",
   "card.unlockMenu": "Soltar o card",
   "card.actionsFor": "Ações de {title}",
-  "card.declaredState.working": "Em andamento",
-  "card.declaredState.ready": "Pronto",
-  "card.declaredState.needs_me": "Precisa de você",
-  "card.declaredState.blocked": "Bloqueado",
 
   /* ---------------------------------------------------------------- sidebar */
   "conversations.list": "Conversas",
@@ -394,11 +337,9 @@ export const ptBR: Record<string, string> = {
   "conversations.pick.body": "Abra uma da lista ou comece uma nova.",
   "conversations.pick.memberBody": "Abra uma da lista.",
   "sidebar.projects": "Projetos",
-  "sidebar.recent": "Recentes",
   "sidebar.newProject": "Novo projeto",
   "sidebar.switchProject": "Trocar de projeto",
   "sidebar.allProjects": "Todos os projetos",
-  "sidebar.newGlobalCard": "Novo card…",
   "sidebar.shareProject": "Compartilhar projeto {name}",
   "prs.title": "Pull requests abertas",
   "prs.hint": "Escolha uma PR para analisar. Cada uma ganha seu próprio card.",
@@ -433,20 +374,11 @@ export const ptBR: Record<string, string> = {
   "prs.readOnly": "Este projeto foi compartilhado com você só para leitura: você não pode iniciar uma análise",
   "prs.liveStopped": "A atualização ao vivo desta lista parou; feche e abra de novo",
   "sidebar.projectPrs": "Pull requests abertas de {name}",
-  "sidebar.newCardIn": "Novo card em {name}",
-  "sidebar.newCardHint": "Novo card (⌘K no projeto selecionado)",
-  "sidebar.noProjects": "Nenhum projeto ainda.",
-  "sidebar.noRepository": "sem repositório",
   "sidebar.renameCard": "Renomear card",
-  "sidebar.showLess": "mostrar menos",
-  "sidebar.showMore": "mostrar mais ({n})",
-  "sidebar.noActiveCards": "Nenhum card ativo",
   "sidebar.moveUp": "Mover pra cima",
   "sidebar.moveDown": "Mover pra baixo",
   "sidebar.deleteProject": "Excluir projeto…",
   "sidebar.actionsForProject": "Ações de {name}",
-  "sidebar.expandProject": "Mostrar os cards de {name}",
-  "sidebar.collapseProject": "Ocultar os cards de {name}",
 
   /* ------------------------------------------------------------- card view */
   "cardView.refreshError": "Não deu pra atualizar o card no runner",
@@ -1458,9 +1390,6 @@ export const ptBR: Record<string, string> = {
   "toast.cardDeletedPartial":
     "Card excluído, mas parte dos dados resistiu ({steps}) — a faxina automática termina o serviço.",
   "toast.cardDeleteError": "Não deu pra excluir o card",
-  "toast.cardAccountSwitched":
-    "Conta trocada — a sessão do Claude reinicia na próxima abertura.",
-  "toast.cardAccountSwitchError": "Não deu pra trocar a conta do card",
   "toast.cardLocked": "Card preso — a entrega agora é só um PR para a branch de origem.",
   "toast.cardUnlocked": "Card solto — a entrega volta a poder mergear.",
   "toast.cardLockError": "Não deu pra mudar a trava do card",
