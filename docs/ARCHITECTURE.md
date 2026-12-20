@@ -335,21 +335,47 @@ WORK.
 - Owner: every project and card, the Claude accounts, the vault, the MCP servers, the shared brain,
   the settings, the runner container, and the list of people. Also `/mcp` from a browser session —
   those tools reach every card on the board and can type into any of them.
-- Member: what has been shared with them, their own password, and their own commit author and
-  GitHub connection (`/api/me/git`). Nothing else is drawn in the UI, and nothing else answers on
-  the API. An external MCP client a person connects through OAuth (`auth/oauth.ts`) acts as that
-  person, with the same reach.
+- Member: the cards they created, the cards shared with them, their own password and their own
+  commit author (`/api/me/git`). Nothing else is drawn in the UI, and nothing else answers on the
+  API. An external MCP client a person connects through OAuth (`auth/oauth.ts`) acts as that person,
+  with the same reach.
+
+Every card has ONE owner, `Card.ownerUserId`: whoever created it, by any door (the board, a card
+creating another card, the external MCP, a PR analysis). The cards a review creates on its own (the
+reviewer's card, the fix card of an attached PR) take the owner of the card they came from. `null`
+is a card with no owner — one created with no person behind it, or one from before the field that
+nobody had ever given an order to — and only the install's owner sees it. A card from before the
+field took its owner once, when `board.json` was first read by this version: its first participant,
+else its last actor (`cardRegistry.assignLegacyCardOwners`).
+
+What a member may do with a card:
+
+| The member | Sees it | Works in it (type, send, pause, rename, move) | Deletes it, shares it |
+|---|---|---|---|
+| created it | yes | yes | yes |
+| has a `work` share on it | yes | yes | no |
+| has a `view` share on it | yes | no | no |
+| only has a share on its project | no | no | no |
 
 A **share** is `{ kind: "card" | "project", targetId, userId, level }` living in `board.json`
-beside the cards. Two levels: `work` — their terminal types into the same tmux session yours does —
-and `view` — the output streams to them and nothing they press reaches the pty (the websocket
-attaches read-only, resizes included, because tmux sizes a window to its smallest client). Sharing a
-PROJECT is the standing version of sharing a card: every card in it, including the ones created
-afterwards. A card reached both ways takes the stronger of the two levels, and a share never
-outlives the card, the project, or the person it names.
+beside the cards. On a CARD the two levels are `work` — their terminal types into the same tmux
+session yours does — and `view` — the output streams to them and nothing they press reaches the pty
+(the websocket attaches read-only, resizes included, because tmux sizes a window to its smallest
+client). On a PROJECT, `work` is the right to work THERE — create cards in it (each one theirs),
+ask for a PR analysis — and `view` only puts the project on their board. A project share never
+shows a member the cards other people created in it: cards are handed over one at a time, by the
+install's owner or by the member who created the card. A project is on a member's board when it is
+shared with them or holds a card they reach. A share never outlives the card, the project, or the
+person it names.
+
+Which GitHub connection a person pushes with is the owner's call: through `/api/me/git` a member
+keeps the connection the owner gave them or gives it back, and cannot pick another one — a
+connection is another person's GitHub account.
 
 Fastify preHandlers in `auth/session.ts` and `auth/access.ts` carry it; which route wears which is
-in [AGENTS.md §10](../AGENTS.md#10-segurança-autorização-e-escopo). Routes that act for nobody yet
+in [AGENTS.md §10](../AGENTS.md#10-segurança-autorização-e-escopo). `requireCardOwner` is the gate
+of what belongs to whoever created the card (deleting it, sharing it): the install's owner passes,
+a member needs to be the card's owner. Routes that act for nobody yet
 or carry their own credential (login, logout and setup, the OAuth metadata, `/mcp`, the runner's
 status hook) wear none and set their trust boundary themselves. `auth/access.ts` is also where the
 board listings are narrowed (`visibleProjects`/`visibleCards`), so a member's board is filtered
@@ -358,9 +384,10 @@ rather than refused.
 **What sharing does NOT reach yet: the agent inside the card.** Every card's Claude gets the vibehub
 MCP registered with the RUNNER's token (`services/mcp/mcp.ts`), and that token is install-wide — the
 maestro tools it unlocks can list, read and type into every terminal on the board, whoever is at the
-keyboard. So a member working in a card they were given can ask its agent for what their browser
-would refuse them. Scoping those tools to the card that holds them (a token per card) is the next
-piece of this work; until then, share cards with people you would trust with the board.
+keyboard. So a member working in a card — their own or one they were given — can ask its agent for what
+their browser would refuse them. Every card also runs in the same runner container, where one card
+can read another's files. Scoping those tools to the card that holds them (a token per card) is the
+next piece of this work; until then, invite as members only people you would trust with the board.
 
 `cardLevel` (`auth/access.ts`) is the one function that answers "what may this person do with this
 card"; every card gate and every listing is built on it, which is why no route asks for a role.
