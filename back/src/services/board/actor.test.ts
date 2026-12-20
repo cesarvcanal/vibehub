@@ -456,3 +456,47 @@ describe("actAsParticipant — agir como quem já deu ordem no card", () => {
     expect((await actAsParticipant(card.id)).participants).toEqual(["albert"]);
   });
 });
+
+describe("card sem dono em que o ator foi promovido a dono da instalação", () => {
+  async function loadCardWithoutOwnerWorkedByMember() {
+    const { registry, recordCardActor } = await load();
+    const users = await import("../../auth/users.js");
+    await users.createUser("root", "senha-forte-1", "owner");
+    const member = await users.createUser("promoted", "senha-forte-1", "member");
+    const project = await registry.createProject({ name: "widgets" });
+    const card = await registry.createCard({ projectId: project.id, title: "um card" }, {}, { ownerUserId: null });
+    await registry.shareWith({ kind: "card", targetId: card.id, userId: member.id, level: "work" });
+    return { registry, recordCardActor, users, member, card };
+  }
+
+  it("a ordem seguinte dele faz dele o dono do card, com a identidade dele já aplicada neste processo", async () => {
+    const { registry, recordCardActor, users, member, card } = await loadCardWithoutOwnerWorkedByMember();
+    await recordCardActor(member, card.id);
+    const ownerBeforePromotion = (await registry.getCard(card.id))?.ownerUserId;
+    const promoted = await users.setRole(member.id, "owner");
+
+    await recordCardActor(promoted, card.id);
+
+    expect(ownerBeforePromotion).toBeNull();
+    expect(await registry.getCard(card.id)).toMatchObject({ actorUserId: member.id, ownerUserId: member.id });
+  });
+
+  it("a ordem seguinte dele faz dele o dono do card depois de um reinício do servidor", async () => {
+    const { registry, recordCardActor, users, member, card } = await loadCardWithoutOwnerWorkedByMember();
+    await registry.stampCardActor(card.id, member.id);
+    const promoted = await users.setRole(member.id, "owner");
+
+    await recordCardActor(promoted, card.id);
+
+    expect(await registry.getCard(card.id)).toMatchObject({ actorUserId: member.id, ownerUserId: member.id });
+  });
+
+  it("a ordem do membro que continua membro não faz dele o dono", async () => {
+    const { registry, recordCardActor, member, card } = await loadCardWithoutOwnerWorkedByMember();
+    await recordCardActor(member, card.id);
+
+    await recordCardActor(member, card.id);
+
+    expect(await registry.getCard(card.id)).toMatchObject({ actorUserId: member.id, ownerUserId: null });
+  });
+});
