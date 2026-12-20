@@ -321,6 +321,8 @@ export const en: Record<string, string> = {
   "conversations.loadError": "The conversations could not be loaded.",
   "conversations.state.working": "Working",
   "conversations.state.awaitingUser": "Waiting for you",
+  "conversations.state.blocked": "Blocked",
+  "conversations.state.ready": "Ready",
   "conversations.state.done": "Finished",
   "conversations.state.paused": "Paused",
   "conversations.state.hibernated": "Hibernated",

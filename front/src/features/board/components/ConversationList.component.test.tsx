@@ -36,7 +36,7 @@ function createConversations(now: number): BoardCard[] {
     createCard({ id: "done", title: "entregue ontem", column: "done", lastMessageAt: now - 3 * 60 * MINUTE_MS, lastMessageFrom: "agent" }),
     createCard({ id: "asks", title: "precisa de resposta", status: "waiting", declaredState: "needs_me", declaredSummary: "qual branch?", lastMessageAt: now - 5 * MINUTE_MS, lastMessageFrom: "agent" }),
     createCard({ id: "busy", title: "rodando os testes", column: "working", status: "working", branch: "card/testes", lastMessageAt: now - 1000, lastMessageFrom: "user" }),
-    createCard({ id: "legacy", title: "card antigo pausado", column: "paused", pausedAt: now - 2 * 24 * 60 * MINUTE_MS }),
+    createCard({ id: "legacy", title: "card antigo pausado", column: "paused", humanActiveAt: now - 2 * 24 * 60 * MINUTE_MS, pausedAt: now - 60 * MINUTE_MS }),
   ];
 }
 

@@ -322,6 +322,8 @@ export const ptBR: Record<string, string> = {
   "conversations.loadError": "Não foi possível carregar as conversas.",
   "conversations.state.working": "Trabalhando",
   "conversations.state.awaitingUser": "Aguardando você",
+  "conversations.state.blocked": "Bloqueada",
+  "conversations.state.ready": "Pronta",
   "conversations.state.done": "Concluída",
   "conversations.state.paused": "Pausada",
   "conversations.state.hibernated": "Hibernada",

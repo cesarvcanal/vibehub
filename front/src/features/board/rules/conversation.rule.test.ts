@@ -43,11 +43,22 @@ describe("conversationRule.readLastMessageAt", () => {
   it.each<[string, Partial<BoardCard>, number]>([
     ["a última digitação de uma pessoa", { humanActiveAt: 7_000, statusAt: 6_000 }, 7_000],
     ["o último aviso de status", { humanActiveAt: 3_000, statusAt: 6_000 }, 6_000],
-    ["a pausa, que apagou o aviso de status", { pausedAt: 8_000, openedAt: 2_000 }, 8_000],
-    ["a hibernação, que apagou o aviso de status", { hibernatedAt: 8_500, openedAt: 2_000 }, 8_500],
     ["a criação, no card que ninguém abriu", {}, 1_000],
   ])("no card sem última fala gravada, cai para %s", (_label, stamps, expected) => {
     expect(conversationRule.readLastMessageAt(createCard(stamps))).toBe(expected);
+  });
+
+  it.each<[string, Partial<BoardCard>]>([
+    ["a hibernação por ociosidade", { hibernatedAt: 90_000 }],
+    ["a pausa", { pausedAt: 90_000 }],
+    ["a abertura do card", { openedAt: 90_000 }],
+  ])("no card sem última fala gravada, %s não conta como fala e a conversa fica na data de criação", (_label, stamps) => {
+    expect(conversationRule.readLastMessageAt(createCard(stamps))).toBe(1_000);
+  });
+
+  it("no card antigo hibernado, a última digitação continua valendo mais que a hibernação", () => {
+    const card = createCard({ humanActiveAt: 7_000, hibernatedAt: 90_000, openedAt: 2_000 });
+    expect(conversationRule.readLastMessageAt(card)).toBe(7_000);
   });
 
   it("não deixa o sinal de vida do servidor (abrir o card) mover a conversa na ordem", () => {
@@ -97,6 +108,8 @@ describe("conversationRule.readStateLabelKey", () => {
     ["working", "conversations.state.working"],
     ["needs_me", "conversations.state.awaitingUser"],
     ["your_turn", "conversations.state.awaitingUser"],
+    ["blocked", "conversations.state.blocked"],
+    ["ready", "conversations.state.ready"],
     ["done", "conversations.state.done"],
     ["paused", "conversations.state.paused"],
     ["hibernated", "conversations.state.hibernated"],
@@ -132,5 +145,33 @@ describe("conversationRule.chooseContextLine", () => {
     ["sem nada a dizer, a linha não existe", {}, undefined],
   ])("%s", (_label, context, expected) => {
     expect(conversationRule.chooseContextLine(context)).toBe(expected);
+  });
+});
+
+describe("conversationRule.isPausePending", () => {
+  it("o card movido para pausado com a sessão ainda viva está pausando", () => {
+    expect(conversationRule.isPausePending(createCard({ column: "paused", openedAt: 2_000 }))).toBe(true);
+  });
+
+  it.each<[string, Partial<BoardCard>]>([
+    ["já pausado de fato", { column: "paused", openedAt: 2_000, pausedAt: 3_000 }],
+    ["pausado sem nunca ter sido aberto", { column: "paused" }],
+    ["em andamento", { column: "working", openedAt: 2_000 }],
+  ])("o card %s não está pausando", (_label, stamps) => {
+    expect(conversationRule.isPausePending(createCard(stamps))).toBe(false);
+  });
+});
+
+describe("conversationRule.isRestartPending", () => {
+  it("o card marcado para reiniciar no fim do turno está atualizando", () => {
+    expect(conversationRule.isRestartPending(createCard({ column: "working", openedAt: 2_000, restartPendingAt: 4_000 }))).toBe(true);
+  });
+
+  it.each<[string, Partial<BoardCard>]>([
+    ["sem reinício marcado", { column: "working", openedAt: 2_000 }],
+    ["com reinício marcado mas já pausado", { column: "paused", openedAt: 2_000, pausedAt: 3_000, restartPendingAt: 4_000 }],
+    ["com reinício marcado mas pausando, porque a pausa vence", { column: "paused", openedAt: 2_000, restartPendingAt: 4_000 }],
+  ])("o card %s não está atualizando", (_label, stamps) => {
+    expect(conversationRule.isRestartPending(createCard(stamps))).toBe(false);
   });
 });

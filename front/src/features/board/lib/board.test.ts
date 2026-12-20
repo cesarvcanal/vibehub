@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  lastActivity,
   moveProjectLocal,
   nextPosition,
   readLocation,
@@ -143,18 +142,6 @@ describe("cardState", () => {
     expect(kind({ status: "waiting", openedAt: 1, hibernatedAt: 5 })).toBe("hibernated");
     expect(kind({ status: "working", openedAt: 1, hibernatedAt: 5 })).toBe("hibernated");
   });
-});
-
-describe("recency", () => {
-  it("takes the latest stamp the card carries: status, open, pause, hibernate, creation", () => {
-    expect(lastActivity(card({ id: "a", statusAt: 2_005, openedAt: 2_009 }))).toBe(2_009);
-    // Pausing/hibernating clears statusAt on the server; the stamp of the kill is the stand-in.
-    expect(lastActivity(card({ id: "a", openedAt: 2_009, pausedAt: 2_020 }))).toBe(2_020);
-    expect(lastActivity(card({ id: "a", openedAt: 2_009, hibernatedAt: 2_030 }))).toBe(2_030);
-    // A card that was only just written down counts as touched at creation, not never.
-    expect(lastActivity(card({ id: "a" }))).toBe(1_000);
-  });
-
 });
 
 describe("locationHref", () => {

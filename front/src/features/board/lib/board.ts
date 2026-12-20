@@ -13,23 +13,6 @@ import { t } from "@/i18n";
  * the front-end renders the board the server describes.
  */
 
-/**
- * Last time anything happened on the card's CONVERSATION, as close as the stamps we have allow:
- * the last hook report (`statusAt`), the first open, the moment it was parked or went cold
- * (`pausedAt`/`hibernatedAt` — the session died right after the last exchange, so they are the
- * best stand-in once the dot's stamp is cleared), and creation itself, so a card that was just
- * written down counts as touched NOW rather than never.
- */
-export function lastActivity(card: BoardCard): number {
-  return Math.max(
-    card.statusAt ?? 0,
-    card.openedAt ?? 0,
-    card.pausedAt ?? 0,
-    card.hibernatedAt ?? 0,
-    card.createdAt ?? 0,
-  );
-}
-
 /** Free position at the END of a column — dropping a card into a column puts it last. */
 export function nextPosition(cards: BoardCard[], column: CardColumn): number {
   const inColumn = cards.filter((c) => c.column === column);

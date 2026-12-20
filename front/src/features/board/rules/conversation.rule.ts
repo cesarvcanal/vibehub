@@ -1,6 +1,6 @@
 import type { CardColumn } from "@/api/types";
 import type { BoardCard } from "@/features/board/api";
-import { lastActivity, type CardStateKind } from "@/features/board/lib/board";
+import type { CardStateKind } from "@/features/board/lib/board";
 
 export type ConversationTone = "awaiting_user" | "working" | "idle";
 
@@ -38,9 +38,10 @@ export const conversationRule = {
   },
 
   readStateLabelKey(stateKind: CardStateKind | null, column: CardColumn): string {
-    const tone = conversationRule.reduceStateToTone(stateKind);
-    if (tone === "working") return "conversations.state.working";
-    if (tone === "awaiting_user") return "conversations.state.awaitingUser";
+    if (stateKind === "working") return "conversations.state.working";
+    if (stateKind === "blocked") return "conversations.state.blocked";
+    if (stateKind === "ready") return "conversations.state.ready";
+    if (stateKind === "needs_me" || stateKind === "your_turn") return "conversations.state.awaitingUser";
     if (column === "done") return "conversations.state.done";
     switch (stateKind) {
       case "done":
@@ -51,14 +52,23 @@ export const conversationRule = {
         return "conversations.state.hibernated";
       case "idle":
         return "conversations.state.open";
-      default:
+      case null:
         return "conversations.state.notStarted";
     }
   },
 
   readLastMessageAt(card: BoardCard): number {
     if (card.lastMessageAt !== undefined) return card.lastMessageAt;
-    return Math.max(lastActivity(card), card.humanActiveAt ?? 0);
+    const lastSignOfSpeech = Math.max(card.humanActiveAt ?? 0, card.statusAt ?? 0);
+    return lastSignOfSpeech > 0 ? lastSignOfSpeech : card.createdAt;
+  },
+
+  isPausePending(card: Pick<BoardCard, "column" | "openedAt" | "pausedAt">): boolean {
+    return card.column === "paused" && Boolean(card.openedAt) && !card.pausedAt;
+  },
+
+  isRestartPending(card: Pick<BoardCard, "column" | "openedAt" | "pausedAt" | "restartPendingAt">): boolean {
+    return Boolean(card.restartPendingAt) && !card.pausedAt && !conversationRule.isPausePending(card);
   },
 
   chooseContextLine(context: ConversationContext): string | undefined {
