@@ -367,8 +367,14 @@ creating another card, the external MCP, a PR analysis). The reviewer's card of 
 to the REVIEWER — the author of the PR cannot open, type into, share or delete it — and the fix card
 of an attached PR takes the owner of the card that attached it. A card whose `ownerUserId` is `null` has
 no owner: only the install's owner sees it (plus whoever it is shared with), and it becomes the card
-of the first install OWNER who gives it an order, even one who was already its actor — a member
-working on it through a share never becomes its owner that way.
+of the first install OWNER who gives it an order (`recordCardActor`, in `services/board/actor.ts`),
+even one who was already its actor — a member promoted to owner takes the card with their next
+order. A member working on it through a share never becomes its owner that way. While such a card
+has neither an owner nor an actor who still has a user, it does not push, open a PR or receive a
+token with the project's GitHub account when a member is the one opening it, or — when nobody is
+(a delivery, a background open) — while any member holds a `work` share on it: the delivery is
+refused saying that an install owner takes the card by giving it an order
+(`identityPersonService.readCardIdentityPerson`, in `services/github/identityPerson.service.ts`).
 
 Every card the code creates writes the field: the person's id, or `null` when there is no person
 behind it (an import, the fix card of a card with no owner).
@@ -386,16 +392,37 @@ owner among the candidates the card is written with `ownerUserId: null`.
 Nobody loses the work they had. A project share used to give its cards and stops doing so here, so
 the same run writes a `work` share on the card itself for each member who worked on it through the
 PROJECT share: the member candidates of the card, and the roles of each review not yet merged or
-cancelled (author, co-author and merger on the author's card, the reviewer on the reviewer's card).
-A card share that already exists is never changed, whatever its level.
+cancelled (author, co-author and merger on the author's card, the reviewer on the reviewer's card)
+on the cards this run is resolving. A card share that already exists is never changed, whatever its
+level, and a card that already has the field gets nothing: a share taken away later never comes
+back on a restart.
 
-The run writes `board.json` and then a mark of its own, `card-owner-migration.json`. After the mark
-no read assigns an owner or creates a share: a card that arrives without the field — written by a
-back of the previous version during a deploy, which also does not rewrite the mark — is read as
-having no owner. If something the migration reads cannot be read (a provenance log, the reviews),
-the board still loads, the failure goes to the audit log (`board.card_owner_migration_failed`),
-nothing is marked and the next start tries again; until then the cards without the field are seen
-by the install's owner only.
+The run writes `board.json` and then a mark of its own, `card-owner-migration.json`
+(`{ migratedAt }`). After the mark, a card without the field is told apart by its `createdAt`:
+
+- created AFTER the mark — written by a back of the previous version during a deploy — it is read
+  as having no owner;
+- created BEFORE the mark — the board on disk is older than the migration: a restored backup, or a
+  board overwritten by the previous version — it is a card from before the field again, and the
+  next start runs the same rule on it (owner for the install owner among its candidates, `work`
+  card share for the members who worked through the project share). The audit log records it as
+  `board.card_owner_migration_of_restored_board`, with the number of cards and shares.
+
+While a card still waits for the migration, giving it an order does not make anybody its owner: the
+migration decides, with the people the card knows at that moment.
+
+If something the migration reads cannot be read (a provenance log, the reviews), the board still
+loads, the failure goes to the audit log (`board.card_owner_migration_failed`), nothing is marked
+and the next start tries again; until then the cards without the field are seen by the install's
+owner only. A mark that cannot be parsed stops the start with an error naming the file: restore it
+from a backup, or delete it — the migration then runs once more and only resolves cards that have
+no owner field.
+
+Restoring a backup of the data directory: restore `board.json` and keep (or restore)
+`card-owner-migration.json` as it is, then restart the server — the restart is what runs the rule
+on the cards that came back without the field. Until that restart those cards are seen by the
+install's owner only. Shares created or removed after the backup was taken are whatever the backup
+holds; the migration only adds the `work` card shares described above.
 
 A round of a review is never delivered to a card its person no longer works on: the relay fails
 with the reason and the review stops in `impasse` until the card is shared and somebody retries.
