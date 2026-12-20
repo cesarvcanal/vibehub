@@ -84,6 +84,14 @@ describe("WorkSteps — as etapas de cada rodada na aba Agentes", () => {
     expect(screen.getByTestId("work-step-now")).toHaveTextContent("falhou");
   });
 
+  it.each([
+    ["interrupted", "interrompida"],
+    ["failed", "falhou"],
+  ] as const)("etapa %s com frase diz o status escrito e mostra a frase", (status, statusText) => {
+    renderSteps([step({ status, summary: "Corrigi 1 de 2 achados" })]);
+    expect(screen.getByTestId("work-step-now")).toHaveTextContent(`${statusText} · Corrigi 1 de 2 achados`);
+  });
+
   it("etapa que termina com o painel aberto continua na tela", () => {
     const running = step({ status: "running", endedAt: undefined });
     const view = renderSteps([running]);

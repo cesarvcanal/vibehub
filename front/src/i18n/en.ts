@@ -1799,6 +1799,7 @@ export const en: Record<string, string> = {
   "review.workSteps.status.done": "done",
   "review.workSteps.status.failed": "failed",
   "review.workSteps.status.interrupted": "interrupted",
+  "review.workSteps.statusWithSummary": "{status} · {summary}",
   "review.workSteps.timeline.title": "{kind} · round {round}",
   "review.workSteps.timeline.unavailable": "This step's timeline is no longer available.",
   "review.rerun": "Run the agents again",

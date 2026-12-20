@@ -12,9 +12,9 @@ import { useT, type Translate } from "@/i18n";
 
 function nowColumnText(step: WorkStepView, t: Translate): string {
   if (step.status === "running") return step.currentTool ? toolHeadline(step.currentTool.name, step.currentTool.input).title : "";
-  if (step.summary !== undefined) return step.summary;
-  if (step.status === "interrupted" || step.status === "failed") return t(`review.workSteps.status.${step.status}`);
-  return "";
+  if (step.status === "done") return step.summary ?? "";
+  const statusText = t(`review.workSteps.status.${step.status}`);
+  return step.summary === undefined ? statusText : t("review.workSteps.statusWithSummary", { status: statusText, summary: step.summary });
 }
 
 export function WorkSteps({ steps, sides, timeline }: {

@@ -1811,6 +1811,7 @@ export const ptBR: Record<string, string> = {
   "review.workSteps.status.done": "terminada",
   "review.workSteps.status.failed": "falhou",
   "review.workSteps.status.interrupted": "interrompida",
+  "review.workSteps.statusWithSummary": "{status} · {summary}",
   "review.workSteps.timeline.title": "{kind} · rodada {round}",
   "review.workSteps.timeline.unavailable": "A linha do tempo desta etapa não está mais disponível.",
   "review.rerun": "Rodar os agentes de novo",
