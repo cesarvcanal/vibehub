@@ -763,7 +763,7 @@ describe("rodada do revisor", () => {
     const [fixes, ...others] = await workStepStore.listForReview(review.id);
     expect(others).toEqual([]);
     expect(fixes).toMatchObject({ kind: "fixes", endedAt: expect.any(Number) });
-    expect([fixes!.outcome, fixes!.actions]).toEqual(outcome === "done" ? ["done", 1] : [undefined, undefined]);
+    expect([fixes!.outcome, fixes!.actions]).toEqual([outcome, 1]);
     expect(workStepTracker.liveStep(author.id)).toBeUndefined();
   });
 

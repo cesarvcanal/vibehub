@@ -38,11 +38,11 @@ export const workStepStore = {
     });
   },
 
-  async interruptStep(stepId: string, endedAt: number): Promise<void> {
+  async interruptStep(stepId: string, end: { endedAt: number; actions: number }): Promise<void> {
     await store.mutate((doc) => {
       const found = doc.steps.find((saved) => saved.id === stepId);
       if (!found) throw new Error(`etapa não encontrada: ${stepId}`);
-      if (found.endedAt === undefined) found.endedAt = endedAt;
+      if (found.endedAt === undefined) Object.assign(found, end);
     });
   },
 

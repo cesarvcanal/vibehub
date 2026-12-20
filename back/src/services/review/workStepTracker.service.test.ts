@@ -140,7 +140,7 @@ describe("workStepTracker", () => {
     ]);
   });
 
-  it.each(["cancelada", "em impasse"])("rodada do autor %s fecha as correções como interrompidas e a ação seguinte do card não conta nelas", async () => {
+  it("linha interrompida guarda as ações dela e não conta a ação seguinte do card", async () => {
     const world = await loadWorld();
     const author = await world.createAuthorCard();
     await world.workStepTracker.setAuthorFixingRound(author.id, { id: "rev-fixing", round: 2 });
@@ -149,7 +149,7 @@ describe("workStepTracker", () => {
     await world.observeAll(author.id, [toolUse("t2", "Edit"), toolUse("t3", "Bash")]);
     const steps = await world.workStepStore.listForReview("rev-fixing");
     expect(steps).toHaveLength(1);
-    expect(steps[0]).toMatchObject({ kind: "fixes", endedAt: expect.any(Number) });
+    expect(steps[0]).toMatchObject({ kind: "fixes", endedAt: expect.any(Number), actions: 1 });
     expect(steps[0]!.outcome).toBeUndefined();
     expect(world.workStepTracker.liveStep(author.id)).toBeUndefined();
   });
@@ -185,6 +185,19 @@ describe("workStepTracker", () => {
     expect(await world.workStepStore.listForReview("rev-fixing")).toEqual([
       expect.objectContaining({ id: open.id, outcome: "done", actions: 2, endedByToolUse: { id: "t2", inStep: true } }),
     ]);
+  });
+
+  it("depois de reiniciar, o lembrete ao autor em correção continua a linha aberta", async () => {
+    const world = await loadWorld();
+    const author = await world.createAuthorCard();
+    await world.reviews.insertReview(buildReview({ id: "rev-fixing", cardId: author.id, phase: "fixing", round: 2 }));
+    const open = await world.workStepStore.startStep({
+      cardId: author.id, flow: { kind: "review", reviewId: "rev-fixing", side: "author" }, round: 2, kind: "fixes", startedAt: 1_000, openedByToolUseId: "t0",
+    });
+    await world.workStepTracker.setAuthorFixingRound(author.id, { id: "rev-fixing", round: 2 });
+    await world.observeAll(author.id, [toolUse("t1", "Edit")]);
+    expect((await world.workStepStore.listForReview("rev-fixing")).map((step) => step.id)).toEqual([open.id]);
+    expect(world.workStepTracker.liveStep(author.id)).toMatchObject({ stepId: open.id, actions: 1 });
   });
 
   it("depois de reiniciar, o card do autor em correção sem linha aberta abre a da rodada", async () => {

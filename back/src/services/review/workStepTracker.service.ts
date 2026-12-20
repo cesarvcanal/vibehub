@@ -55,7 +55,7 @@ export const workStepTracker = {
 
   setAuthorFixingRound(cardId: string, review: Pick<Review, "id" | "round">): Promise<void> {
     return workStepTracker.enqueue(cardId, async () => {
-      recoveredCards.add(cardId);
+      await workStepTracker.recoverAuthorRound(cardId);
       const tracked = liveSteps.get(cardId);
       const trackedInOtherRound = tracked !== undefined && !(tracked.flow.kind === "review" && tracked.flow.reviewId === review.id && tracked.round === review.round);
       if (trackedInOtherRound) liveSteps.delete(cardId);
@@ -74,7 +74,7 @@ export const workStepTracker = {
       const closedAt = Date.now();
       if (outcome === "interrupted") {
         liveSteps.delete(cardId);
-        await workStepStore.interruptStep(tracked.stepId, closedAt);
+        await workStepStore.interruptStep(tracked.stepId, { endedAt: closedAt, actions: tracked.actions });
         return;
       }
       const respond = tracked.respondToolUseId === undefined ? undefined : { id: tracked.respondToolUseId, inStep: true };
