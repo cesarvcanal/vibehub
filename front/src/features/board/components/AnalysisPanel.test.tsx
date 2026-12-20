@@ -641,6 +641,14 @@ describe("aba Conversa: a frota conversando como um chat em grupo", () => {
     expect(screen.queryByText("O revisor roda o /code-review da Anthropic; os achados aparecem no Relatório.")).toBeNull();
   });
 
+  it("análise com etapas não busca a conversa da frota, que a aba não mostra", async () => {
+    const codeReview = { id: "s1", flow: { kind: "analysis" as const }, round: 1, kind: "codeReview" as const, startedAt: 1_000, status: "running" as const, actions: 4 };
+    renderPanel({ ...readModel(doneReport(), "not_apt"), steps: [codeReview] }, undefined, () => fleetTalk, stateOf("working"));
+    await screen.findByTestId("work-step");
+    await screen.findByRole("tab", { name: "Conversa" });
+    expect(get.mock.calls.filter(([url]) => url === "/cards/c1/analysis/conversation")).toEqual([]);
+  });
+
   it("conversa de frota gravada que ainda não terminou continua sendo relida até terminar", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     onTestFinished(() => { vi.useRealTimers(); });

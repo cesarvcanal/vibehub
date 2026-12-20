@@ -53,10 +53,10 @@ function panelTitle(analysis: AnalysisReport, t: Translate): string {
 export function AnalysisPanel({ cardId, cardState, onClose }: { cardId: string; cardState?: CardState; onClose: () => void }) {
   const t = useT();
   const analysisQuery = useCardAnalysis(cardId, { enabled: true });
-  const conversationQuery = useAnalysisConversation(cardId, { followTalk: false });
   const [chosenTab, setTab] = React.useState<"report" | "conversation">();
   const read = analysisQuery.data;
   const stepsRecorded = read !== undefined && read.steps.length > 0;
+  const conversationQuery = useAnalysisConversation(cardId, { followTalk: false, enabled: read !== undefined && !stepsRecorded });
   const tab = chosenTab ?? (conversationQuery.data || stepsRecorded ? "conversation" : "report");
   const progress = read?.analysis && cardState ? analysisProgress(read.verdict, cardState.kind) : null;
   const header = (

@@ -19,11 +19,11 @@ export function AnalysisConversation({ cardId, read, steps, cardState }: {
   steps: WorkStepView[] | undefined;
   cardState: CardStateKind | undefined;
 }) {
-  const conversationQuery = useAnalysisConversation(cardId, { followTalk: true });
+  const stepsShown = steps !== undefined && steps.length > 0;
+  const conversationQuery = useAnalysisConversation(cardId, { followTalk: true, enabled: !stepsShown });
   const conversation = conversationQuery.data;
   const rounds = analysisConversationRounds(read?.analysis, conversation);
   const entries = conversation ? analysisFleetChat(conversation) : [];
-  const stepsShown = steps !== undefined && steps.length > 0;
   const stepsSeen = stepsShown ? steps.map((step) => `${step.id}:${step.status}`).join("|") : "";
   const bottomContent = `${entries.map((entry) => entry.id).join("|")}:${read?.timeline.length ?? 0}:${stepsSeen}`;
   const stick = useStickToBottom(bottomContent, { smooth: true });
