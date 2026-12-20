@@ -134,20 +134,6 @@ describe("conversationRule.readStateLabelKey", () => {
   });
 });
 
-describe("conversationRule.chooseContextLine", () => {
-  const everything = { purgeLabel: "Excluído em 3 h", agentSummary: "PR aberto", projectName: "Loja", branch: "card/checkout" };
-
-  it.each([
-    ["o aviso de exclusão do card concluído vem antes de tudo", everything, "Excluído em 3 h"],
-    ["o resumo do agente vem antes do projeto", { ...everything, purgeLabel: undefined }, "PR aberto"],
-    ["o nome do projeto aparece quando a lista mistura projetos", { projectName: "Loja", branch: "card/checkout" }, "Loja"],
-    ["a branch aparece dentro de um projeto só", { branch: "card/checkout" }, "card/checkout"],
-    ["sem nada a dizer, a linha não existe", {}, undefined],
-  ])("%s", (_label, context, expected) => {
-    expect(conversationRule.chooseContextLine(context)).toBe(expected);
-  });
-});
-
 describe("conversationRule.isPausePending", () => {
   it("o card movido para pausado com a sessão ainda viva está pausando", () => {
     expect(conversationRule.isPausePending(createCard({ column: "paused", openedAt: 2_000 }))).toBe(true);

@@ -44,6 +44,12 @@ const TONE_LABEL_CLASS: Record<ConversationTone, string> = {
   idle: BADGE_TEXT.muted,
 };
 
+const ACTIONS_BUTTON_CLASS = cn(
+  "relative z-10 -my-1 flex h-11 w-11 shrink-0 items-center justify-center self-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 aria-expanded:bg-accent aria-expanded:text-foreground lg:h-7 lg:w-7",
+  "lg:[@media(hover:hover)]:absolute lg:[@media(hover:hover)]:bottom-0.5 lg:[@media(hover:hover)]:right-1.5 lg:[@media(hover:hover)]:my-0 lg:[@media(hover:hover)]:h-6 lg:[@media(hover:hover)]:border lg:[@media(hover:hover)]:border-border/70 lg:[@media(hover:hover)]:bg-popover lg:[@media(hover:hover)]:opacity-0 lg:[@media(hover:hover)]:shadow-md",
+  "lg:[@media(hover:hover)]:hover:bg-accent lg:[@media(hover:hover)]:focus-visible:opacity-100 lg:[@media(hover:hover)]:group-focus-within:opacity-100 lg:[@media(hover:hover)]:group-hover:opacity-100 lg:[@media(hover:hover)]:aria-expanded:opacity-100",
+);
+
 const PURGE_UNIT_KEY = {
   minutes: "card.purgeMinutes",
   hours: "card.purgeHours",
@@ -84,12 +90,33 @@ export function ConversationRow({
       : timeUntilPurge.unit === "now"
         ? t("card.purgeSoon")
         : t("card.purgeIn", { time: t(PURGE_UNIT_KEY[timeUntilPurge.unit], { n: timeUntilPurge.value }) });
-  const contextLine = conversationRule.chooseContextLine({ purgeLabel, agentSummary: state?.summary, projectName, branch: card.branch });
+  const agentSummary = state?.summary;
 
   const hasLiveSession = Boolean(card.openedAt) && !card.pausedAt && !card.hibernatedAt;
   const pausePending = conversationRule.isPausePending(card);
   const waitPhase = card.waitingFor ? cardWaitPhase(card.waitingFor, card) : null;
+  const waitFailure = waitPhase === "failed" ? card.waitingFor?.failure : undefined;
   const waitedCard = card.waitTargetTitle ? t("cardWait.namedCard", { title: card.waitTargetTitle }) : t("cardWait.unnamedCard");
+  const pauseNotice = pausePending ? t("card.pausingWhenIdle") : undefined;
+  const waitNotice = waitFailure
+    ? t("cardWait.failed", { card: waitedCard, reason: waitFailure.reason })
+    : waitPhase
+      ? t("card.waitChip", { title: card.waitTargetTitle ?? t("cardWait.anotherCard") })
+      : undefined;
+  const lastSpeakerLabel = card.lastMessageFrom ? t(`conversations.lastFrom.${card.lastMessageFrom}`) : undefined;
+  const linkDescription = [
+    card.title,
+    lastSpeakerLabel,
+    purgeLabel,
+    projectName,
+    agentSummary,
+    pauseNotice,
+    waitNotice,
+    card.branch,
+    cardRunnerHint(card),
+  ]
+    .filter(Boolean)
+    .join("\n");
   const menuItems: ContextMenuItem[] = [
     { key: "rename", label: t("card.rename"), icon: Pencil, onSelect: () => actions.onRename(card) },
     ...(hasLiveSession && !pausePending
@@ -135,71 +162,68 @@ export function ConversationRow({
       onContextMenu={openAt}
       {...longPress.handlers}
       className={cn(
-        "relative flex gap-2.5 py-2 pl-3 pr-2 transition-colors",
+        "group relative flex gap-2.5 py-[5px] pl-3 pr-2 transition-colors lg:pr-3",
         active ? SELECTED_ROW : "hover:bg-card/60",
         deleting && "pointer-events-none opacity-50",
       )}
     >
-      <span aria-hidden className={cn("mt-1.5 h-2 w-2 shrink-0 rounded-full", TONE_DOT_CLASS[tone])} />
+      <span aria-hidden className={cn("mt-1 h-2 w-2 shrink-0 rounded-full", TONE_DOT_CLASS[tone])} />
       <div className="min-w-0 flex-1">
-        <div className="flex items-baseline gap-2">
-          <a
-            href={cardHref(card.projectId, card.id)}
-            title={`${card.title}\n${cardRunnerHint(card)}`}
-            aria-current={active ? "true" : undefined}
-            aria-disabled={deleting || undefined}
-            tabIndex={deleting ? -1 : undefined}
-            onClick={(event) => {
-              if (isNewTabClick(event) && !deleting) return;
-              event.preventDefault();
-              if (deleting) return;
-              if (longPress.swallowClick()) return;
-              if (event.detail > 1) return;
-              actions.onOpen(card);
-            }}
-            className={cn(
-              "min-w-0 flex-1 truncate text-sm font-medium leading-snug [-webkit-touch-callout:none] after:absolute after:inset-0 after:content-[''] focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-ring",
-              card.column === "done" && !active ? "text-muted-foreground" : "text-foreground",
-            )}
-          >
-            {card.title}
-          </a>
-          <time
-            dateTime={new Date(lastMessageAt).toISOString()}
-            className="shrink-0 text-[11px] tabular-nums text-muted-foreground"
-          >
-            {elapsedLabel}
-          </time>
-        </div>
-        {contextLine ? (
-          <p data-testid="conversation-context" className="truncate text-xs leading-snug text-muted-foreground">
-            {contextLine}
-          </p>
-        ) : null}
-        <p className="truncate text-[11px] leading-snug text-muted-foreground">
+        <a
+          href={cardHref(card.projectId, card.id)}
+          title={linkDescription}
+          aria-current={active ? "true" : undefined}
+          aria-disabled={deleting || undefined}
+          tabIndex={deleting ? -1 : undefined}
+          onClick={(event) => {
+            if (isNewTabClick(event) && !deleting) return;
+            event.preventDefault();
+            if (deleting) return;
+            if (longPress.swallowClick()) return;
+            if (event.detail > 1) return;
+            actions.onOpen(card);
+          }}
+          className={cn(
+            "line-clamp-2 break-words text-[13px] font-medium leading-[1.3] [-webkit-touch-callout:none] after:absolute after:inset-0 after:content-[''] focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-ring",
+            card.column === "done" && !active ? "text-muted-foreground" : "text-foreground",
+          )}
+        >
+          {card.title}
+        </a>
+        <p data-testid="conversation-meta" className="truncate pt-px text-[11px] leading-snug text-muted-foreground">
           <span data-testid="conversation-state" className={cn("font-medium", TONE_LABEL_CLASS[tone])}>
             {t(conversationRule.readStateLabelKey(stateKind, card.column))}
           </span>
-          {card.lastMessageFrom ? ` · ${t(`conversations.lastFrom.${card.lastMessageFrom}`)}` : null}
+          {" · "}
+          <time dateTime={new Date(lastMessageAt).toISOString()} className="tabular-nums">
+            {elapsedLabel}
+          </time>
+          {purgeLabel ? ` · ${purgeLabel}` : null}
+          {projectName ? ` · ${projectName}` : null}
         </p>
-        {pausePending ? <p className="pt-0.5 text-[11px] leading-snug text-muted-foreground">{t("card.pausingWhenIdle")}</p> : null}
-        {waitPhase === "failed" ? (
+        {agentSummary ? (
+          <p data-testid="conversation-context" className="truncate pt-px text-xs leading-snug text-foreground/80">
+            {agentSummary}
+          </p>
+        ) : null}
+        {pauseNotice ? <p className="truncate pt-px text-[11px] leading-snug text-muted-foreground">{pauseNotice}</p> : null}
+        {waitFailure ? (
           <p
             role="alert"
             data-wait={waitPhase}
             className="flex items-start gap-1.5 pt-0.5 text-[11px] font-medium leading-snug text-destructive"
           >
             <Hourglass aria-hidden className="mt-px h-3 w-3 shrink-0" />
-            <span>{t("cardWait.failed", { card: waitedCard, reason: card.waitingFor?.failure?.reason ?? "" })}</span>
+            <span className="line-clamp-2">{waitNotice}</span>
           </p>
-        ) : waitPhase ? (
+        ) : waitNotice ? (
           <p
             data-testid="conversation-wait"
             data-wait={waitPhase}
-            className={cn("flex items-start gap-1.5 pt-0.5 text-[11px] leading-snug", BADGE_TEXT.info)}
+            className={cn("flex items-center gap-1.5 pt-px text-[11px] leading-snug", BADGE_TEXT.info)}
           >
-            <Hourglass aria-hidden className="mt-px h-3 w-3 shrink-0" />
-            <span>{t("card.waitChip", { title: card.waitTargetTitle ?? t("cardWait.anotherCard") })}</span>
+            <Hourglass aria-hidden className="h-3 w-3 shrink-0" />
+            <span className="truncate">{waitNotice}</span>
           </p>
         ) : null}
         {card.analysisMerging ? (
@@ -245,7 +269,7 @@ export function ConversationRow({
             type="button"
             aria-label={t("card.actionsFor", { title: card.title })}
             disabled={deleting}
-            className="relative z-10 -my-1 flex h-11 w-11 shrink-0 items-center justify-center self-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 aria-expanded:bg-accent aria-expanded:text-foreground lg:h-7 lg:w-7"
+            className={ACTIONS_BUTTON_CLASS}
           >
             <MoreHorizontal className="h-4 w-4" />
           </button>
