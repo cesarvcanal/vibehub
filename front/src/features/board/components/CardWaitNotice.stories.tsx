@@ -1,6 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { CardWaitNotice } from "@/features/board/components/CardWaitNotice";
-import { CardTile } from "@/features/board/components/CardTile";
 import type { CardWait } from "@/api/types";
 import type { BoardCard } from "@/features/board/api";
 
@@ -27,22 +26,11 @@ const NOTICE_CARDS = [
   waitingCard(2, READY_WAIT, TARGET_TITLE, "working"),
   waitingCard(3, FAILED_WAIT, undefined, "waiting"),
 ];
-const TILE_CARDS = [
-  waitingCard(4, WAIT, TARGET_TITLE, "waiting"),
-  waitingCard(5, WAIT, undefined, "waiting"),
-  waitingCard(6, FAILED_WAIT, "Captura de falhas", "waiting"),
-];
-
 const meta = {
   title: "Card/Espera por outro card",
   render: ({ width }) => (
-    <div className="flex gap-6">
-      <div className="space-y-3" style={{ width }}>
-        {NOTICE_CARDS.map((card) => (card.waitingFor ? <CardWaitNotice key={card.id} card={card} wait={card.waitingFor} /> : null))}
-      </div>
-      <div className="w-72 space-y-2">
-        {TILE_CARDS.map((card) => <CardTile key={card.id} card={card} onOpen={() => undefined} />)}
-      </div>
+    <div className="space-y-3" style={{ width }}>
+      {NOTICE_CARDS.map((card) => (card.waitingFor ? <CardWaitNotice key={card.id} card={card} wait={card.waitingFor} /> : null))}
     </div>
   ),
 } satisfies Meta<{ width: number }>;

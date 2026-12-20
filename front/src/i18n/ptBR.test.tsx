@@ -1,14 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { screen, waitFor, within } from "@testing-library/react";
 import { renderApp } from "@/test/render";
-import { CardTile } from "@/features/board/components/CardTile";
 import { CardTerminalView } from "@/features/board/components/CardTerminalView";
 import { SettingsDialog } from "@/features/settings/SettingsDialog";
 import { applyOutcomeMessage } from "@/features/board/lib/applyOutcome";
-import { cardState, columnHint, columnLabel } from "@/features/board/lib/board";
+import { cardState } from "@/features/board/lib/board";
 import { LANGUAGE_KEY, setLanguage, t } from "@/i18n";
 import type { BoardCard, BoardProject } from "@/features/board/api";
-import type { CardColumn } from "@/api/types";
 
 /**
  * The other half of the suite.
@@ -64,19 +62,6 @@ afterEach(() => {
 });
 
 describe("pt-BR — the board", () => {
-  it("names the five columns the way the operator asked for them", () => {
-    setLanguage("pt-BR");
-    const order: CardColumn[] = ["backlog", "paused", "waiting", "working", "done"];
-    expect(order.map(columnLabel)).toEqual([
-      "Backlog",
-      "Pausados",
-      "Aguardando",
-      "Trabalhando",
-      "Feito",
-    ]);
-    expect(columnHint("done")).toBe("Concluído. Sempre um movimento manual.");
-  });
-
   it("translates a card's state", () => {
     setLanguage("pt-BR");
     const base = { column: "waiting" as const, openedAt: 1 };
@@ -85,28 +70,6 @@ describe("pt-BR — the board", () => {
     expect(cardState({ ...base, status: "waiting", declaredState: "ready" })?.label).toBe(
       "Pronto — o agente diz que terminou",
     );
-  });
-
-  it("translates a card tile, chips and menu included", async () => {
-    setLanguage("pt-BR");
-    // The ⋯ menu only carries Delete for the OWNER now, and owner-ness comes from /auth/me.
-    get.mockImplementation(async (url: string) =>
-      url === "/auth/me" ? { user: { id: "u1", username: "sam", role: "owner" } } : {},
-    );
-    renderApp(
-      <CardTile
-        card={card({ column: "paused", openedAt: 5 })}
-        projectLabel="erp-aux"
-        onOpen={vi.fn()}
-        onDelete={vi.fn()}
-      />,
-    );
-    expect(screen.getByText("Pausando quando ficar livre…")).toBeInTheDocument();
-    const tile = screen.getByRole("link", { name: "corrigir os totais" });
-    expect(within(tile).getByTitle("Projeto: erp-aux")).toBeInTheDocument();
-    expect(
-      await screen.findByRole("button", { name: "Ações de corrigir os totais" }),
-    ).toBeInTheDocument();
   });
 });
 
