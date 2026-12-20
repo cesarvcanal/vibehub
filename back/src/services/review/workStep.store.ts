@@ -30,26 +30,22 @@ export const workStepStore = {
 
   async endStep(stepId: string, end: { outcome: "done" | "failed"; actions?: number; endedAt: number; endedByToolUse?: WorkStepEndingToolUse }): Promise<void> {
     await store.mutate((doc) => {
-      const found = doc.steps.find((saved) => saved.id === stepId);
-      if (!found) throw new Error(`etapa não encontrada: ${stepId}`);
+      const found = workStepStore.findSavedStep(doc, stepId);
       const interruptedByNextStep = found.endedAt !== undefined;
-      if (interruptedByNextStep) return;
-      Object.assign(found, end);
+      if (!interruptedByNextStep) Object.assign(found, end);
     });
   },
 
   async interruptStep(stepId: string, end: { endedAt: number; actions: number }): Promise<void> {
     await store.mutate((doc) => {
-      const found = doc.steps.find((saved) => saved.id === stepId);
-      if (!found) throw new Error(`etapa não encontrada: ${stepId}`);
+      const found = workStepStore.findSavedStep(doc, stepId);
       if (found.endedAt === undefined) Object.assign(found, end);
     });
   },
 
   async setActions(stepId: string, actions: number): Promise<void> {
     await store.mutate((doc) => {
-      const found = doc.steps.find((saved) => saved.id === stepId);
-      if (!found) throw new Error(`etapa não encontrada: ${stepId}`);
+      const found = workStepStore.findSavedStep(doc, stepId);
       found.actions = actions;
     });
   },
@@ -64,13 +60,16 @@ export const workStepStore = {
   },
 
   async listForReview(reviewId: string): Promise<WorkStep[]> {
-    const steps = (await store.load()).steps.filter((saved) => saved.flow.kind === "review" && saved.flow.reviewId === reviewId);
-    return structuredClone(steps.sort((a, b) => a.startedAt - b.startedAt));
+    return await workStepStore.listByStart((saved) => saved.flow.kind === "review" && saved.flow.reviewId === reviewId);
   },
 
   async listForAnalysis(cardId: string): Promise<WorkStep[]> {
-    const steps = (await store.load()).steps.filter((saved) => saved.flow.kind === "analysis" && saved.cardId === cardId);
-    return structuredClone(steps.sort((a, b) => a.startedAt - b.startedAt));
+    return await workStepStore.listByStart((saved) => saved.flow.kind === "analysis" && saved.cardId === cardId);
+  },
+
+  async listByStart(matches: (step: Readonly<WorkStep>) => boolean): Promise<WorkStep[]> {
+    const steps = (await store.load()).steps.filter(matches);
+    return structuredClone(steps.sort((first, second) => first.startedAt - second.startedAt));
   },
 
   async deleteForCard(cardId: string): Promise<number> {
@@ -90,5 +89,11 @@ export const workStepStore = {
   async readStep(stepId: string): Promise<WorkStep | undefined> {
     const found = (await store.load()).steps.find((saved) => saved.id === stepId);
     return found && structuredClone(found);
+  },
+
+  findSavedStep(doc: WorkStepsDoc, stepId: string): WorkStep {
+    const found = doc.steps.find((saved) => saved.id === stepId);
+    if (!found) throw new Error(`etapa não encontrada: ${stepId}`);
+    return found;
   },
 };
