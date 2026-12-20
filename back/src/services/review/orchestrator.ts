@@ -794,7 +794,7 @@ async function createFixCard(hub: Card, pr: CardPr, accountSlug: string | undefi
   const fix = await createCard(
     { projectId: hub.projectId, title: `Correção PR #${pr.number} · ${pr.title || hub.title}` },
     { base: pr.base, branch: pr.branch, accountSlug, column: "waiting" },
-    { ownerUserId: hub.ownerUserId },
+    { ownerUserId: hub.ownerUserId ?? undefined },
   );
   await recordCardPr(fix.id, { number: pr.number, url: pr.url, base: pr.base, branch: pr.branch });
   return fix;

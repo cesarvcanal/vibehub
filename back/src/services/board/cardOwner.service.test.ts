@@ -5,16 +5,26 @@ import { join } from "node:path";
 import { cardOwnerService } from "./cardOwner.service.js";
 
 const USERS = [
-  { id: "user-creator", username: "creator", createdAt: "2026-01-01T00:00:00.000Z" },
-  { id: "user-helper", username: "helper", createdAt: "2026-01-01T00:00:00.000Z" },
+  { id: "user-creator", username: "creator", role: "owner", createdAt: "2026-01-01T00:00:00.000Z" },
+  { id: "user-helper", username: "helper", role: "owner", createdAt: "2026-01-01T00:00:00.000Z" },
+  { id: "user-former", username: "former", role: "member", createdAt: "2026-01-01T00:00:00.000Z" },
+  { id: "user-worker", username: "worker", role: "member", createdAt: "2026-01-01T00:00:00.000Z" },
 ];
 const AFTER_USERS_EXIST = Date.parse("2026-06-01T00:00:00.000Z");
 const CARDS = [
-  { id: "card-owned", title: "já tem dono", ownerUserId: "user-helper" },
-  { id: "card-message", title: "primeira mensagem", participantUserIds: ["user-helper"] },
-  { id: "card-participant", title: "primeiro participante", participantUserIds: ["user-removed", "user-helper"], actorUserId: "user-creator" },
-  { id: "card-actor", title: "última ordem", actorUserId: "user-creator" },
-  { id: "card-orphan", title: "ninguém", actorUserId: "user-removed" },
+  { id: "card-owned", projectId: "project-1", title: "já tem dono", ownerUserId: "user-helper" },
+  { id: "card-ownerless", projectId: "project-1", title: "já resolvido sem dono", ownerUserId: null, actorUserId: "user-creator" },
+  { id: "card-message", projectId: "project-1", title: "primeira mensagem", participantUserIds: ["user-helper"] },
+  { id: "card-participant", projectId: "project-1", title: "primeiro participante", participantUserIds: ["user-removed", "user-helper"], actorUserId: "user-creator" },
+  { id: "card-actor", projectId: "project-1", title: "última ordem", actorUserId: "user-creator" },
+  { id: "card-orphan", projectId: "project-1", title: "ninguém", actorUserId: "user-removed" },
+  { id: "card-lost", projectId: "project-1", title: "membro perdeu o acesso", participantUserIds: ["user-former", "user-worker", "user-helper"] },
+  { id: "card-shared", projectId: "project-1", title: "membro trabalha nele", participantUserIds: ["user-former", "user-worker", "user-helper"] },
+  { id: "card-nobody", projectId: "project-1", title: "só quem perdeu o acesso", actorUserId: "user-former" },
+];
+const SHARES = [
+  { kind: "card", targetId: "card-shared", userId: "user-worker", level: "work" },
+  { kind: "card", targetId: "card-lost", userId: "user-worker", level: "view" },
 ];
 
 function writeInstallCopy(): { boardFile: string; usersFile: string; provenanceDir: string; dataDir: string } {
@@ -22,7 +32,7 @@ function writeInstallCopy(): { boardFile: string; usersFile: string; provenanceD
   onTestFinished(() => rmSync(dataDir, { recursive: true, force: true }));
   const provenanceDir = join(dataDir, "provenance");
   mkdirSync(provenanceDir);
-  writeFileSync(join(dataDir, "board.json"), JSON.stringify({ projects: [], cards: CARDS }));
+  writeFileSync(join(dataDir, "board.json"), JSON.stringify({ projects: [], cards: CARDS, shares: SHARES }));
   writeFileSync(join(dataDir, "users.json"), JSON.stringify({ users: USERS }));
   const firstMessages = [
     { at: AFTER_USERS_EXIST, key: "x", origin: { kind: "agent", name: "outro card" } },
@@ -39,18 +49,22 @@ describe("simulação do dono dos cards antigos", () => {
     const report = await cardOwnerService.describeDryRunOfFiles(copy.boardFile, copy.usersFile, copy.provenanceDir);
 
     expect(report.split("\n")).toEqual([
-      "cards: 5 · already owned: 1 · to resolve: 4",
+      "cards: 9 · already resolved: 2 · to resolve: 7",
       "",
-      "card\tsource\towner\ttitle",
-      "card-message\tfirst-message\tcreator [user-creator]\tprimeira mensagem",
-      "card-participant\tparticipant\thelper [user-helper]\tprimeiro participante",
-      "card-actor\tactor\tcreator [user-creator]\túltima ordem",
-      "card-orphan\tnone\t(no owner)\tninguém",
+      "card\tsource\towner\tskipped (member without work on the card today)\ttitle",
+      "card-message\tfirst-message\tcreator [user-creator]\t-\tprimeira mensagem",
+      "card-participant\tparticipant\thelper [user-helper]\t-\tprimeiro participante",
+      "card-actor\tactor\tcreator [user-creator]\t-\túltima ordem",
+      "card-orphan\tnone\t(no owner)\t-\tninguém",
+      "card-lost\tparticipant\thelper [user-helper]\tformer [user-former], worker [user-worker]\tmembro perdeu o acesso",
+      "card-shared\tparticipant\tworker [user-worker]\tformer [user-former]\tmembro trabalha nele",
+      "card-nobody\tnone\t(no owner)\tformer [user-former]\tsó quem perdeu o acesso",
       "",
       "cards\towner",
       "2\tcreator [user-creator]",
-      "1\thelper [user-helper]",
-      "1\t(no owner)",
+      "2\thelper [user-helper]",
+      "2\t(no owner)",
+      "1\tworker [user-worker]",
     ]);
   });
 

@@ -417,7 +417,7 @@ export interface Card {
    * account can never be borrowed. Absent = only the current actor (cards before this field).
    */
   participantUserIds?: string[];
-  ownerUserId?: string;
+  ownerUserId?: string | null;
   /** Where the pending restart came from — a label for the badge only: "brain" | "mcp" | "config". */
   restartReason?: RestartReason;
   /**
@@ -768,16 +768,16 @@ const store = new JsonStore<BoardDoc>(
       config: doc?.config && typeof doc.config === "object" ? doc.config : {},
       accounts: Array.isArray(doc?.accounts) ? doc.accounts : [],
       projects: Array.isArray(doc?.projects) ? doc.projects : [],
-      cards: await cardRegistry.assignLegacyCardOwners(
+      ...(await cardRegistry.migrateLegacyBoard(
         assignBrowserSlots(readCardWaits(readReviewFields(readModelPins(Array.isArray(doc?.cards) ? doc.cards : [])))),
-      ),
+        Array.isArray(doc?.shares) ? doc.shares : [],
+      )),
       mcps: Array.isArray(doc?.mcps) ? doc.mcps : [],
       mcpDrops: Array.isArray(doc?.mcpDrops)
         ? (doc.mcpDrops as unknown[]).map(parseMcpDrop).filter((d): d is McpDrop => d !== null)
         : [],
       browserSlotHolds: rememberBrowserSlotHolds(Array.isArray(doc?.browserSlotHolds) ? doc.browserSlotHolds : []),
       githubConnections: Array.isArray(doc?.githubConnections) ? doc.githubConnections : [],
-      shares: Array.isArray(doc?.shares) ? doc.shares : [],
     };
   },
 );
@@ -2037,14 +2037,26 @@ export function openAnalysisCards(cards: Card[], prUrl: string): Card[] {
 }
 
 export const cardRegistry = {
-  async assignLegacyCardOwners(cards: Card[]): Promise<Card[]> {
-    if (!cards.some((card) => cardOwnerService.lacksOwner(card))) return cards;
-    const resolutions = await cardOwnerService.resolveOwners(cards, await listUsers(), dataPath(PROVENANCE_DIR));
+  async migrateLegacyBoard(cards: Card[], shares: Share[]): Promise<{ cards: Card[]; shares: Share[] }> {
+    if (!cards.some((card) => cardOwnerService.awaitsOwnerResolution(card))) return { cards, shares };
+    const users = await listUsers();
+    const resolutions = await cardOwnerService.resolveOwners(cards, users, shares, dataPath(PROVENANCE_DIR));
     const ownerByCardId = new Map(resolutions.map((resolution) => [resolution.cardId, resolution.ownerUserId]));
-    return cards.map((card) => {
-      const ownerUserId = ownerByCardId.get(card.id);
-      return ownerUserId === undefined ? card : { ...card, ownerUserId };
-    });
+    const { listOpenReviews } = await import("../review/store.js");
+    const workGrants = cardOwnerService.workGrantsForReviewRoles(await listOpenReviews(), cards, users, shares);
+    const isGranted = (share: Share): boolean =>
+      share.kind === "card" && workGrants.some((grant) => grant.cardId === share.targetId && grant.userId === share.userId);
+    const grantedAt = Date.now();
+    return {
+      cards: cards.map((card) => {
+        const ownerUserId = ownerByCardId.get(card.id);
+        return ownerUserId === undefined ? card : { ...card, ownerUserId };
+      }),
+      shares: [
+        ...shares.filter((share) => !isGranted(share)),
+        ...workGrants.map((grant): Share => ({ kind: "card", targetId: grant.cardId, userId: grant.userId, level: "work", createdAt: grantedAt })),
+      ],
+    };
   },
 
   async saveUserMessage(cardId: string, at: number = Date.now()): Promise<Card | undefined> {
