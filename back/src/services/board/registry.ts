@@ -2053,13 +2053,17 @@ export const cardRegistry = {
   async readCardsOfMigratedBoard(cards: Card[]): Promise<Card[]> {
     const { migratedAt } = await ownerMigrationStore.load();
     if (migratedAt === undefined) return cards;
-    return cards.map((card) => (cardOwnerService.awaitsOwnerResolution(card) ? { ...card, ownerUserId: null } : card));
+    return cards.map((card) => {
+      const wasCreatedAfterMigration = cardOwnerService.awaitsOwnerResolution(card) && card.createdAt >= migratedAt;
+      return wasCreatedAfterMigration ? { ...card, ownerUserId: null } : card;
+    });
   },
 
   async migrateLegacyCardOwners(): Promise<"migrated" | "already-migrated" | "failed"> {
-    if ((await ownerMigrationStore.load()).migratedAt !== undefined) return "already-migrated";
+    const boardWasMigratedBefore = (await ownerMigrationStore.load()).migratedAt !== undefined;
     try {
       const board = await store.load();
+      if (boardWasMigratedBefore && !board.cards.some((card) => cardOwnerService.awaitsOwnerResolution(card))) return "already-migrated";
       // limitation: a top-level import closes the cycle registry → review store → review model → maestro → registry
       const { listOpenReviews } = await import("../review/store.js");
       const migration = await cardOwnerService.planLegacyBoardMigration(
@@ -2076,13 +2080,19 @@ export const cardRegistry = {
           { kind: "card", targetId: grant.cardId, userId: grant.userId, level: "work", createdAt: migratedAt }
         )));
       });
+      const migrated = { cards: migration.resolutions.length, shares: migration.workGrants.length };
+      if (boardWasMigratedBefore) {
+        logger.warn(
+          { audit: true, action: "board.card_owner_migration_of_restored_board", ...migrated },
+          "cards from before the owner field were back in board.json after the migration (a restored backup, or a previous version " +
+            "that wrote the board): they went through the owner migration again",
+        );
+        return "migrated";
+      }
       await ownerMigrationStore.mutate((mark) => {
         mark.migratedAt = migratedAt;
       });
-      logger.info(
-        { audit: true, action: "board.card_owner_migration", cards: migration.resolutions.length, shares: migration.workGrants.length },
-        "card owners migrated",
-      );
+      logger.info({ audit: true, action: "board.card_owner_migration", ...migrated }, "card owners migrated");
       return "migrated";
     } catch (error) {
       logger.error(

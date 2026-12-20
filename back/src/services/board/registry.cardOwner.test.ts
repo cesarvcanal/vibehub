@@ -330,7 +330,8 @@ describe("a migração roda uma vez só", () => {
     const people = await createPeople(dataDir, ["actor"]);
     writeLegacyBoard(dataDir, [legacyCard(CARD_ID, { actorUserId: people.actor })]);
     await bootBackend(dataDir);
-    const boardFromPreviousVersion = { projects: [PROJECT], cards: [...readPersistedBoard(dataDir).cards, legacyCard(OTHER_CARD_ID, { actorUserId: people.actor })] };
+    const cardOfPreviousVersion = { ...legacyCard(OTHER_CARD_ID, { actorUserId: people.actor }), createdAt: FAR_FUTURE };
+    const boardFromPreviousVersion = { projects: [PROJECT], cards: [...readPersistedBoard(dataDir).cards, cardOfPreviousVersion] };
     writeFileSync(join(dataDir, "board.json"), JSON.stringify(boardFromPreviousVersion));
 
     const { registry } = await bootBackend(dataDir);
@@ -414,6 +415,64 @@ describe("card sem dono", () => {
     await registry.stampCardActor(CARD_ID, people.member!);
 
     expect(await registry.getCard(CARD_ID)).toMatchObject({ actorUserId: people.member, ownerUserId: null });
+  });
+});
+
+describe("board de antes da migração de volta no disco, com a marca presente", () => {
+  it("os cards antigos passam de novo pela regra: o dono da instalação herda o dele e o membro continua trabalhando no que trabalhava", async () => {
+    const dataDir = createDataDir();
+    const owners = await createPeople(dataDir, ["boss"]);
+    const members = await createPeople(dataDir, ["member"], "member");
+    const boardBeforeMigration = [
+      legacyCard(CARD_ID, { actorUserId: members.member, participantUserIds: [members.member!] }),
+      legacyCard(OTHER_CARD_ID, { actorUserId: owners.boss }),
+    ];
+    const sharesBeforeMigration = [shareOf("project", PROJECT.id, members.member!, "work")];
+    writeLegacyBoard(dataDir, boardBeforeMigration, sharesBeforeMigration);
+    await bootBackend(dataDir);
+    writeLegacyBoard(dataDir, boardBeforeMigration, sharesBeforeMigration);
+
+    const { registry, access, users, migration } = await bootBackend(dataDir);
+
+    expect(migration).toBe("migrated");
+    expect((await registry.getCard(OTHER_CARD_ID))?.ownerUserId).toBe(owners.boss);
+    expect((await registry.getCard(CARD_ID))?.ownerUserId).toBeNull();
+    expect(await access.cardLevel(await users.findUser(members.member!), CARD_ID)).toBe("work");
+  });
+
+  it("fica registrado no log de auditoria quantos cards antigos voltaram", async () => {
+    const dataDir = createDataDir();
+    const owners = await createPeople(dataDir, ["boss"]);
+    writeLegacyBoard(dataDir, [legacyCard(CARD_ID, { actorUserId: owners.boss })]);
+    await bootBackend(dataDir);
+    writeLegacyBoard(dataDir, [legacyCard(CARD_ID, { actorUserId: owners.boss })]);
+    const { registry } = await loadModules(dataDir);
+    const { logger } = await import("../../utils/logger.js");
+    const warn = vi.spyOn(logger, "warn");
+
+    await registry.cardRegistry.migrateLegacyCardOwners();
+
+    expect(warn).toHaveBeenCalledWith(
+      { audit: true, action: "board.card_owner_migration_of_restored_board", cards: 1, shares: 0 },
+      expect.stringContaining("cards from before the owner field were back in board.json"),
+    );
+  });
+
+  it("o card sem o campo criado depois da marca fica sem dono, ao lado do antigo que passa pela regra", async () => {
+    const dataDir = createDataDir();
+    const owners = await createPeople(dataDir, ["boss"]);
+    writeLegacyBoard(dataDir, [legacyCard(CARD_ID, { actorUserId: owners.boss })]);
+    await bootBackend(dataDir);
+    const cardOfPreviousVersion = { ...legacyCard(OTHER_CARD_ID, { actorUserId: owners.boss }), createdAt: FAR_FUTURE };
+    writeFileSync(
+      join(dataDir, "board.json"),
+      JSON.stringify({ projects: [PROJECT], cards: [legacyCard(CARD_ID, { actorUserId: owners.boss }), cardOfPreviousVersion] }),
+    );
+
+    const { registry } = await bootBackend(dataDir);
+
+    expect((await registry.getCard(CARD_ID))?.ownerUserId).toBe(owners.boss);
+    expect((await registry.getCard(OTHER_CARD_ID))?.ownerUserId).toBeNull();
   });
 });
 
