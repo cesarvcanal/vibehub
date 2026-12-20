@@ -34,6 +34,7 @@ export function ProjectSidebar({
   onShowAllProjects,
   onClosePane,
   inline = false,
+  brandAction,
 }: {
   projects: BoardProject[];
   selectedProjectId: string | null;
@@ -51,6 +52,7 @@ export function ProjectSidebar({
   onShowAllProjects: () => void;
   onClosePane?: (cardId: string) => void;
   inline?: boolean;
+  brandAction?: React.ReactNode;
 }) {
   const t = useT();
   const selectedProject = projects.find((project) => project.id === selectedProjectId) ?? null;
@@ -78,7 +80,7 @@ export function ProjectSidebar({
               ),
         )}
       >
-        <div className="flex shrink-0 items-center border-b border-border/60 py-2.5 pl-3 pr-1.5">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/60 py-2.5 pl-3 pr-1.5">
           <a
             href={locationHref({ projectId: null, cardId: null })}
             aria-label={t("sidebar.allProjects")}
@@ -92,6 +94,7 @@ export function ProjectSidebar({
           >
             <Logo size="side" />
           </a>
+          {brandAction}
         </div>
 
         <ProjectSwitcher
@@ -149,7 +152,7 @@ function ProjectSwitcher({
   const [shareOpen, setShareOpen] = React.useState(false);
   const [pullRequestsOpen, setPullRequestsOpen] = React.useState(false);
   const selectedIndex = selectedProject ? projects.findIndex((project) => project.id === selectedProject.id) : -1;
-  const iconButtonClass = "h-7 w-7 shrink-0 text-muted-foreground hover:text-foreground";
+  const iconButtonClass = "h-11 w-11 shrink-0 text-muted-foreground hover:text-foreground lg:h-7 lg:w-7";
 
   return (
     <div className="flex shrink-0 items-center gap-0.5 border-b border-border/60 py-1 pl-1.5 pr-1.5">
@@ -164,7 +167,7 @@ function ProjectSwitcher({
             onClick={(event) => {
               if (!isNewTabClick(event)) event.preventDefault();
             }}
-            className="flex min-w-0 flex-1 items-center gap-2 rounded px-2 py-1.5 text-left transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded px-2 py-1.5 text-left lg:min-h-0 transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             <FolderGit2 className="h-4 w-4 shrink-0 text-muted-foreground" />
             <span className="min-w-0 flex-1 truncate text-sm font-semibold">

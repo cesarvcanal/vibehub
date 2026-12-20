@@ -237,3 +237,25 @@ describe("ProjectSidebar — o que o dono gerencia e o membro não vê", () => {
     expect(props.onDeleteProject).toHaveBeenCalledWith(SIDEBAR_PROJECT);
   });
 });
+
+describe("ProjectSidebar — alvos de toque do seletor de projeto", () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+  });
+
+  it.each(["Share project storefront", "Open pull requests of storefront", "Actions for storefront"])(
+    "o botão %s tem 44px de área no celular e volta ao tamanho compacto no computador",
+    async (buttonName) => {
+      renderProjectSidebarWithMockedApi([]);
+      const button = await screen.findByRole("button", { name: buttonName });
+      expect(button.className).toContain("h-11 w-11");
+      expect(button.className).toContain("lg:h-7 lg:w-7");
+    },
+  );
+
+  it("o seletor de projeto tem 44px de altura mínima no celular", async () => {
+    renderProjectSidebarWithMockedApi([]);
+    const switcher = await screen.findByRole("button", { name: "Switch project" });
+    expect(switcher.className).toContain("min-h-11");
+  });
+});

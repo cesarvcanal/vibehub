@@ -8,6 +8,7 @@ import { renderApp, setupState } from "@/test/render";
 import { del, get, patch, post } from "@/lib/api";
 import { MOBILE_QUERY } from "@/lib/useIsMobile";
 import type { BoardCard, BoardProject } from "@/features/board/api";
+import type { PlatformFailure } from "@/api/types";
 
 vi.mock("@/lib/api", () => ({
   api: { interceptors: { response: { use: vi.fn() } } },
@@ -73,10 +74,17 @@ const GATEWAY_CARD: BoardCard = {
 const CARDS = [BACKLOG_CARD, WORKING_CARD, WAITING_CARD, GATEWAY_CARD];
 const REVIEWED_CARD: BoardCard = { ...WORKING_CARD, review: { id: "r1", prNumber: 552, phase: "fixing", round: 2 } };
 
+const PLATFORM_FAILURE: PlatformFailure = {
+  id: "f1", signature: "backend_error|services/board|write failed", source: "backend_error", status: "open",
+  component: "services/board", symptom: "write failed", evidence: "mensagem: write failed",
+  occurrences: 1, affectedCardIds: [], firstSeenAt: 0, lastSeenAt: 0,
+};
+
 interface ServedInstall {
   cards?: BoardCard[];
   projects?: BoardProject[];
   role?: "owner" | "member";
+  platformFailures?: PlatformFailure[];
 }
 
 function serveInstall(install: ServedInstall = {}): void {
@@ -91,6 +99,7 @@ function serveInstall(install: ServedInstall = {}): void {
     if (url === "/features") return Promise.resolve({ doneRetentionDays: 0 });
     if (url === "/accounts") return Promise.resolve({ accounts: [{ slug: "personal", name: "Personal", createdAt: 1 }], defaultLabel: "Main" });
     if (url === "/runner") return Promise.resolve(setupState().runner);
+    if (url === "/platform-failures" && install.platformFailures) return Promise.resolve({ failures: install.platformFailures });
     return Promise.reject(new Error(`unexpected GET ${url}`));
   });
 }
@@ -402,6 +411,31 @@ describe("BoardPage — telas estreitas", () => {
     expect(screen.queryByRole("button", { name: "Open the projects and cards" })).not.toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Pick a conversation" })).not.toBeInTheDocument();
     expect(within(findSidebar()).getByRole("button", { name: "New conversation" })).toBeInTheDocument();
+  });
+
+  it("no celular, com a lista como tela, o dono continua alcançando o aviso de falhas da plataforma", async () => {
+    setViewport(true);
+    serveInstall({ platformFailures: [PLATFORM_FAILURE] });
+    renderApp(<BoardPage />, { route: "/?project=p1" });
+    await findConversation("chase the flake");
+    expect(await within(findSidebar()).findByRole("button", { name: /vibehub failure/i })).toBeInTheDocument();
+  });
+
+  it("no celular, o membro não recebe o aviso de falhas da plataforma", async () => {
+    setViewport(true);
+    serveInstall({ role: "member", platformFailures: [PLATFORM_FAILURE] });
+    renderApp(<BoardPage />, { route: "/?project=p1" });
+    await findConversation("chase the flake");
+    expect(vi.mocked(get).mock.calls.some(([url]) => url === "/platform-failures")).toBe(false);
+    expect(screen.queryByRole("button", { name: /vibehub failure/i })).not.toBeInTheDocument();
+  });
+
+  it("no computador, o aviso de falhas da plataforma aparece uma vez só, fora da lista", async () => {
+    serveInstall({ platformFailures: [PLATFORM_FAILURE] });
+    renderApp(<BoardPage />, { route: "/?project=p1" });
+    await findConversation("chase the flake");
+    expect(await screen.findAllByRole("button", { name: /vibehub failure/i })).toHaveLength(1);
+    expect(within(findSidebar()).queryByRole("button", { name: /vibehub failure/i })).not.toBeInTheDocument();
   });
 
   it("no celular, abrir uma conversa troca a lista pelo terminal, e a lista volta como gaveta", async () => {

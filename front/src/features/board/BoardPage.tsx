@@ -223,6 +223,8 @@ export function BoardPage() {
   // header. They moved into Settings — they are the install's configuration, not the day's work —
   // which leaves the board's bar to the board (César, 2026-09-01).
 
+  const platformFailuresButton = isOwner ? <PlatformFailuresButton /> : undefined;
+
   const sidebar = (inline = false) => (
     <ProjectSidebar
       projects={projects}
@@ -241,6 +243,7 @@ export function BoardPage() {
       onShowAllProjects={() => go(null)}
       onClosePane={closePane}
       inline={inline}
+      brandAction={inline ? platformFailuresButton : undefined}
     />
   );
 
@@ -263,7 +266,6 @@ export function BoardPage() {
       <Menu className="h-4 w-4" />
     </button>
   );
-  const platformFailuresButton = isOwner ? <PlatformFailuresButton /> : undefined;
 
   const dialogs = (
     <>
