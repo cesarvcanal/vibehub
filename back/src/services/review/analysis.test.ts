@@ -192,6 +192,14 @@ describe("startAnalysis", () => {
     expect((await registry.getCard(card.id))?.actorUserId).toBe(mussa.id);
   });
 
+  it("o card da análise é de quem pediu, e o revisor escolhido recebe o card para trabalhar", async () => {
+    const { analysis, registry, project } = await load();
+    const { card, prompt } = await analysis.startAnalysis({ projectId: project.id, prNumber: 7, requester: albert, reviewerUserId: mussa.id });
+    await prompt;
+    expect(card.ownerUserId).toBe(albert.id);
+    expect(await registry.sharesForTarget("card", card.id)).toMatchObject([{ userId: mussa.id, level: "work" }]);
+  });
+
   it("abrir a análise não grava script de frota no runner", async () => {
     const { analysis, project } = await load();
     const { prompt } = await analysis.startAnalysis({ projectId: project.id, prNumber: 7, requester: albert, reviewerUserId: mussa.id });

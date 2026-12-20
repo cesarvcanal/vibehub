@@ -35,7 +35,7 @@ export async function repoPushRefusals(creator: PublicUser, projects: Project[])
 
 export async function createCardAs(creator: PublicUser, input: CreateCardInput, fromCardId: string): Promise<Card> {
   const accountSlug = await creatorAccountSlug(creator.id);
-  const card = await createCard(input, accountSlug ? { accountSlug } : {}, { actorUserId: creator.id });
+  const card = await createCard(input, accountSlug ? { accountSlug } : {}, { actorUserId: creator.id, ownerUserId: creator.id });
   logger.info({ audit: true, action: "card.create", card: card.worktreeSlug, by: creator.username, from: fromCardId }, "card created by another card");
   void prepareCard(card.id, "card.create").catch((err: unknown) => {
     logger.warn({ card: card.worktreeSlug, detail: (err as Error).message }, "pre-provisioning of the new card failed (best-effort) — the first open will do it");

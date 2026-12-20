@@ -410,6 +410,7 @@ export interface Card {
    * account can never be borrowed. Absent = only the current actor (cards before this field).
    */
   participantUserIds?: string[];
+  ownerUserId: string | null;
   /** Where the pending restart came from — a label for the badge only: "brain" | "mcp" | "config". */
   restartReason?: RestartReason;
   /**
@@ -766,7 +767,9 @@ const store = new JsonStore<BoardDoc>(
       config: doc?.config && typeof doc.config === "object" ? doc.config : {},
       accounts: Array.isArray(doc?.accounts) ? doc.accounts : [],
       projects: Array.isArray(doc?.projects) ? doc.projects : [],
-      cards: assignBrowserSlots(readCardWaits(readReviewFields(readModelPins(Array.isArray(doc?.cards) ? doc.cards : [])))),
+      cards: cardRegistry.assignLegacyCardOwners(
+        assignBrowserSlots(readCardWaits(readReviewFields(readModelPins(Array.isArray(doc?.cards) ? doc.cards : [])))),
+      ),
       mcps: Array.isArray(doc?.mcps) ? doc.mcps : [],
       mcpDrops: Array.isArray(doc?.mcpDrops)
         ? (doc.mcpDrops as unknown[]).map(parseMcpDrop).filter((d): d is McpDrop => d !== null)
@@ -1778,6 +1781,7 @@ interface ServerCardInit {
   /** Makes this an ANALYSIS card that pushes to that branch (see `Card.pushBranch`). */
   pushBranch?: string;
   actorUserId?: string;
+  ownerUserId?: string | null;
 }
 
 /**
@@ -1808,6 +1812,7 @@ export async function createCard(input: CreateCardInput, fields: UpdateCardInput
       worktreeSlug: worktreeSlugFor(title, id),
       status: null,
       browserSlot,
+      ownerUserId: server.ownerUserId ?? null,
       createdAt: now,
       updatedAt: now,
     };
@@ -1994,7 +1999,7 @@ export async function createReviewerCard(input: {
   return createCard(
     { projectId: authorCard.projectId, title: input.title },
     { base: input.prBranch, accountSlug: input.reviewerAccountSlug, column: "waiting" },
-    { reviewOf: authorCard.id, branchFor: (slug) => `review/${slug}` },
+    { reviewOf: authorCard.id, branchFor: (slug) => `review/${slug}`, ownerUserId: authorCard.ownerUserId },
   );
 }
 
@@ -2011,11 +2016,12 @@ export async function createAnalysisCard(input: {
   accountSlug: string | undefined;
   prBranch: string;
   title: string;
+  ownerUserId: string;
 }): Promise<Card> {
   return createCard(
     { projectId: input.projectId, title: input.title },
     { base: input.prBranch, accountSlug: input.accountSlug, column: "waiting" },
-    { pushBranch: input.prBranch },
+    { pushBranch: input.prBranch, ownerUserId: input.ownerUserId },
   );
 }
 
@@ -2029,6 +2035,14 @@ export function openAnalysisCards(cards: Card[], prUrl: string): Card[] {
 }
 
 export const cardRegistry = {
+  assignLegacyCardOwners(cards: Card[]): Card[] {
+    const cardsFromBeforeOwners = cards.filter((card) => typeof card.ownerUserId !== "string" && card.ownerUserId !== null);
+    for (const card of cardsFromBeforeOwners) {
+      card.ownerUserId = card.participantUserIds?.[0] ?? card.actorUserId ?? null;
+    }
+    return cards;
+  },
+
   isAnalysisOrReviewerCard(card: Pick<Card, "pushBranch" | "reviewOf">): boolean {
     return card.pushBranch !== undefined || card.reviewOf !== undefined;
   },

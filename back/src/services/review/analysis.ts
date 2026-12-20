@@ -25,6 +25,7 @@ import {
 import { readPrSeen } from "./analysisMerge.js";
 import { analysisPrompt } from "./prompts.js";
 import { activeReviewForPr } from "./store.js";
+import { ensureWork } from "./orchestrator.js";
 import { announcePullsChanged, prClaimHolder } from "./prClaims.js";
 
 /**
@@ -241,6 +242,7 @@ export async function startAnalysis(input: {
       accountSlug: await creatorAccountSlug(reviewer.id),
       prBranch: pull.branch,
       title: `Análise PR #${pull.number} · ${pull.title}`,
+      ownerUserId: input.requester.id,
     });
     try {
       // Recorded before answering: it is what makes the next click find this card instead of opening another.
@@ -248,6 +250,7 @@ export async function startAnalysis(input: {
       await saveAnalysisRoles({
         cardId: card.id, reviewerUserId: reviewer.id, ...(coauthor ? { coauthorUserId: coauthor.id } : {}),
       });
+      await ensureWork(reviewer.id, card.id);
     } catch (err) {
       await purgeCard(card.id, by);
       throw err;
