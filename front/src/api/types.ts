@@ -6,6 +6,9 @@
  * crashes the UI.
  */
 
+import type { CommandAgentTool } from "@/features/board/lib/sdkChat";
+import type { AgentTimelineData, TimelineItem } from "@/features/board/lib/sdkDetail";
+
 /* ------------------------------------------------------------------ auth */
 
 /**
@@ -1021,6 +1024,7 @@ export interface AnalysisReadModel {
   lastMergeRefusal?: AnalysisMergeRefusal;
   mergeGate?: AnalysisMergeGate;
   timeline: AnalysisTimelineEntry[];
+  steps?: WorkStepView[];
 }
 
 export const DELIVER_REASONS = [
@@ -1057,7 +1061,7 @@ export interface AnalysisMergeRefusal {
   at: number;
 }
 
-export type CardAnalysisResponse = AnalysisReadModel | { analysis: null };
+export type CardAnalysisResponse = AnalysisReadModel | { analysis: null; steps?: WorkStepView[] };
 
 export interface AnalysisRoundAsked {
   round: number;
@@ -1186,6 +1190,24 @@ export interface ReviewFleetAgent {
   endedAt?: number;
 }
 
+export type WorkStepKind = "codeReview" | "fixes" | "simplify" | "recheck" | "delivery";
+export type WorkStepSide = "reviewer" | "author";
+
+export interface WorkStepView {
+  id: string;
+  flow: { kind: "review"; side: WorkStepSide } | { kind: "analysis" };
+  round: number;
+  kind: WorkStepKind;
+  startedAt: number;
+  endedAt?: number;
+  actions?: number;
+  summary?: string;
+  status: "running" | "done" | "failed" | "interrupted";
+  currentTool?: CommandAgentTool;
+}
+
+export type WorkStepTimelineResponse = { timeline: AgentTimelineData } | { items: TimelineItem[] };
+
 export interface ReviewFleetRun {
   runId: string;
   name: string;
@@ -1219,6 +1241,7 @@ export interface ReviewResponse {
    */
   merging?: boolean;
   fleet?: ReviewFleetRun[];
+  steps?: WorkStepView[];
   /**
    * Client-side only: which read from the server this answer is (`useLiveReview` numbers them as they
    * start). An action's answer put in the cache keeps the number of the read it replaced.

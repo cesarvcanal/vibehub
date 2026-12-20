@@ -1,28 +1,34 @@
 import { CheckCircle2, Loader2 } from "lucide-react";
-import type { AnalysisConversation as Conversation, AnalysisReadModel } from "@/api/types";
+import type { AnalysisConversation as Conversation, AnalysisReadModel, WorkStepView } from "@/api/types";
 import { FleetChat, FleetChatSkeleton } from "@/features/board/components/FleetChat";
 import { JumpToLatest, useStickToBottom } from "@/features/board/components/JumpToLatest";
 import type { CardStateKind } from "@/features/board/lib/board";
 import { analysisFleetChat, type FleetChatEntry } from "@/features/board/lib/fleetChat";
 import { AnalysisRoundDivider } from "@/features/review/components/AnalysisRoundDivider";
 import { AnalysisTimeline } from "@/features/review/components/AnalysisTimeline";
+import { WorkSteps } from "@/features/review/components/WorkSteps.component";
+import { WorkStepTimeline } from "@/features/review/components/WorkStepTimeline.component";
 import { useAnalysisConversation } from "@/features/review/hooks/useAnalysisConversation.hook";
 import { analysisConversationRounds } from "@/features/review/lib/analysisRounds";
 import { apiErrorMessage } from "@/lib/apiError";
 import { useT } from "@/i18n";
 
-export function AnalysisConversation({ cardId, read, cardState }: {
+export function AnalysisConversation({ cardId, read, steps, cardState }: {
   cardId: string;
   read?: AnalysisReadModel;
+  steps: WorkStepView[];
   cardState: CardStateKind | undefined;
 }) {
   const conversationQuery = useAnalysisConversation(cardId, { followTalk: true });
   const conversation = conversationQuery.data;
   const rounds = analysisConversationRounds(read?.analysis, conversation);
   const entries = conversation ? analysisFleetChat(conversation) : [];
-  const bottomContent = `${entries.map((entry) => entry.id).join("|")}:${read?.timeline.length ?? 0}`;
+  const stepsSeen = steps.map((step) => `${step.id}:${step.status}`).join("|");
+  const bottomContent = `${entries.map((entry) => entry.id).join("|")}:${read?.timeline.length ?? 0}:${stepsSeen}`;
   const stick = useStickToBottom(bottomContent, { smooth: true });
-  const fleet = (
+  const fleet = steps.length > 0 ? (
+    <WorkSteps steps={steps} sides={undefined} timeline={(step) => <WorkStepTimeline cardId={cardId} step={step} />} />
+  ) : (
     <FleetSection
       isPending={conversationQuery.isPending}
       error={conversationQuery.error}

@@ -4,7 +4,7 @@ import { Badge, BADGE_TEXT, type BadgeTone } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   type AnalysisFinding, type AnalysisReadModel, type AnalysisReport, type AnalysisSeverity, type AnalysisVerdict,
-  type DimensionHealth,
+  type DimensionHealth, type WorkStepView,
 } from "@/api/types";
 import { FindingScopeBadge } from "@/features/review/components/FindingScopeBadge.component";
 import { AnalysisPreviousRounds } from "@/features/review/components/AnalysisPreviousRounds";
@@ -25,6 +25,8 @@ import { AnalysisReportLoading, AnalysisReportPending } from "@/features/review/
 import { apiErrorMessage } from "@/lib/apiError";
 import { useT, type Translate } from "@/i18n";
 import { cn } from "@/lib/utils";
+
+const NO_STEPS: WorkStepView[] = [];
 
 const SEVERITY_ORDER: readonly AnalysisSeverity[] = ["blocking", "improvement", "question", "suggestion"];
 
@@ -55,8 +57,9 @@ export function AnalysisPanel({ cardId, cardState, onClose }: { cardId: string; 
   const analysisQuery = useCardAnalysis(cardId, { enabled: true });
   const conversationQuery = useAnalysisConversation(cardId, { followTalk: false });
   const [chosenTab, setTab] = React.useState<"report" | "conversation">();
-  const tab = chosenTab ?? (conversationQuery.data ? "conversation" : "report");
   const read = analysisQuery.data;
+  const steps = read?.steps ?? NO_STEPS;
+  const tab = chosenTab ?? (conversationQuery.data || steps.length > 0 ? "conversation" : "report");
   const progress = read?.analysis && cardState ? analysisProgress(read.verdict, cardState.kind) : null;
   const header = (
     <div className="flex shrink-0 items-start gap-2">
@@ -94,7 +97,7 @@ export function AnalysisPanel({ cardId, cardState, onClose }: { cardId: string; 
       </div>
       {tab === "conversation" ? (
         <div role="tabpanel" className="flex min-h-0 flex-1 flex-col">
-          <AnalysisConversation cardId={cardId} read={read?.analysis ? read : undefined} cardState={cardState?.kind} />
+          <AnalysisConversation cardId={cardId} read={read?.analysis ? read : undefined} steps={steps} cardState={cardState?.kind} />
         </div>
       ) : null}
     </PanelFrame>

@@ -630,6 +630,17 @@ describe("aba Conversa: a frota conversando como um chat em grupo", () => {
     },
   );
 
+  it("análise com etapas e sem relatório ainda abre na Conversa com as etapas, sem rótulo de lado e no lugar da frase", async () => {
+    const codeReview = { id: "s1", flow: { kind: "analysis" as const }, round: 1, kind: "codeReview" as const, startedAt: 1_000, status: "running" as const, actions: 4 };
+    renderPanel({ analysis: null, steps: [codeReview] }, undefined, () => ({ conversation: null }), stateOf("working"));
+    const row = await screen.findByTestId("work-step");
+    expect(screen.getByRole("tab", { name: "Conversa" })).toHaveAttribute("aria-selected", "true");
+    expect(row).toHaveAttribute("data-status", "running");
+    expect(row).toHaveTextContent("Code review");
+    expect(screen.queryByText(/^Revisor \(/)).toBeNull();
+    expect(screen.queryByText("O revisor roda o /code-review da Anthropic; os achados aparecem no Relatório.")).toBeNull();
+  });
+
   it("conversa de frota gravada que ainda não terminou continua sendo relida até terminar", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     onTestFinished(() => { vi.useRealTimers(); });

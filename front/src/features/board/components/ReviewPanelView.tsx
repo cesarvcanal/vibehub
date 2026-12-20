@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { Check, ChevronRight, ExternalLink, FileDiff, ListChecks, Loader2, SquareTerminal, X } from "lucide-react";
 import { BADGE_ACCENT, BADGE_TEXT, Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import type { Finding, FindingDecision, FindingRecommendation, FindingSeverity, Review, ReviewFleetRun, ReviewPhase, ReviewWorking } from "@/api/types";
+import type { Finding, FindingDecision, FindingRecommendation, FindingSeverity, Review, ReviewFleetRun, ReviewPhase, ReviewWorking, WorkStepView } from "@/api/types";
 import type { RunAgentDetail } from "@/features/board/components/ReviewFleet";
 import type { RunConversationRead } from "@/features/board/types/reviewConversation";
 import { ReviewAgentsTab } from "@/features/review/components/ReviewAgentsTab";
@@ -69,16 +69,19 @@ export interface ReviewPanelViewProps {
   /** The tab to open on, instead of the one the review calls for (the Storybook tour shows each). */
   initialTab?: Tab;
   fleet?: ReviewFleetRun[];
+  steps?: WorkStepView[];
+  stepTimeline: (step: WorkStepView) => React.ReactNode;
   conversations?: ReadonlyMap<string, RunConversationRead>;
   onAgentsTabShown?: (shown: boolean) => void;
   agentDetail?: RunAgentDetail;
 }
 
 const NO_FLEET: ReviewFleetRun[] = [];
+const NO_STEPS: WorkStepView[] = [];
 
 export function ReviewPanelView(props: ReviewPanelViewProps) {
   const {
-    review, working, fleet = NO_FLEET, nameOf, actions, busy, mergeBusy, notice, onMerge, onRetry, onRerun, onCancel, onDecide, onDecideSuggestions, onClose,
+    review, working, fleet = NO_FLEET, steps = NO_STEPS, stepTimeline, nameOf, actions, busy, mergeBusy, notice, onMerge, onRetry, onRerun, onCancel, onDecide, onDecideSuggestions, onClose,
     initialTab, conversations, onAgentsTabShown, agentDetail,
   } = props;
   const t = useT();
@@ -88,7 +91,7 @@ export function ReviewPanelView(props: ReviewPanelViewProps) {
   const waitingOnPeople = progressSummary.withHuman;
   const decisionsHere = actions.decide ? waitingOnPeople : 0;
   const [chosen, setTab] = React.useState<Tab | null>(initialTab ?? null);
-  const tab: Tab = chosen ?? (fleetsByRound(review, fleet).size > 0 ? "agents" : "findings");
+  const tab: Tab = chosen ?? (steps.length > 0 || fleetsByRound(review, fleet).size > 0 ? "agents" : "findings");
   React.useEffect(() => onAgentsTabShown?.(tab === "agents"), [onAgentsTabShown, tab]);
   // The author's AI is on a PR that was ready: what it pushes goes back to the reviewer, so the merge
   // waits for it to finish instead of racing it.
@@ -161,6 +164,9 @@ export function ReviewPanelView(props: ReviewPanelViewProps) {
           review={review}
           working={working}
           fleet={fleet}
+          steps={steps}
+          sides={{ reviewer: nameOf(review.reviewerUserId), author: nameOf(review.authorUserId) }}
+          stepTimeline={stepTimeline}
           conversations={conversations}
           agentDetail={agentDetail}
           rerun={actions.rerun}

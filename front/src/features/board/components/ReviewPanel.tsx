@@ -14,6 +14,7 @@ import { fleetsByRound } from "@/features/board/lib/reviewFleet";
 import { useReviewConversations } from "@/features/board/lib/useReviewConversations";
 import { useAuth } from "@/providers/auth";
 import { t as translate, useT } from "@/i18n";
+import { WorkStepTimeline } from "@/features/review/components/WorkStepTimeline.component";
 
 
 /** Where the review stood when a banner was raised: the banner is about THAT state and goes with it. */
@@ -69,7 +70,7 @@ export function ReviewPanel({ cardId, prNumber: pr, onClose }: {
   /** The merge button is held: a request is open, or its result is unknown. Cancel and retry wait too. */
   const mergeBusy = mergeWait || unconfirmed;
 
-  const { query: reviewQuery, review, working, fleet, merging, readSeq, apply } = useLiveReview(cardId, { fast: mergeBusy, pr });
+  const { query: reviewQuery, review, working, fleet, steps, merging, readSeq, apply } = useLiveReview(cardId, { fast: mergeBusy, pr });
   const fleetRuns = review ? [...fleetsByRound(review, fleet).values()].flat() : [];
   const [agentsTabShown, setAgentsTabShown] = React.useState(false);
   const conversations = useReviewConversations(cardId, pr, fleetRuns, agentsTabShown);
@@ -212,6 +213,8 @@ export function ReviewPanel({ cardId, prNumber: pr, onClose }: {
       review={review}
       working={working}
       fleet={fleet}
+      steps={steps}
+      stepTimeline={(step) => <WorkStepTimeline cardId={cardId} step={step} />}
       conversations={conversations}
       onAgentsTabShown={setAgentsTabShown}
       agentDetail={(runId, agent) => <ReviewAgentFeed agent={{ ...agent, cardId, pr, runId }} />}

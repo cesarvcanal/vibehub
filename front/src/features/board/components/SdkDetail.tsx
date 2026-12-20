@@ -314,6 +314,7 @@ export function FleetRow({
   now,
   actions,
   durationMs,
+  nowWraps,
   onClick,
 }: {
   testId: string;
@@ -322,19 +323,23 @@ export function FleetRow({
   now: string;
   actions?: number;
   durationMs?: number;
+  nowWraps?: boolean;
   onClick?: () => void;
 }) {
   const t = useT();
-  const cls = "grid w-full grid-cols-[1rem_minmax(7rem,12rem)_minmax(0,1fr)_auto_0.75rem] items-center gap-2 rounded px-1 py-1 text-left";
+  const cls = cn(
+    "grid w-full gap-2 rounded px-1 py-1 text-left",
+    nowWraps ? "grid-cols-[1rem_7rem_minmax(0,1fr)_auto_0.75rem] items-start" : "grid-cols-[1rem_minmax(7rem,12rem)_minmax(0,1fr)_auto_0.75rem] items-center",
+  );
   const cells = (
     <>
-      <StatusIcon status={status} className="h-3.5 w-3.5" />
+      <StatusIcon status={status} className={cn("h-3.5 w-3.5", nowWraps && "mt-px")} />
       <span className="min-w-0 truncate font-medium text-foreground/90">{name}</span>
-      <span className="min-w-0 truncate text-muted-foreground">{now}</span>
+      <span data-testid={`${testId}-now`} className={cn("min-w-0 text-muted-foreground", nowWraps ? "[overflow-wrap:anywhere]" : "truncate")}>{now}</span>
       <span className="shrink-0 tabular-nums text-[11px] text-muted-foreground/80">
         {[actions ? t("sdk.result.actions", { n: actions }) : null, durationMs ? formatDuration(durationMs) : null].filter(Boolean).join(" · ")}
       </span>
-      {onClick ? <ChevronRight className="h-3 w-3 text-muted-foreground/60" /> : <span />}
+      {onClick ? <ChevronRight className={cn("h-3 w-3 text-muted-foreground/60", nowWraps && "mt-0.5")} /> : <span />}
     </>
   );
   if (!onClick) return <div data-testid={testId} data-status={status} className={cls}>{cells}</div>;
@@ -742,7 +747,7 @@ function AgentAvatar() {
   );
 }
 
-export function AgentTimelineView({ items, agentName, onOpen }: { items: readonly TimelineItem[]; agentName: string; onOpen: (id: string) => void }) {
+export function AgentTimelineView({ items, agentName, onOpen }: { items: readonly TimelineItem[]; agentName: string; onOpen?: (id: string) => void }) {
   const blocks = groupAgentTimeline(items);
   return (
     <ol className="flex min-w-0 flex-col gap-2">
@@ -789,7 +794,7 @@ function TimelineThinking({ text }: { text: string }) {
   );
 }
 
-function TimelineWork({ block, onOpen }: { block: AgentTimelineWorkBlock; onOpen: (id: string) => void }) {
+function TimelineWork({ block, onOpen }: { block: AgentTimelineWorkBlock; onOpen?: (id: string) => void }) {
   const t = useT();
   const summary = block.verbs.map((verb) => t("sdk.detail.workVerbCount", { verb: t(verb.key, { tool: verb.tool }), n: verb.count })).join(", ");
   const span = block.endedAt === undefined
@@ -813,22 +818,32 @@ function TimelineWork({ block, onOpen }: { block: AgentTimelineWorkBlock; onOpen
   );
 }
 
-function TimelineTool({ item, onOpen }: { item: TimelineToolItem; onOpen: (id: string) => void }) {
+function TimelineTool({ item, onOpen }: { item: TimelineToolItem; onOpen?: (id: string) => void }) {
   const headline = toolHeadline(item.name, item.input);
   const status: ToolStatus = item.result ? (item.result.isError ? "error" : "ok") : "running";
+  const cells = (
+    <>
+      <StatusIcon status={status} className="mt-0.5 h-3.5 w-3.5" />
+      <div className="min-w-0 flex-1">
+        <div className="truncate font-medium text-foreground/90">{headline.title}</div>
+        {headline.detail ? <div className="truncate font-mono text-[11px] text-muted-foreground/75">{headline.detail}</div> : null}
+      </div>
+      {item.result ? (
+        <span className={cn("max-w-[40%] shrink-0 truncate text-[11px]", item.result.isError ? "text-red-500" : "text-muted-foreground")}>{toolResultLine(item.name, item.result)}</span>
+      ) : null}
+    </>
+  );
+  const rowClass = "group flex w-full min-w-0 items-start gap-2 rounded-md px-1.5 py-1 text-left";
   return (
     <li data-testid="sdk-timeline-tool">
-      <button type="button" onClick={() => onOpen(item.id)} className="group flex w-full min-w-0 items-start gap-2 rounded-md px-1.5 py-1 text-left hover:bg-muted/50">
-        <StatusIcon status={status} className="mt-0.5 h-3.5 w-3.5" />
-        <div className="min-w-0 flex-1">
-          <div className="truncate font-medium text-foreground/90">{headline.title}</div>
-          {headline.detail ? <div className="truncate font-mono text-[11px] text-muted-foreground/75">{headline.detail}</div> : null}
-        </div>
-        {item.result ? (
-          <span className={cn("max-w-[40%] shrink-0 truncate text-[11px]", item.result.isError ? "text-red-500" : "text-muted-foreground")}>{toolResultLine(item.name, item.result)}</span>
-        ) : null}
-        <Maximize2 aria-hidden className="mt-0.5 h-3 w-3 shrink-0 opacity-0 group-hover:opacity-60" />
-      </button>
+      {onOpen ? (
+        <button type="button" onClick={() => onOpen(item.id)} className={cn(rowClass, "hover:bg-muted/50")}>
+          {cells}
+          <Maximize2 aria-hidden className="mt-0.5 h-3 w-3 shrink-0 opacity-0 group-hover:opacity-60" />
+        </button>
+      ) : (
+        <div className={rowClass}>{cells}</div>
+      )}
     </li>
   );
 }

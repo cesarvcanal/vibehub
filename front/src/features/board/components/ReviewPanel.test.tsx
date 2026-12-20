@@ -6,7 +6,7 @@ import { renderApp, setupState } from "@/test/render";
 import { ProtectedRoute } from "@/components/ProtectedRoute";
 import { ReviewPanel } from "./ReviewPanel";
 import { LANGUAGE_KEY, setLanguage } from "@/i18n";
-import type { Finding, Review } from "@/api/types";
+import type { Finding, Review, WorkStepView } from "@/api/types";
 
 vi.setConfig({ testTimeout: 30_000 });
 configure({ asyncUtilTimeout: 8_000 });
@@ -458,6 +458,24 @@ describe("ReviewPanel — o que mostra", () => {
       expect(screen.queryByText("Reunindo a frota de agentes")).toBeNull();
       expect(screen.queryByRole("status", { name: "Carregando a conversa" })).toBeNull();
       expect(get.mock.calls.filter(([url]) => String(url).includes("/review/conversation/"))).toEqual([]);
+    });
+
+    it("revisão com etapas mostra as etapas de cada lado, com o nome de quem revisa e de quem corrige, no lugar da frase", async () => {
+      const base = get.getMockImplementation()!;
+      const steps: WorkStepView[] = [
+        { id: "s1", flow: { kind: "review", side: "reviewer" }, round: 1, kind: "codeReview", startedAt: 1_000, endedAt: 2_000, status: "done", summary: "3 achados" },
+        { id: "s2", flow: { kind: "review", side: "author" }, round: 1, kind: "fixes", startedAt: 3_000, status: "running" },
+      ];
+      get.mockImplementation(async (url: string) => (url === "/cards/c1/review" ? { review: current, working, steps } : await base(url)));
+      open("aut", review({ phase: "fixing", round: 1 }));
+      await loaded();
+      const agents = await screen.findByTestId("review-agents");
+      expect(await within(agents).findByText("Revisor (mussa)")).toBeInTheDocument();
+      expect(within(agents).getByText("Autor (albert)")).toBeInTheDocument();
+      expect(within(agents).getAllByTestId("work-step").map((row) => row.textContent)).toEqual([
+        expect.stringContaining("3 achados"), expect.stringContaining("Correções"),
+      ]);
+      expect(screen.queryByText("O revisor roda o /code-review da Anthropic; os achados aparecem na aba Achados.")).toBeNull();
     });
   });
 
