@@ -365,19 +365,34 @@ WORK.
 Every card has ONE owner, `Card.ownerUserId`: whoever created it, by any door (the board, a card
 creating another card, the external MCP, a PR analysis). The reviewer's card of a PR review belongs
 to the REVIEWER — the author of the PR cannot open, type into, share or delete it — and the fix card
-of an attached PR takes the owner of the card that attached it. A card with no `ownerUserId` has no
-owner yet: only the install's owner sees it, and it becomes the card of whoever gives it its first
-order.
+of an attached PR takes the owner of the card that attached it. A card whose `ownerUserId` is `null` has
+no owner: only the install's owner sees it (plus whoever it is shared with), and it becomes the card
+of the first install OWNER who gives it an order — a member working on it through a share never
+becomes its owner that way.
 
 A card from before the field gets its owner when `board.json` is read
 (`cardOwnerService.resolveOwner`, in `services/board/cardOwner.service.ts`), by the first of these
-that names a person who still exists in `users.json`: the first PERSON who sent the card a message
-(the provenance log, `provenance/<cardId>.ndjson`, the oldest record of a person on a card — the
-board never stored who created one; a username only counts for an account that already existed when
-the message was sent), then its first participant, then its last actor. The same rule runs on every
-read, so a card written without the field by a back of the previous version during a deploy is
-resolved too. To see what the rule would decide on a copy of an install's data, without writing
-anything:
+that names a person who still exists in `users.json` AND may own it: the first PERSON who sent the
+card a message (the provenance log, `provenance/<cardId>.ndjson`, the oldest record of a person on a
+card — the board never stored who created one; a username only counts for an account that already
+existed when the message was sent), then its participants in order, then its last actor. An install
+owner may always own it; a `member` only when they work on the card TODAY — a `work` share on the
+card or on its project, the access they hold under the rules the data was written with. A member
+who lost the card is skipped, and with no candidate left the card is written with
+`ownerUserId: null`. That answer is final: only a card with the field ABSENT is resolved (so a card
+written by a back of the previous version during a deploy is resolved too), and sharing a card
+later does not make anybody its owner.
+
+The same load keeps the reviews in flight working. A project share used to give its cards, and
+stops doing so here, so for each review not yet merged or cancelled the roles that worked on a card
+through the PROJECT share get a `work` share on the card itself: author, co-author and merger on the
+author's card, the reviewer on the reviewer's card (`cardOwnerService.workGrantsForReviewRoles`). It
+runs only while the board still holds a card without the field. A round is never delivered to a
+card its person no longer works on: the relay fails with the reason and the review stops in
+`impasse` until the card is shared and somebody retries.
+
+To see what the owner rule would decide on a copy of an install's data, without writing anything —
+each card with its source, its owner and the candidates skipped for lack of access:
 
 ```sh
 cd back && npx tsx scripts/cardOwnerDryRun.ts <board.json> <users.json> <provenance dir>
@@ -403,20 +418,28 @@ install's owner or by the member who created the card. A project is on a member'
 shared with them or holds a card they reach. A share never outlives the card, the project, or the
 person it names. Taking a card share away, or lowering it from `work` to `view`, ends the websockets
 that person had open on that card (`endCardSockets`, in `auth/sessionSockets.ts`): the level is
-decided at each socket's handshake, so the next one answers for the access they have now.
+decided at each socket's handshake, so the next one answers for the access they have now. The
+sockets are found by the card id the route read (`trackCardSocket`, called by the card gates), not
+by the URL, so an id written with URL escapes is ended like any other.
 
 Nothing the review flows do hands a member a card they do not reach. Asking for the review of an
 attached PR whose branch another card already works on needs `work` on THAT card too
-(`branch_em_outro_card` otherwise), and asking for the analysis of a PR somebody else is already
+(`branch_em_outro_card` otherwise); only that card's owner or the install's owner makes the review
+share it with the author and the merger — anybody else gets the review only when both already work
+on it, and nothing is written. Asking for the analysis of a PR somebody else is already
 analysing answers `analise_de_outra_pessoa` instead of their card; the PR list marks such a PR with
 `analysisByAnotherPerson` and no card id.
 
 Which GitHub connection a person pushes with is the owner's call: through `/api/me/git` a member
 keeps the connection the owner gave them or gives it back, and cannot pick another one — a
 connection is another person's GitHub account. A member with no connection of their own does not
-borrow one: a card whose latest order came from them gets no GitHub token in the runner, and its
-push, PR and GitHub reads fail saying so (`resolveIdentity`, in `services/github/identity.ts`). The
-install's owner still falls back to the project's connection, then the install's first one.
+borrow one: a card whose latest order came from them — or, before any order, a card they created
+(`identityPersonService`, in `services/github/identityPerson.service.ts`) — gets no GitHub token in
+the runner, and its push, PR and GitHub reads fail saying so (`resolveIdentity`, in
+`services/github/identity.ts`). The install's owner still falls back to the project's connection,
+then the install's first one. A card with no token uses whatever `gh` login the RUNNER itself holds,
+if somebody logged one in there: the runner is one shared environment, and per-person runners are
+what closes that.
 
 Fastify preHandlers in `auth/session.ts` and `auth/access.ts` carry it; which route wears which is
 in [AGENTS.md §10](../AGENTS.md#10-segurança-autorização-e-escopo). `requireCardOwner` is the gate
