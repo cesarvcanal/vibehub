@@ -17,6 +17,7 @@ async function createIdleCard(): Promise<{ cardId: string; cwd: string; tmpDir: 
   const tmpDir = cardTmpDir(cardId);
   onTestFinished(() => rm(tmpDir, { recursive: true, force: true }));
   sh(`git init -q . && printf 'node_modules\\n' > .gitignore && git add .gitignore && ${commit("base")}`);
+  sh(`printf '%s\\n' '${PROJECT_BRAIN_FILE}' >> .git/info/exclude`);
   return { cardId, cwd: root, tmpDir, sh };
 }
 
@@ -66,7 +67,6 @@ describe.runIf(process.platform === "linux")("limpeza do card parado, executada 
     await writeFileIn(join(card.cwd, "src"), "committed.ts", "export const committed = 2;\n");
     await writeFileIn(join(card.cwd, "src"), "untracked.ts", "export const untracked = 1;\n");
     await writeFileIn(join(card.cwd, "node_modules", "left-pad"), "index.js", "x");
-    await writeFileIn(card.cwd, PROJECT_BRAIN_FILE, "regras do projeto\n");
     const statusBefore = card.sh("git status --porcelain");
 
     await runCleanup([card]);
@@ -74,6 +74,7 @@ describe.runIf(process.platform === "linux")("limpeza do card parado, executada 
     expect(card.sh("git status --porcelain")).toBe(statusBefore);
     expect(card.sh("cat src/committed.ts")).toBe("export const committed = 2;\n");
     expect(existsSync(join(card.cwd, "src", "untracked.ts"))).toBe(true);
+    expect(existsSync(join(card.cwd, PROJECT_BRAIN_FILE))).toBe(true);
   });
 
   it("node_modules que o repositório versiona fica: só sai o que o git ignora", async () => {
