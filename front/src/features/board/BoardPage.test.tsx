@@ -185,7 +185,7 @@ describe("BoardPage — a tela principal é a lista de conversas", () => {
     renderApp(<><RouterSearch /><BoardPage /></>, { route: "/?project=deleted&card=c9" });
     await findConversation("rotate the key");
     expect(screen.getByRole("button", { name: "Switch project" })).toHaveTextContent("All projects");
-    expect(screen.getByTestId("url")).toHaveTextContent("");
+    await waitFor(() => expect(screen.getByTestId("url")).toBeEmptyDOMElement());
     expect(findActiveTerminal()).toBeNull();
   });
 
@@ -362,7 +362,7 @@ describe("BoardPage — gerenciar o projeto escolhido", () => {
     await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Delete project" }));
     await waitFor(() => expect(del).toHaveBeenCalledWith("/projects/p1"));
     await waitFor(() => expect(listLivePanes()).toEqual([]));
-    expect(screen.getByTestId("url")).toHaveTextContent("");
+    await waitFor(() => expect(screen.getByTestId("url")).toBeEmptyDOMElement());
     await waitFor(() => expect(listConversationTitles()).toEqual(["rotate the key"]));
   });
 });
