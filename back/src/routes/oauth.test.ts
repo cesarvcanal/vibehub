@@ -656,7 +656,25 @@ describe("what the token reaches — a member", () => {
     expect(projects.canCreateCards).toBe(false);
     expect(projects.projects).toHaveLength(1);
 
-    expect((await call(access, "vibehub_create_card", { projectId: w.projectId, title: "x" })).error).toMatch(/only the owner/);
+    expect((await call(access, "vibehub_create_card", { projectId: w.projectId, title: "x" })).error).toMatch(/not shared with you to work on/);
+  });
+
+  it("creates a card in a project shared with them to work on, and the card is theirs", async () => {
+    const w = await world();
+    const shared = await inject({
+      method: "POST", url: `/api/projects/${w.projectId}/shares`, headers: { cookie: w.owner }, payload: { userId: w.memberId, level: "work" },
+    });
+    expect(shared.statusCode).toBe(200);
+    const access = await connect("alex", "supersecret");
+
+    expect((await call(access, "vibehub_list_projects")).canCreateCards).toBe(true);
+    const created = await call(access, "vibehub_create_card", { projectId: w.projectId, title: "do membro", open: false });
+
+    expect(created.error).toBeUndefined();
+    const card = (await inject({ method: "GET", url: `/api/cards/${created.cardId}`, headers: { cookie: w.owner } })).json().card;
+    expect(card.ownerUserId).toBe(w.memberId);
+    const terminals = await call(access, "vibehub_list_terminals");
+    expect(terminals.map((t: { cardId: string; access: string }) => [t.cardId, t.access])).toEqual([[created.cardId, "work"]]);
   });
 
   it("an unshared card is 'not found' to every tool — no send, read, open, move or deliver reaches it", async () => {

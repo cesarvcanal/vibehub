@@ -95,7 +95,7 @@ export function registerExternalTools(server: McpServer, user: PublicUser): void
       description:
         "List the projects you can reach on the vibehub board (id, name, repository, base branch). " +
         "A card always belongs to a project: use the id here to create a card or to filter terminals. " +
-        "`canCreateCards` says whether this account may create cards (only the owner may).",
+        "`canCreateCards` says whether this account may create cards in at least one of them (the owner in all, a member in the projects shared with them to work on).",
       inputSchema: {},
       annotations: READ_ONLY,
     },
@@ -137,8 +137,8 @@ export function registerExternalTools(server: McpServer, user: PublicUser): void
     "vibehub_create_card",
     {
       description:
-        "Create a new card (a new Claude Code terminal with its own branch) in a project — owner " +
-        "only. `open` (default true) also starts its session so you can send it work; the first card " +
+        "Create a new card (a new Claude Code terminal with its own branch) in a project you may work on " +
+        "(the card is yours). `open` (default true) also starts its session so you can send it work; the first card " +
         "of a project clones the repo, which can take a few minutes — when the answer says " +
         "`opening`, poll vibehub_list_terminals until its liveSession is true before sending.",
       inputSchema: {

@@ -1,5 +1,5 @@
 import type { PublicUser } from "../../auth/users.js";
-import { cardLevel, visibleProjects } from "../../auth/access.js";
+import { canAccessProject, canWorkOnProject, cardLevel, visibleProjects } from "../../auth/access.js";
 import { creatorAccountSlug } from "../../auth/userGit.js";
 import * as registry from "../board/registry.js";
 import * as workspace from "../board/workspace.js";
@@ -66,8 +66,9 @@ export async function openCardFor(user: PublicUser, card: registry.Card) {
 
 export async function listProjectsFor(user: PublicUser) {
   const projects = await visibleProjects(user, await registry.listProjects());
+  const workableProjects = await Promise.all(projects.map((project) => canWorkOnProject(user, project.id)));
   return {
-    canCreateCards: user.role === "owner",
+    canCreateCards: workableProjects.includes(true),
     projects: projects.map((project) => ({ id: project.id, name: project.name, repo: project.repoFullName ?? null, baseBranch: project.baseBranch })),
   };
 }
@@ -83,9 +84,14 @@ export async function listCardsFor(user: PublicUser, project?: string) {
 }
 
 export async function createCardFor(user: PublicUser, input: { projectId: string; title: string; open?: boolean }) {
-  if (user.role !== "owner") throw new UserActionError(403, "only the owner can create cards — ask them to create or share one");
+  if (!(await canAccessProject(user, input.projectId))) throw new UserActionError(404, "project not found");
+  if (!(await canWorkOnProject(user, input.projectId))) {
+    throw new UserActionError(403, "this project is not shared with you to work on — ask the owner to share it or to create the card");
+  }
   const accountSlug = await creatorAccountSlug(user.id);
-  const card = await registry.createCard({ projectId: input.projectId, title: input.title }, accountSlug ? { accountSlug } : {});
+  const card = await registry.createCard(
+    { projectId: input.projectId, title: input.title }, accountSlug ? { accountSlug } : {}, { ownerUserId: user.id },
+  );
   logger.info({ card: card.worktreeSlug, by: user.username }, "card created for a user");
   if (input.open === false) {
     void workspace.prepareCard(card.id, "card.create").catch((err: unknown) => {
