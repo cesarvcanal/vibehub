@@ -1,7 +1,7 @@
 import type { AgentTimeline, TimelineItem } from "../sdk/detail.js";
 import type { CommandAgentTool } from "../sdk/protocol.js";
+import type { WORK_STEP_KINDS } from "./workStep.constant.js";
 
-export const WORK_STEP_KINDS = ["codeReview", "fixes", "simplify", "recheck", "delivery"] as const;
 export type WorkStepKind = (typeof WORK_STEP_KINDS)[number];
 
 export type WorkStepFlow = { kind: "review"; reviewId: string; side: "reviewer" | "author" } | { kind: "analysis" };

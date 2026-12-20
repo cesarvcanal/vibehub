@@ -7,6 +7,7 @@ import { analysisStore } from "./analysisStore.js";
 import { reviewModel } from "./model.js";
 import { reviewStore } from "./store.js";
 import { workStepStore } from "./workStep.store.js";
+import { RECHECK_SUBAGENT_DESCRIPTION } from "./workStep.constant.js";
 import type { WorkStepEndingToolUse, WorkStepFlow, WorkStepKind } from "./workStep.types.js";
 
 export interface LiveWorkStep {
@@ -115,7 +116,8 @@ export const workStepTracker = {
     }
     const cardFlow = tracked ?? await workStepTracker.readCardFlow(cardId);
     if (!cardFlow) return;
-    const calledSkill = (event.input as { skill?: unknown } | null)?.skill;
+    const toolInput = event.input as { skill?: unknown; description?: unknown } | null;
+    const calledSkill = toolInput?.skill;
     if (event.name === "Skill" && calledSkill === SIMPLIFY_SKILL) {
       await workStepTracker.replaceStep(cardId, tracked, "simplify", { openedByToolUseId: event.id }, cardFlow, observedAt);
       return;
@@ -125,7 +127,8 @@ export const workStepTracker = {
       await workStepTracker.replaceStep(cardId, tracked, "delivery", { closingToolUseId: event.id, openedByToolUseId: event.id }, cardFlow, observedAt);
       return;
     }
-    if (isAnalysis && event.name === SUBAGENT_TOOL && await workStepTracker.simplifiedInRound(cardId, cardFlow.round)) {
+    const isRecheckSubagent = event.name === SUBAGENT_TOOL && toolInput?.description === RECHECK_SUBAGENT_DESCRIPTION;
+    if (isAnalysis && isRecheckSubagent) {
       await workStepTracker.replaceStep(cardId, tracked, "recheck", { timelineId: event.id, openedByToolUseId: event.id }, cardFlow, observedAt);
       return;
     }
@@ -159,10 +162,6 @@ export const workStepTracker = {
 
   isMainThreadStep(tracked: TrackedStep): boolean {
     return tracked.timelineId === undefined;
-  },
-
-  async simplifiedInRound(cardId: string, round: number): Promise<boolean> {
-    return (await workStepStore.listForAnalysis(cardId)).some((step) => step.kind === "simplify" && step.round === round);
   },
 
   async readCardFlow(cardId: string): Promise<CardFlow | undefined> {

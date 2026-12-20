@@ -6,6 +6,7 @@ import type { DriverEvent } from "../sdk/protocol.js";
 import type { AgentTaskEvent } from "../sdk/toolResult.js";
 import type { AnalysisReport } from "./analysisModel.js";
 import { buildReview } from "../../testkit/review.fixture.js";
+import { RECHECK_SUBAGENT_DESCRIPTION } from "./workStep.constant.js";
 
 async function loadWorld() {
   vi.resetModules();
@@ -41,6 +42,8 @@ const toolUse = (id: string, name: string, input: unknown = {}, parentToolUseId?
   type: "tool_use", id, name, input, ...(parentToolUseId ? { parentToolUseId } : {}),
 });
 const simplifySkill = (id: string) => toolUse(id, "Skill", { skill: "simplify" });
+const cleanupSubagent = (id: string) => toolUse(id, "Agent", { description: "Reuse review", prompt: "p", subagent_type: "general-purpose" });
+const recheckSubagent = (id: string) => toolUse(id, "Agent", { description: RECHECK_SUBAGENT_DESCRIPTION, prompt: "p", subagent_type: "code-reviewer" });
 const turnEnded: DriverEvent = { type: "result", isError: false };
 const agentTaskEnded = (toolUseId: string): AgentTaskEvent => ({ type: "agent_task", toolUseId, taskId: `task-${toolUseId}`, status: "completed" });
 const toolResult = (id: string) => ({ type: "tool_result", id, toolResult: {} }) as unknown as DriverEvent;
@@ -56,11 +59,21 @@ describe("workStepTracker", () => {
     [
       "simplify, rechecagem por subagente e entrega",
       [
-        simplifySkill("t1"), toolUse("t2", "Read"), toolUse("t3", "Agent"), toolUse("s1", "Read", {}, "t3"), toolUse("s2", "Grep", {}, "t3"),
+        simplifySkill("t1"), toolUse("t2", "Read"), recheckSubagent("t3"), toolUse("s1", "Read", {}, "t3"), toolUse("s2", "Grep", {}, "t3"),
         agentTaskEnded("t3"), toolUse("t4", "mcp__vibehub__vibehub_deliver"), toolResult("t4"),
       ],
       ["simplify", "recheck", "delivery"],
       [1, 2, 0],
+    ],
+    [
+      "subagentes de limpeza que o simplify dispara contam no simplify, e só a reconferência abre etapa",
+      [
+        simplifySkill("t1"), cleanupSubagent("a1"), cleanupSubagent("a2"), cleanupSubagent("a3"), cleanupSubagent("a4"),
+        agentTaskEnded("a1"), agentTaskEnded("a2"), agentTaskEnded("a3"), agentTaskEnded("a4"), toolUse("t2", "Edit"),
+        recheckSubagent("t3"), agentTaskEnded("t3"),
+      ],
+      ["simplify", "recheck"],
+      [5, 0],
     ],
     [
       "subagente antes do simplify da rodada conta como ação das correções",

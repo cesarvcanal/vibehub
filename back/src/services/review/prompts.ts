@@ -1,4 +1,5 @@
 import type { WorkStepKind } from "./workStep.types.js";
+import { RECHECK_SUBAGENT_DESCRIPTION } from "./workStep.constant.js";
 import { verifyCommandLine } from "../maestro/verify.service.js";
 import { clipLine } from "../../utils/clipLine.js";
 import { defuseUltraWords } from "../../utils/ultraWords.js";
@@ -871,7 +872,8 @@ export function analysisPrompt(a: AnalysisInput): string {
       "com os testes do recorte verdes, e numa linha do summary do done (\"simplificação aplicada: …\"). Se ela não tiver " +
       "nada a mudar no código do PR, a simplificação vai como skipped no done, com o motivo no summary.",
     stepSummaryLine(a.cardId, "simplify", "Ao fim do passo 6", "Simplifiquei 2 trechos, sem mudar o comportamento"),
-    "   Reconferência: dispare UM subagente novo, sem o seu contexto, pelo agente ou pela skill de revisão independente que " +
+    `   Reconferência: dispare UM subagente novo pela ferramenta Agent com description: "${RECHECK_SUBAGENT_DESCRIPTION}" ` +
+      "(é por ela que o painel mostra a etapa), sem o seu contexto, pelo agente ou pela skill de revisão independente que " +
       "o repositório indica, para revisar só git diff <sha analisado>..HEAD, " +
       "procurando bug que a própria correção criou. Achado com prova: corrija do mesmo jeito (uma volta a mais, só uma). " +
       `Ao fim, chame vibehub_analysis_step com ${reportTarget}, kind: "recheck" e outcome: "clean", ou "found" com a note do que achou.`,

@@ -3,6 +3,7 @@ import type { Finding, Review, ReviewNews } from "./model.js";
 import {
   analysisPrompt, authorFixPrompt, authorMergeConflictPrompt, authorMergeGatePrompt, authorReviewNewsText, authorSuggestionsPrompt, phaseNoticeText, reviewerApprovePrompt, reviewerDeltaPrompt, reviewerRoundPrompt,
 } from "./prompts.js";
+import { RECHECK_SUBAGENT_DESCRIPTION } from "./workStep.constant.js";
 
 function review(findings: Finding[] = []): Review {
   return {
@@ -812,6 +813,10 @@ describe("correção e análise de PR seguem o fluxo de trabalho do repositório
 
   it("a reconferência da análise despacha o revisor que o repositório indica para revisão independente", () => {
     expect(analysisPrompt(analysisInput)).toMatch(/ {3}Reconferência:[^\n]*pelo agente ou pela skill de revisão independente que o repositório indica/);
+  });
+
+  it("a reconferência da análise dá ao subagente a description pela qual o painel reconhece a etapa", () => {
+    expect(analysisPrompt(analysisInput)).toMatch(new RegExp(` {3}Reconferência:[^\\n]*ferramenta Agent com description: "${RECHECK_SUBAGENT_DESCRIPTION}"`));
   });
 });
 

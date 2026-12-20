@@ -28,7 +28,7 @@ import {
 } from "../services/review/analysisModel.js";
 import { recordAnalysisStep } from "../services/review/analysisTimeline.js";
 import { workStepStore } from "../services/review/workStep.store.js";
-import { WORK_STEP_KINDS } from "../services/review/workStep.types.js";
+import { WORK_STEP_KINDS } from "../services/review/workStep.constant.js";
 import { ok, fail } from "./toolResult.js";
 import { visibleCards } from "../auth/access.js";
 import { cancelCardWait, createCardWait } from "../services/waits/waits.js";
