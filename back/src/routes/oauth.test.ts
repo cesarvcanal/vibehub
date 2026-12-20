@@ -529,6 +529,29 @@ describe("token lifetime (VIBEHUB_MCP_TOKEN_TTL_DAYS)", () => {
     expect(await mcpStatus(shortLived.access_token)).toBe(401);
   });
 
+  it("the longest lifetime the operator can set still fits expires_in in a signed 32-bit integer", async () => {
+    await world();
+    await setTokenTtlDays(9999);
+    expect((await redeemAsOwner()).expires_in).toBeLessThan(2 ** 31);
+  });
+
+  it("a token that never expires still dies when its user changes the password", async () => {
+    await world();
+    await setTokenTtlDays(0);
+    const issued = await redeemAsOwner();
+    expect(await mcpStatus(issued.access_token)).toBe(200);
+    const ownerSession = cookieOf(await inject({
+      method: "POST", url: "/api/auth/login", payload: { username: "owner", password: "supersecret" },
+    }));
+    await new Promise((resolveAfterIssue) => setTimeout(resolveAfterIssue, 5));
+    const passwordChange = await inject({
+      method: "POST", url: "/api/auth/password", headers: { cookie: ownerSession },
+      payload: { password: "evenmoresecret" },
+    });
+    expect(passwordChange.statusCode).toBeLessThan(300);
+    expect(await mcpStatus(issued.access_token)).toBe(401);
+  });
+
   it("changing the setting leaves tokens already issued with the lifetime they were born with", async () => {
     await world();
     freezeClockAtIssue();
