@@ -183,8 +183,10 @@ outside `done` that has no session and has shown no sign of life for 3 days (`ID
 and removes, in the runner, the `node_modules` directories of its worktree that `git check-ignore`,
 asked from the directory that holds each one, reports as ignored, plus the contents of
 `/tmp/vibehub/<cardId>`. Code, branch, uncommitted work,
-uploads and the conversation are never touched; a worktree that is not a git repository keeps its
-`node_modules`. A pass cleans at most 10 cards (`IDLE_CLEANUP_MAX_CARDS`); a card with any live
+uploads and the conversation are never touched; a `node_modules` that sits in no git repository at
+all stays, since nothing says it can be reinstalled. Temp files go first, so the pass has room to
+write the notice below; if that notice cannot be written, the dependencies of that card stay and
+the card is retried on the next pass. A pass cleans at most 10 cards (`IDLE_CLEANUP_MAX_CARDS`); a card with any live
 process born with its `VIBEHUB_CARD_ID` is skipped without using one of those 10 and is retried on
 the next pass.
 
