@@ -301,8 +301,8 @@ describe("GET /api/cards/:id/work-steps/:stepId/timeline", () => {
     await world.handFixesToAuthor();
     const session = await openDriverSession(world.authorCardId);
     for (const event of events) session.emit(event);
-    const { workStepTracker } = await import("../services/review/workStepTracker.service.js");
-    await workStepTracker.closeAuthorFixingRound(world.authorCardId, "rev-steps", "done");
+    const { submitAuthorResponse } = await import("../services/review/orchestrator.js");
+    await submitAuthorResponse(world.authorCardId, { round: 1, items: [], headSha: "c".repeat(40) });
     for (const event of eventsAfterAcceptedRespond) session.emit(event);
     const { historySettled } = await import("../services/sdk/history.js");
     return await vi.waitFor(async () => {
