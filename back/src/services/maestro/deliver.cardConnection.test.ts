@@ -91,6 +91,19 @@ describe("conta GitHub com que o card empurra e abre PR", () => {
     expect(await install.deliver.cardConnectionId(card, await install.currentProject())).toBe(install.projectAccount.id);
   });
 
+  it("card de um membro em que a última ordem foi de alguém que não é mais usuário não cai na conta do projeto: vale o dono do card", async () => {
+    const install = await loadInstall();
+    const member = await install.users.createUser("alex", "supersecret1", "member");
+    const card = await install.cardNeverOrdered(member.id);
+    await install.registry.stampCardActor(card.id, "user-removed");
+    const orderedByRemovedUser = (await install.registry.getCard(card.id))!;
+
+    const refusal = install.deliver.cardConnectionId(orderedByRemovedUser, await install.currentProject());
+
+    expect(orderedByRemovedUser.actorUserId).toBe("user-removed");
+    await expect(refusal).rejects.toThrow("alex has no GitHub account of their own linked on vibehub");
+  });
+
   it("criar card pelo assistente avisa o membro sem conta própria, sem conferir o push com a conta do projeto", async () => {
     const install = await loadInstall();
     const member = await install.users.createUser("alex", "supersecret1", "member");
