@@ -38,6 +38,14 @@ export const workStepStore = {
     });
   },
 
+  async interruptStep(stepId: string, endedAt: number): Promise<void> {
+    await store.mutate((doc) => {
+      const found = doc.steps.find((saved) => saved.id === stepId);
+      if (!found) throw new Error(`etapa não encontrada: ${stepId}`);
+      if (found.endedAt === undefined) found.endedAt = endedAt;
+    });
+  },
+
   async setActions(stepId: string, actions: number): Promise<void> {
     await store.mutate((doc) => {
       const found = doc.steps.find((saved) => saved.id === stepId);
@@ -72,6 +80,11 @@ export const workStepStore = {
       doc.steps = kept;
       return deleted;
     });
+  },
+
+  async readOpenStep(cardId: string): Promise<WorkStep | undefined> {
+    const found = (await store.load()).steps.findLast((saved) => saved.cardId === cardId && saved.endedAt === undefined);
+    return found && structuredClone(found);
   },
 
   async readStep(stepId: string): Promise<WorkStep | undefined> {

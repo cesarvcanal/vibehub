@@ -4,7 +4,7 @@ import type { CommandAgentEvent, CommandAgentTool, DriverEvent, ToolUseEvent } f
 import type { AgentTaskEvent } from "../sdk/toolResult.js";
 import { reportRound, type AnalysisReport } from "./analysisModel.js";
 import { analysisStore } from "./analysisStore.js";
-import type { Review } from "./model.js";
+import { reviewModel, type Review } from "./model.js";
 import { reviewStore } from "./store.js";
 import { workStepStore } from "./workStep.store.js";
 import { RECHECK_SUBAGENT_DESCRIPTION } from "./workStep.constant.js";
@@ -23,6 +23,7 @@ interface TrackedStep extends LiveWorkStep {
   timelineId?: string;
   closingToolUseId?: string;
   openedByToolUseId?: string;
+  respondToolUseId?: string;
 }
 
 interface CardFlow {
@@ -44,6 +45,7 @@ const liveSteps = new Map<string, TrackedStep>();
 const authorFixingRounds = new Map<string, CardFlow>();
 const cardQueues = new Map<string, Promise<unknown>>();
 const codeReviewHelpers = new Map<string, { agentId: string; stepId: string }>();
+const recoveredCards = new Set<string>();
 
 export const workStepTracker = {
   observeEvent(cardId: string, event: ObservedEvent, observedAt: number): Promise<void> {
@@ -53,6 +55,7 @@ export const workStepTracker = {
 
   setAuthorFixingRound(cardId: string, review: Pick<Review, "id" | "round">): Promise<void> {
     return workStepTracker.enqueue(cardId, async () => {
+      recoveredCards.add(cardId);
       const tracked = liveSteps.get(cardId);
       const trackedInOtherRound = tracked !== undefined && !(tracked.flow.kind === "review" && tracked.flow.reviewId === review.id && tracked.round === review.round);
       if (trackedInOtherRound) liveSteps.delete(cardId);
@@ -60,8 +63,43 @@ export const workStepTracker = {
     });
   },
 
+  closeAuthorFixingRound(cardId: string, reviewId: string, outcome: "done" | "interrupted"): Promise<void> {
+    return workStepTracker.enqueue(cardId, async () => {
+      await workStepTracker.recoverAuthorRound(cardId);
+      const round = authorFixingRounds.get(cardId);
+      if (round?.flow.kind === "review" && round.flow.reviewId === reviewId) authorFixingRounds.delete(cardId);
+      const tracked = liveSteps.get(cardId);
+      const trackedInReview = tracked !== undefined && workStepTracker.isAuthorStep(tracked) && tracked.flow.kind === "review" && tracked.flow.reviewId === reviewId;
+      if (!trackedInReview) return;
+      const closedAt = Date.now();
+      if (outcome === "interrupted") {
+        liveSteps.delete(cardId);
+        await workStepStore.interruptStep(tracked.stepId, closedAt);
+        return;
+      }
+      const respond = tracked.respondToolUseId === undefined ? undefined : { id: tracked.respondToolUseId, inStep: true };
+      await workStepTracker.endStep(cardId, tracked, "done", tracked.actions, closedAt, respond);
+    });
+  },
+
+  async recoverAuthorRound(cardId: string): Promise<void> {
+    if (recoveredCards.has(cardId)) return;
+    recoveredCards.add(cardId);
+    if (liveSteps.has(cardId) || authorFixingRounds.has(cardId)) return;
+    const card = await registry.getCard(cardId);
+    if (!card || card.reviewOf !== undefined || card.pushBranch !== undefined) return;
+    const fixing = await reviewStore.findNewestReviewRef((review) => review.cardId === cardId && reviewModel.isInFixingRound(review));
+    if (!fixing) return;
+    const cardFlow: CardFlow = { flow: { kind: "review", reviewId: fixing.id, side: "author" }, round: fixing.round };
+    authorFixingRounds.set(cardId, cardFlow);
+    const open = await workStepStore.readOpenStep(cardId);
+    const openInRound = open !== undefined && open.timelineId === undefined && open.round === cardFlow.round && workStepTracker.isSameFlow(open.flow, cardFlow.flow);
+    if (openInRound) liveSteps.set(cardId, { stepId: open.id, actions: open.actions ?? 0, kind: open.kind, flow: open.flow, round: open.round });
+  },
+
   setSummary(cardId: string, kind: WorkStepKind, summary: string): Promise<WorkStep> {
     return workStepTracker.enqueue(cardId, async () => {
+      await workStepTracker.recoverAuthorRound(cardId);
       const tracked = liveSteps.get(cardId);
       const cardFlow = tracked?.kind === kind ? tracked : await workStepTracker.readCardFlow(cardId);
       const saved = cardFlow && await workStepStore.setSummary(
@@ -85,6 +123,7 @@ export const workStepTracker = {
     authorFixingRounds.delete(cardId);
     cardQueues.delete(cardId);
     codeReviewHelpers.delete(cardId);
+    recoveredCards.delete(cardId);
   },
 
   liveStep(cardId: string): LiveWorkStep | undefined {
@@ -94,6 +133,7 @@ export const workStepTracker = {
   },
 
   async applyEvent(cardId: string, event: ObservedEvent, observedAt: number): Promise<void> {
+    await workStepTracker.recoverAuthorRound(cardId);
     const tracked = liveSteps.get(cardId);
     if (event.type === "command_agent") {
       await workStepTracker.observeCommandAgent(cardId, event, tracked, observedAt);
@@ -157,10 +197,7 @@ export const workStepTracker = {
     if (!current || !workStepTracker.isMainThreadStep(current)) return;
     current.actions += 1;
     current.currentTool = workStepTracker.summarizeTool(event);
-    if (event.name === REVIEW_RESPOND_TOOL && isAuthorFlow) {
-      authorFixingRounds.delete(cardId);
-      await workStepTracker.endStep(cardId, current, "done", current.actions, observedAt, { id: event.id, inStep: true });
-    }
+    if (event.name === REVIEW_RESPOND_TOOL && isAuthorFlow) current.respondToolUseId = event.id;
   },
 
   async replaceStep(

@@ -744,6 +744,29 @@ describe("rodada do revisor", () => {
     ]);
   });
 
+  it.each([
+    ["resposta aceita fecha a linha de correções como terminada", "done"],
+    ["cancelar no meio da rodada fecha a linha de correções como interrompida", undefined],
+  ] as const)("%s, e a ação seguinte do card do autor não conta nela", async (_case, outcome) => {
+    const o = await load();
+    const { author, review } = await started(o);
+    await o.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [BLOCKER], headSha: SHA1, summary: "r1" });
+    const { workStepTracker } = await import("./workStepTracker.service.js");
+    const { workStepStore } = await import("./workStep.store.js");
+    await workStepTracker.observeEvent(author.id, { type: "tool_use", id: "t-edit", name: "Edit", input: {} }, Date.now());
+    if (outcome === "done") {
+      await o.orch.submitAuthorResponse(author.id, { round: 1, items: [{ id: "f1", status: "fixed", commit: "c1", reply: "feito" }], headSha: SHA2 });
+    } else {
+      await o.orch.cancelReview(review.id, "u-autor");
+    }
+    await workStepTracker.observeEvent(author.id, { type: "tool_use", id: "t-depois", name: "Bash", input: {} }, Date.now());
+    const [fixes, ...others] = await workStepStore.listForReview(review.id);
+    expect(others).toEqual([]);
+    expect(fixes).toMatchObject({ kind: "fixes", endedAt: expect.any(Number) });
+    expect([fixes!.outcome, fixes!.actions]).toEqual(outcome === "done" ? ["done", 1] : [undefined, undefined]);
+    expect(workStepTracker.liveStep(author.id)).toBeUndefined();
+  });
+
   it("achado novo guarda o commit revisado em que nasceu; o que já existia mantém o seu", async () => {
     const o = await load();
     const { author, review } = await started(o);
@@ -2733,6 +2756,27 @@ describe("falha de entrega e fim de turno sem ferramenta", () => {
     expect(r).toMatchObject({ phase: "fixing", nudges: 1 });
     expect(lastText()).toMatch(/sem chamar/);
   }
+
+  it("rodada do autor que vira impasse por falta de resposta fecha a linha de correções como interrompida", async () => {
+    const o = await load();
+    const { author, review, off } = await fixing(o);
+    try {
+      const { workStepTracker } = await import("./workStepTracker.service.js");
+      const { workStepStore } = await import("./workStep.store.js");
+      await workStepTracker.observeEvent(author.id, { type: "tool_use", id: "t-edit", name: "Edit", input: {} }, Date.now());
+      await endTurn(o, author.id);
+      await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+      await endTurn(o, author.id);
+      await vi.waitFor(async () => expect((await o.store.getReview(review.id))?.phase).toBe("impasse"));
+      await vi.waitFor(() => expect(workStepTracker.liveStep(author.id)).toBeUndefined());
+      await workStepTracker.observeEvent(author.id, { type: "tool_use", id: "t-depois", name: "Bash", input: {} }, Date.now());
+      const steps = await workStepStore.listForReview(review.id);
+      expect(steps).toEqual([expect.objectContaining({ kind: "fixes", endedAt: expect.any(Number) })]);
+      expect(steps[0]!.outcome).toBeUndefined();
+    } finally {
+      off();
+    }
+  });
 
   it("turno com pessoa usando o card não conta", async () => {
     const o = await load();

@@ -210,9 +210,16 @@ async function notifyBoth(r: Review, key: string, text: string, severity: Severi
  * and the impasse the extra check reaches is a new one that has to be announced.
  */
 export async function announcePhase(r: Review): Promise<void> {
+  if (!reviewModel.isInFixingRound(r)) await closeAuthorWorkSteps(r, "interrupted");
   if (r.phase !== "ready" && r.phase !== "impasse" && r.phase !== "merged") return;
   const commit = r.phase === "impasse" && r.reviewedSha ? `:${r.reviewedSha.slice(0, 12)}` : "";
   await notifyBoth(r, `review:${r.id}:${r.phase}:${r.round}${commit}`, phaseNoticeText(r), r.phase === "impasse" ? "warning" : "info");
+}
+
+async function closeAuthorWorkSteps(r: Review, outcome: "done" | "interrupted"): Promise<void> {
+  await workStepTracker.closeAuthorFixingRound(r.cardId, r.id, outcome).catch((err: unknown) => {
+    logger.warn({ review: r.id, card: r.cardId, detail: (err as Error).message }, "could not close the author's work step");
+  });
 }
 
 /**
@@ -1209,6 +1216,7 @@ export async function submitAuthorResponse(
   });
   if (!opened) return after;
   cancelUsageResume(after.id);
+  await closeAuthorWorkSteps(after, "done");
   await relayReview(after, "reviewer", reviewerDeltaPrompt(after));
   return (await getReview(after.id)) ?? after;
 }
@@ -1483,6 +1491,7 @@ export async function cancelReview(reviewId: string, by: string): Promise<Review
   });
   lastGithubSync.delete(reviewId);
   logger.info({ audit: true, action: "review.cancel", review: reviewId, by }, "PR review cancelled");
+  await closeAuthorWorkSteps(after, "interrupted");
   await retireReviewerCard(after);
   return after;
 }
@@ -1503,6 +1512,7 @@ async function cancelBySystem(
     cancelled = true;
   });
   if (cancelled) logger.info({ audit: true, action: "review.cancel", review: reviewId, ...audit }, "PR review cancelled");
+  if (cancelled) await closeAuthorWorkSteps(review, "interrupted");
   lastGithubSync.delete(reviewId);
   return { review, cancelled };
 }
