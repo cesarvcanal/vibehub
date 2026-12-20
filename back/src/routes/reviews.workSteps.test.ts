@@ -100,8 +100,14 @@ async function createWorld() {
   };
   const reviewerFlow = { kind: "review" as const, reviewId: review.id, side: "reviewer" as const };
   const authorFlow = { kind: "review" as const, reviewId: review.id, side: "author" as const };
+  const readTranscriptDir = async (cardId: string) => {
+    const card = (await registry.getCard(cardId))!;
+    const project = (await registry.getProject(card.projectId))!;
+    const { transcriptDirFor } = await import("../services/maestro/cardSession.js");
+    return transcriptDirFor(project, card, registry.effectiveAccountSlug(card, project));
+  };
   return {
-    owner, member, authorCardId, reviewerCardId, hubCardId, analysisCardId, runScript,
+    owner, member, authorCardId, readTranscriptDir, reviewerCardId, hubCardId, analysisCardId, runScript,
     shareCard, saveStep, answerProbe, read, handFixesToAuthor, reviewerFlow, authorFlow,
   };
 }
@@ -246,7 +252,7 @@ describe("GET /api/cards/:id/work-steps/:stepId/timeline", () => {
     expect(response.statusCode).toBe(200);
     expect(response.json()).toEqual({ timeline: { found: true, agentId: HELPER_AGENT_ID, items: [{ kind: "text", at: 15, text: "Achei o vazamento." }] } });
     const probes = world.runScript.mock.calls.map(([script]) => script).filter((script) => script.includes(HELPER_AGENT_ID));
-    expect(probes).toEqual([expect.stringContaining(`'${TRANSCRIPT_DIR}' '${HELPER_AGENT_ID}'`)]);
+    expect(probes).toEqual([expect.stringContaining(`'${await world.readTranscriptDir(world.reviewerCardId)}' '${HELPER_AGENT_ID}'`)]);
   });
 
   it.each(["revisor", "hub"] as const)("o card %s da revisão também abre a linha do tempo", async (side) => {
@@ -358,13 +364,15 @@ describe("GET /api/cards/:id/work-steps/:stepId/timeline", () => {
     expect(response.json()).toEqual({ error: "timeline_unavailable" });
   });
 
-  it("etapa com transcript próprio em card sem sessão volta 409 timeline_unavailable", async () => {
+  it("etapa com transcript próprio em card sem sessão viva lê o transcript guardado do card", async () => {
     const world = await createWorld();
     const step = await world.saveStep({ cardId: world.reviewerCardId, flow: world.reviewerFlow, kind: "codeReview", startedAt: 10, endedAt: 20, timelineId: HELPER_AGENT_ID });
+    world.answerProbe(async () => ({ stdout: `${JSON.stringify(probeTimeline)}\n`, stderr: "" }));
     const response = await world.read(world.owner, timelineUrl(world.authorCardId, step.id));
-    expect(response.statusCode).toBe(409);
-    expect(response.json()).toEqual({ error: "timeline_unavailable" });
-    expect(world.runScript.mock.calls.filter(([script]) => script.includes(HELPER_AGENT_ID))).toEqual([]);
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({ timeline: probeTimeline });
+    const probes = world.runScript.mock.calls.map(([script]) => script).filter((script) => script.includes(HELPER_AGENT_ID));
+    expect(probes).toEqual([expect.stringContaining(`'${await world.readTranscriptDir(world.reviewerCardId)}' '${HELPER_AGENT_ID}'`)]);
   });
 
   it("sondagem que falha no runner responde 502", async () => {

@@ -1,4 +1,6 @@
 import { logger } from "../../utils/logger.js";
+import { effectiveAccountSlug, getCardWithProject } from "../board/registry.js";
+import { transcriptDirFor } from "../maestro/cardSession.js";
 import { InvalidDetailIdError, readAgentTimeline } from "../sdk/detail.js";
 import { HISTORY_COMPACT_SIZE, readHistoryTail, type HistoryEvent } from "../sdk/history.js";
 import { hasDriverSession, sdkManager } from "../sdk/manager.js";
@@ -49,10 +51,9 @@ export const workStepRead = {
   },
 
   async readOwnTranscript(step: WorkStep, timelineId: string): Promise<WorkStepTimelineRead> {
-    const transcriptDir = sdkManager.readLiveTranscriptDir(step.cardId);
-    if (transcriptDir === undefined) return { error: "timeline_unavailable" };
+    const { card, project } = await getCardWithProject(step.cardId);
     try {
-      return { timeline: await readAgentTimeline(transcriptDir, timelineId) };
+      return { timeline: await readAgentTimeline(transcriptDirFor(project, card, effectiveAccountSlug(card, project)), timelineId) };
     } catch (err) {
       if (err instanceof InvalidDetailIdError) throw err;
       logger.debug({ card: step.cardId, step: step.id, detail: (err as Error).message }, "work step timeline probe failed");

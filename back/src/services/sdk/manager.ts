@@ -411,10 +411,6 @@ export const sdkManager = {
     return liveDriverSession(cardId)?.runningCommandAgent;
   },
 
-  readLiveTranscriptDir(cardId: string): string | undefined {
-    return liveDriverSession(cardId)?.transcriptDir;
-  },
-
   restoreAccountLogin(cardId: string): boolean {
     const session = liveDriverSession(cardId);
     if (session?.turnAccessLoss === "login_failed") session.turnAccessLoss = null;
