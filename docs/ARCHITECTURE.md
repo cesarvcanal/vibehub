@@ -367,32 +367,42 @@ creating another card, the external MCP, a PR analysis). The reviewer's card of 
 to the REVIEWER — the author of the PR cannot open, type into, share or delete it — and the fix card
 of an attached PR takes the owner of the card that attached it. A card whose `ownerUserId` is `null` has
 no owner: only the install's owner sees it (plus whoever it is shared with), and it becomes the card
-of the first install OWNER who gives it an order — a member working on it through a share never
-becomes its owner that way.
+of the first install OWNER who gives it an order, even one who was already its actor — a member
+working on it through a share never becomes its owner that way.
 
-A card from before the field gets its owner when `board.json` is read
-(`cardOwnerService.resolveOwner`, in `services/board/cardOwner.service.ts`), by the first of these
-that names a person who still exists in `users.json` AND may own it: the first PERSON who sent the
-card a message (the provenance log, `provenance/<cardId>.ndjson`, the oldest record of a person on a
-card — the board never stored who created one; a username only counts for an account that already
-existed when the message was sent), then its participants in order, then its last actor. An install
-owner may always own it; a `member` only when they work on the card TODAY — a `work` share on the
-card or on its project, the access they hold under the rules the data was written with. A member
-who lost the card is skipped, and with no candidate left the card is written with
-`ownerUserId: null`. That answer is final: only a card with the field ABSENT is resolved (so a card
-written by a back of the previous version during a deploy is resolved too), and sharing a card
-later does not make anybody its owner.
+Every card the code creates writes the field: the person's id, or `null` when there is no person
+behind it (an import, the fix card of a card with no owner).
 
-The same load keeps the reviews in flight working. A project share used to give its cards, and
-stops doing so here, so for each review not yet merged or cancelled the roles that worked on a card
-through the PROJECT share get a `work` share on the card itself: author, co-author and merger on the
-author's card, the reviewer on the reviewer's card (`cardOwnerService.workGrantsForReviewRoles`). It
-runs only while the board still holds a card without the field. A round is never delivered to a
-card its person no longer works on: the relay fails with the reason and the review stops in
-`impasse` until the card is shared and somebody retries.
+Cards from before the field get their owner ONCE, when the server starts
+(`cardRegistry.migrateLegacyCardOwners`, in `services/board/registry.ts`, called before the server
+listens). The rule (`cardOwnerService.resolveOwner`, in `services/board/cardOwner.service.ts`) walks
+the people the card knows, in this order — the PERSONS who sent it messages (the provenance log,
+`provenance/<cardId>.ndjson`, the oldest record of a person on a card: the board never stored who
+created one; a username only counts for an account that already existed when the message was sent),
+then its participants, then its last actor — and gives the card to the first of them who still
+exists AND is an install owner. A `member` never becomes an owner by the migration; with no install
+owner among the candidates the card is written with `ownerUserId: null`.
 
-To see what the owner rule would decide on a copy of an install's data, without writing anything —
-each card with its source, its owner and the candidates skipped for lack of access:
+Nobody loses the work they had. A project share used to give its cards and stops doing so here, so
+the same run writes a `work` share on the card itself for each member who worked on it through the
+PROJECT share: the member candidates of the card, and the roles of each review not yet merged or
+cancelled (author, co-author and merger on the author's card, the reviewer on the reviewer's card).
+A card share that already exists is never changed, whatever its level.
+
+The run writes `board.json` and then a mark of its own, `card-owner-migration.json`. After the mark
+no read assigns an owner or creates a share: a card that arrives without the field — written by a
+back of the previous version during a deploy, which also does not rewrite the mark — is read as
+having no owner. If something the migration reads cannot be read (a provenance log, the reviews),
+the board still loads, the failure goes to the audit log (`board.card_owner_migration_failed`),
+nothing is marked and the next start tries again; until then the cards without the field are seen
+by the install's owner only.
+
+A round of a review is never delivered to a card its person no longer works on: the relay fails
+with the reason and the review stops in `impasse` until the card is shared and somebody retries.
+
+To see what the migration would decide on a copy of an install's data, without writing anything —
+each card with its source, its owner and its member candidates, then the card shares it would
+create for them (open reviews are not simulated):
 
 ```sh
 cd back && npx tsx scripts/cardOwnerDryRun.ts <board.json> <users.json> <provenance dir>
@@ -433,7 +443,8 @@ analysing answers `analise_de_outra_pessoa` instead of their card; the PR list m
 Which GitHub connection a person pushes with is the owner's call: through `/api/me/git` a member
 keeps the connection the owner gave them or gives it back, and cannot pick another one — a
 connection is another person's GitHub account. A member with no connection of their own does not
-borrow one: a card whose latest order came from them — or, before any order, a card they created
+borrow one: a card whose latest order came from them — or a card they created, before any order or
+when whoever gave the latest one is no longer a user
 (`identityPersonService`, in `services/github/identityPerson.service.ts`) — gets no GitHub token in
 the runner, and its push, PR and GitHub reads fail saying so (`resolveIdentity`, in
 `services/github/identity.ts`). The install's owner still falls back to the project's connection,
