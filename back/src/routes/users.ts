@@ -1,6 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import {
-  requireOwner, requireSession, sessionUserId, clearSessionCookie, setSessionCookie,
+  requireOwner, requireSession, requestUser, sessionUserId, clearSessionCookie, setSessionCookie,
 } from "../auth/session.js";
 import { endRevokedSessionSockets } from "../auth/sessionSockets.js";
 import {
@@ -173,6 +173,11 @@ export async function usersRoutes(app: FastifyInstance): Promise<void> {
 
   app.patch<{ Body: UserPatchBody }>("/api/me/git", { preHandler: requireSession }, async (req, reply) => {
     const me = (await sessionUserId(req))!;
+    const wantedConnectionId = req.body?.githubConnectionId;
+    const picksConnection = wantedConnectionId !== undefined && wantedConnectionId !== null;
+    if (picksConnection && (await requestUser(req))?.role !== "owner" && wantedConnectionId !== (await getUserGit(me))?.githubConnectionId) {
+      return await reply.code(403).send({ error: "only the owner can change which GitHub connection you use" });
+    }
     try {
       await assertGitPatch(req.body ?? {});
       const git = await applyGitPatch(me, req.body ?? {});
