@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import {
-  OAuthError, authorizationServerMetadata, issueCode, protectedResourceMetadata, redeemCode, registerClient,
+  OAuthError, authorizationServerMetadata, issueCode, oauthService, protectedResourceMetadata, registerClient,
   validateAuthorizeRequest, originOf, MCP_SCOPE,
 } from "../auth/oauth.js";
 import { isUsername, verifyCredentials } from "../auth/users.js";
@@ -239,7 +239,7 @@ export async function oauthRoutes(app: FastifyInstance): Promise<void> {
       return await reply.code(400).send({ error: "unsupported_grant_type", error_description: "only authorization_code is supported" });
     }
     try {
-      const token = await redeemCode(originOf(req), {
+      const token = await oauthService.redeemCode(originOf(req), {
         code: s("code"), codeVerifier: s("code_verifier"), clientId: s("client_id"), redirectUri: s("redirect_uri"),
         resource: s("resource") || undefined,
       });

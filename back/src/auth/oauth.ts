@@ -50,12 +50,6 @@ export interface OAuthToken {
   expiresAt: number | null;
 }
 
-export const oauthService = {
-  isTokenExpired(token: Pick<OAuthToken, "expiresAt">, now: number): boolean {
-    return token.expiresAt !== null && token.expiresAt <= now;
-  },
-};
-
 interface OAuthDoc {
   clients: OAuthClient[];
   tokens: OAuthToken[];
@@ -273,48 +267,50 @@ function pkceMatches(verifier: string, challenge: string): boolean {
 /** The hash a token is stored under — what a long-lived grant (a webhook subscription) keeps instead of the token. */
 export const hashToken = (token: string): string => createHash("sha256").update(token).digest("hex");
 
-/**
- * Redeems a code for an access token (RFC 6749 §4.1.3 + PKCE). The code is gone after the first
- * try, right or wrong: a replay — or a guess at the verifier — never gets a second chance.
- */
-export async function redeemCode(origin: string, input: {
-  code: string;
-  codeVerifier: string;
-  clientId: string;
-  redirectUri: string;
-  resource?: string;
-}, now: number = Date.now()): Promise<{ access_token: string; token_type: "Bearer"; expires_in?: number; scope: string }> {
-  const pending = codes.get(String(input.code ?? ""));
-  codes.delete(String(input.code ?? ""));
-  if (!pending || pending.expiresAt <= now) throw new OAuthError("invalid_grant", "code is invalid or expired");
-  if (pending.clientId !== input.clientId) throw new OAuthError("invalid_grant", "client_id does not match the code");
-  if (pending.redirectUri !== input.redirectUri) throw new OAuthError("invalid_grant", "redirect_uri does not match the code");
-  if (!pkceMatches(String(input.codeVerifier ?? ""), pending.codeChallenge)) {
-    throw new OAuthError("invalid_grant", "code_verifier does not match the code_challenge");
-  }
-  if (input.resource && input.resource.replace(/\/+$/, "") !== resourceUrl(origin)) {
-    throw new OAuthError("invalid_target", `this server only issues tokens for ${resourceUrl(origin)}`);
-  }
-  const client = await findClient(pending.clientId);
-  if (!client) throw new OAuthError("invalid_client", "the client was removed");
+export const oauthService = {
+  isTokenExpired(token: Pick<OAuthToken, "expiresAt">, now: number): boolean {
+    return token.expiresAt !== null && token.expiresAt <= now;
+  },
 
-  const token = TOKEN_PREFIX + randomBytes(32).toString("base64url");
-  const tokenNeverExpires = config.mcpTokenTtlDays === 0;
-  const tokenLifetimeMs = config.mcpTokenTtlDays * DAY_MS;
-  await store.mutate((doc) => {
-    doc.tokens = doc.tokens.filter((storedToken) => !oauthService.isTokenExpired(storedToken, now));
-    doc.tokens.push({
-      hash: hashToken(token),
-      userId: pending.userId,
-      clientId: client.clientId,
-      clientName: client.clientName,
-      issuedAt: now,
-      expiresAt: tokenNeverExpires ? null : now + tokenLifetimeMs,
+  async redeemCode(origin: string, input: {
+    code: string;
+    codeVerifier: string;
+    clientId: string;
+    redirectUri: string;
+    resource?: string;
+  }, now: number = Date.now()): Promise<{ access_token: string; token_type: "Bearer"; expires_in?: number; scope: string }> {
+    const pending = codes.get(input.code);
+    codes.delete(input.code);
+    if (!pending || pending.expiresAt <= now) throw new OAuthError("invalid_grant", "code is invalid or expired");
+    if (pending.clientId !== input.clientId) throw new OAuthError("invalid_grant", "client_id does not match the code");
+    if (pending.redirectUri !== input.redirectUri) throw new OAuthError("invalid_grant", "redirect_uri does not match the code");
+    if (!pkceMatches(input.codeVerifier, pending.codeChallenge)) {
+      throw new OAuthError("invalid_grant", "code_verifier does not match the code_challenge");
+    }
+    if (input.resource && input.resource.replace(/\/+$/, "") !== resourceUrl(origin)) {
+      throw new OAuthError("invalid_target", `this server only issues tokens for ${resourceUrl(origin)}`);
+    }
+    const client = await findClient(pending.clientId);
+    if (!client) throw new OAuthError("invalid_client", "the client was removed");
+
+    const token = TOKEN_PREFIX + randomBytes(32).toString("base64url");
+    const tokenNeverExpires = config.mcpTokenTtlDays === 0;
+    const tokenLifetimeMs = config.mcpTokenTtlDays * DAY_MS;
+    await store.mutate((doc) => {
+      doc.tokens = doc.tokens.filter((storedToken) => !oauthService.isTokenExpired(storedToken, now));
+      doc.tokens.push({
+        hash: hashToken(token),
+        userId: pending.userId,
+        clientId: client.clientId,
+        clientName: client.clientName,
+        issuedAt: now,
+        expiresAt: tokenNeverExpires ? null : now + tokenLifetimeMs,
+      });
     });
-  });
-  const grant = { access_token: token, token_type: "Bearer" as const, scope: MCP_SCOPE };
-  return tokenNeverExpires ? grant : { ...grant, expires_in: tokenLifetimeMs / 1000 };
-}
+    const grant = { access_token: token, token_type: "Bearer" as const, scope: MCP_SCOPE };
+    return tokenNeverExpires ? grant : { ...grant, expires_in: tokenLifetimeMs / 1000 };
+  },
+};
 
 /* -------------------------------------------------------------------- tokens */
 
