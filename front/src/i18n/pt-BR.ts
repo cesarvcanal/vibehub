@@ -311,6 +311,13 @@ export const ptBR: Record<string, string> = {
   "card.unlockMenu": "Soltar o card",
   "card.actionsFor": "Ações de {title}",
   "card.pausingWhenIdle": "Pausando quando ficar livre…",
+  "card.dependenciesRemoved": "Dependências removidas para liberar espaço",
+  "card.dependenciesRemovedHint":
+    "O card ficou dias parado, então o vibehub apagou as dependências instaladas (node_modules) e os arquivos temporários dele. O código, a branch e a conversa continuam aqui. Ao reabrir, o agente é avisado para reinstalar.",
+  "card.updatingWhenFinishes": "Atualizando quando terminar…",
+  "card.updatingWhenFinishesHint":
+    "O cérebro, os MCPs ou o modelo/conta deste card mudou enquanto ele trabalhava — reinicia sozinho no novo quando ficar livre, sem interromper.",
+  "card.lockedTo": "Preso: entrega só como PR para {branch}",
   "card.waitChip": "Aguardando {title}",
   "cardWait.anotherCard": "outro card",
   "card.claudeAccountMenu": "Conta Claude…",
