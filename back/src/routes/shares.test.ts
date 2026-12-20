@@ -91,6 +91,19 @@ async function world(): Promise<World> {
   return { owner, member, memberId, projectId, cardId };
 }
 
+async function addMember(ownerCookie: string, username: string): Promise<{ id: string; cookie: string }> {
+  const created = await app.inject({
+    method: "POST", url: "/api/users", headers: { cookie: ownerCookie },
+    payload: { username, password: "supersecret", role: "member" },
+  });
+  const cookie = cookieOf(await app.inject({ method: "POST", url: "/api/auth/login", payload: { username, password: "supersecret" } }));
+  return { id: created.json().user.id as string, cookie };
+}
+
+async function createCardAs(cookie: string, projectId: string) {
+  return await app.inject({ method: "POST", url: "/api/cards", headers: { cookie }, payload: { projectId, title: "do membro" } });
+}
+
 async function share(w: World, path: string, id: string, level = "work") {
   return await app.inject({
     method: "POST", url: `/api/${path}/${id}/shares`, headers: { cookie: w.owner },
@@ -192,7 +205,7 @@ describe("a card shared read-only", () => {
 });
 
 describe("a whole project shared", () => {
-  it("carries the cards that exist and the ones created later", async () => {
+  it("does not show the member the cards other people created in it, before or after the share", async () => {
     const w = await world();
     await share(w, "projects", w.projectId);
     const later = (await app.inject({
@@ -201,7 +214,205 @@ describe("a whole project shared", () => {
     })).json().card.id as string;
 
     const cards = await app.inject({ method: "GET", url: "/api/cards", headers: { cookie: w.member } });
-    expect(cards.json().cards.map((c: { id: string }) => c.id).sort()).toEqual([w.cardId, later].sort());
+    expect(cards.json().cards).toEqual([]);
+    const projectCards = await app.inject({ method: "GET", url: `/api/projects/${w.projectId}/cards`, headers: { cookie: w.member } });
+    expect(projectCards.json().cards).toEqual([]);
+    for (const cardId of [w.cardId, later]) {
+      expect((await app.inject({ method: "GET", url: `/api/cards/${cardId}`, headers: { cookie: w.member } })).statusCode).toBe(404);
+    }
+    const projects = await app.inject({ method: "GET", url: "/api/projects", headers: { cookie: w.member } });
+    expect(projects.json().projects.map((p: { id: string }) => p.id)).toEqual([w.projectId]);
+  });
+
+  it("lets the member create a card in it, which is theirs", async () => {
+    const w = await world();
+    await share(w, "projects", w.projectId);
+
+    const created = await createCardAs(w.member, w.projectId);
+
+    expect(created.statusCode).toBe(200);
+    expect(created.json().card.ownerUserId).toBe(w.memberId);
+    const cards = await app.inject({ method: "GET", url: "/api/cards", headers: { cookie: w.member } });
+    expect(cards.json().cards.map((c: { id: string }) => c.id)).toEqual([created.json().card.id]);
+  });
+
+  it("shared read-only shows the project and refuses a new card with 403", async () => {
+    const w = await world();
+    await share(w, "projects", w.projectId, "view");
+    expect((await createCardAs(w.member, w.projectId)).statusCode).toBe(403);
+  });
+
+  it("not shared at all answers 404 to a new card, like a project that does not exist", async () => {
+    const w = await world();
+    expect((await createCardAs(w.member, w.projectId)).statusCode).toBe(404);
+    expect((await createCardAs(w.member, "nope")).statusCode).toBe(404);
+    expect((await app.inject({ method: "POST", url: "/api/cards", payload: { projectId: w.projectId, title: "x" } })).statusCode).toBe(401);
+  });
+
+  it("refuses a member's new card that picks what only the install owner decides, creating nothing", async () => {
+    const w = await world();
+    await share(w, "projects", w.projectId);
+    const refused = await app.inject({
+      method: "POST", url: "/api/cards", headers: { cookie: w.member },
+      payload: { projectId: w.projectId, title: "com conta", accountSlug: "somebody-else" },
+    });
+    expect(refused.statusCode).toBe(403);
+    const cards = await app.inject({ method: "GET", url: "/api/cards", headers: { cookie: w.member } });
+    expect(cards.json().cards).toEqual([]);
+  });
+
+  it("taken away leaves the member with the cards they created in it", async () => {
+    const w = await world();
+    await share(w, "projects", w.projectId);
+    const mine = (await createCardAs(w.member, w.projectId)).json().card.id as string;
+    await app.inject({ method: "DELETE", url: `/api/projects/${w.projectId}/shares/${w.memberId}`, headers: { cookie: w.owner } });
+
+    expect((await app.inject({ method: "GET", url: `/api/cards/${mine}`, headers: { cookie: w.member } })).statusCode).toBe(200);
+    const projects = await app.inject({ method: "GET", url: "/api/projects", headers: { cookie: w.member } });
+    expect(projects.json().projects.map((p: { id: string }) => p.id)).toEqual([w.projectId]);
+    expect((await createCardAs(w.member, w.projectId)).statusCode).toBe(403);
+  });
+});
+
+describe("a card a member created", () => {
+  async function memberCard(): Promise<World & { mine: string; other: { id: string; cookie: string } }> {
+    const w = await world();
+    await share(w, "projects", w.projectId);
+    const mine = (await createCardAs(w.member, w.projectId)).json().card.id as string;
+    return { ...w, mine, other: await addMember(w.owner, "sam") };
+  }
+
+  it("is theirs to rename, pause and delete", async () => {
+    const w = await memberCard();
+    const renamed = await app.inject({
+      method: "PATCH", url: `/api/cards/${w.mine}`, headers: { cookie: w.member }, payload: { title: "novo nome" },
+    });
+    expect(renamed.json().card.title).toBe("novo nome");
+    const paused = await app.inject({
+      method: "PATCH", url: `/api/cards/${w.mine}`, headers: { cookie: w.member }, payload: { column: "paused" },
+    });
+    expect(paused.statusCode).toBe(200);
+    const resumed = await app.inject({
+      method: "PATCH", url: `/api/cards/${w.mine}`, headers: { cookie: w.member }, payload: { column: "backlog" },
+    });
+    expect(resumed.statusCode).toBe(200);
+
+    const deleted = await app.inject({ method: "DELETE", url: `/api/cards/${w.mine}`, headers: { cookie: w.member } });
+    expect(deleted.statusCode).toBe(200);
+    expect((await app.inject({ method: "GET", url: `/api/cards/${w.mine}`, headers: { cookie: w.owner } })).statusCode).toBe(404);
+  });
+
+  it("is seen and worked by the install owner like any other card", async () => {
+    const w = await memberCard();
+    const cards = await app.inject({ method: "GET", url: "/api/cards", headers: { cookie: w.owner } });
+    expect(cards.json().cards.map((c: { id: string }) => c.id).sort()).toEqual([w.cardId, w.mine].sort());
+    const renamed = await app.inject({
+      method: "PATCH", url: `/api/cards/${w.mine}`, headers: { cookie: w.owner }, payload: { title: "pelo dono" },
+    });
+    expect(renamed.statusCode).toBe(200);
+  });
+
+  it("does not exist for another member of the same project, in any listing or card route", async () => {
+    const w = await memberCard();
+    await app.inject({
+      method: "POST", url: `/api/projects/${w.projectId}/shares`, headers: { cookie: w.owner }, payload: { userId: w.other.id, level: "work" },
+    });
+
+    const cards = await app.inject({ method: "GET", url: "/api/cards", headers: { cookie: w.other.cookie } });
+    expect(cards.json().cards).toEqual([]);
+    const projectCards = await app.inject({ method: "GET", url: `/api/projects/${w.projectId}/cards`, headers: { cookie: w.other.cookie } });
+    expect(projectCards.json().cards).toEqual([]);
+    for (const [method, path] of [
+      ["GET", ""], ["PATCH", ""], ["DELETE", ""],
+      ["GET", "/messages"], ["POST", "/messages"], ["GET", "/session"], ["GET", "/review"], ["GET", "/analysis"],
+      ["GET", "/branch-pr"], ["GET", "/usage"], ["GET", "/people"], ["GET", "/browser"],
+      ["POST", "/open"], ["POST", "/pause"], ["POST", "/restart"], ["POST", "/hibernate"],
+      ["GET", "/shares"], ["POST", "/shares"], ["DELETE", `/shares/${w.memberId}`],
+    ] as const) {
+      const url = `/api/cards/${w.mine}${path}`;
+      const res = await app.inject({ method, url, headers: { cookie: w.other.cookie }, payload: { title: "x", text: "oi", userId: w.other.id } });
+      expect({ method, url, status: res.statusCode }).toEqual({ method, url, status: 404 });
+    }
+    for (const socketPath of ["terminal", "chat"]) {
+      await expect(app.injectWS(`/api/cards/${w.mine}/${socketPath}`, { headers: { cookie: w.other.cookie } })).rejects.toThrow(/404/);
+    }
+    const untouched = await app.inject({ method: "GET", url: `/api/cards/${w.mine}`, headers: { cookie: w.member } });
+    expect(untouched.json().card.title).toBe("do membro");
+  });
+
+  it("is shared and unshared by the member who created it, at the level they pick", async () => {
+    const w = await memberCard();
+    const shared = await app.inject({
+      method: "POST", url: `/api/cards/${w.mine}/shares`, headers: { cookie: w.member }, payload: { userId: w.other.id, level: "view" },
+    });
+    expect(shared.statusCode).toBe(200);
+    const list = await app.inject({ method: "GET", url: `/api/cards/${w.mine}/shares`, headers: { cookie: w.member } });
+    expect(list.json().shares).toMatchObject([{ userId: w.other.id, username: "sam", level: "view" }]);
+    expect((await app.inject({ method: "GET", url: `/api/cards/${w.mine}`, headers: { cookie: w.other.cookie } })).statusCode).toBe(200);
+    const patchedByViewer = await app.inject({
+      method: "PATCH", url: `/api/cards/${w.mine}`, headers: { cookie: w.other.cookie }, payload: { title: "x" },
+    });
+    expect(patchedByViewer.statusCode).toBe(403);
+
+    await app.inject({
+      method: "POST", url: `/api/cards/${w.mine}/shares`, headers: { cookie: w.member }, payload: { userId: w.other.id, level: "work" },
+    });
+    const patchedByWorker = await app.inject({
+      method: "PATCH", url: `/api/cards/${w.mine}`, headers: { cookie: w.other.cookie }, payload: { title: "a quatro mãos" },
+    });
+    expect(patchedByWorker.statusCode).toBe(200);
+
+    const unshared = await app.inject({
+      method: "DELETE", url: `/api/cards/${w.mine}/shares/${w.other.id}`, headers: { cookie: w.member },
+    });
+    expect(unshared.json()).toMatchObject({ removed: true });
+    expect((await app.inject({ method: "GET", url: `/api/cards/${w.mine}`, headers: { cookie: w.other.cookie } })).statusCode).toBe(404);
+  });
+
+  it("shared to work on is not the other member's to delete, share or list the shares of", async () => {
+    const w = await memberCard();
+    await app.inject({
+      method: "POST", url: `/api/cards/${w.mine}/shares`, headers: { cookie: w.member }, payload: { userId: w.other.id, level: "work" },
+    });
+    for (const [method, path] of [["DELETE", ""], ["GET", "/shares"], ["POST", "/shares"], ["DELETE", `/shares/${w.other.id}`]] as const) {
+      const url = `/api/cards/${w.mine}${path}`;
+      const res = await app.inject({ method, url, headers: { cookie: w.other.cookie }, payload: { userId: w.memberId } });
+      expect({ method, url, status: res.statusCode }).toEqual({ method, url, status: 403 });
+    }
+    expect((await app.inject({ method: "GET", url: `/api/cards/${w.mine}`, headers: { cookie: w.member } })).statusCode).toBe(200);
+  });
+
+  it("lists as its people the install owner, its creator and who it was shared with, not the rest of the project", async () => {
+    const w = await memberCard();
+    const bystander = await addMember(w.owner, "kim");
+    for (const projectMember of [w.other, bystander]) {
+      await app.inject({
+        method: "POST", url: `/api/projects/${w.projectId}/shares`, headers: { cookie: w.owner }, payload: { userId: projectMember.id, level: "work" },
+      });
+    }
+    await app.inject({
+      method: "POST", url: `/api/cards/${w.mine}/shares`, headers: { cookie: w.member }, payload: { userId: w.other.id, level: "view" },
+    });
+
+    const people = await app.inject({ method: "GET", url: `/api/cards/${w.mine}/people`, headers: { cookie: w.member } });
+
+    expect(people.json().people.map((person: { username: string }) => person.username).sort()).toEqual(["alex", "owner", "sam"]);
+  });
+
+  it("cannot be shared with the member who owns it", async () => {
+    const w = await memberCard();
+    const res = await app.inject({
+      method: "POST", url: `/api/cards/${w.mine}/shares`, headers: { cookie: w.member }, payload: { userId: w.memberId },
+    });
+    expect(res.statusCode).toBe(400);
+  });
+
+  it("does not make its creator able to share the project", async () => {
+    const w = await memberCard();
+    const res = await app.inject({
+      method: "POST", url: `/api/projects/${w.projectId}/shares`, headers: { cookie: w.member }, payload: { userId: w.other.id },
+    });
+    expect(res.statusCode).toBe(403);
   });
 });
 

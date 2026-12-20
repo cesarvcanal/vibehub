@@ -1,5 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import { requireOwner } from "../auth/session.js";
+import { requireCardOwner } from "../auth/access.js";
 import { findUser, listUsers } from "../auth/users.js";
 import * as registry from "../services/board/registry.js";
 import type { ShareKind } from "../services/board/registry.js";
@@ -8,10 +9,6 @@ import { sendError } from "./httpError.js";
 
 /**
  * SHARING — handing a card (or a whole project) to somebody who is not the owner.
- *
- * Only the owner shares, and only with a MEMBER: sharing with another owner would be a no-op (they
- * already see everything) and is refused rather than silently stored, because a share that changes
- * nothing is a lie the UI would go on showing.
  *
  * A share is `{ kind, targetId, userId, level }` and PUT-like: sharing the same thing with the same
  * person again just sets the level, so the dialog sends what it wants instead of diffing first.
@@ -32,16 +29,16 @@ async function withUsernames(shares: registry.Share[]): Promise<
 }
 
 export async function sharesRoutes(app: FastifyInstance): Promise<void> {
-  for (const [kind, path] of [["card", "cards"], ["project", "projects"]] as const) {
+  for (const [kind, path, requireSharer] of [["card", "cards", requireCardOwner], ["project", "projects", requireOwner]] as const) {
     app.get<{ Params: { id: string } }>(
-      `/api/${path}/:id/shares`, { preHandler: requireOwner },
+      `/api/${path}/:id/shares`, { preHandler: requireSharer },
       async (req, reply) => {
         return await reply.send({ shares: await withUsernames(await registry.sharesForTarget(kind, req.params.id)) });
       },
     );
 
     app.post<{ Params: { id: string }; Body: ShareBody }>(
-      `/api/${path}/:id/shares`, { preHandler: requireOwner },
+      `/api/${path}/:id/shares`, { preHandler: requireSharer },
       async (req, reply) => {
         const userId = String(req.body?.userId ?? "");
         try {
@@ -49,6 +46,9 @@ export async function sharesRoutes(app: FastifyInstance): Promise<void> {
           if (!user) return await reply.code(404).send({ error: "user not found" });
           if (user.role === "owner") {
             return await reply.code(400).send({ error: "an owner already sees everything — nothing to share" });
+          }
+          if (kind === "card" && (await registry.getCard(req.params.id))?.ownerUserId === user.id) {
+            return await reply.code(400).send({ error: "this card already belongs to that person — nothing to share" });
           }
           const share = await registry.shareWith({
             kind, targetId: req.params.id, userId, level: req.body?.level ?? "work",
@@ -65,7 +65,7 @@ export async function sharesRoutes(app: FastifyInstance): Promise<void> {
     );
 
     app.delete<{ Params: { id: string; userId: string } }>(
-      `/api/${path}/:id/shares/:userId`, { preHandler: requireOwner },
+      `/api/${path}/:id/shares/:userId`, { preHandler: requireSharer },
       async (req, reply) => {
         const removed = await registry.unshare(kind, req.params.id, req.params.userId);
         if (removed) {
