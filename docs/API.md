@@ -57,7 +57,7 @@ an install with no owner is an install nobody can administer.
 | POST | `/api/users` | `{ username, password, role? }` → `{ user }`; `role` defaults to `"member"` |
 | PATCH | `/api/users/:id` | `{ password?, role?, githubConnectionId?, gitName?, gitEmail?, claudeAccountSlug? }` → `{ user, git? }`. `githubConnectionId`/`gitName`/`gitEmail` are that person's git identity; `null` CLEARS one (back to inheriting), an absent field is untouched. A `githubConnectionId` that does not exist is a 400. `claudeAccountSlug` is the Claude account the cards this person CREATES run on (an unknown slug is a 400; cards they already have keep theirs) |
 | GET | `/api/me/git` | `{ git? }` — my own git identity. Any session, not just the owner's |
-| PATCH | `/api/me/git` | `{ githubConnectionId?, gitName?, gitEmail? }` → `{ git }`. The same write as above, for MYSELF: the commit author is mine to change. `role`/`password` are ignored here — those stay the owner's. A **member** may send `githubConnectionId` only as the connection the owner already gave them, or `null` to go back to the project's; any other id answers `403`, whether or not it exists — which GitHub account a person pushes with is the owner's call |
+| PATCH | `/api/me/git` | `{ githubConnectionId?, gitName?, gitEmail? }` → `{ git }`. The same write as above, for MYSELF: the commit author is mine to change. `role`/`password` are ignored here — those stay the owner's. A **member** may send `githubConnectionId` only as the connection the owner already gave them, or `null` to give it back (their cards then push with no account until the owner links one); any other id answers `403`, whether or not it exists — which GitHub account a person pushes with is the owner's call |
 | DELETE | `/api/users/:id` | `{ ok: true, user }`; removing YOURSELF also clears your session cookie. The removed account's open websockets are closed |
 
 ## Settings
@@ -127,7 +127,7 @@ member who created it.
 |---|---|---|
 | GET | `/api/cards/:id/shares` | `{ shares: [{ kind, targetId, userId, username, level, createdAt }] }` |
 | POST | `/api/cards/:id/shares` | `{ userId, level? }` → `{ share }`; `level` defaults to `"work"`. Idempotent: sharing again only sets the level |
-| DELETE | `/api/cards/:id/shares/:userId` | `{ ok: true, removed }` — `removed: false` when there was no share |
+| DELETE | `/api/cards/:id/shares/:userId` | `{ ok: true, removed }` — `removed: false` when there was no share. Ends the websockets that person had open on the card, as does lowering their share from `work` to `view` |
 | GET | `/api/projects/:id/shares` | same shape, for a whole project |
 | POST | `/api/projects/:id/shares` | `{ userId, level? }` — `work` lets the member create cards in the project (each one is theirs); `view` only shows them the project. Neither shows them the cards of other people |
 | DELETE | `/api/projects/:id/shares/:userId` | — |
@@ -376,16 +376,16 @@ a project's PR and can merge it.
 
 | Method | Path | Body / notes |
 |---|---|---|
-| GET | `/api/projects/:id/prs` | **any session**, project visible (else 404) — `{ pulls }`, the project's open PRs as the caller's GitHub account sees them. 403 `{ error, login, repo }` when that account cannot see the repository; 502 when GitHub fails |
+| GET | `/api/projects/:id/prs` | **any session**, project visible (else 404) — `{ pulls }`, the project's open PRs as the caller's GitHub account sees them. A PR under analysis carries `analysisCardId` when the caller reaches that card, and `analysisByAnotherPerson: true` (no id) when they do not. 403 `{ error, login, repo }` when that account cannot see the repository; 502 when GitHub fails |
 | WS | `/api/projects/:id/prs/live` | project visible — who is looking at which PR. The client sends `{ type: "claim" \| "release", prNumber }`; the server sends `claims`, `pulls-changed`, `claim-refused` and, to a `view` share that claims, `{ type: "error", code: "read_only" }` |
 | GET | `/api/projects/:id/analysis-people` | **any session**, project visible — `{ people }` who may review or co-author an analysis there |
-| POST | `/api/projects/:id/prs/:number/analysis` | `work` on the project — `{ reviewerUserId, coauthorUserId? }` → `{ card, created }`: creates (or reuses) the analysis card. 409 `{ error, username }` while another person is setting up that PR's analysis |
+| POST | `/api/projects/:id/prs/:number/analysis` | `work` on the project — `{ reviewerUserId, coauthorUserId? }` → `{ card, created }`: creates the analysis card, or answers with the existing one when the caller reaches it. 400 `analise_de_outra_pessoa` when the PR is already being analysed in a card the caller does not reach (no card, no id). 409 `{ error, username }` while another person is setting up that PR's analysis |
 | GET | `/api/cards/:id/analysis` | **view** — `{ analysis, health, verdict, uncheckedDimensions, canMerge, merging, mergedAt?, lastMergeRefusal?, mergeGate? }`; `{ analysis: null }` before the first report |
 | GET | `/api/cards/:id/analysis/conversation` | **view** — `{ conversation }` of the analysis fleet |
 | POST | `/api/cards/:id/analysis/merge-gate` | **work** — runs the merge gate again → `{ mergeGate }`, or the refusal with its status |
 | POST | `/api/cards/:id/analysis/merge` | **work** — merges the analysed PR as the caller → `{ result }`, or the refusal with its status |
 | GET | `/api/cards/:id/people` | **view** — `{ people }` who can take a role in this card's review |
-| POST | `/api/cards/:id/review` | **work** — `{ prNumber, reviewerUserId, authorUserId?, coauthorUserId?, mergerUserId? }` → `{ review }`: starts a review of that PR |
+| POST | `/api/cards/:id/review` | **work** — `{ prNumber, reviewerUserId, authorUserId?, coauthorUserId?, mergerUserId? }` → `{ review }`: starts a review of that PR. The reviewer's card it creates belongs to the reviewer. 400 `branch_em_outro_card` when the PR is an attached one whose branch is worked by a card the caller has no `work` on |
 | GET | `/api/cards/:id/review?pr=` | **view** — `{ review, working, merging, fleet }` for the active (or latest) review; `pr` picks one PR among those the card follows. `{ review: null }` when there is none |
 | GET | `/api/cards/:id/review/agents/:runId/:agentId/feed` | **view** — `{ items }`, the recent steps of one reviewer subagent. 400 bad id, 409 reviewer session closed, 502 runner probe failed |
 | GET | `/api/cards/:id/review/conversation/:runId` | **view** — `{ conversation }` of one reviewer fleet run |

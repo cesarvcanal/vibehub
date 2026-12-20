@@ -341,12 +341,25 @@ WORK.
   with the same reach.
 
 Every card has ONE owner, `Card.ownerUserId`: whoever created it, by any door (the board, a card
-creating another card, the external MCP, a PR analysis). The cards a review creates on its own (the
-reviewer's card, the fix card of an attached PR) take the owner of the card they came from. `null`
-is a card with no owner — one created with no person behind it, or one from before the field that
-nobody had ever given an order to — and only the install's owner sees it. A card from before the
-field took its owner once, when `board.json` was first read by this version: its first participant,
-else its last actor (`cardRegistry.assignLegacyCardOwners`).
+creating another card, the external MCP, a PR analysis). The reviewer's card of a PR review belongs
+to the REVIEWER — the author of the PR cannot open, type into, share or delete it — and the fix card
+of an attached PR takes the owner of the card that attached it. A card with no `ownerUserId` has no
+owner yet: only the install's owner sees it, and it becomes the card of whoever gives it its first
+order.
+
+A card from before the field gets its owner when `board.json` is read
+(`cardOwnerService.resolveOwner`, in `services/board/cardOwner.service.ts`), by the first of these
+that names a person who still exists in `users.json`: the first PERSON who sent the card a message
+(the provenance log, `provenance/<cardId>.ndjson`, the oldest record of a person on a card — the
+board never stored who created one; a username only counts for an account that already existed when
+the message was sent), then its first participant, then its last actor. The same rule runs on every
+read, so a card written without the field by a back of the previous version during a deploy is
+resolved too. To see what the rule would decide on a copy of an install's data, without writing
+anything:
+
+```sh
+cd back && npx tsx scripts/cardOwnerDryRun.ts <board.json> <users.json> <provenance dir>
+```
 
 What a member may do with a card:
 
@@ -366,11 +379,22 @@ ask for a PR analysis — and `view` only puts the project on their board. A pro
 shows a member the cards other people created in it: cards are handed over one at a time, by the
 install's owner or by the member who created the card. A project is on a member's board when it is
 shared with them or holds a card they reach. A share never outlives the card, the project, or the
-person it names.
+person it names. Taking a card share away, or lowering it from `work` to `view`, ends the websockets
+that person had open on that card (`endCardSockets`, in `auth/sessionSockets.ts`): the level is
+decided at each socket's handshake, so the next one answers for the access they have now.
+
+Nothing the review flows do hands a member a card they do not reach. Asking for the review of an
+attached PR whose branch another card already works on needs `work` on THAT card too
+(`branch_em_outro_card` otherwise), and asking for the analysis of a PR somebody else is already
+analysing answers `analise_de_outra_pessoa` instead of their card; the PR list marks such a PR with
+`analysisByAnotherPerson` and no card id.
 
 Which GitHub connection a person pushes with is the owner's call: through `/api/me/git` a member
 keeps the connection the owner gave them or gives it back, and cannot pick another one — a
-connection is another person's GitHub account.
+connection is another person's GitHub account. A member with no connection of their own does not
+borrow one: a card whose latest order came from them gets no GitHub token in the runner, and its
+push, PR and GitHub reads fail saying so (`resolveIdentity`, in `services/github/identity.ts`). The
+install's owner still falls back to the project's connection, then the install's first one.
 
 Fastify preHandlers in `auth/session.ts` and `auth/access.ts` carry it; which route wears which is
 in [AGENTS.md §10](../AGENTS.md#10-segurança-autorização-e-escopo). `requireCardOwner` is the gate
@@ -402,7 +426,8 @@ card"; every card gate and every listing is built on it, which is why no route a
   `work` level — a chat message, a keystroke in its terminal, a maestro relay, a delivery
   (`services/board/actor.ts`); opening or watching a card never takes the authorship. A card with no
   actor resolves from the project, then the install. So two people sharing a card each commit as
-  themselves.
+  themselves. The one exception is the TOKEN of a member: an actor with the `member` role and no
+  GitHub connection of their own gets none, instead of the project's or the install's.
 - That identity is enforced through per-card FILES read AT CALL TIME, never exported into a session
   (a process's environment is frozen at birth, so a `GH_TOKEN` exported then would push as the
   previous person after a switch). Every card process is born with `GIT_CONFIG_*` env including a
