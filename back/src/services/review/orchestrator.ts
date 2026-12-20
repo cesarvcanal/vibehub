@@ -129,7 +129,7 @@ const blockingNow = (r: Review): Finding[] => r.findings.filter(actionableForAut
 function awaitingTool(r: Review, side: Side): boolean {
   return side === "reviewer"
     ? r.phase === "reviewing" && r.lastSubmitRound !== r.round
-    : r.phase === "fixing" && r.lastRespondRound !== r.round;
+    : reviewModel.isInFixingRound(r);
 }
 
 /**
