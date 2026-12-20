@@ -756,6 +756,19 @@ export interface BoardDoc {
   shares: Share[];
 }
 
+interface OwnerMigrationMark {
+  migratedAt?: number;
+}
+
+const ownerMigrationStore = new JsonStore<OwnerMigrationMark>(
+  dataPath("card-owner-migration.json"),
+  () => ({}),
+  (raw) => {
+    const migratedAt = (raw as OwnerMigrationMark | null)?.migratedAt;
+    return typeof migratedAt === "number" ? { migratedAt } : {};
+  },
+);
+
 const store = new JsonStore<BoardDoc>(
   dataPath("board.json"),
   () => ({
@@ -768,16 +781,16 @@ const store = new JsonStore<BoardDoc>(
       config: doc?.config && typeof doc.config === "object" ? doc.config : {},
       accounts: Array.isArray(doc?.accounts) ? doc.accounts : [],
       projects: Array.isArray(doc?.projects) ? doc.projects : [],
-      ...(await cardRegistry.migrateLegacyBoard(
+      cards: await cardRegistry.readCardsOfMigratedBoard(
         assignBrowserSlots(readCardWaits(readReviewFields(readModelPins(Array.isArray(doc?.cards) ? doc.cards : [])))),
-        Array.isArray(doc?.shares) ? doc.shares : [],
-      )),
+      ),
       mcps: Array.isArray(doc?.mcps) ? doc.mcps : [],
       mcpDrops: Array.isArray(doc?.mcpDrops)
         ? (doc.mcpDrops as unknown[]).map(parseMcpDrop).filter((d): d is McpDrop => d !== null)
         : [],
       browserSlotHolds: rememberBrowserSlotHolds(Array.isArray(doc?.browserSlotHolds) ? doc.browserSlotHolds : []),
       githubConnections: Array.isArray(doc?.githubConnections) ? doc.githubConnections : [],
+      shares: Array.isArray(doc?.shares) ? doc.shares : [],
     };
   },
 );
@@ -1782,7 +1795,7 @@ interface ServerCardInit {
   /** Makes this an ANALYSIS card that pushes to that branch (see `Card.pushBranch`). */
   pushBranch?: string;
   actorUserId?: string;
-  ownerUserId?: string;
+  ownerUserId?: string | null;
 }
 
 /**
@@ -1829,7 +1842,7 @@ export async function createCard(input: CreateCardInput, fields: UpdateCardInput
       card.reviewOf = author.id;
     }
     if (server.pushBranch !== undefined) card.pushBranch = assertBranchName(server.pushBranch);
-    if (server.ownerUserId !== undefined) card.ownerUserId = server.ownerUserId;
+    card.ownerUserId = server.ownerUserId ?? null;
     if (server.actorUserId !== undefined) {
       card.actorUserId = server.actorUserId;
       card.actorAt = now;
@@ -2037,26 +2050,47 @@ export function openAnalysisCards(cards: Card[], prUrl: string): Card[] {
 }
 
 export const cardRegistry = {
-  async migrateLegacyBoard(cards: Card[], shares: Share[]): Promise<{ cards: Card[]; shares: Share[] }> {
-    if (!cards.some((card) => cardOwnerService.awaitsOwnerResolution(card))) return { cards, shares };
-    const users = await listUsers();
-    const resolutions = await cardOwnerService.resolveOwners(cards, users, shares, dataPath(PROVENANCE_DIR));
-    const ownerByCardId = new Map(resolutions.map((resolution) => [resolution.cardId, resolution.ownerUserId]));
-    const { listOpenReviews } = await import("../review/store.js");
-    const workGrants = cardOwnerService.workGrantsForReviewRoles(await listOpenReviews(), cards, users, shares);
-    const isGranted = (share: Share): boolean =>
-      share.kind === "card" && workGrants.some((grant) => grant.cardId === share.targetId && grant.userId === share.userId);
-    const grantedAt = Date.now();
-    return {
-      cards: cards.map((card) => {
-        const ownerUserId = ownerByCardId.get(card.id);
-        return ownerUserId === undefined ? card : { ...card, ownerUserId };
-      }),
-      shares: [
-        ...shares.filter((share) => !isGranted(share)),
-        ...workGrants.map((grant): Share => ({ kind: "card", targetId: grant.cardId, userId: grant.userId, level: "work", createdAt: grantedAt })),
-      ],
-    };
+  async readCardsOfMigratedBoard(cards: Card[]): Promise<Card[]> {
+    const { migratedAt } = await ownerMigrationStore.load();
+    if (migratedAt === undefined) return cards;
+    return cards.map((card) => (cardOwnerService.awaitsOwnerResolution(card) ? { ...card, ownerUserId: null } : card));
+  },
+
+  async migrateLegacyCardOwners(): Promise<"migrated" | "already-migrated" | "failed"> {
+    if ((await ownerMigrationStore.load()).migratedAt !== undefined) return "already-migrated";
+    try {
+      const board = await store.load();
+      // limitation: a top-level import closes the cycle registry → review store → review model → maestro → registry
+      const { listOpenReviews } = await import("../review/store.js");
+      const migration = await cardOwnerService.planLegacyBoardMigration(
+        board.cards, await listUsers(), board.shares, await listOpenReviews(), dataPath(PROVENANCE_DIR),
+      );
+      const ownerByCardId = new Map(migration.resolutions.map((resolution) => [resolution.cardId, resolution.ownerUserId]));
+      const migratedAt = Date.now();
+      await store.mutate((doc) => {
+        const cardsAwaitingOwner = doc.cards.filter((card) => cardOwnerService.awaitsOwnerResolution(card));
+        for (const card of cardsAwaitingOwner) card.ownerUserId = ownerByCardId.get(card.id) ?? null;
+        const missingGrants = migration.workGrants.filter((grant) =>
+          !doc.shares.some((share) => share.kind === "card" && share.targetId === grant.cardId && share.userId === grant.userId));
+        doc.shares.push(...missingGrants.map((grant): Share => (
+          { kind: "card", targetId: grant.cardId, userId: grant.userId, level: "work", createdAt: migratedAt }
+        )));
+      });
+      await ownerMigrationStore.mutate((mark) => {
+        mark.migratedAt = migratedAt;
+      });
+      logger.info(
+        { audit: true, action: "board.card_owner_migration", cards: migration.resolutions.length, shares: migration.workGrants.length },
+        "card owners migrated",
+      );
+      return "migrated";
+    } catch (error) {
+      logger.error(
+        { audit: true, action: "board.card_owner_migration_failed", detail: (error as Error).message },
+        "card owner migration failed: cards from before the owner field stay visible to the install owner only, and the migration runs again on the next start",
+      );
+      return "failed";
+    }
   },
 
   async saveUserMessage(cardId: string, at: number = Date.now()): Promise<Card | undefined> {

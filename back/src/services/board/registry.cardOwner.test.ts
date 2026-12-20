@@ -1,5 +1,5 @@
 import { describe, it, expect, onTestFinished, vi } from "vitest";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -9,15 +9,23 @@ function createDataDir(): string {
   return dataDir;
 }
 
-async function loadBackend(dataDir: string) {
+async function loadModules(dataDir: string) {
   vi.resetModules();
   const env = await import("../../config/env.js");
   env.config.dataDir = dataDir;
-  return { registry: await import("./registry.js"), users: await import("../../auth/users.js") };
+  return {
+    registry: await import("./registry.js"), users: await import("../../auth/users.js"), access: await import("../../auth/access.js"),
+  };
+}
+
+async function bootBackend(dataDir: string) {
+  const modules = await loadModules(dataDir);
+  const migration = await modules.registry.cardRegistry.migrateLegacyCardOwners();
+  return { ...modules, migration };
 }
 
 async function createPeople(dataDir: string, usernames: string[], role: "owner" | "member" = "owner"): Promise<Record<string, string>> {
-  const { users } = await loadBackend(dataDir);
+  const { users } = await loadModules(dataDir);
   const created = [];
   for (const username of usernames) created.push([username, (await users.createUser(username, "supersecret1", role)).id] as const);
   return Object.fromEntries(created);
@@ -26,6 +34,8 @@ async function createPeople(dataDir: string, usernames: string[], role: "owner" 
 const PROJECT = { id: "project-1", name: "Shop", baseBranch: "main", createdAt: 1 };
 const CARD_ID = "11111111-1111-4111-8111-111111111111";
 const OTHER_CARD_ID = "22222222-2222-4222-8222-222222222222";
+const REVIEWER_CARD_ID = "33333333-3333-4333-8333-333333333333";
+const MIGRATION_MARK_FILE = "card-owner-migration.json";
 
 function legacyCard(id: string, people: { actorUserId?: string; participantUserIds?: string[] }) {
   return {
@@ -54,14 +64,23 @@ function writeReviews(dataDir: string, reviews: Record<string, unknown>[]): void
   writeFileSync(join(dataDir, "reviews.json"), JSON.stringify({ reviews }));
 }
 
+function reviewOf(phase: string, roles: { reviewerUserId: string; authorUserId: string; mergerUserId: string; coauthorUserId?: string }) {
+  return { id: `review-${phase}`, cardId: CARD_ID, reviewerCardId: REVIEWER_CARD_ID, projectId: PROJECT.id, phase, createdAt: 1, ...roles };
+}
+
 function writeFirstMessages(dataDir: string, cardId: string, senders: { kind: string; name: string; at: number }[]): void {
   mkdirSync(join(dataDir, "provenance"), { recursive: true });
   const lines = senders.map((sender) => JSON.stringify({ at: sender.at, key: "faça a tarefa", origin: { kind: sender.kind, name: sender.name } }));
   writeFileSync(join(dataDir, "provenance", `${cardId}.ndjson`), `${lines.join("\n")}\n`);
 }
 
-function readPersistedCards(dataDir: string): Record<string, unknown>[] {
-  return JSON.parse(readFileSync(join(dataDir, "board.json"), "utf8")).cards;
+function readPersistedBoard(dataDir: string): { cards: Record<string, unknown>[]; shares: Record<string, unknown>[] } {
+  return JSON.parse(readFileSync(join(dataDir, "board.json"), "utf8"));
+}
+
+async function cardSharesOf(registry: Awaited<ReturnType<typeof loadModules>>["registry"], cardIds: string[]) {
+  const sharesByCard = await Promise.all(cardIds.map(async (cardId) => await registry.sharesForTarget("card", cardId)));
+  return sharesByCard.flat().map(({ targetId, userId, level }) => ({ targetId, userId, level }));
 }
 
 const FAR_FUTURE = Date.now() + 86_400_000;
@@ -72,7 +91,7 @@ describe("dono dos cards anteriores ao campo", () => {
     const people = await createPeople(dataDir, ["first", "last"]);
     writeLegacyBoard(dataDir, [legacyCard(CARD_ID, { actorUserId: people.last, participantUserIds: [people.first!, people.last!] })]);
 
-    const { registry } = await loadBackend(dataDir);
+    const { registry } = await bootBackend(dataDir);
 
     expect((await registry.getCard(CARD_ID))?.ownerUserId).toBe(people.first);
   });
@@ -82,7 +101,7 @@ describe("dono dos cards anteriores ao campo", () => {
     const people = await createPeople(dataDir, ["actor"]);
     writeLegacyBoard(dataDir, [legacyCard(CARD_ID, { actorUserId: people.actor })]);
 
-    const { registry } = await loadBackend(dataDir);
+    const { registry } = await bootBackend(dataDir);
 
     expect((await registry.getCard(CARD_ID))?.ownerUserId).toBe(people.actor);
   });
@@ -91,7 +110,7 @@ describe("dono dos cards anteriores ao campo", () => {
     const dataDir = createDataDir();
     writeLegacyBoard(dataDir, [legacyCard(CARD_ID, {})]);
 
-    const { registry } = await loadBackend(dataDir);
+    const { registry } = await bootBackend(dataDir);
 
     expect((await registry.getCard(CARD_ID))?.ownerUserId).toBeNull();
   });
@@ -106,7 +125,7 @@ describe("dono dos cards anteriores ao campo", () => {
       { kind: "user", name: "helper", at: FAR_FUTURE + 2 },
     ]);
 
-    const { registry } = await loadBackend(dataDir);
+    const { registry } = await bootBackend(dataDir);
 
     expect((await registry.getCard(CARD_ID))?.ownerUserId).toBe(people.creator);
   });
@@ -117,7 +136,7 @@ describe("dono dos cards anteriores ao campo", () => {
     writeLegacyBoard(dataDir, [legacyCard(CARD_ID, { participantUserIds: [people.helper!] })]);
     writeFirstMessages(dataDir, CARD_ID, [{ kind: "user", name: "recycled", at: 1 }]);
 
-    const { registry } = await loadBackend(dataDir);
+    const { registry } = await bootBackend(dataDir);
 
     expect((await registry.getCard(CARD_ID))?.ownerUserId).toBe(people.helper);
   });
@@ -127,7 +146,7 @@ describe("dono dos cards anteriores ao campo", () => {
     const people = await createPeople(dataDir, ["second"]);
     writeLegacyBoard(dataDir, [legacyCard(CARD_ID, { actorUserId: "user-removed", participantUserIds: ["user-removed", people.second!] })]);
 
-    const { registry } = await loadBackend(dataDir);
+    const { registry } = await bootBackend(dataDir);
 
     expect((await registry.getCard(CARD_ID))?.ownerUserId).toBe(people.second);
   });
@@ -136,159 +155,101 @@ describe("dono dos cards anteriores ao campo", () => {
     const dataDir = createDataDir();
     writeLegacyBoard(dataDir, [legacyCard(CARD_ID, { actorUserId: "user-removed", participantUserIds: ["user-removed"] })]);
 
-    const { registry } = await loadBackend(dataDir);
+    const { registry } = await bootBackend(dataDir);
 
     expect((await registry.getCard(CARD_ID))?.ownerUserId).toBeNull();
-  });
-
-  it("o card sem dono passa a ser do dono da instalação que der a primeira ordem nele", async () => {
-    const dataDir = createDataDir();
-    const people = await createPeople(dataDir, ["late"]);
-    writeLegacyBoard(dataDir, [legacyCard(CARD_ID, {})]);
-    const { registry } = await loadBackend(dataDir);
-
-    await registry.stampCardActor(CARD_ID, people.late!);
-
-    expect((await registry.getCard(CARD_ID))?.ownerUserId).toBe(people.late);
-  });
-
-  it("o card sem dono não passa a ser do membro que dá uma ordem nele", async () => {
-    const dataDir = createDataDir();
-    const people = await createPeople(dataDir, ["member"], "member");
-    writeLegacyBoard(dataDir, [legacyCard(CARD_ID, {})]);
-    const { registry } = await loadBackend(dataDir);
-    await registry.shareWith({ kind: "card", targetId: CARD_ID, userId: people.member!, level: "work" });
-
-    await registry.stampCardActor(CARD_ID, people.member!);
-
-    expect(await registry.getCard(CARD_ID)).toMatchObject({ actorUserId: people.member, ownerUserId: null });
-  });
-
-  it("o card que ficou sem dono na migração não ganha dono depois, quando um membro que deu ordem nele recebe o card", async () => {
-    const dataDir = createDataDir();
-    const people = await createPeople(dataDir, ["member"], "member");
-    writeLegacyBoard(dataDir, [legacyCard(CARD_ID, { actorUserId: people.member })]);
-    const firstBoot = await loadBackend(dataDir);
-    await firstBoot.registry.shareWith({ kind: "card", targetId: CARD_ID, userId: people.member!, level: "work" });
-
-    const secondBoot = await loadBackend(dataDir);
-
-    expect((await secondBoot.registry.getCard(CARD_ID))?.ownerUserId).toBeNull();
   });
 
   it("o dono definido não muda quando outra pessoa passa a dar as ordens e o servidor reinicia", async () => {
     const dataDir = createDataDir();
     const people = await createPeople(dataDir, ["actor", "other"]);
     writeLegacyBoard(dataDir, [legacyCard(CARD_ID, { actorUserId: people.actor })]);
-    const firstBoot = await loadBackend(dataDir);
+    const firstBoot = await bootBackend(dataDir);
     await firstBoot.registry.stampCardActor(CARD_ID, people.other!);
 
-    const secondBoot = await loadBackend(dataDir);
+    const secondBoot = await bootBackend(dataDir);
 
     expect((await secondBoot.registry.getCard(CARD_ID))?.ownerUserId).toBe(people.actor);
   });
 
-  it("card gravado sem o campo por um servidor da versão anterior, depois da migração, ganha o dono pela mesma regra", async () => {
-    const dataDir = createDataDir();
-    const people = await createPeople(dataDir, ["actor"]);
-    writeLegacyBoard(dataDir, [legacyCard(CARD_ID, { actorUserId: people.actor })]);
-    const { registry } = await loadBackend(dataDir);
-    await registry.updateCard(CARD_ID, { title: "migrado" });
-    const boardFromPreviousVersion = { projects: [PROJECT], cards: [...readPersistedCards(dataDir), legacyCard(OTHER_CARD_ID, { actorUserId: people.actor })] };
-    writeFileSync(join(dataDir, "board.json"), JSON.stringify(boardFromPreviousVersion));
-
-    await registry.updateCard(CARD_ID, { title: "depois do outro servidor" });
-
-    expect((await registry.getCard(OTHER_CARD_ID))?.ownerUserId).toBe(people.actor);
-  });
-
-  it("a migração grava só o dono: ator e participantes ficam como estavam", async () => {
+  it("a migração grava só o dono no card: ator e participantes ficam como estavam", async () => {
     const dataDir = createDataDir();
     const people = await createPeople(dataDir, ["first", "last"]);
     const cardPeople = { actorUserId: people.last, participantUserIds: [people.first!, people.last!] };
-    writeLegacyBoard(dataDir, [legacyCard(CARD_ID, cardPeople), legacyCard(OTHER_CARD_ID, {})]);
-    const { registry } = await loadBackend(dataDir);
-    await registry.updateCard(OTHER_CARD_ID, { title: "renomeado" });
+    writeLegacyBoard(dataDir, [legacyCard(CARD_ID, cardPeople)]);
 
-    const [migrated] = readPersistedCards(dataDir);
+    await bootBackend(dataDir);
 
-    expect(migrated).toMatchObject({ ...legacyCard(CARD_ID, cardPeople), ownerUserId: people.first, updatedAt: 1 });
+    expect(readPersistedBoard(dataDir).cards).toMatchObject([{ ...legacyCard(CARD_ID, cardPeople), ownerUserId: people.first }]);
   });
 });
 
-describe("membro como candidato a dono do card antigo", () => {
-  it("quem mandou a primeira mensagem e não tem mais o card compartilhado não vira dono: vale o próximo candidato", async () => {
+describe("membro nunca vira dono pela migração", () => {
+  it("quem mandou a primeira mensagem é membro: o dono é o primeiro dono da instalação entre os candidatos", async () => {
     const dataDir = createDataDir();
     const owners = await createPeople(dataDir, ["boss"]);
-    const members = await createPeople(dataDir, ["former"], "member");
-    writeLegacyBoard(dataDir, [legacyCard(CARD_ID, { actorUserId: owners.boss, participantUserIds: [members.former!, owners.boss!] })]);
-    writeFirstMessages(dataDir, CARD_ID, [{ kind: "user", name: "former", at: FAR_FUTURE }, { kind: "owner", name: "boss", at: FAR_FUTURE + 1 }]);
+    const members = await createPeople(dataDir, ["starter"], "member");
+    writeLegacyBoard(
+      dataDir, [legacyCard(CARD_ID, { actorUserId: owners.boss, participantUserIds: [members.starter!, owners.boss!] })],
+      [shareOf("card", CARD_ID, members.starter!, "work")],
+    );
+    writeFirstMessages(dataDir, CARD_ID, [{ kind: "user", name: "starter", at: FAR_FUTURE }, { kind: "owner", name: "boss", at: FAR_FUTURE + 1 }]);
 
-    const { registry } = await loadBackend(dataDir);
+    const { registry } = await bootBackend(dataDir);
 
     expect((await registry.getCard(CARD_ID))?.ownerUserId).toBe(owners.boss);
   });
 
-  it("com o card compartilhado só para ler não vira dono, e sem outro candidato o card fica sem dono", async () => {
-    const dataDir = createDataDir();
-    const members = await createPeople(dataDir, ["reader"], "member");
-    writeLegacyBoard(
-      dataDir, [legacyCard(CARD_ID, { actorUserId: members.reader, participantUserIds: [members.reader!] })],
-      [shareOf("card", CARD_ID, members.reader!, "view"), shareOf("project", PROJECT.id, members.reader!, "view")],
-    );
-
-    const { registry } = await loadBackend(dataDir);
-
-    expect((await registry.getCard(CARD_ID))?.ownerUserId).toBeNull();
-  });
-
-  it("com o card de outro projeto ou outro card compartilhado para trabalhar não vira dono deste", async () => {
-    const dataDir = createDataDir();
-    const members = await createPeople(dataDir, ["elsewhere"], "member");
-    writeLegacyBoard(
-      dataDir, [legacyCard(CARD_ID, { actorUserId: members.elsewhere }), legacyCard(OTHER_CARD_ID, {})],
-      [shareOf("card", OTHER_CARD_ID, members.elsewhere!, "work"), shareOf("project", "project-2", members.elsewhere!, "work")],
-    );
-
-    const { registry } = await loadBackend(dataDir);
-
-    expect((await registry.getCard(CARD_ID))?.ownerUserId).toBeNull();
-  });
-
-  it("com o card compartilhado para trabalhar vira dono", async () => {
+  it("card em que só membros deram ordem fica sem dono, mesmo com o card compartilhado para trabalhar", async () => {
     const dataDir = createDataDir();
     const members = await createPeople(dataDir, ["worker"], "member");
     writeLegacyBoard(dataDir, [legacyCard(CARD_ID, { actorUserId: members.worker })], [shareOf("card", CARD_ID, members.worker!, "work")]);
 
-    const { registry } = await loadBackend(dataDir);
+    const { registry } = await bootBackend(dataDir);
 
-    expect((await registry.getCard(CARD_ID))?.ownerUserId).toBe(members.worker);
+    expect((await registry.getCard(CARD_ID))?.ownerUserId).toBeNull();
+    expect(await cardSharesOf(registry, [CARD_ID])).toEqual([{ targetId: CARD_ID, userId: members.worker, level: "work" }]);
   });
 
-  it("com o projeto do card compartilhado para trabalhar vira dono do card em que deu a ordem", async () => {
+  it("o membro que trabalhava no card pelo projeto compartilhado continua trabalhando nele: ganha o card compartilhado", async () => {
     const dataDir = createDataDir();
     const members = await createPeople(dataDir, ["worker"], "member");
     writeLegacyBoard(dataDir, [legacyCard(CARD_ID, { actorUserId: members.worker })], [shareOf("project", PROJECT.id, members.worker!, "work")]);
 
-    const { registry } = await loadBackend(dataDir);
+    const { registry, users, access } = await bootBackend(dataDir);
 
-    expect((await registry.getCard(CARD_ID))?.ownerUserId).toBe(members.worker);
+    expect(await cardSharesOf(registry, [CARD_ID])).toEqual([{ targetId: CARD_ID, userId: members.worker, level: "work" }]);
+    expect(await access.cardLevel((await users.findUser(members.worker!))!, CARD_ID)).toBe("work");
+  });
+
+  it("o membro que não trabalhava no card não ganha nada: projeto só para ler, sem compartilhamento, ou card em que nunca deu ordem", async () => {
+    const dataDir = createDataDir();
+    const members = await createPeople(dataDir, ["reader", "former", "bystander"], "member");
+    writeLegacyBoard(
+      dataDir, [legacyCard(CARD_ID, { participantUserIds: [members.reader!, members.former!] })],
+      [shareOf("project", PROJECT.id, members.reader!, "view"), shareOf("project", PROJECT.id, members.bystander!, "work")],
+    );
+
+    const { registry } = await bootBackend(dataDir);
+
+    expect(await cardSharesOf(registry, [CARD_ID])).toEqual([]);
+  });
+
+  it("o compartilhamento que o card já tinha não é trocado: quem só lia o card continua só lendo", async () => {
+    const dataDir = createDataDir();
+    const members = await createPeople(dataDir, ["reader"], "member");
+    writeLegacyBoard(
+      dataDir, [legacyCard(CARD_ID, { actorUserId: members.reader })],
+      [shareOf("project", PROJECT.id, members.reader!, "work"), shareOf("card", CARD_ID, members.reader!, "view")],
+    );
+
+    const { registry } = await bootBackend(dataDir);
+
+    expect(await cardSharesOf(registry, [CARD_ID])).toEqual([{ targetId: CARD_ID, userId: members.reader, level: "view" }]);
   });
 });
 
 describe("revisões em andamento na migração", () => {
-  const REVIEWER_CARD_ID = "33333333-3333-4333-8333-333333333333";
-
-  function reviewOf(phase: string, roles: { reviewerUserId: string; authorUserId: string; mergerUserId: string; coauthorUserId?: string }) {
-    return { id: `review-${phase}`, cardId: CARD_ID, reviewerCardId: REVIEWER_CARD_ID, projectId: PROJECT.id, phase, createdAt: 1, ...roles };
-  }
-
-  async function sharesAfterMigration(dataDir: string) {
-    const { registry } = await loadBackend(dataDir);
-    const shares = [...(await registry.sharesForTarget("project", PROJECT.id)), ...(await registry.sharesForTarget("card", CARD_ID)), ...(await registry.sharesForTarget("card", REVIEWER_CARD_ID))];
-    return shares.map(({ kind, targetId, userId, level }) => ({ kind, targetId, userId, level }));
-  }
-
   it("autor, coautor e quem mergeia, que trabalhavam no card pelo projeto compartilhado, ficam com o card compartilhado para trabalhar; o revisor, com o card dele", async () => {
     const dataDir = createDataDir();
     const owners = await createPeople(dataDir, ["boss"]);
@@ -299,29 +260,14 @@ describe("revisões em andamento na migração", () => {
       reviewerUserId: members.reviewer!, authorUserId: members.author!, coauthorUserId: members.coauthor, mergerUserId: members.merger!,
     })]);
 
-    const cardShares = (await sharesAfterMigration(dataDir)).filter((share) => share.kind === "card");
+    const { registry } = await bootBackend(dataDir);
 
-    expect(cardShares).toEqual([
-      { kind: "card", targetId: CARD_ID, userId: members.author, level: "work" },
-      { kind: "card", targetId: CARD_ID, userId: members.coauthor, level: "work" },
-      { kind: "card", targetId: CARD_ID, userId: members.merger, level: "work" },
-      { kind: "card", targetId: REVIEWER_CARD_ID, userId: members.reviewer, level: "work" },
+    expect(await cardSharesOf(registry, [CARD_ID, REVIEWER_CARD_ID])).toEqual([
+      { targetId: CARD_ID, userId: members.author, level: "work" },
+      { targetId: CARD_ID, userId: members.coauthor, level: "work" },
+      { targetId: CARD_ID, userId: members.merger, level: "work" },
+      { targetId: REVIEWER_CARD_ID, userId: members.reviewer, level: "work" },
     ]);
-  });
-
-  it("quem tinha o card só para ler, com o projeto para trabalhar, passa a ter o card para trabalhar, sem compartilhamento repetido", async () => {
-    const dataDir = createDataDir();
-    const owners = await createPeople(dataDir, ["boss"]);
-    const members = await createPeople(dataDir, ["author"], "member");
-    writeLegacyBoard(
-      dataDir, [legacyCard(CARD_ID, { actorUserId: owners.boss })],
-      [shareOf("project", PROJECT.id, members.author!, "work"), shareOf("card", CARD_ID, members.author!, "view")],
-    );
-    writeReviews(dataDir, [reviewOf("reviewing", { reviewerUserId: owners.boss!, authorUserId: members.author!, mergerUserId: owners.boss! })]);
-
-    const cardShares = (await sharesAfterMigration(dataDir)).filter((share) => share.kind === "card");
-
-    expect(cardShares).toEqual([{ kind: "card", targetId: CARD_ID, userId: members.author, level: "work" }]);
   });
 
   it("quem não trabalhava no card não ganha nada: projeto só para ler, ou sem compartilhamento", async () => {
@@ -331,7 +277,9 @@ describe("revisões em andamento na migração", () => {
     writeLegacyBoard(dataDir, [legacyCard(CARD_ID, { actorUserId: owners.boss })], [shareOf("project", PROJECT.id, members.reader!, "view")]);
     writeReviews(dataDir, [reviewOf("fixing", { reviewerUserId: owners.boss!, authorUserId: members.reader!, mergerUserId: members.outsider! })]);
 
-    expect((await sharesAfterMigration(dataDir)).filter((share) => share.kind === "card")).toEqual([]);
+    const { registry } = await bootBackend(dataDir);
+
+    expect(await cardSharesOf(registry, [CARD_ID])).toEqual([]);
   });
 
   it("revisão encerrada não gera compartilhamento", async () => {
@@ -342,25 +290,136 @@ describe("revisões em andamento na migração", () => {
     const closedRoles = { reviewerUserId: owners.boss!, authorUserId: members.author!, mergerUserId: owners.boss! };
     writeReviews(dataDir, [reviewOf("merged", closedRoles), reviewOf("cancelled", closedRoles)]);
 
-    expect((await sharesAfterMigration(dataDir)).filter((share) => share.kind === "card")).toEqual([]);
+    const { registry } = await bootBackend(dataDir);
+
+    expect(await cardSharesOf(registry, [CARD_ID])).toEqual([]);
+  });
+});
+
+describe("a migração roda uma vez só", () => {
+  it("a primeira subida migra e grava a marca; a seguinte não faz nada", async () => {
+    const dataDir = createDataDir();
+    const people = await createPeople(dataDir, ["actor"]);
+    writeLegacyBoard(dataDir, [legacyCard(CARD_ID, { actorUserId: people.actor })]);
+
+    const firstBoot = await bootBackend(dataDir);
+    const secondBoot = await bootBackend(dataDir);
+
+    expect([firstBoot.migration, secondBoot.migration]).toEqual(["migrated", "already-migrated"]);
+    expect(existsSync(join(dataDir, MIGRATION_MARK_FILE))).toBe(true);
   });
 
-  it("depois da migração, uma revisão nova não gera compartilhamento ao reiniciar o servidor", async () => {
+  it("o card importado depois da migração fica sem dono: o membro que o recebe e dá ordem nele não vira dono no reinício", async () => {
+    const dataDir = createDataDir();
+    await createPeople(dataDir, ["boss"]);
+    const members = await createPeople(dataDir, ["member"], "member");
+    const firstBoot = await bootBackend(dataDir);
+    const project = await firstBoot.registry.createProject({ name: "Shop" });
+    const imported = await firstBoot.registry.createCard({ projectId: project.id, title: "Importado" }, { column: "backlog" });
+    await firstBoot.registry.shareWith({ kind: "card", targetId: imported.id, userId: members.member!, level: "work" });
+    await firstBoot.registry.stampCardActor(imported.id, members.member!);
+
+    const secondBoot = await bootBackend(dataDir);
+
+    expect(imported.ownerUserId).toBeNull();
+    expect((await secondBoot.registry.getCard(imported.id))?.ownerUserId).toBeNull();
+  });
+
+  it("o card gravado sem o campo por um servidor da versão anterior, depois da migração, fica sem dono em vez de passar pela regra", async () => {
+    const dataDir = createDataDir();
+    const people = await createPeople(dataDir, ["actor"]);
+    writeLegacyBoard(dataDir, [legacyCard(CARD_ID, { actorUserId: people.actor })]);
+    await bootBackend(dataDir);
+    const boardFromPreviousVersion = { projects: [PROJECT], cards: [...readPersistedBoard(dataDir).cards, legacyCard(OTHER_CARD_ID, { actorUserId: people.actor })] };
+    writeFileSync(join(dataDir, "board.json"), JSON.stringify(boardFromPreviousVersion));
+
+    const { registry } = await bootBackend(dataDir);
+
+    expect((await registry.getCard(OTHER_CARD_ID))?.ownerUserId).toBeNull();
+    expect((await registry.getCard(CARD_ID))?.ownerUserId).toBe(people.actor);
+  });
+
+  it("o compartilhamento tirado ou rebaixado depois da migração não volta no reinício, mesmo com um card sem o campo no board", async () => {
+    const dataDir = createDataDir();
+    const owners = await createPeople(dataDir, ["boss"]);
+    const members = await createPeople(dataDir, ["merger", "author"], "member");
+    writeLegacyBoard(
+      dataDir, [legacyCard(CARD_ID, { actorUserId: owners.boss }), legacyCard(REVIEWER_CARD_ID, { actorUserId: owners.boss })],
+      [shareOf("project", PROJECT.id, members.merger!, "work"), shareOf("project", PROJECT.id, members.author!, "work")],
+    );
+    writeReviews(dataDir, [reviewOf("fixing", { reviewerUserId: owners.boss!, authorUserId: members.author!, mergerUserId: members.merger! })]);
+    const firstBoot = await bootBackend(dataDir);
+    await firstBoot.registry.unshare("card", CARD_ID, members.merger!);
+    await firstBoot.registry.shareWith({ kind: "card", targetId: CARD_ID, userId: members.author!, level: "view" });
+    const persisted = readPersistedBoard(dataDir);
+    writeFileSync(join(dataDir, "board.json"), JSON.stringify({ projects: [PROJECT], ...persisted, cards: [...persisted.cards, legacyCard(OTHER_CARD_ID, {})] }));
+
+    const secondBoot = await bootBackend(dataDir);
+
+    expect(await cardSharesOf(secondBoot.registry, [CARD_ID])).toEqual([{ targetId: CARD_ID, userId: members.author, level: "view" }]);
+  });
+
+  it("revisão aberta depois da migração não gera compartilhamento ao reiniciar", async () => {
     const dataDir = createDataDir();
     const owners = await createPeople(dataDir, ["boss"]);
     const members = await createPeople(dataDir, ["author"], "member");
     writeLegacyBoard(dataDir, [legacyCard(CARD_ID, { actorUserId: owners.boss })], [shareOf("project", PROJECT.id, members.author!, "work")]);
-    const firstBoot = await loadBackend(dataDir);
-    await firstBoot.registry.updateCard(CARD_ID, { title: "migrado" });
+    await bootBackend(dataDir);
     writeReviews(dataDir, [reviewOf("fixing", { reviewerUserId: owners.boss!, authorUserId: members.author!, mergerUserId: owners.boss! })]);
 
-    expect((await sharesAfterMigration(dataDir)).filter((share) => share.kind === "card")).toEqual([]);
+    const secondBoot = await bootBackend(dataDir);
+
+    expect(await cardSharesOf(secondBoot.registry, [CARD_ID])).toEqual([]);
+  });
+
+  it("registro de mensagens ilegível: o board continua abrindo, a migração fica pendente sem marca e roda na subida seguinte", async () => {
+    const dataDir = createDataDir();
+    const people = await createPeople(dataDir, ["actor"]);
+    writeLegacyBoard(dataDir, [legacyCard(CARD_ID, { actorUserId: people.actor })]);
+    const unreadableLog = join(dataDir, "provenance", `${CARD_ID}.ndjson`);
+    mkdirSync(unreadableLog, { recursive: true });
+
+    const failedBoot = await bootBackend(dataDir);
+    const cardWhilePending = await failedBoot.registry.getCard(CARD_ID);
+    rmSync(unreadableLog, { recursive: true });
+    const nextBoot = await bootBackend(dataDir);
+
+    expect(failedBoot.migration).toBe("failed");
+    expect(cardWhilePending).toMatchObject({ id: CARD_ID, actorUserId: people.actor });
+    expect(cardWhilePending).not.toHaveProperty("ownerUserId");
+    expect(nextBoot.migration).toBe("migrated");
+    expect((await nextBoot.registry.getCard(CARD_ID))?.ownerUserId).toBe(people.actor);
+  });
+});
+
+describe("card sem dono", () => {
+  it("passa a ser do dono da instalação que der a primeira ordem nele", async () => {
+    const dataDir = createDataDir();
+    const people = await createPeople(dataDir, ["late"]);
+    writeLegacyBoard(dataDir, [legacyCard(CARD_ID, {})]);
+    const { registry } = await bootBackend(dataDir);
+
+    await registry.stampCardActor(CARD_ID, people.late!);
+
+    expect((await registry.getCard(CARD_ID))?.ownerUserId).toBe(people.late);
+  });
+
+  it("não passa a ser do membro que dá uma ordem nele", async () => {
+    const dataDir = createDataDir();
+    const people = await createPeople(dataDir, ["member"], "member");
+    writeLegacyBoard(dataDir, [legacyCard(CARD_ID, {})]);
+    const { registry } = await bootBackend(dataDir);
+    await registry.shareWith({ kind: "card", targetId: CARD_ID, userId: people.member!, level: "work" });
+
+    await registry.stampCardActor(CARD_ID, people.member!);
+
+    expect(await registry.getCard(CARD_ID)).toMatchObject({ actorUserId: people.member, ownerUserId: null });
   });
 });
 
 describe("dono do card novo", () => {
   it("o card nasce com o dono que o servidor informa", async () => {
-    const { registry } = await loadBackend(createDataDir());
+    const { registry } = await loadModules(createDataDir());
     const project = await registry.createProject({ name: "Shop" });
 
     const card = await registry.createCard({ projectId: project.id, title: "Tarefa" }, {}, { ownerUserId: "user-creator" });
@@ -369,17 +428,22 @@ describe("dono do card novo", () => {
     expect(card.actorUserId).toBeUndefined();
   });
 
-  it("o card criado sem pessoa por trás nasce sem dono", async () => {
-    const { registry } = await loadBackend(createDataDir());
+  it.each([
+    ["sem pessoa por trás", undefined],
+    ["a partir de um card sem dono", { ownerUserId: null }],
+  ])("o card criado %s nasce gravado como sem dono", async (_origin, server) => {
+    const dataDir = createDataDir();
+    const { registry } = await loadModules(dataDir);
     const project = await registry.createProject({ name: "Shop" });
 
-    const card = await registry.createCard({ projectId: project.id, title: "Tarefa" });
+    const card = await registry.createCard({ projectId: project.id, title: "Tarefa" }, {}, server);
 
-    expect(card).not.toHaveProperty("ownerUserId");
+    expect(card.ownerUserId).toBeNull();
+    expect(readPersistedBoard(dataDir).cards).toEqual([expect.objectContaining({ id: card.id, ownerUserId: null })]);
   });
 
   it("o card do revisor nasce com o revisor como dono, não com o dono do card revisado", async () => {
-    const { registry } = await loadBackend(createDataDir());
+    const { registry } = await loadModules(createDataDir());
     const project = await registry.createProject({ name: "Shop" });
     const authorCard = await registry.createCard({ projectId: project.id, title: "Tarefa" }, {}, { ownerUserId: "user-author" });
 
@@ -391,7 +455,7 @@ describe("dono do card novo", () => {
   });
 
   it("o card de análise de PR nasce com quem pediu a análise como dono", async () => {
-    const { registry } = await loadBackend(createDataDir());
+    const { registry } = await loadModules(createDataDir());
     const project = await registry.createProject({ name: "Shop" });
 
     const analysisCard = await registry.createAnalysisCard({

@@ -21,8 +21,10 @@ const CARDS = [
   { id: "card-lost", projectId: "project-1", title: "membro perdeu o acesso", participantUserIds: ["user-former", "user-worker", "user-helper"] },
   { id: "card-shared", projectId: "project-1", title: "membro trabalha nele", participantUserIds: ["user-former", "user-worker", "user-helper"] },
   { id: "card-nobody", projectId: "project-1", title: "só quem perdeu o acesso", actorUserId: "user-former" },
+  { id: "card-project", projectId: "project-1", title: "membro trabalhava pelo projeto", actorUserId: "user-worker" },
 ];
 const SHARES = [
+  { kind: "project", targetId: "project-1", userId: "user-worker", level: "work" },
   { kind: "card", targetId: "card-shared", userId: "user-worker", level: "work" },
   { kind: "card", targetId: "card-lost", userId: "user-worker", level: "view" },
 ];
@@ -49,22 +51,26 @@ describe("simulação do dono dos cards antigos", () => {
     const report = await cardOwnerService.describeDryRunOfFiles(copy.boardFile, copy.usersFile, copy.provenanceDir);
 
     expect(report.split("\n")).toEqual([
-      "cards: 9 · already resolved: 2 · to resolve: 7",
+      "cards: 10 · already resolved: 2 · to resolve: 8",
       "",
-      "card\tsource\towner\tskipped (member without work on the card today)\ttitle",
+      "card\tsource\towner\tmember candidates (never made owner)\ttitle",
       "card-message\tfirst-message\tcreator [user-creator]\t-\tprimeira mensagem",
       "card-participant\tparticipant\thelper [user-helper]\t-\tprimeiro participante",
       "card-actor\tactor\tcreator [user-creator]\t-\túltima ordem",
       "card-orphan\tnone\t(no owner)\t-\tninguém",
       "card-lost\tparticipant\thelper [user-helper]\tformer [user-former], worker [user-worker]\tmembro perdeu o acesso",
-      "card-shared\tparticipant\tworker [user-worker]\tformer [user-former]\tmembro trabalha nele",
+      "card-shared\tparticipant\thelper [user-helper]\tformer [user-former], worker [user-worker]\tmembro trabalha nele",
       "card-nobody\tnone\t(no owner)\tformer [user-former]\tsó quem perdeu o acesso",
+      "card-project\tnone\t(no owner)\tworker [user-worker]\tmembro trabalhava pelo projeto",
       "",
       "cards\towner",
       "2\tcreator [user-creator]",
-      "2\thelper [user-helper]",
-      "2\t(no owner)",
-      "1\tworker [user-worker]",
+      "3\thelper [user-helper]",
+      "3\t(no owner)",
+      "",
+      "card shares to create (member candidates who worked through the project share; open reviews not simulated)",
+      "card\tmember",
+      "card-project\tworker [user-worker]",
     ]);
   });
 
