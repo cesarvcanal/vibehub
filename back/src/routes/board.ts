@@ -142,8 +142,6 @@ function failedMergeGateState(gate: MergeGate): "fixing" | "failed" | "conflict"
 export async function boardRoutes(app: FastifyInstance): Promise<void> {
   /* ---------------------------------------------------------------- projects */
 
-  // The listings are the only board routes a member may call: they answer with what has been
-  // shared with that person (today: nothing), never with the whole install.
   app.get("/api/projects", { preHandler: requireSession }, async (req, reply) => {
     const projects = await visibleProjects(await requestUser(req), await registry.listProjects());
     return await reply.send({ projects });

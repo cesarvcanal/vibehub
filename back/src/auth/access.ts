@@ -12,9 +12,6 @@ import type { Card, Project, ShareLevel } from "../services/board/registry.js";
  *    message, upload an image, pause, restart, rename.
  *  - `view` — they can read it: the chat, the transcript, the terminal's output. Nothing they do
  *    reaches the session.
- *
- * Every card-scoped route wears one of the two preHandlers below, so the rules live here instead of
- * in forty handlers: {@link requireCardAccess} to read, {@link requireCardWork} to change anything.
  */
 
 /** What this user may do on this card: "work", "view", or null when the card is not theirs at all. */
