@@ -1565,7 +1565,7 @@ export async function setAccountBackup(
 }
 
 /**
- * Removes an account. REFUSES ("in use") while ANY card or project still references the slug —
+ * Removes an account. REFUSES ("in use") while a work card or project still references the slug (a project central is detached instead) —
  * removing it blindly would leave a dangling reference and break the next open of those cards.
  */
 export async function removeAccount(slug: string): Promise<Account> {
@@ -1573,7 +1573,8 @@ export async function removeAccount(slug: string): Promise<Account> {
   return store.mutate((doc) => {
     const found = doc.accounts.find((a) => a.slug === v);
     if (!found) throw new Error("account not found");
-    const cards = doc.cards.filter((c) => c.accountSlug === v).length;
+    const workCards = doc.cards.filter((card) => !cardRegistry.isCentralCard(card));
+    const cards = workCards.filter((c) => c.accountSlug === v).length;
     const projects = doc.projects.filter((p) => p.defaultAccountSlug === v).length;
     if (cards > 0 || projects > 0) {
       throw new Error(
@@ -1584,10 +1585,11 @@ export async function removeAccount(slug: string): Promise<Account> {
     if (backedUp.length > 0) {
       throw new Error(`account '${v}' is the backup of ${backedUp.join(", ")} — pick another backup first`);
     }
-    const lentCards = doc.cards.filter((card) => card.accountLoan?.originalEffectiveAccount === v).length;
+    const lentCards = workCards.filter((card) => card.accountLoan?.originalEffectiveAccount === v).length;
     if (lentCards > 0) {
       throw new Error(`${lentCards} card(s) are borrowed from account '${v}' — return them first`);
     }
+    cardRegistry.detachCentralsFromAccount(doc, v, Date.now());
     doc.accounts = doc.accounts.filter((a) => a.slug !== v);
     return found;
   });
@@ -2005,7 +2007,8 @@ export function openAnalysisCards(cards: Card[], prUrl: string): Card[] {
 const CENTRAL_CARD_TITLE = "Central";
 
 export type CentralRefusedAction =
-  | "moved" | "paused" | "hibernated" | "deleted" | "shared" | "delivered" | "reviewed" | "awaited by another card" | "reached from another card";
+  | "moved" | "paused" | "hibernated" | "deleted" | "shared" | "delivered" | "reviewed" | "awaited by another card" | "reached from another card"
+  | "put on a Claude account by hand";
 
 export const cardRegistry = {
   async readOwnerMigrationMark(): Promise<OwnerMigrationMark> {
@@ -2147,14 +2150,41 @@ export const cardRegistry = {
     if (cardRegistry.isCentralCard(card)) throw new Error(`the project central cannot be ${refusedAction}`);
   },
 
-  async ensureCentralCard(input: { projectId: string; userId: string; accountSlug?: string }): Promise<{ card: Card; created: boolean }> {
+  centralOwnAccountSlug(central: Pick<Card, "accountSlug" | "accountLoan">): string | undefined {
+    return central.accountLoan ? central.accountLoan.originalCardAccountSlug : central.accountSlug;
+  },
+
+  detachCentralsFromAccount(doc: BoardDoc, removedAccountSlug: string, now: number): void {
+    const centralsOnAccount = doc.cards.filter(
+      (card) =>
+        cardRegistry.isCentralCard(card) &&
+        (card.accountSlug === removedAccountSlug || card.accountLoan?.originalEffectiveAccount === removedAccountSlug),
+    );
+    for (const central of centralsOnAccount) {
+      const ownAccountSlug = cardRegistry.centralOwnAccountSlug(central);
+      central.accountSlug = ownAccountSlug === removedAccountSlug ? undefined : ownAccountSlug;
+      central.accountLoan = undefined;
+      central.updatedAt = now;
+    }
+  },
+
+  async ensureCentralCard(
+    input: { projectId: string; userId: string; accountSlug?: string },
+  ): Promise<{ card: Card; created: boolean; accountBefore?: Card }> {
     const userId = String(input.userId ?? "").trim();
     if (!userId) throw new Error("user is required: a project central belongs to one person");
     return store.mutate((doc) => {
       const existingCentral = doc.cards.find(
         (card) => cardRegistry.isCentralCard(card) && card.projectId === input.projectId && card.ownerUserId === userId,
       );
-      if (existingCentral) return { card: existingCentral, created: false };
+      if (existingCentral) {
+        if (cardRegistry.centralOwnAccountSlug(existingCentral) === input.accountSlug) return { card: existingCentral, created: false };
+        const accountBefore = { ...existingCentral };
+        existingCentral.accountSlug = input.accountSlug === undefined ? undefined : requireAccountSlug(doc, input.accountSlug);
+        existingCentral.accountLoan = undefined;
+        existingCentral.updatedAt = Date.now();
+        return { card: existingCentral, created: false, accountBefore };
+      }
       const fields = input.accountSlug === undefined ? {} : { accountSlug: input.accountSlug };
       const card = cardRegistry.insertCard(
         doc, { projectId: input.projectId, title: CENTRAL_CARD_TITLE }, fields, { central: true, ownerUserId: userId, actorUserId: userId },
@@ -2332,6 +2362,7 @@ export async function updateCard(id: string, patch: UpdateCardInput): Promise<Ca
   return store.mutate((doc) => {
     const card = doc.cards.find((c) => c.id === id);
     if (!card) throw new Error("card not found");
+    if (patch.accountSlug !== undefined) cardRegistry.assertNotCentralCard(card, "put on a Claude account by hand");
 
     // VALIDATE EVERYTHING FIRST, then apply. A patch is all-or-nothing: the document lives in a
     // cache shared with the next mutation, so a half-applied patch whose last field throws would
