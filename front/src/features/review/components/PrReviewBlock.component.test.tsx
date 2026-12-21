@@ -316,6 +316,58 @@ describe("PrReviewBlocks", () => {
     expect(arg === undefined || typeof arg === "number").toBe(true);
   });
 
+  it.each<[NonNullable<ReviewSummary["mergeGateState"]>, string]>([
+    ["running", "testando pro merge"],
+    ["fixing", "IA corrigindo os testes"],
+    ["failed", "testes do merge falharam"],
+    ["conflict", "IA trazendo a base"],
+    ["conflictFailed", "conflito com a base"],
+    ["noVerifyScript", "Repo sem verify:changed"],
+  ])("antes da primeira leitura, o PR pronto com a verificação do merge em %s diz isso, não pronto pra merge", (mergeGateState, label) => {
+    get.mockImplementation(() => new Promise(() => {}));
+    renderApp(
+      <PrReviewBlocks card={{ id: "c1", prs: [PR], review: reviewOf({ phase: "ready", mergeGateState }) }} onOpenPanel={() => {}} />,
+    );
+    expect(screen.getByText(label)).toBeInTheDocument();
+    expect(screen.queryByText("pronto pra merge")).not.toBeInTheDocument();
+  });
+
+  it("a leitura ao vivo com a verificação do merge reprovada no commit aprovado troca o pronto pra merge pelo estado da verificação", async () => {
+    live = {
+      review: fullReview({ phase: "ready", reviewedSha: "abc", mergeGate: { sha: "abc", state: "failed", at: 5, noVerifyScript: true } }),
+      working: { author: false, reviewer: false },
+    };
+    renderApp(<PrReviewBlocks card={{ id: "c1", prs: [PR], review: reviewOf({ phase: "ready" }) }} onOpenPanel={() => {}} />);
+    expect(await screen.findByText("Repo sem verify:changed")).toBeInTheDocument();
+    expect(screen.queryByText("pronto pra merge")).not.toBeInTheDocument();
+  });
+
+  it("a leitura ao vivo com a verificação já aprovada vence o resumo antigo do quadro, que ainda dizia reprovada", async () => {
+    live = {
+      review: fullReview({ phase: "ready", reviewedSha: "abc", mergeGate: { sha: "abc", state: "passed", at: 5 } }),
+      working: { author: false, reviewer: false },
+    };
+    renderApp(<PrReviewBlocks card={{ id: "c1", prs: [PR], review: reviewOf({ phase: "ready", mergeGateState: "failed" }) }} onOpenPanel={() => {}} />);
+    expect(await screen.findByText("pronto pra merge")).toBeInTheDocument();
+    expect(screen.queryByText("testes do merge falharam")).not.toBeInTheDocument();
+  });
+
+  it("no card que lê uma revisão por PR, a linha também diz o estado da verificação do merge", async () => {
+    const attached: CardPr = { ...PR, attached: true, author: "octocat" };
+    get.mockImplementation(async (url: string) => {
+      if (url === "/cards/c1/branch-pr") return { kind: null };
+      if (url === "/cards/c1/review?pr=553") {
+        return { review: fullReview({ phase: "ready", reviewedSha: "abc", mergeGate: { sha: "abc", state: "failed", at: 5, exhausted: true } }), working: { author: false, reviewer: false } };
+      }
+      if (url === "/auth/me") return { user: { id: "u1", username: "mussa", role: "member" } };
+      if (url === "/setup/state") return setupState();
+      throw new Error(`unexpected ${url}`);
+    });
+    renderApp(<PrReviewBlocks card={{ id: "c1", prs: [attached], review: reviewOf({ phase: "ready" }) }} onOpenPanel={() => {}} />);
+    expect(await screen.findByText("testes do merge falharam")).toBeInTheDocument();
+    expect(screen.queryByText("pronto pra merge")).not.toBeInTheDocument();
+  });
+
   it("before the first read, a ready PR whose author's AI is working already reads IA trabalhando (the board's summary)", () => {
     get.mockImplementation(() => new Promise(() => {})); // the live read never lands
     renderApp(
