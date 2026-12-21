@@ -410,6 +410,15 @@ describe("delivery — one signed event per POST", () => {
     expect(deliveries().map((r) => r.path)).toEqual(["/member"]);
   });
 
+  it("o que a central disse antes de ser apagada não chega ao webhook do board", async () => {
+    const { card: central } = await env.registry.cardRegistry.ensureCentralCard({ projectId: project.id, userId: member.id });
+    await env.webhooks.subscribeWebhook(asBoard(), params());
+    await env.events.recordMessage({ cardId: central.id, type: "info", text: "said before the central was deleted" });
+    await env.registry.removeCard(central.id);
+    await env.webhooks.pumpWebhooks();
+    expect(deliveries()).toEqual([]);
+  });
+
   it("o board não consegue assinar os eventos de uma central pelo id dela", async () => {
     const { card: central } = await env.registry.cardRegistry.ensureCentralCard({ projectId: project.id, userId: member.id });
     const refusal = await code(env.webhooks.subscribeWebhook(asBoard(), params({ arguments: { cardId: central.id } })));

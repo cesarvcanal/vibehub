@@ -58,6 +58,41 @@ describe("o que a central do projeto diz, diante de quem escuta os eventos dos c
     expect(stream).not.toContain(board.central.id);
   });
 
+  it("a central apagada porque a pessoa perdeu o projeto não volta a ser ouvida: o stream lido do começo não traz o que ela disse", async () => {
+    const board = await createBoardWithCentralOf("alex");
+    await board.events.recordMessage({ cardId: board.central.id, type: "approval", text: CENTRAL_TEXT, question: "Go?" });
+    const unshared = await board.server.app.inject({
+      method: "DELETE", url: `/api/projects/${board.projectId}/shares/${board.member.id}`, headers: { cookie: board.server.ownerCookie },
+    });
+    expect(unshared.statusCode).toBe(200);
+    expect(await board.registry.getCard(board.central.id)).toBeUndefined();
+    await board.events.recordMessage({ cardId: board.workCard.id, type: "info", text: WORK_TEXT });
+
+    const stream = await readCardStreamUntil(board.server, WORK_TEXT);
+
+    expect(stream).toContain(WORK_TEXT);
+    expect(stream).not.toContain(CENTRAL_TEXT);
+    expect(stream).not.toContain(board.central.id);
+    expect((await board.events.eventsAfter(0)).events.map((event) => event.cardId)).toEqual([board.workCard.id]);
+  });
+
+  it("a central de um projeto excluído não volta a ser ouvida: o stream lido do começo não traz o que ela disse", async () => {
+    const board = await createBoardWithCentralOf("alex");
+    const otherProjectId = await board.server.createProject("blog");
+    const otherWorkCard = await board.registry.createCard({ projectId: otherProjectId, title: "other" });
+    await board.events.recordMessage({ cardId: board.central.id, type: "info", text: CENTRAL_TEXT });
+    const deleted = await board.server.app.inject({
+      method: "DELETE", url: `/api/projects/${board.projectId}`, headers: { cookie: board.server.ownerCookie },
+    });
+    expect(deleted.statusCode).toBe(200);
+    await board.events.recordMessage({ cardId: otherWorkCard.id, type: "info", text: WORK_TEXT });
+
+    const stream = await readCardStreamUntil(board.server, WORK_TEXT);
+
+    expect(stream).toContain(WORK_TEXT);
+    expect(stream).not.toContain(CENTRAL_TEXT);
+  });
+
   it("só a pessoa da central ouve o que ela diz: nem o dono da instalação, nem outro membro do projeto", async () => {
     const board = await createBoardWithCentralOf("alex");
     const colleague = await board.server.addMember("blake");

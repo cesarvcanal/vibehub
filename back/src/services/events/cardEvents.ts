@@ -3,7 +3,7 @@ import { JsonStore } from "../../store/jsonStore.js";
 import { dataPath } from "../../config/env.js";
 import { visibleCards } from "../../auth/access.js";
 import type { PublicUser } from "../../auth/users.js";
-import { cardRegistry, getCard, listAllCards, onCardConcluded, type CardStatus, type DeclaredState } from "../board/registry.js";
+import { cardRegistry, getCard, listAllCards, onCardConcluded, type Card, type CardStatus, type DeclaredState } from "../board/registry.js";
 import type { DriverEvent, UserQuestionItem } from "../sdk/protocol.js";
 import { logger } from "../../utils/logger.js";
 
@@ -68,9 +68,10 @@ export interface CardEvent {
   resolvedAt?: number;
   /** An answer in flight (`claimReply`): resolved by it, reopened only by the same claim. */
   claim?: string;
+  centralOwnerUserId?: string;
 }
 
-export type CardEventInput = Omit<CardEvent, "seq" | "at" | "title" | "projectId" | "resolvedAt" | "claim"> & {
+export type CardEventInput = Omit<CardEvent, "seq" | "at" | "title" | "projectId" | "resolvedAt" | "claim" | "centralOwnerUserId"> & {
   at?: number;
   /** Recorded already resolved: news to push, nothing left open to answer (a conclusion). */
   resolved?: boolean;
@@ -103,6 +104,27 @@ const store = new JsonStore<EventsDoc>(
     };
   },
 );
+
+export const cardEventService = {
+  centralStampOf(card: Pick<Card, "central" | "ownerUserId">): Pick<CardEvent, "centralOwnerUserId"> {
+    if (!cardRegistry.isCentralCard(card)) return {};
+    if (!card.ownerUserId) throw new Error("a project central without its person cannot record events");
+    return { centralOwnerUserId: card.ownerUserId };
+  },
+
+  isCentralEventOfSomeoneElse(event: Pick<CardEvent, "centralOwnerUserId">, listener: PublicUser | null): boolean {
+    return event.centralOwnerUserId !== undefined && event.centralOwnerUserId !== listener?.id;
+  },
+
+  async deleteEventsOfCard(cardId: string): Promise<number> {
+    return await store.mutate((doc) => {
+      const eventsOfOtherCards = doc.events.filter((event) => event.cardId !== cardId);
+      const deletedCount = doc.events.length - eventsOfOtherCards.length;
+      doc.events = eventsOfOtherCards;
+      return deletedCount;
+    });
+  },
+};
 
 /** The log after retention: resolved events past RESOLVED_RETENTION_MS go, then the newest MAX_EVENTS stay. PURE. */
 export function pruneCardEvents(events: readonly CardEvent[], now: number): CardEvent[] {
@@ -160,9 +182,9 @@ export async function eventsAfter(cursor: number): Promise<{ events: CardEvent[]
  * also takes away what was not delivered yet; a card someone is working is heard only by them.
  */
 export async function canHear(user: PublicUser | null, event: CardEvent): Promise<boolean> {
-  const card = await getCard(event.cardId);
-  if (card && cardRegistry.isCentralCard(card)) return user !== null && card.ownerUserId === user.id;
+  if (cardEventService.isCentralEventOfSomeoneElse(event, user)) return false;
   if (!user) return true;
+  const card = await getCard(event.cardId);
   if (!card || (card.actorUserId && card.actorUserId !== user.id)) return false;
   return (await visibleCards(user, [card])).length > 0;
 }
@@ -173,6 +195,7 @@ export async function canHear(user: PublicUser | null, event: CardEvent): Promis
 export async function recordCardEvent(input: CardEventInput): Promise<CardEvent | null> {
   const card = await getCard(input.cardId);
   if (!card) return null;
+  const centralStamp = cardEventService.centralStampOf(card);
   const event = await store.mutate((doc) => {
     if (doc.events.some((e) => e.id === input.id)) return null;
     const now = Date.now();
@@ -186,7 +209,7 @@ export async function recordCardEvent(input: CardEventInput): Promise<CardEvent 
       for (const e of standing) e.resolvedAt = now;
     }
     const { resolved, ...fields } = input;
-    const event: CardEvent = { ...fields, seq: ++doc.seq, at: input.at ?? now, title: card.title, projectId: card.projectId };
+    const event: CardEvent = { ...fields, ...centralStamp, seq: ++doc.seq, at: input.at ?? now, title: card.title, projectId: card.projectId };
     if (resolved) event.resolvedAt = now;
     const kept = pruneCardEvents([...doc.events, event], now);
     const keptIds = new Set(kept.map((e) => e.seq));
@@ -220,13 +243,12 @@ export async function resolveCardEvents(cardId: string, opts: { id?: string; ref
  * they may see (auth/access.ts), minus concluded and paused ones and cards someone else is working.
  */
 async function openFor(user: PublicUser, events: readonly CardEvent[], since = 0): Promise<CardEvent[]> {
-  const pending = events.filter((e) => !e.resolvedAt && e.seq > since);
+  const pending = events.filter((e) => !e.resolvedAt && e.seq > since && !cardEventService.isCentralEventOfSomeoneElse(e, user));
   if (pending.length === 0) return [];
   const ids = new Set(pending.map((e) => e.cardId));
   const cards = (await listAllCards())
     .filter((c) => ids.has(c.id) && c.column !== "done" && c.column !== "paused" && !c.pausedAt)
-    .filter((c) => !c.actorUserId || c.actorUserId === user.id)
-    .filter((c) => !cardRegistry.isCentralCard(c) || c.ownerUserId === user.id);
+    .filter((c) => !c.actorUserId || c.actorUserId === user.id);
   const heard = new Map((await visibleCards(user, cards)).map((c) => [c.id, c.parkedAt ?? 0]));
   // An event from before the card was last parked is over, however the card came back.
   return pending.filter((e) => heard.has(e.cardId) && e.at > heard.get(e.cardId)!);
