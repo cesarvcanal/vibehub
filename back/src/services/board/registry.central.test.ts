@@ -104,6 +104,48 @@ describe("a central do projeto no registro de cards", () => {
     expect(await registry.sharesForTarget("card", central.id)).toEqual([]);
   });
 
+  it.each([0, 1, 2])(
+    "soltar um card na posição %i da coluna põe o card nessa posição entre os que a lista mostra, com a central na mesma coluna",
+    async (droppedAt) => {
+      const { registry, project } = await createBoard();
+      const first = await registry.createCard({ projectId: project.id, title: "first" });
+      const second = await registry.createCard({ projectId: project.id, title: "second" });
+      const moved = await registry.createCard({ projectId: project.id, title: "moved" });
+      const listedTitles = async () =>
+        (await registry.listCards(project.id))
+          .filter((card) => !registry.cardRegistry.isCentralCard(card) && card.column === "backlog")
+          .sort((earlier, later) => earlier.position - later.position)
+          .map((card) => card.title);
+      await registry.updateCard(first.id, { column: "backlog", position: 0 });
+      await registry.updateCard(second.id, { column: "backlog", position: 1 });
+      await registry.cardRegistry.ensureCentralCard({ projectId: project.id, userId: PERSON_ID });
+      const othersInOrder = ["first", "second"];
+
+      await registry.updateCard(moved.id, { column: "backlog", position: droppedAt });
+
+      expect(await listedTitles()).toEqual([...othersInOrder.slice(0, droppedAt), "moved", ...othersInOrder.slice(droppedAt)]);
+    },
+  );
+
+  it("os cards que a lista mostra ficam numerados de 0 em diante, sem buraco no lugar da central", async () => {
+    const { registry, project } = await createBoard();
+    await registry.createCard({ projectId: project.id, title: "first" });
+    await registry.createCard({ projectId: project.id, title: "second" });
+    const { card: central } = await registry.cardRegistry.ensureCentralCard({ projectId: project.id, userId: PERSON_ID });
+    const workCardPositionsBeside = async () =>
+      (await registry.listCards(project.id))
+        .filter((card) => !registry.cardRegistry.isCentralCard(card))
+        .map((card) => `${card.column}:${card.position}`)
+        .sort();
+    expect(await workCardPositionsBeside()).toEqual(["backlog:0", "backlog:1"]);
+    await registry.applyOpenTerminal(central.id);
+    const workCardPositionsByColumn = (await registry.listCards(project.id))
+      .filter((card) => !registry.cardRegistry.isCentralCard(card))
+      .map((card) => `${card.column}:${card.position}`)
+      .sort();
+    expect(workCardPositionsByColumn).toEqual(["backlog:0", "backlog:1"]);
+  });
+
   it("excluir o projeto leva a central junto, na lista dos cards a purgar", async () => {
     const { registry, project, central, readPersistedCards } = await createBoardWithCentral();
     const removed = await registry.removeProject(project.id);

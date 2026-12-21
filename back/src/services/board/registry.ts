@@ -1199,7 +1199,7 @@ export function shouldRestartOnStatus(
 function normalizeColumns(cards: Card[], projectId: string, columns: BoardColumn[]): void {
   for (const col of columns) {
     cards
-      .filter((c) => c.projectId === projectId && c.column === col)
+      .filter((c) => c.projectId === projectId && c.column === col && !cardRegistry.isCentralCard(c))
       .sort((a, b) => a.position - b.position)
       .forEach((c, i) => {
         c.position = i;
@@ -1264,10 +1264,10 @@ function placeCard(cards: Card[], card: Card, column: BoardColumn, now: number, 
   card.column = column;
   if (from === "paused") announceWaitReleasedFromPause(card);
   const dest = cards
-    .filter((c) => c.projectId === card.projectId && c.column === column && c.id !== card.id)
+    .filter((c) => c.projectId === card.projectId && c.column === column && c.id !== card.id && !cardRegistry.isCentralCard(c))
     .sort((a, b) => a.position - b.position);
   const at = position === undefined ? dest.length : Math.max(0, Math.min(Math.trunc(position), dest.length));
-  dest.splice(at, 0, card);
+  if (!cardRegistry.isCentralCard(card)) dest.splice(at, 0, card);
   dest.forEach((c, i) => {
     c.position = i;
   });
