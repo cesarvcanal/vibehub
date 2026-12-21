@@ -48,6 +48,7 @@ describe("definitionRequestRule", () => {
     ["entregue à conversa", { deliveredAt: 5 }, "delivered"],
     ["a conversa foi apagada", { cardGoneAt: 5 }, "cardGone"],
     ["ainda esperando entrar na conversa", {}, "waiting"],
+    ["a entrega falhou e espera alguém da conversa", { deliveryFailed: true as const }, "failed"],
   ])("diz onde está a resposta: %s", (_case, fields, delivery) => {
     expect(definitionRequestRule.readDelivery(fields)).toBe(delivery);
   });

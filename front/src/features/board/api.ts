@@ -229,8 +229,9 @@ export const CARDS_PREFIX_KEY = ["board", "cards"] as const;
  * It sits UNDER the cards prefix so invalidating the board invalidates it too, and the `@` keeps it
  * out of the project-id namespace: no project can ever be called `@all`.
  */
-export const ALL_CARDS_KEY = ["board", "cards", "@all"] as const;
-export const cardsKey = (projectId: string) => ["board", "cards", projectId] as const;
+export const CARD_LISTS_KEY = ["board", "cards"] as const;
+export const ALL_CARDS_KEY = [...CARD_LISTS_KEY, "@all"] as const;
+export const cardsKey = (projectId: string) => [...CARD_LISTS_KEY, projectId] as const;
 export const cardKey = (cardId: string) => ["board", "card", cardId] as const;
 export const cardSessionKey = (cardId: string) => ["board", "card", cardId, "session"] as const;
 /** Plan usage of the account ONE card runs on — shared by the bar's meter and the chat's alert. */

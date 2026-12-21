@@ -1,6 +1,6 @@
 import { del, get, post, put } from "@/lib/api";
 import type {
-  CardDefinitionRequests, DefinitionDraftCards, DefinitionRequest, DefinitionRequestResponse, ProjectDecider, ProjectDefinitionRequests,
+  CardDefinitionRequests, DefinitionRequest, DefinitionRequestResponse, ProjectDecider, ProjectDefinitionRequests,
 } from "@/api/types";
 
 export const definitionRequestService = {
@@ -25,9 +25,6 @@ export const definitionRequestService = {
     post<DefinitionRequestResponse>(`${definitionRequestService.cardRequestsPath(cardId)}/${encodeURIComponent(requestId)}/deliver`).then(
       (response) => response.request,
     ),
-
-  listCardIdsWithDraft: (): Promise<string[]> =>
-    get<DefinitionDraftCards>("/me/definition-requests/drafts").then((response) => response.cardIds),
 
   listRequestsOfProject: (projectId: string): Promise<ProjectDefinitionRequests> =>
     get<ProjectDefinitionRequests>(definitionRequestService.projectRequestsPath(projectId)),

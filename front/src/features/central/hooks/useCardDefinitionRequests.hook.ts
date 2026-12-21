@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { DefinitionRequest } from "@/api/types";
-import { DEFINITION_DRAFT_CARDS_KEY, cardDefinitionRequestsKey } from "@/features/central/constants/definitionRequestQuery.constant";
+import { CARD_LISTS_KEY } from "@/features/board/api";
+import { cardDefinitionRequestsKey } from "@/features/central/constants/definitionRequestQuery.constant";
 import { definitionRequestRule, type CardDefinitionRequestGroups } from "@/features/central/rules/definitionRequest.rule";
 import { definitionRequestService } from "@/features/central/services/definitionRequest.service";
 
@@ -38,7 +39,7 @@ export function useCardDefinitionRequests(cardId: string): CardDefinitionRequest
     mutationFn: ({ requestId, kind }: CardRequestAction) => ACTION_CALL[kind](cardId, requestId),
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: cardDefinitionRequestsKey(cardId) });
-      void queryClient.invalidateQueries({ queryKey: DEFINITION_DRAFT_CARDS_KEY });
+      void queryClient.invalidateQueries({ queryKey: CARD_LISTS_KEY });
     },
   });
 

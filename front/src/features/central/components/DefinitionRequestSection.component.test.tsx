@@ -66,8 +66,7 @@ describe("DefinitionRequestSection", () => {
       canAnswer: true,
       requests: [
         request("reachable"),
-        request("unreachable", { cardReachable: false }),
-        request("deleted", { cardReachable: false, cardTitle: undefined }),
+        request("unreachable", { cardReachable: false, cardId: undefined, cardTitle: undefined, requestedBy: undefined }),
       ],
     });
     renderSection();
@@ -77,11 +76,8 @@ describe("DefinitionRequestSection", () => {
     expect(within(reachable).getByRole("link", { name: "Checkout rounding" })).toHaveAttribute("href", "/?project=p1&card=work-1");
 
     const unreachable = screen.getByRole("group", { name: "Question unreachable?" });
-    expect(within(unreachable).getByText("Checkout rounding")).toBeInTheDocument();
+    expect(within(unreachable).getByText("From a conversation of this project you do not have access to")).toBeInTheDocument();
     expect(within(unreachable).queryByRole("link")).not.toBeInTheDocument();
-
-    const deleted = screen.getByRole("group", { name: "Question deleted?" });
-    expect(within(deleted).getByText("robin asked, from a conversation that was deleted")).toBeInTheDocument();
   });
 
   it("marca a decisão para validar", async () => {
@@ -179,11 +175,12 @@ describe("DefinitionRequestSection", () => {
         request("delivered", { state: "answered", answer: "Yes", answeredAt: 30, answeredBy: { id: "u1", username: "sam" }, deliveredAt: 31 }),
         request("waiting", { state: "answered", answer: "No", answeredAt: 20, answeredBy: { id: "u1", username: "sam" } }),
         request("gone", { state: "answered", answer: "No", answeredAt: 10, answeredBy: { id: "u1", username: "sam" }, cardGoneAt: 11 }),
+        request("failed", { state: "answered", answer: "No", answeredAt: 5, answeredBy: { id: "u1", username: "sam" }, deliveryFailed: true }),
       ],
     });
     renderSection();
 
-    const toggle = await screen.findByRole("button", { name: "Answered (3)" });
+    const toggle = await screen.findByRole("button", { name: "Answered (4)" });
     expect(screen.queryByText("Question delivered?")).not.toBeInTheDocument();
     await userEvent.click(toggle);
 
@@ -192,6 +189,7 @@ describe("DefinitionRequestSection", () => {
       "Question delivered?sam answered: YesDelivered to the conversation",
       "Question waiting?sam answered: NoWaiting to enter the conversation",
       "Question gone?sam answered: NoThe conversation was deleted: the answer stays only here",
+      "Question failed?sam answered: NoIt did not enter the conversation yet: someone working there has to bring it in",
     ]);
   });
 

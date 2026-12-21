@@ -143,8 +143,9 @@ describe("ConversationList — a lista de conversas do projeto", () => {
     expect(screen.getByRole("link", { name: "card antigo pausado" })).not.toHaveAccessibleDescription(expect.stringContaining("last"));
   });
 
-  it("a conversa com rascunho de pedido de definição esperando envio leva uma marca, e as outras não", async () => {
-    renderProjectSidebarWithMockedApi(createConversations(Date.now()), { draftCardIds: ["busy"] });
+  it("a conversa que a lista traz com rascunho de pedido de definição leva uma marca, e as outras não, sem leitura além da lista", async () => {
+    const conversations = createConversations(Date.now()).map((card) => (card.id === "busy" ? { ...card, hasDefinitionDraft: true as const } : card));
+    renderProjectSidebarWithMockedApi(conversations);
 
     const markedRow = await waitFor(() => {
       const row = findRow("rodando os testes");

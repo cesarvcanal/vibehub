@@ -1,4 +1,4 @@
-import type { DefinitionRequest } from "@/api/types";
+import type { DefinitionRequest, ProjectDefinitionRequest } from "@/api/types";
 
 export interface CardDefinitionRequestGroups<Request extends DefinitionRequest> {
   drafts: Request[];
@@ -6,17 +6,19 @@ export interface CardDefinitionRequestGroups<Request extends DefinitionRequest> 
   awaitingDelivery: Request[];
 }
 
-export type DefinitionAnswerDelivery = "delivered" | "cardGone" | "waiting";
+export type DefinitionAnswerDelivery = "delivered" | "cardGone" | "failed" | "waiting";
+
+type RequestInTime = Pick<DefinitionRequest, "state" | "blocksWorkNow" | "createdAt" | "sentAt" | "answeredAt">;
 
 export const definitionRequestRule = {
-  listAwaitingAnswer<Request extends DefinitionRequest>(requests: readonly Request[]): Request[] {
+  listAwaitingAnswer<Request extends RequestInTime>(requests: readonly Request[]): Request[] {
     const awaitingAnswer = requests.filter((request) => request.state === "sent");
     return awaitingAnswer.sort(
       (left, right) => Number(right.blocksWorkNow) - Number(left.blocksWorkNow) || (left.sentAt ?? left.createdAt) - (right.sentAt ?? right.createdAt),
     );
   },
 
-  listAnswered<Request extends DefinitionRequest>(requests: readonly Request[]): Request[] {
+  listAnswered<Request extends RequestInTime>(requests: readonly Request[]): Request[] {
     const answered = requests.filter((request) => request.state === "answered");
     return answered.sort((left, right) => (right.answeredAt ?? right.createdAt) - (left.answeredAt ?? left.createdAt));
   },
@@ -29,8 +31,9 @@ export const definitionRequestRule = {
     };
   },
 
-  readDelivery(request: Pick<DefinitionRequest, "deliveredAt" | "cardGoneAt">): DefinitionAnswerDelivery {
+  readDelivery(request: Pick<ProjectDefinitionRequest, "deliveredAt" | "cardGoneAt" | "deliveryFailed">): DefinitionAnswerDelivery {
     if (request.deliveredAt !== undefined) return "delivered";
-    return request.cardGoneAt !== undefined ? "cardGone" : "waiting";
+    if (request.cardGoneAt !== undefined) return "cardGone";
+    return request.deliveryFailed ? "failed" : "waiting";
   },
 };

@@ -449,8 +449,10 @@ export interface CardDefinitionRequests {
   requests: DefinitionRequest[];
 }
 
-export interface ProjectDefinitionRequest extends DefinitionRequest {
+export interface ProjectDefinitionRequest extends Omit<DefinitionRequest, "cardId" | "deliveryError"> {
+  cardId?: string;
   cardReachable: boolean;
+  deliveryFailed?: true;
 }
 
 export interface ProjectDefinitionRequests {
@@ -460,10 +462,6 @@ export interface ProjectDefinitionRequests {
 
 export interface DefinitionRequestResponse {
   request: DefinitionRequest;
-}
-
-export interface DefinitionDraftCards {
-  cardIds: string[];
 }
 
 export interface ProjectDecider {
@@ -711,6 +709,7 @@ export interface Card {
    */
   reviews?: ReviewSummary[];
   analysisMerging?: true;
+  hasDefinitionDraft?: true;
   mergeOrder?: MergeOrder;
   createdAt: number;
   updatedAt?: number;

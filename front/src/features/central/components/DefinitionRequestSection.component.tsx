@@ -98,22 +98,18 @@ function AwaitingRequest({
         </p>
       ) : null}
       <p className="break-words text-[11px] leading-snug text-muted-foreground">
-        {request.cardTitle === undefined ? (
-          t("definitionRequest.panel.originGone", { name: requesterName })
-        ) : (
+        {request.cardReachable && request.cardId !== undefined ? (
           <>
             <span>{t("definitionRequest.panel.origin", { name: requesterName })}</span>{" "}
-            {request.cardReachable ? (
-              <Link
-                to={cardHref(projectId, request.cardId)}
-                className="font-medium text-foreground underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                {request.cardTitle}
-              </Link>
-            ) : (
-              <span className="font-medium text-foreground">{request.cardTitle}</span>
-            )}
+            <Link
+              to={cardHref(projectId, request.cardId)}
+              className="font-medium text-foreground underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              {request.cardTitle}
+            </Link>
           </>
+        ) : (
+          t("definitionRequest.panel.originUnreachable")
         )}
       </p>
       {request.kind === "validation" ? (
