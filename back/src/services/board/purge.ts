@@ -32,7 +32,7 @@ import { CARD_ID_RE } from "./cardId.js";
 import { CARD_TMP_ROOT } from "./cardTmp.js";
 import { closeReviewsOfRemovedCard } from "../review/orchestrator.js";
 import { workStepStore } from "../review/workStep.store.js";
-import { workStepTracker } from "../review/workStepTracker.service.js";
+import { workStepTrackerService } from "../review/workStepTracker.service.js";
 import { purgeMarkService } from "./purgeMark.service.js";
 import { cardEventService } from "../events/cardEvents.js";
 import { centralPanelService } from "../central/centralPanel.service.js";
@@ -230,7 +230,7 @@ async function eraseEverything(card: Card, steps: PurgeStep[], by?: string, proj
     await removeLastContext(card.id);
   });
   await step(steps, "work-steps", async () => {
-    workStepTracker.forgetCard(card.id);
+    workStepTrackerService.forgetCard(card.id);
     const deleted = await workStepStore.deleteForCard(card.id);
     return deleted ? `${deleted} work step(s)` : undefined;
   });

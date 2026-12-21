@@ -27,7 +27,7 @@ import {
   analysisVerdict, dimensionHealth, expectedDimensions, uncheckedDimensions,
 } from "../services/review/analysisModel.js";
 import { workStepStore } from "../services/review/workStep.store.js";
-import { workStepRead } from "../services/review/workStepRead.service.js";
+import { workStepReadService } from "../services/review/workStepRead.service.js";
 import { CENTRAL_REFUSED, sendError, type ErrorStatusRule } from "./httpError.js";
 
 /**
@@ -137,8 +137,8 @@ export async function reviewRoutes(app: FastifyInstance): Promise<void> {
     const { review, merging } = await reviewForRead(found);
     const reviewerRoundOpen = (review.phase === "reviewing" || review.phase === "impasse") && review.lastSubmitRound !== review.round;
     const fleet = reviewerRoundOpen ? watchCardFleet(review.reviewerCardId).map(fleetRunForReaders) : [];
-    const steps = workStepRead.listView(await workStepStore.listForReview(review.id));
-    sdkManager.markCardsViewed(workStepRead.listRunningHelperCards(steps));
+    const steps = workStepReadService.listView(await workStepStore.listForReview(review.id));
+    sdkManager.markCardsViewed(workStepReadService.listRunningHelperCards(steps));
     return await reply.send({ review, working: await sidesWorking(review), merging, fleet, steps });
   });
 
@@ -182,8 +182,8 @@ export async function reviewRoutes(app: FastifyInstance): Promise<void> {
   app.get<{ Params: { id: string } }>("/api/cards/:id/analysis", { preHandler: requireCardAccess }, async (req, reply) => {
     await syncAnalysisWithGithub(req.params.id);
     const analysis = await getAnalysis(req.params.id);
-    const steps = workStepRead.listView(await workStepStore.listForAnalysis(req.params.id));
-    sdkManager.markCardsViewed(workStepRead.listRunningHelperCards(steps));
+    const steps = workStepReadService.listView(await workStepStore.listForAnalysis(req.params.id));
+    sdkManager.markCardsViewed(workStepReadService.listRunningHelperCards(steps));
     if (!analysis) return await reply.send(steps.length > 0 ? { analysis: null, steps } : { analysis: null });
     const health = Object.fromEntries(expectedDimensions(analysis).map((dimension) => [dimension, dimensionHealth(analysis, dimension)]));
     const card = await registry.getCard(req.params.id);
@@ -211,7 +211,7 @@ export async function reviewRoutes(app: FastifyInstance): Promise<void> {
   app.get<{ Params: { id: string; stepId: string } }>(
     "/api/cards/:id/work-steps/:stepId/timeline", { preHandler: requireCardAccess }, async (req, reply) => {
       try {
-        const read = await workStepRead.readTimeline(req.params.id, req.params.stepId);
+        const read = await workStepReadService.readTimeline(req.params.id, req.params.stepId);
         if (!("error" in read)) return await reply.send(read);
         switch (read.error) {
           case "not_found":

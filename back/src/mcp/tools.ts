@@ -27,7 +27,7 @@ import {
   isRecordedByLegacyFleet, type AnalysisFinding, type AnalysisStepInput,
 } from "../services/review/analysisModel.js";
 import { recordAnalysisStep } from "../services/review/analysisTimeline.js";
-import { workStepTracker } from "../services/review/workStepTracker.service.js";
+import { workStepTrackerService } from "../services/review/workStepTracker.service.js";
 import { WORK_STEP_KINDS } from "../services/review/workStep.constant.js";
 import { ok, fail } from "./toolResult.js";
 import { canWorkOnProject, visibleCards } from "../auth/access.js";
@@ -1018,7 +1018,7 @@ export function registerMaestroTools(server: McpServer, actor: string): void {
     },
     async (a) => {
       try {
-        return ok(await workStepTracker.setSummary(a.card, a.step, a.summary));
+        return ok(await workStepTrackerService.setSummary(a.card, a.step, a.summary));
       } catch (e) {
         return fail(e);
       }

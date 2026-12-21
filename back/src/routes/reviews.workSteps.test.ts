@@ -95,8 +95,8 @@ async function createWorld() {
     const fixing = await reviewStore.mutateReview(review.id, (stored) => {
       stored.phase = "fixing";
     });
-    const { workStepTracker } = await import("../services/review/workStepTracker.service.js");
-    await workStepTracker.setAuthorFixingRound(authorCardId, fixing);
+    const { workStepTrackerService } = await import("../services/review/workStepTracker.service.js");
+    await workStepTrackerService.setAuthorFixingRound(authorCardId, fixing);
   };
   const reviewerFlow = { kind: "review" as const, reviewId: review.id, side: "reviewer" as const };
   const authorFlow = { kind: "review" as const, reviewId: review.id, side: "author" as const };

@@ -727,9 +727,9 @@ describe("rodada do revisor", () => {
     const o = await load();
     const { author, review } = await started(o);
     await o.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [BLOCKER], headSha: SHA1, summary: "r1" });
-    const { workStepTracker } = await import("./workStepTracker.service.js");
+    const { workStepTrackerService } = await import("./workStepTracker.service.js");
     const { workStepStore } = await import("./workStep.store.js");
-    await workStepTracker.observeEvent(author.id, { type: "tool_use", id: "t-edit", name: "Edit", input: {} }, Date.now());
+    await workStepTrackerService.observeEvent(author.id, { type: "tool_use", id: "t-edit", name: "Edit", input: {} }, Date.now());
     expect(await workStepStore.listForReview(review.id)).toEqual([
       expect.objectContaining({ kind: "fixes", round: 1, cardId: author.id, flow: { kind: "review", reviewId: review.id, side: "author" } }),
     ]);
@@ -742,20 +742,20 @@ describe("rodada do revisor", () => {
     const o = await load();
     const { author, review } = await started(o);
     await o.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [BLOCKER], headSha: SHA1, summary: "r1" });
-    const { workStepTracker } = await import("./workStepTracker.service.js");
+    const { workStepTrackerService } = await import("./workStepTracker.service.js");
     const { workStepStore } = await import("./workStep.store.js");
-    await workStepTracker.observeEvent(author.id, { type: "tool_use", id: "t-edit", name: "Edit", input: {} }, Date.now());
+    await workStepTrackerService.observeEvent(author.id, { type: "tool_use", id: "t-edit", name: "Edit", input: {} }, Date.now());
     if (outcome === "done") {
       await o.orch.submitAuthorResponse(author.id, { round: 1, items: [{ id: "f1", status: "fixed", commit: "c1", reply: "feito" }], headSha: SHA2 });
     } else {
       await o.orch.cancelReview(review.id, "u-autor");
     }
-    await workStepTracker.observeEvent(author.id, { type: "tool_use", id: "t-depois", name: "Bash", input: {} }, Date.now());
+    await workStepTrackerService.observeEvent(author.id, { type: "tool_use", id: "t-depois", name: "Bash", input: {} }, Date.now());
     const [fixes, ...others] = await workStepStore.listForReview(review.id);
     expect(others).toEqual([]);
     expect(fixes).toMatchObject({ kind: "fixes", endedAt: expect.any(Number) });
     expect([fixes!.outcome, fixes!.actions]).toEqual([outcome, 1]);
-    expect(workStepTracker.liveStep(author.id)).toBeUndefined();
+    expect(workStepTrackerService.liveStep(author.id)).toBeUndefined();
   });
 
   it("achado novo guarda o commit revisado em que nasceu; o que já existia mantém o seu", async () => {
@@ -2752,15 +2752,15 @@ describe("falha de entrega e fim de turno sem ferramenta", () => {
     const o = await load();
     const { author, review, off } = await fixing(o);
     try {
-      const { workStepTracker } = await import("./workStepTracker.service.js");
+      const { workStepTrackerService } = await import("./workStepTracker.service.js");
       const { workStepStore } = await import("./workStep.store.js");
-      await workStepTracker.observeEvent(author.id, { type: "tool_use", id: "t-edit", name: "Edit", input: {} }, Date.now());
+      await workStepTrackerService.observeEvent(author.id, { type: "tool_use", id: "t-edit", name: "Edit", input: {} }, Date.now());
       await endTurn(o, author.id);
       await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
       await endTurn(o, author.id);
       await vi.waitFor(async () => expect((await o.store.getReview(review.id))?.phase).toBe("impasse"));
-      await vi.waitFor(() => expect(workStepTracker.liveStep(author.id)).toBeUndefined());
-      await workStepTracker.observeEvent(author.id, { type: "tool_use", id: "t-depois", name: "Bash", input: {} }, Date.now());
+      await vi.waitFor(() => expect(workStepTrackerService.liveStep(author.id)).toBeUndefined());
+      await workStepTrackerService.observeEvent(author.id, { type: "tool_use", id: "t-depois", name: "Bash", input: {} }, Date.now());
       const steps = await workStepStore.listForReview(review.id);
       expect(steps).toEqual([expect.objectContaining({ kind: "fixes", endedAt: expect.any(Number) })]);
       expect(steps[0]!.outcome).toBeUndefined();

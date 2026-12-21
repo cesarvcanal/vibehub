@@ -15,9 +15,9 @@ async function load() {
   const project = await registry.createProject({ name: "widgets" });
   const analysisCard = await registry.createCard({ projectId: project.id, title: "Análise: PR 7" }, {}, { pushBranch: "feat/pr-7" });
   const { workStepStore } = await import("../services/review/workStep.store.js");
-  const { workStepTracker } = await import("../services/review/workStepTracker.service.js");
+  const { workStepTrackerService } = await import("../services/review/workStepTracker.service.js");
   const startCodeReview = async () =>
-    await workStepTracker.observeEvent(analysisCard.id, { type: "command_agent", agentId: "helper-1", status: "running", description: "/code-review" }, 100);
+    await workStepTrackerService.observeEvent(analysisCard.id, { type: "command_agent", agentId: "helper-1", status: "running", description: "/code-review" }, 100);
   const { createMcpServer } = await import("./server.js");
   const { call, client } = await connectMcpClient(createMcpServer("test"));
   return { cardId: analysisCard.id, workStepStore, startCodeReview, call, client };

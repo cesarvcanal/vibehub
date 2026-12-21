@@ -32,7 +32,7 @@ import type { MessageOrigin } from "../chat/provenance.js";
 import { observeDriverEvent } from "../events/cardEvents.js";
 import { noteDriverGone, noteTurnEvent, noteTurnSent, noteUserStop } from "../platformFailures/turnLatency.js";
 import { logger } from "../../utils/logger.js";
-import { workStepTracker } from "../review/workStepTracker.service.js";
+import { workStepTrackerService } from "../review/workStepTracker.service.js";
 
 /**
  * SDK DRIVER MANAGER — ONE driver process per card, owned by the BACKEND, not by a websocket.
@@ -840,7 +840,7 @@ function applyDriverEvent(session: DriverSession, event: DriverEvent): void {
     }
   }
   const observedAt = Date.now();
-  void workStepTracker.observeEvent(session.cardId, event, observedAt).catch((err: unknown) => {
+  void workStepTrackerService.observeEvent(session.cardId, event, observedAt).catch((err: unknown) => {
     logger.warn({ card: session.label, detail: (err as Error).message }, "could not record the review work step");
   });
   if (event.type === "background_tasks") {
