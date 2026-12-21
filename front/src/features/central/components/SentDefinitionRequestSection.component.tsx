@@ -77,19 +77,7 @@ function SentRequest({ request, projectId }: { request: ProjectDefinitionRequest
       <p className="break-words text-[13px] font-medium leading-snug text-foreground">{request.question}</p>
       {answered ? <DefinitionAnswerDetail request={request} /> : null}
       <p className="break-words text-[11px] leading-snug text-muted-foreground">
-        {request.cardReachable && request.cardId !== undefined ? (
-          <>
-            <span>{t("definitionRequest.sent.origin")}</span>{" "}
-            <Link
-              to={cardHref(projectId, request.cardId)}
-              className="font-medium text-foreground underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              {request.cardTitle}
-            </Link>
-          </>
-        ) : (
-          t("definitionRequest.sent.originUnreachable")
-        )}
+        <SentRequestOrigin request={request} projectId={projectId} />
       </p>
       {answered ? (
         <p className="break-words text-[11px] leading-snug text-muted-foreground">
@@ -97,5 +85,22 @@ function SentRequest({ request, projectId }: { request: ProjectDefinitionRequest
         </p>
       ) : null}
     </article>
+  );
+}
+
+function SentRequestOrigin({ request, projectId }: { request: ProjectDefinitionRequest; projectId: string }) {
+  const t = useT();
+  if (request.fromCentral) return <>{t("definitionRequest.sent.originCentral")}</>;
+  if (!request.cardReachable || request.cardId === undefined) return <>{t("definitionRequest.sent.originUnreachable")}</>;
+  return (
+    <>
+      <span>{t("definitionRequest.sent.origin")}</span>{" "}
+      <Link
+        to={cardHref(projectId, request.cardId)}
+        className="font-medium text-foreground underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        {request.cardTitle}
+      </Link>
+    </>
   );
 }

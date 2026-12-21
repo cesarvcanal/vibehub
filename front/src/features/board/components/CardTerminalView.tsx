@@ -23,7 +23,7 @@ import { conversationRule } from "@/features/board/rules/conversation.rule";
 import { useAuth } from "@/providers/auth";
 import { useIsMobile } from "@/lib/useIsMobile";
 import { apiErrorMessage } from "@/lib/apiError";
-import { UploadStalledError } from "@/features/board/lib/uploadWatchdog";
+import { useCardFileUpload } from "@/features/attachments/hooks/useCardFileUpload.hook";
 import { Button } from "@/components/ui/button";
 import { BADGE_TEXT } from "@/components/ui/badge";
 import {
@@ -69,7 +69,6 @@ import {
   CLAUDE_MODELS,
   DEFAULT_ACCOUNT_SLUG,
   accountInUseSlug,
-  UPLOAD_MAX_BYTES,
   accountInUseName,
   accountLabel,
   boardApi,
@@ -639,50 +638,7 @@ export function CardTerminalView({
     restartMutation.mutate();
   }
 
-  /**
-   * Uploads an image so the agent can read it, and answers with its path inside the runner — the
-   * only form Claude can open, since uploads land outside the card's worktree.
-   *
-   * `progress` decides whether the WAIT is announced, and that is the whole difference between the
-   * two call sites: the composer already draws a spinner over the thumbnail it just showed you, so
-   * a toast there is a second notification for one event. A drop on the raw terminal has no such
-   * picture, and needs the toast. A failure always speaks.
-   */
-  const uploadFileWith = React.useCallback(
-    async (file: File, progress: boolean): Promise<string | null> => {
-      if (file.size > UPLOAD_MAX_BYTES) {
-        toast.error(translate("cardView.fileTooBig"));
-        return null;
-      }
-      const pending = progress ? toast.loading(translate("cardView.uploadingFile")) : null;
-      try {
-        const { path } = await boardApi.uploadCardFile(cardId, file);
-        return path;
-      } catch (error) {
-        toast.error(
-          error instanceof UploadStalledError
-            ? translate("cardView.uploadStalled")
-            : apiErrorMessage(error, translate("cardView.uploadError")),
-        );
-        return null;
-      } finally {
-        if (pending !== null) toast.dismiss(pending);
-      }
-    },
-    [cardId],
-  );
-
-  /** Dropped on the terminal: the path is typed at the prompt, and the wait gets a toast. */
-  const uploadFile = React.useCallback(
-    (file: File) => uploadFileWith(file, true),
-    [uploadFileWith],
-  );
-
-  /** Pasted into the composer: the thumbnail and its spinner are the whole story already. */
-  const uploadAttachment = React.useCallback(
-    (file: File) => uploadFileWith(file, false),
-    [uploadFileWith],
-  );
+  const { uploadFile, uploadAttachment } = useCardFileUpload(cardId);
 
   /**
    * ENTER in the composer. The message does NOT go down the websocket any more: it is handed to the

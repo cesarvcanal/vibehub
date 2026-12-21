@@ -27,7 +27,7 @@ export function registerDefinitionRequestTools(server: McpServer): void {
     "vibehub_definition_request_create",
     {
       description:
-        "WORK CARDS ONLY. Draft a request to who decides in this project (one person per project, often not the person in this " +
+        "WORK CARDS AND THE PROJECT CENTRAL. Draft a request to who decides in this project (one person per project, often not the person in this " +
         "conversation). BEFORE ASKING: look for the answer in what was already decided (this conversation, earlier answers, the " +
         "project's instructions) and in the code; when it is known, or follows from a decision already taken, decide it yourself, " +
         "say what you decided and why, and go on with no request. WHEN: only a doubt that nobody but who decides can answer — " +
@@ -47,7 +47,7 @@ export function registerDefinitionRequestTools(server: McpServer): void {
         "with each line quoted (`> `), all of it theirs: act on it and do not ask again. Refused when nobody decides " +
         "in this project yet, or when the person of this card is who decides: then ask the person here.",
       inputSchema: {
-        card: z.string().describe("your own card id — the $VIBEHUB_CARD_ID of this conversation; never another card, never the project central"),
+        card: z.string().describe("your own card id — the $VIBEHUB_CARD_ID of this conversation, the central included; never another card"),
         kind: z.enum(DEFINITION_REQUEST_KINDS).describe(
           "definition = an open decision that is theirs to make; validation = a decision already reached in this conversation, proposed for their approval",
         ),

@@ -80,6 +80,18 @@ describe("DefinitionRequestSection", () => {
     expect(within(unreachable).queryByRole("link")).not.toBeInTheDocument();
   });
 
+  it("diz que a pergunta veio da central de quem perguntou, sem link para a conversa dessa pessoa", async () => {
+    serveRequests({
+      canAnswer: true,
+      requests: [request("central", { fromCentral: true, cardReachable: false, cardId: undefined, cardTitle: undefined })],
+    });
+    renderSection();
+
+    const fromCentral = await screen.findByRole("article", { name: "Question central?" });
+    expect(fromCentral).toHaveTextContent("robin asked, from their project central");
+    expect(within(fromCentral).queryByRole("link")).not.toBeInTheDocument();
+  });
+
   it("marca a decisão para validar", async () => {
     serveRequests({ canAnswer: true, requests: [request("r1", { kind: "validation" })] });
     renderSection();

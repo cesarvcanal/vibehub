@@ -1,7 +1,9 @@
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { AwaitingAnswersProject, CentralPanel, CentralPendency, CentralTask, CentralTaskState, ProjectDefinitionRequests, SentDefinitionRequests } from "@/api/types";
+import type {
+  AwaitingAnswersProject, CentralPanel, CentralPendency, CentralTask, CentralTaskState, DefinitionRequest, ProjectDefinitionRequests, SentDefinitionRequests,
+} from "@/api/types";
 import type { BoardCard, BoardProject } from "@/features/board/api";
 import { CentralView } from "@/features/central/components/CentralView.component";
 import { THREE_COLUMNS_QUERY } from "@/features/central/constants/centralQuery.constant";
@@ -17,13 +19,26 @@ vi.mock("@/lib/api", () => ({
   del: vi.fn(),
 }));
 
-const chatCallbacks: { onCentralPanelChanged?: () => void; onStatus?: (connection: string) => void } = {};
+interface ChatCallbacks {
+  onCentralPanelChanged?: () => void;
+  onDefinitionRequestsChanged?: () => void;
+  onStatus?: (connection: string) => void;
+  onUploadImage?: (file: File) => Promise<string | null>;
+}
+
+const chatCallbacks: ChatCallbacks = {};
 
 vi.mock("@/features/board/components/SdkChatView", () => ({
-  SdkChatView: (props: { cardId: string; onCentralPanelChanged?: () => void; onStatus?: (connection: string) => void }) => {
+  SdkChatView: (props: ChatCallbacks & { cardId: string; footer?: React.ReactNode }) => {
     chatCallbacks.onCentralPanelChanged = props.onCentralPanelChanged;
+    chatCallbacks.onDefinitionRequestsChanged = props.onDefinitionRequestsChanged;
     chatCallbacks.onStatus = props.onStatus;
-    return <div role="log" data-card={props.cardId} />;
+    chatCallbacks.onUploadImage = props.onUploadImage;
+    return (
+      <div role="log" data-card={props.cardId}>
+        {props.footer}
+      </div>
+    );
   },
 }));
 
@@ -58,6 +73,7 @@ const NO_SENT_REQUESTS: SentDefinitionRequests = { requests: [] };
 
 function servePanel(
   panel: CentralPanel | Error, definitionRequests: ProjectDefinitionRequests = NO_DEFINITION_REQUESTS, sentRequests: SentDefinitionRequests = NO_SENT_REQUESTS,
+  centralRequests: DefinitionRequest[] = [],
 ): void {
   vi.mocked(get).mockImplementation((url: string) => {
     if (url === "/setup/state") return Promise.resolve(setupState());
@@ -67,6 +83,7 @@ function servePanel(
     if (url === "/cards/central-1/central/panel") return panel instanceof Error ? Promise.reject(panel) : Promise.resolve(panel);
     if (url === "/projects/p1/definition-requests") return Promise.resolve(definitionRequests);
     if (url === SENT_REQUESTS_URL) return Promise.resolve(sentRequests);
+    if (url === "/cards/central-1/definition-requests") return Promise.resolve({ canAnswer: false, requests: centralRequests });
     if (url === "/me/awaiting-answers") return Promise.resolve({ projects: [OTHER_PROJECT_AWAITING] });
     return Promise.reject(new Error(`unexpected GET ${url}`));
   });
@@ -187,6 +204,47 @@ describe("CentralView com a central aberta, em tela larga", () => {
     const readsBefore = vi.mocked(get).mock.calls.filter(([url]) => url === SENT_REQUESTS_URL).length;
     act(() => chatCallbacks.onCentralPanelChanged?.());
     await waitFor(() => expect(vi.mocked(get).mock.calls.filter(([url]) => url === SENT_REQUESTS_URL).length).toBe(readsBefore + 1));
+  });
+
+  it("o rascunho que a central preparou para quem decide aparece junto da conversa e é enviado pela própria central", async () => {
+    servePanel({ pendencies: [], tasks: [] }, NO_DEFINITION_REQUESTS, NO_SENT_REQUESTS, [{
+      id: "r9", projectId: "p1", cardId: "central-1", kind: "definition", question: "Keep a price history table?", options: ["Yes", "No"],
+      blocks: "Price history", blocksWorkNow: false, state: "draft", createdAt: 1,
+    }]);
+    renderWorkspace();
+
+    const conversation = await screen.findByRole("log");
+    const draft = await within(conversation).findByRole("group", { name: "Keep a price history table?" });
+    await userEvent.click(within(draft).getByRole("button", { name: "Send to who decides" }));
+
+    expect(answerCalls()).toEqual([["/cards/central-1/definition-requests/r9/send"]]);
+  });
+
+  it("o aviso de pedido mudado que chega pela conversa da central relê os pedidos dela e o painel", async () => {
+    servePanel({ pendencies: [], tasks: [] });
+    renderWorkspace();
+    await screen.findByRole("log");
+    const reads = (url: string): number => vi.mocked(get).mock.calls.filter(([calledUrl]) => calledUrl === url).length;
+    await waitFor(() => expect(reads("/cards/central-1/definition-requests")).toBe(1));
+    const sentBefore = reads(SENT_REQUESTS_URL);
+
+    act(() => chatCallbacks.onDefinitionRequestsChanged?.());
+
+    await waitFor(() => expect(reads("/cards/central-1/definition-requests")).toBe(2));
+    await waitFor(() => expect(reads(SENT_REQUESTS_URL)).toBe(sentBefore + 1));
+  });
+
+  it("a imagem colada na conversa da central sobe para a central, e o caminho vai na mensagem", async () => {
+    servePanel({ pendencies: [], tasks: [] });
+    serveAnswer(() => Promise.resolve({ path: "/work/.uploads/central-1/1-print.png" }));
+    renderWorkspace();
+    await screen.findByRole("log");
+
+    const print = new File(["png"], "print.png", { type: "image/png" });
+    const path = await chatCallbacks.onUploadImage?.(print);
+
+    expect(path).toBe("/work/.uploads/central-1/1-print.png");
+    expect(answerCalls().map(([url, body]) => [url, body])).toEqual([["/cards/central-1/upload", print]]);
   });
 
   it("clicar na pendência recolhida expande as opções dela", async () => {

@@ -53,6 +53,7 @@ export interface DefinitionRequestView extends DefinitionRequest {
   requestedBy?: PersonName;
   answeredBy?: PersonName;
   cardTitle?: string;
+  fromCentral?: true;
 }
 
 export interface DeciderRequestView extends Omit<DefinitionRequestView, "deliveryError" | "cardId"> {

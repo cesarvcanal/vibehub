@@ -117,6 +117,16 @@ describe("SentDefinitionRequestSection", () => {
     expect(within(gone).getByText("The conversation was deleted: the answer stays only here")).toBeInTheDocument();
   });
 
+  it("o pedido feito pela própria central diz que saiu desta central, sem link e sem dizer que a conversa sumiu", async () => {
+    serveSentRequests([answeredRequest("central", { fromCentral: true, cardReachable: false, cardId: undefined, cardTitle: undefined })]);
+    renderSection();
+
+    const fromCentral = await screen.findByRole("article", { name: "Question central?" });
+    expect(within(fromCentral).getByText("From this central")).toBeInTheDocument();
+    expect(within(fromCentral).queryByRole("link")).not.toBeInTheDocument();
+    expect(within(fromCentral).queryByText("From a conversation you no longer have access to")).not.toBeInTheDocument();
+  });
+
   it("não ocupa o painel de quem nunca enviou pedido", async () => {
     serveSentRequests([]);
     renderSection();

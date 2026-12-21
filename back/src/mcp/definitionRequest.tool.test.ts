@@ -138,15 +138,12 @@ describe("vibehub_definition_request_create", () => {
     expect(refused.error).toMatch(/is who decides in this project: ask them in this conversation/);
   });
 
-  it("nunca aceita o id de uma central, nem o de um card que não existe", async () => {
+  it("recusa o id de um card que não existe", async () => {
     const world = await createDefinitionWorld();
 
-    const onCentral = await callDraftTool(world, { card: world.centralId });
     const onNothing = await callDraftTool(world, { card: "no-such-card" });
 
-    expect(onCentral.error).toMatch(/the project central asks its own person/);
     expect(onNothing.error).toBe("card not found");
-    expect(await world.requestsOfCard(world.alex.cookie, world.centralId)).toEqual([]);
   });
 
   it("a mesma pergunta pedida de novo devolve o rascunho que já existe, sem duplicar", async () => {
