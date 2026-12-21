@@ -87,6 +87,7 @@ export function expiredDoneCards(
   const now = opts.now ?? Date.now();
   const cutoff = now - retentionDays * DAY_MS;
   return cards
+    .filter((card) => !registry.cardRegistry.isCentralCard(card))
     .filter((card) => card.column === "done" && lastActivityAt(card) <= cutoff)
     .sort((a, b) => lastActivityAt(a) - lastActivityAt(b));
 }

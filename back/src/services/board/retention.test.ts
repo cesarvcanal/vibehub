@@ -88,6 +88,13 @@ describe("expiredDoneCards (pure) — what the sweep is allowed to delete", () =
     expect(run([at, almost]).map((c) => c.id)).toEqual(["at"]);
   });
 
+  it("NEVER expires the project central, even in done and silent for longer than the retention", () => {
+    const longSilence = { doneAt: NOW - 181 * DAY, updatedAt: NOW - 181 * DAY };
+    const central = card({ id: "central", central: true, ...longSilence });
+    const workCard = card({ id: "work", ...longSilence });
+    expect(run([central, workCard]).map((expired) => expired.id)).toEqual(["work"]);
+  });
+
   it("NEVER touches another column, however old the card is", () => {
     const cards = (["backlog", "waiting", "working", "paused"] as const).map((column, i) =>
       card({ id: `c${i}`, column, doneAt: undefined, updatedAt: NOW - 900 * DAY }),

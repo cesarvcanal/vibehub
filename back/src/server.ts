@@ -18,6 +18,7 @@ import { platformFailureRoutes } from "./routes/platformFailures.js";
 import { githubRoutes } from "./routes/github.js";
 import { runnerRoutes } from "./routes/runner.js";
 import { boardRoutes } from "./routes/board.js";
+import { centralRoutes } from "./routes/central.route.js";
 import { sessionRoutes } from "./routes/session.js";
 import { agentRoutes } from "./routes/agent.js";
 import { mcpRoutes } from "./routes/mcp.js";
@@ -74,6 +75,7 @@ export async function buildServer() {
   await app.register(githubRoutes);
   await app.register(runnerRoutes);
   await app.register(boardRoutes);
+  await app.register(centralRoutes);
   await app.register(reviewRoutes);
   await app.register(prAnalysisRoutes);
   await app.register(sessionRoutes);

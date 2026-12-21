@@ -28,7 +28,7 @@ import {
 } from "../services/review/analysisModel.js";
 import { workStepStore } from "../services/review/workStep.store.js";
 import { workStepRead } from "../services/review/workStepRead.service.js";
-import { sendError, type ErrorStatusRule } from "./httpError.js";
+import { CENTRAL_REFUSED, sendError, type ErrorStatusRule } from "./httpError.js";
 
 /**
  * PR REVIEW — the orchestrator's HTTP surface and the ONLY merge path of a reviewed PR.
@@ -298,7 +298,7 @@ export async function reviewRoutes(app: FastifyInstance): Promise<void> {
       } catch (err) {
         // The refusal codes of startReviewChecked/startReview (revisor_igual_autor, sem_pr…) are the
         // requester's fault and fall through to the 400.
-        return await sendError(reply, err, { rules: [REVIEW_NOT_FOUND] });
+        return await sendError(reply, err, { rules: [REVIEW_NOT_FOUND, CENTRAL_REFUSED] });
       }
     },
   );

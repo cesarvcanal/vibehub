@@ -38,16 +38,17 @@ describe("ProjectSidebar — a estrutura do menu lateral", () => {
     localStorage.clear();
   });
 
-  it("empilha a marca, o seletor de projeto, a lista de conversas e a conta, nessa ordem", async () => {
+  it("empilha a marca, o seletor de projeto, a central, a lista de conversas e a conta, nessa ordem", async () => {
     renderProjectSidebarWithMockedApi([]);
     const navigation = screen.getByRole("navigation", { name: "Projects" });
-    const [brandRow, switcherRow, conversations, accountRow] = Array.from(navigation.children) as HTMLElement[];
+    const [brandRow, switcherRow, centralRow, conversations, accountRow] = Array.from(navigation.children) as HTMLElement[];
     expect(brandRow).toHaveTextContent("vibehub");
     expect(switcherRow).toContainElement(findSwitcher());
+    expect(centralRow).toContainElement(screen.getByRole("link", { name: "Project central" }));
     expect(conversations).toContainElement(screen.getByRole("searchbox", { name: "Search conversations" }));
     expect(accountRow).toContainElement(screen.getByRole("button", { name: "Preferences" }));
     expect(accountRow).toContainElement(await screen.findByRole("button", { name: /sam/ }));
-    expect(navigation.children).toHaveLength(4);
+    expect(navigation.children).toHaveLength(5);
   });
 
   it("é uma coluna fixa da altura da tela, para a conta nunca rolar para fora", () => {
@@ -257,5 +258,39 @@ describe("ProjectSidebar — alvos de toque do seletor de projeto", () => {
     renderProjectSidebarWithMockedApi([]);
     const switcher = await screen.findByRole("button", { name: "Switch project" });
     expect(switcher.className).toContain("min-h-11");
+  });
+});
+
+describe("ProjectSidebar — o item fixo da central do projeto", () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    localStorage.clear();
+  });
+
+  it("fica entre o seletor de projeto e a lista de conversas, fora da lista", () => {
+    renderProjectSidebarWithMockedApi([]);
+    const navigation = screen.getByRole("navigation", { name: "Projects" });
+    const [, switcherRow, centralRow, conversations] = Array.from(navigation.children) as HTMLElement[];
+    const centralEntry = screen.getByRole("link", { name: "Project central" });
+    expect(switcherRow).toContainElement(findSwitcher());
+    expect(centralRow).toContainElement(centralEntry);
+    expect(conversations).toContainElement(screen.getByRole("searchbox", { name: "Search conversations" }));
+    expect(conversations).not.toContainElement(centralEntry);
+  });
+
+  it.each(["owner", "member"] as const)("aparece para %s e o clique abre a central do projeto escolhido", async (role) => {
+    const { props } = renderProjectSidebarWithMockedApi([], { role });
+    await userEvent.click(screen.getByRole("link", { name: "Project central" }));
+    expect(props.onOpenCentral).toHaveBeenCalledWith(SIDEBAR_PROJECT.id);
+  });
+
+  it("marca o item como a página atual quando a central está aberta", () => {
+    renderProjectSidebarWithMockedApi([], { props: { centralOpen: true } });
+    expect(screen.getByRole("link", { name: "Project central" })).toHaveAttribute("aria-current", "page");
+  });
+
+  it("sem projeto escolhido não há central para abrir", () => {
+    renderProjectSidebarWithMockedApi([], { selectedProjectId: null });
+    expect(screen.queryByRole("link", { name: "Project central" })).not.toBeInTheDocument();
   });
 });

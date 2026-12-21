@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { hostExecutor, shQuote, assertSafeRemotePath } from "../../runtime/host.js";
 import { config, dataPath } from "../../config/env.js";
 import { JsonStore } from "../../store/jsonStore.js";
@@ -233,6 +236,8 @@ export function baseBranchNotice(base: string): string {
   ].join("\n");
 }
 
+const COORDINATOR_PERSONA_FILE = join(dirname(fileURLToPath(import.meta.url)), "personas", "coordinator.md");
+
 export const brainService = {
   dependenciesRemovedNotice(): string {
     return [
@@ -247,15 +252,22 @@ export const brainService = {
     ].join("\n");
   },
 
+  coordinatorPersona(): string {
+    return readFileSync(COORDINATOR_PERSONA_FILE, "utf8").trim();
+  },
+
+  roleNotices(card: Pick<Card, "base" | "locked" | "pushBranch" | "reviewOf" | "central">): string[] {
+    if (cardRegistry.isCentralCard(card)) return [brainService.coordinatorPersona()];
+    if (cardRegistry.isAnalysisOrReviewerCard(card)) return [];
+    return [card.locked === true ? lockedCardNotice(card.base) : baseBranchNotice(card.base)];
+  },
+
   brainTextForCard(
-    text: string, card: Pick<Card, "base" | "locked" | "pushBranch" | "reviewOf" | "idleCleanup">,
+    text: string, card: Pick<Card, "base" | "locked" | "pushBranch" | "reviewOf" | "idleCleanup" | "central">,
   ): string {
     const mayLackDependencies = card.idleCleanup === "dependencies_removed" || card.idleCleanup === "running";
     const cleanupNotices = mayLackDependencies ? [brainService.dependenciesRemovedNotice()] : [];
-    const branchNotices = cardRegistry.isAnalysisOrReviewerCard(card)
-      ? []
-      : [card.locked === true ? lockedCardNotice(card.base) : baseBranchNotice(card.base)];
-    const notices = [...cleanupNotices, ...branchNotices];
+    const notices = [...cleanupNotices, ...brainService.roleNotices(card)];
     if (notices.length === 0) return text;
     return [...notices, ...(text.trim() ? [text] : [])].join("\n\n");
   },

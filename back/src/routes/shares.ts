@@ -1,6 +1,8 @@
-import type { FastifyInstance } from "fastify";
-import { requireOwner } from "../auth/session.js";
-import { requireCardOwner } from "../auth/access.js";
+import type { FastifyInstance, FastifyRequest } from "fastify";
+import { requireOwner, sessionUserId } from "../auth/session.js";
+import { isCentralOutOfReach, requireCardOwner } from "../auth/access.js";
+import { centralService } from "../services/central/central.service.js";
+import type { PurgeReport } from "../services/board/purge.js";
 import { endCardSockets } from "../auth/sessionSockets.js";
 import { findUser, listUsers } from "../auth/users.js";
 import * as registry from "../services/board/registry.js";
@@ -27,6 +29,12 @@ async function withUsernames(shares: registry.Share[]): Promise<
     ...s,
     username: users.find((u) => u.id === s.userId)?.username ?? "(removed)",
   }));
+}
+
+async function purgeCentralsOutOfReachOf(userId: string, req: FastifyRequest): Promise<PurgeReport[]> {
+  return await centralService.purgeCentralsOutOfReach(
+    await registry.cardRegistry.listCentralsOf(userId), isCentralOutOfReach, (await sessionUserId(req)) ?? undefined,
+  );
 }
 
 export async function sharesRoutes(app: FastifyInstance): Promise<void> {
@@ -57,11 +65,12 @@ export async function sharesRoutes(app: FastifyInstance): Promise<void> {
           });
           const lostWork = previousLevel === "work" && share.level === "view";
           if (kind === "card" && lostWork) endCardSockets(userId, req.params.id);
+          const purgedCentrals = kind === "project" ? await purgeCentralsOutOfReachOf(userId, req) : [];
           logger.info(
             { audit: true, action: "share.add", kind, target: req.params.id, user: user.username, level: share.level },
             "shared",
           );
-          return await reply.send({ share: (await withUsernames([share]))[0] });
+          return await reply.send({ share: (await withUsernames([share]))[0], ...centralService.purgedCentralsField(purgedCentrals) });
         } catch (err) {
           return await sendError(reply, err);
         }
@@ -73,11 +82,12 @@ export async function sharesRoutes(app: FastifyInstance): Promise<void> {
       async (req, reply) => {
         const removed = await registry.unshare(kind, req.params.id, req.params.userId);
         if (kind === "card" && removed) endCardSockets(req.params.userId, req.params.id);
+        const purgedCentrals = kind === "project" ? await purgeCentralsOutOfReachOf(req.params.userId, req) : [];
         if (removed) {
           logger.info({ audit: true, action: "share.remove", kind, target: req.params.id, user: req.params.userId },
             "unshared");
         }
-        return await reply.send({ ok: true, removed });
+        return await reply.send({ ok: true, removed, ...centralService.purgedCentralsField(purgedCentrals) });
       },
     );
   }
