@@ -66,6 +66,17 @@ describe("MCP server instructions (the maestro persona)", () => {
     expect(cardToolDescription("vibehub_report_platform_failure")).toMatch(/ended cleanly[^.]*errors of the project's own code/);
   });
 
+  it("ensina todo agente de card a levar a quem decide no projeto a decisão que não é da pessoa da conversa", () => {
+    const description = cardToolDescription("vibehub_definition_request_create");
+    expect(INSTRUCTIONS).toMatch(/who decides in this project[^.]*even one you two settled here[^.]*`vibehub_definition_request_create`/);
+    expect(description).toMatch(/product, a business rule, priority, scope, cost, or anything that cannot be undone/);
+    expect(description).toMatch(/keep working on what does not depend on the answer/);
+    expect(description).toMatch(/kind `validation`[^.]*before implementing what depends on it/);
+    expect(description).toMatch(/technical doubt[^.]*is NOT a definition request/);
+    expect(description).toMatch(/does NOT send[^.]*the person here sends or discards/);
+    expect(description).toMatch(/act on it and do not ask again/);
+  });
+
   it("ensina o agente a diagnosticar a demora de uma ordem numa leitura só, sem matar nada sem OK", () => {
     expect(INSTRUCTIONS).toContain("An order taking too long: `vibehub_diagnose_slowness`");
     expect(cardToolDescription("vibehub_diagnose_slowness")).toMatch(/NEVER kill anything without the user's OK/);

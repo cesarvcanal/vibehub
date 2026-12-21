@@ -29,13 +29,18 @@ export function registerDefinitionRequestTools(server: McpServer): void {
     "vibehub_definition_request_create",
     {
       description:
-        "WORK CARDS ONLY. Draft a request to who decides in this project, for a decision that is not yours nor the person's in this " +
-        "conversation: product, business rule, priority, scope, cost, or anything that cannot be undone. It does NOT send: the " +
-        "draft appears in this conversation and the person here sends or discards it. Once sent, the answer comes back to this " +
-        "conversation as a message starting with `[answer of ... to the definition request \"<question>\"]`. Use kind " +
-        "`validation` when you and the person already reached such a decision here: it goes for validation instead of being " +
-        "treated as settled. A technical doubt the person or the code can settle is not a definition request. One decision per " +
-        "request, worded for someone who sees screens and outcomes, not code.",
+        "WORK CARDS ONLY. Draft a request to who decides in this project (one person per project, often not the person in this " +
+        "conversation). WHEN: a doubt whose answer is theirs to give — product, a business rule, priority, scope, cost, or anything " +
+        "that cannot be undone. Say in one sentence that it depends on who decides in this project, call this with kind " +
+        "`definition`, and keep working on what does not depend on the answer. ALSO WHEN you and the person here reach a decision " +
+        "of that nature in this conversation: it is a proposal, not a definition — call this with kind `validation`, the decision " +
+        "reached as the first option and the alternative after it, before implementing what depends on it. NOT WHEN: a technical " +
+        "doubt the person here or the code can settle is NOT a definition request — look it up, or ask here. It does NOT send: the " +
+        "draft appears in this conversation and the person here sends or discards it. HOW TO ASK: one decision per request; the " +
+        "words of who decides (screens, buttons, what happens to the work), never a function, file or field name; options that " +
+        "exclude each other, the recommended one first. THE ANSWER arrives in this conversation as a message starting with " +
+        "`[answer of ... to the definition request \"<question>\"]`: act on it and do not ask again. Refused when nobody decides " +
+        "in this project yet, or when the person of this card is who decides: then ask the person here.",
       inputSchema: {
         card: z.string().describe("your own card id — the $VIBEHUB_CARD_ID of this conversation; never another card, never the project central"),
         kind: z.enum(DEFINITION_REQUEST_KINDS).describe(
