@@ -1,3 +1,5 @@
+import { createServer } from "node:http";
+import { PassThrough } from "node:stream";
 import { describe, it, expect, vi } from "vitest";
 import { bootBoardServer, type BoardServer } from "../testkit/boardServer.fixture.js";
 
@@ -126,5 +128,82 @@ describe("a central de quem deixou de existir ou de alcançar o projeto", () => 
 
     expect(demoted.statusCode).toBe(200);
     expect(await world.existingCentralIds()).toEqual([world.alexShopCentralId, world.blakeShopCentralId].sort());
+  });
+
+  it("ao remover o usuário, as conexões abertas dele caem e a identidade git some antes de o runner começar a apagar a central", async () => {
+    const world = await createWorldWithCentrals();
+    const { trackSessionSockets } = await import("../auth/sessionSockets.js");
+    const userGit = await import("../auth/userGit.js");
+    await userGit.setUserGit(world.alex.id, { gitName: "Alex", gitEmail: "alex@example.com" });
+    const upgradeSource = createServer();
+    trackSessionSockets(upgradeSource);
+    const openTerminalSocket = new PassThrough();
+    upgradeSource.emit("upgrade", { headers: { cookie: world.alex.cookie } }, openTerminalSocket, Buffer.alloc(0));
+    const whenRunnerStartedPurging: { socketClosed?: boolean; gitIdentity?: Promise<unknown> } = {};
+    world.server.runnerScripts.push = (script: string) => {
+      if (whenRunnerStartedPurging.gitIdentity === undefined && script.includes(world.alexShopCentral.tmuxSession)) {
+        whenRunnerStartedPurging.socketClosed = openTerminalSocket.destroyed;
+        whenRunnerStartedPurging.gitIdentity = userGit.getUserGit(world.alex.id);
+      }
+      return 0;
+    };
+
+    const removed = await world.server.app.inject({
+      method: "DELETE", url: `/api/users/${world.alex.id}`, headers: { cookie: world.server.ownerCookie },
+    });
+
+    expect(removed.statusCode).toBe(200);
+    expect(whenRunnerStartedPurging.socketClosed).toBe(true);
+    expect(await whenRunnerStartedPurging.gitIdentity).toBeNull();
+  });
+
+  it("a central que a pessoa voltou a alcançar entre a decisão de apagar e a purga não é apagada", async () => {
+    const world = await createWorldWithCentrals();
+    const { isCentralOutOfReach } = await import("../auth/access.js");
+    const { centralService } = await import("../services/central/central.service.js");
+    await world.registry.unshare("project", world.shopProjectId, world.alex.id);
+    const centralsWhenTheShareWasGone = await world.registry.cardRegistry.listCentralsOf(world.alex.id);
+    await world.server.shareProject(world.shopProjectId, world.alex.id, "work");
+
+    const purged = await centralService.purgeCentralsOutOfReach(centralsWhenTheShareWasGone, isCentralOutOfReach);
+
+    expect(purged).toEqual([]);
+    expect(await world.existingCentralIds()).toEqual([world.alexShopCentralId, world.alexBlogCentralId, world.blakeShopCentralId].sort());
+  });
+
+  it("purga que o runner não completou aparece na resposta, com a etapa que ficou por fazer", async () => {
+    const world = await createWorldWithCentrals();
+    world.server.runnerScripts.push = () => {
+      throw new Error("runner down");
+    };
+
+    const unshared = await removeProjectShare(world, world.shopProjectId, world.alex.id);
+
+    expect(unshared.statusCode).toBe(200);
+    const [purgedCentral] = unshared.json().purgedCentrals;
+    expect(purgedCentral.cardId).toBe(world.alexShopCentralId);
+    expect(purgedCentral.incomplete).toContain("runner");
+    expect(unshared.json().purgedCentrals).toHaveLength(1);
+    expect(await world.existingCentralIds()).toEqual([world.alexBlogCentralId, world.blakeShopCentralId].sort());
+  });
+
+  it.each([
+    ["tirar de novo o compartilhamento", (world: World) => removeProjectShare(world, world.shopProjectId, world.alex.id)],
+    ["rebaixar de novo para membro", (world: World) => world.server.app.inject({
+      method: "PATCH", url: `/api/users/${world.alex.id}`, headers: { cookie: world.server.ownerCookie }, payload: { role: "member" },
+    })],
+  ])("a central que não saiu do board na primeira tentativa aparece na resposta e sai ao %s", async (_retry, retry) => {
+    const world = await createWorldWithCentrals();
+    vi.spyOn(world.registry, "removeCard").mockRejectedValueOnce(new Error("disk refused the write"));
+
+    const unshared = await removeProjectShare(world, world.shopProjectId, world.alex.id);
+
+    expect(unshared.json().purgedCentrals).toMatchObject([{ cardId: world.alexShopCentralId, incomplete: expect.arrayContaining(["board"]) }]);
+    expect(await world.existingCentralIds()).toContain(world.alexShopCentralId);
+
+    const retried = await retry(world);
+
+    expect(retried.json().purgedCentrals).toMatchObject([{ cardId: world.alexShopCentralId, incomplete: [] }]);
+    expect(await world.existingCentralIds()).toEqual([world.alexBlogCentralId, world.blakeShopCentralId].sort());
   });
 });

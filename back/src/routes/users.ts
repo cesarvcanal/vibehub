@@ -6,7 +6,7 @@ import { endRevokedSessionSockets } from "../auth/sessionSockets.js";
 import {
   getUserGit, setUserGit, removeUserGit, assertGitName, assertGitEmail, type UserGitIdentity,
 } from "../auth/userGit.js";
-import { centralsOutOfReach } from "../auth/access.js";
+import { isCentralOutOfReach } from "../auth/access.js";
 import { cardRegistry, listGithubConnections, listAccounts, removeSharesForUser } from "../services/board/registry.js";
 import { centralService } from "../services/central/central.service.js";
 import { DEFAULT_ACCOUNT_SLUG } from "../services/accounts/profiles.js";
@@ -148,7 +148,9 @@ export async function usersRoutes(app: FastifyInstance): Promise<void> {
         const git = await applyGitPatch(req.params.id, body, body.claudeAccountSlug);
         const user = await findUser(req.params.id);
         if (!user) return await reply.code(404).send({ error: "user not found" });
-        if (nextRole === "member") await centralService.purgeCentrals(await centralsOutOfReach(user), me ?? undefined);
+        const purgedCentrals = nextRole === "member"
+          ? await centralService.purgeCentralsOutOfReach(await cardRegistry.listCentralsOf(user.id), isCentralOutOfReach, me ?? undefined)
+          : [];
         logger.info(
           {
             audit: true, action: "user.update", user: user.username, role: user.role,
@@ -156,7 +158,9 @@ export async function usersRoutes(app: FastifyInstance): Promise<void> {
           },
           "user updated",
         );
-        return await reply.send({ user, git: git.identity ? publicGit(git.identity) : undefined });
+        return await reply.send({
+          user, git: git.identity ? publicGit(git.identity) : undefined, ...centralService.purgedCentralsField(purgedCentrals),
+        });
       } catch (err) {
         return await sendError(reply, err);
       }
@@ -201,15 +205,17 @@ export async function usersRoutes(app: FastifyInstance): Promise<void> {
       // Their shares go with them: a share pointing at a user that no longer exists is access
       // nobody can see and nobody can revoke, and a recycled id would inherit it.
       await removeSharesForUser(removed.id);
-      await centralService.purgeCentrals(await cardRegistry.listCentralsOf(removed.id), me ?? undefined);
       // And their git identity: a record keyed by an id nobody holds is dead weight, and a recycled
       // id would inherit somebody else's GitHub connection.
       await removeUserGit(removed.id);
       if (me === removed.id) clearSessionCookie(reply);
       // A removed account's sockets outlive the cookie check they passed at the handshake: end them.
       await endRevokedSessionSockets(removed.id);
+      const purgedCentrals = await centralService.purgeCentralsOutOfReach(
+        await cardRegistry.listCentralsOf(removed.id), isCentralOutOfReach, me ?? undefined,
+      );
       logger.info({ audit: true, action: "user.remove", user: removed.username }, "user removed");
-      return await reply.send({ ok: true, user: removed });
+      return await reply.send({ ok: true, user: removed, ...centralService.purgedCentralsField(purgedCentrals) });
     } catch (err) {
       return await sendError(reply, err);
     }

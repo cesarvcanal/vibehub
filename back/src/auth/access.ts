@@ -1,7 +1,7 @@
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { currentUser, stampSessionUser } from "./session.js";
 import { trackCardSocket } from "./sessionSockets.js";
-import type { PublicUser } from "./users.js";
+import { findUser, type PublicUser } from "./users.js";
 import * as registry from "../services/board/registry.js";
 import type { Card, Project, Share, ShareLevel } from "../services/board/registry.js";
 
@@ -39,9 +39,9 @@ function centralLevel(user: PublicUser, central: Card, shares: Share[]): ShareLe
   return worksOnProject ? "work" : null;
 }
 
-export async function centralsOutOfReach(person: PublicUser): Promise<Card[]> {
-  const [ownCentrals, shares] = await Promise.all([registry.cardRegistry.listCentralsOf(person.id), registry.sharesForUser(person.id)]);
-  return ownCentrals.filter((central) => centralLevel(person, central, shares) === null);
+export async function isCentralOutOfReach(central: Card): Promise<boolean> {
+  const person = central.ownerUserId ? await findUser(central.ownerUserId) : null;
+  return person === null || centralLevel(person, central, await registry.sharesForUser(person.id)) === null;
 }
 
 export async function canAccessProject(user: PublicUser | null, projectId: string): Promise<boolean> {
