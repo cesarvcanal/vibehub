@@ -1125,7 +1125,8 @@ export function registerMaestroTools(server: McpServer, actor: string): void {
       try {
         const person = await personBehind(input.from);
         const cards = await listAllCards();
-        const visibleCardIds = new Set((await visibleCards(person, cards)).map((card) => card.id));
+        const namedCards = (await visibleCards(person, cards)).filter((card) => !cardRegistry.isCentralCard(card));
+        const visibleCardIds = new Set(namedCards.map((card) => card.id));
         const snapshot = await readRunnerSnapshot();
         return ok(diagnoseSlowness(snapshot, cards, visibleCardIds, person.role === "owner"));
       } catch (e) {

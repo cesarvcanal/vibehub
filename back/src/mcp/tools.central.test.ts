@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { connectMcpClient } from "../testkit/mcpClient.js";
 import { mockHostExecutor } from "../testkit/fakeHost.js";
+import { runnerCapture } from "../testkit/runnerCapture.js";
 
 vi.setConfig({ testTimeout: 30_000 });
 
@@ -15,9 +16,10 @@ async function createBoardWithCentral() {
   env.config.dataDir = dataDir;
   env.config.runner.container = "vibehub-runner";
   const runnerScripts: string[] = [];
+  const runner = { stdout: "" };
   mockHostExecutor(async (script) => {
     runnerScripts.push(script);
-    return { stdout: "", stderr: "" };
+    return { stdout: runner.stdout, stderr: "" };
   });
   const registry = await import("../services/board/registry.js");
   const users = await import("../auth/users.js");
@@ -27,7 +29,7 @@ async function createBoardWithCentral() {
   const { card: central } = await registry.cardRegistry.ensureCentralCard({ projectId: project.id, userId: person.id });
   const workCard = await registry.createCard({ projectId: project.id, title: "work" }, {}, { ownerUserId: person.id, actorUserId: person.id });
   const { call } = await connectMcpClient(createMcpServer("card"));
-  return { registry, person, project, central, workCard, call, runnerScripts };
+  return { registry, person, project, central, workCard, call, runnerScripts, runner };
 }
 
 describe("a central do projeto diante das ferramentas que um card usa sobre outro", () => {
@@ -73,6 +75,40 @@ describe("a central do projeto diante das ferramentas que um card usa sobre outr
     expect(outcomes.find((outcome) => outcome.cardId === board.workCard.id)).toMatchObject({ ok: true });
     expect((await board.registry.getCard(board.central.id))?.column).toBe(columnOfCentralBefore);
     expect((await board.registry.getCard(board.workCard.id))?.column).toBe(column);
+  });
+
+  it("vibehub_diagnose_slowness soma os processos da central sem dizer qual card é, mesmo para a própria pessoa", async () => {
+    const board = await createBoardWithCentral();
+    board.runner.stdout = runnerCapture({
+      processes: [
+        { pid: 301, comm: "node (central)", ticksBefore: 0, ticksAfter: 300, startTicks: 99_000, rssPages: 256_000, cardId: board.central.id, args: "node driver" },
+        { pid: 302, comm: "node (work)", ticksBefore: 0, ticksAfter: 100, startTicks: 99_000, rssPages: 25_600, cardId: board.workCard.id, args: "npx vitest run" },
+      ],
+    });
+
+    const answer = await board.call("vibehub_diagnose_slowness", { from: board.workCard.id });
+
+    expect((answer.cards as Array<{ id: string }>).map((card) => card.id)).toEqual([board.workCard.id]);
+    expect(answer.others).toMatchObject({ processCount: 1 });
+    expect(JSON.stringify(answer)).not.toContain(board.central.id);
+    expect(JSON.stringify(answer)).not.toContain(board.central.worktreeSlug);
+  });
+
+  it("nenhuma ferramenta de leitura que um card chama devolve o id, a pasta ou a sessão da central", async () => {
+    const board = await createBoardWithCentral();
+    const answers = [
+      await board.call("vibehub_list_terminals", {}),
+      await board.call("vibehub_list_terminals", { project: board.project.id }),
+      await board.call("vibehub_list_projects", { from: board.workCard.id }),
+      await board.call("vibehub_credential_list", { card: board.workCard.id }),
+      await board.call("vibehub_review_findings", { card: board.workCard.id }),
+    ];
+
+    const everythingACardCanRead = JSON.stringify(answers);
+    expect(everythingACardCanRead).toContain(board.workCard.id);
+    for (const centralMark of [board.central.id, board.central.worktreeSlug, board.central.tmuxSession]) {
+      expect(everythingACardCanRead).not.toContain(centralMark);
+    }
   });
 
   it("vibehub_deliver recusa entregar a central, antes de qualquer comando no runner", async () => {
