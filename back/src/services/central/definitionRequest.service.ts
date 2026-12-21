@@ -135,9 +135,11 @@ export const definitionRequestService = {
     if (project?.deciderUserId !== undefined) await definitionRequestService.notifyPanelOf(projectId, project.deciderUserId);
   },
 
-  async notifyRequestChanged(request: Pick<DefinitionRequest, "cardId" | "projectId" | "state">): Promise<void> {
+  async notifyRequestChanged(request: Pick<DefinitionRequest, "cardId" | "projectId" | "state" | "sentByUserId">): Promise<void> {
     sdkManager.notifyCardSockets(request.cardId, DEFINITION_REQUESTS_CHANGED_FRAME);
-    if (request.state !== "draft") await definitionRequestService.notifyDeciderPanel(request.projectId);
+    if (request.state === "draft") return;
+    await definitionRequestService.notifyDeciderPanel(request.projectId);
+    if (request.sentByUserId !== undefined) await definitionRequestService.notifyPanelOf(request.projectId, request.sentByUserId);
   },
 
   async describeRequests(requests: readonly DefinitionRequest[]): Promise<DefinitionRequestView[]> {
@@ -198,10 +200,8 @@ export const definitionRequestService = {
 
   async listRequestsOfCard(cardId: string): Promise<DefinitionRequestView[]> {
     const doc = await store.load();
-    const shownOnCard = doc.requests.filter(
-      (request) => request.cardId === cardId && (definitionRequestService.isOpen(request) || definitionRequestService.isAwaitingDelivery(request)),
-    );
-    return await definitionRequestService.describeRequests(shownOnCard.map(definitionRequestService.toRequest));
+    const requestsOfCard = doc.requests.filter((request) => request.cardId === cardId);
+    return await definitionRequestService.describeRequests(requestsOfCard.map(definitionRequestService.toRequest));
   },
 
   async listCardIdsWithDraft(): Promise<string[]> {
@@ -240,6 +240,14 @@ export const definitionRequestService = {
     const doc = await store.load();
     const seenByDecider = doc.requests.filter((request) => request.projectId === projectId && request.state !== "draft");
     return await definitionRequestService.describeRequests(seenByDecider.map(definitionRequestService.toRequest));
+  },
+
+  async listRequestsSentBy(projectId: string, senderUserId: string): Promise<DefinitionRequestView[]> {
+    const doc = await store.load();
+    const sentBySender = doc.requests.filter(
+      (request) => request.projectId === projectId && request.state !== "draft" && request.sentByUserId === senderUserId,
+    );
+    return await definitionRequestService.describeRequests(sentBySender.map(definitionRequestService.toRequest));
   },
 
   toDeciderView(
