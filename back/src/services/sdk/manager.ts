@@ -32,6 +32,7 @@ import type { MessageOrigin } from "../chat/provenance.js";
 import { observeDriverEvent } from "../events/cardEvents.js";
 import { noteDriverGone, noteTurnEvent, noteTurnSent, noteUserStop } from "../platformFailures/turnLatency.js";
 import { logger } from "../../utils/logger.js";
+import { workStepTrackerService } from "../review/workStepTracker.service.js";
 
 /**
  * SDK DRIVER MANAGER — ONE driver process per card, owned by the BACKEND, not by a websocket.
@@ -406,6 +407,18 @@ export function hasDriverSession(cardId: string): boolean {
 }
 
 export const sdkManager = {
+  markCardsViewed(cardIds: string[]): void {
+    const viewedAt = Date.now();
+    for (const cardId of cardIds) {
+      const session = liveDriverSession(cardId);
+      if (session) session.fleetViewedAt = viewedAt;
+    }
+  },
+
+  readRunningCommandAgent(cardId: string): RunningCommandAgentEvent | undefined {
+    return liveDriverSession(cardId)?.runningCommandAgent;
+  },
+
   restoreAccountLogin(cardId: string): boolean {
     const session = liveDriverSession(cardId);
     if (session?.turnAccessLoss === "login_failed") session.turnAccessLoss = null;
@@ -826,6 +839,10 @@ function applyDriverEvent(session: DriverSession, event: DriverEvent): void {
       session.commandAgentWatch?.stop();
     }
   }
+  const observedAt = Date.now();
+  void workStepTrackerService.observeEvent(session.cardId, event, observedAt).catch((err: unknown) => {
+    logger.warn({ card: session.label, detail: (err as Error).message }, "could not record the review work step");
+  });
   if (event.type === "background_tasks") {
     // Normalised HERE, on the side that talks to the browser (like the catalog): what goes out is only what the
     // screen draws, and a crooked item from the driver does not knock down anybody's tab.
@@ -1083,7 +1100,7 @@ function applyDriverEvent(session: DriverSession, event: DriverEvent): void {
   // History + mirror dedupe are MANAGER duties, not socket duties: they must keep happening while
   // no page is open — that is the whole point of the detach.
   noteDriverEventFor(session.cardId, event);
-  if (replayableHistoryEvent(event)) void appendHistory(session.cardId, { ...event, at: Date.now() });
+  if (replayableHistoryEvent(event)) void appendHistory(session.cardId, { ...event, at: observedAt });
   // What a person away from the board hears (services/events/cardEvents.ts): questions,
   // permissions and their outcome. A failure the panel is already retrying is not news yet — only
   // the one it gave up on is.
@@ -1117,7 +1134,7 @@ function startFollowingCommandAgent(session: DriverSession, agent: RunningComman
       if (!sessionId) throw new Error("command agent started before the session id");
       return await readAgentProgress(transcriptDir, sessionId, agent.agentId, offset);
     },
-    watchers: () => session.sockets.size,
+    watchers: () => countWatchers(session),
     publish: (progress) => {
       if (session.runningCommandAgent?.agentId !== agent.agentId) return;
       session.runningCommandAgent = { ...agent, ...progress };
@@ -1131,9 +1148,14 @@ function startWorkflowWatch(session: DriverSession): void {
   watchCardWorkflows(session.cardId, {
     label: session.label,
     dirs: () => workflowDirs(session),
-    watchers: () => session.sockets.size + (Date.now() - (session.fleetViewedAt ?? 0) < FLEET_VIEWER_TTL_MS ? 1 : 0),
+    watchers: () => countWatchers(session),
     publish: (run) => broadcast(session, { type: "workflow_progress", ...run }),
   });
+}
+
+function countWatchers(session: DriverSession): number {
+  const viewedRecently = Date.now() - (session.fleetViewedAt ?? 0) < FLEET_VIEWER_TTL_MS;
+  return session.sockets.size + (viewedRecently ? 1 : 0);
 }
 
 export function watchCardFleet(cardId: string): WorkflowRun[] {

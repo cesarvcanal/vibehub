@@ -53,7 +53,7 @@ const aptAnalysis: AnalysisReadModel = {
   canMerge: false,
   merging: false,
   uncheckedDimensions: [],
-  timeline: [],
+  timeline: [], steps: [],
 };
 
 /** What the server answers to the live read of the card's review; tests change it between polls. */
@@ -263,12 +263,12 @@ describe("PrReviewBlocks", () => {
 
   it("reads the review live: the board's summary says ready, the server is already on round 2 — and it keeps following", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    live = { review: fullReview({ phase: "reviewing", round: 2 }), working: { author: false, reviewer: true } };
+    live = { steps: [], review: fullReview({ phase: "reviewing", round: 2 }), working: { author: false, reviewer: true } };
     renderApp(<PrReviewBlocks card={{ id: "c1", prs: [PR], review: reviewOf({ phase: "ready", round: 1 }) }} onOpenPanel={() => {}} />);
     // Until the first read lands, the summary speaks; then the live review does.
     expect(await screen.findByText("rodada 2/3")).toBeInTheDocument();
 
-    live = { review: fullReview({ phase: "ready", round: 2 }), working: { author: false, reviewer: false } };
+    live = { steps: [], review: fullReview({ phase: "ready", round: 2 }), working: { author: false, reviewer: false } };
     await tick(3_100);
     expect(await screen.findByText("pronto pra merge")).toBeInTheDocument();
 
@@ -290,7 +290,7 @@ describe("PrReviewBlocks", () => {
       ["no card que só acompanha o PR, não pergunta", { cardId: "c-outro" }, true, false],
       ["com a revisão pronta, não pergunta", { phase: "ready" }, true, false],
     ])("%s", async (_case, overrides, askDecisions, asks) => {
-      live = { review: fullReview({ phase: "reviewing", findings: [doubt], ...overrides }), working: { author: false, reviewer: false } };
+      live = { steps: [], review: fullReview({ phase: "reviewing", findings: [doubt], ...overrides }), working: { author: false, reviewer: false } };
       renderApp(
         <PrReviewBlocks
           card={{ id: "c1", prs: [PR], review: reviewOf({ phase: "reviewing" }) }}
@@ -307,7 +307,7 @@ describe("PrReviewBlocks", () => {
   });
 
   it("clicar no PR revisado abre o painel sem levar o evento do clique junto (o painel quebrava em JSON circular)", async () => {
-    live = { review: fullReview({ phase: "ready", round: 1 }), working: { author: false, reviewer: false } };
+    live = { steps: [], review: fullReview({ phase: "ready", round: 1 }), working: { author: false, reviewer: false } };
     const onOpenPanel = vi.fn();
     renderApp(<PrReviewBlocks card={{ id: "c1", prs: [PR], review: reviewOf({ phase: "ready", round: 1 }) }} onOpenPanel={onOpenPanel} />);
     await userEvent.click(await screen.findByRole("button", { name: /PR #553/ }));
@@ -336,6 +336,7 @@ describe("PrReviewBlocks", () => {
     live = {
       review: fullReview({ phase: "ready", reviewedSha: "abc", mergeGate: { sha: "abc", state: "failed", at: 5, noVerifyScript: true } }),
       working: { author: false, reviewer: false },
+      steps: [],
     };
     renderApp(<PrReviewBlocks card={{ id: "c1", prs: [PR], review: reviewOf({ phase: "ready" }) }} onOpenPanel={() => {}} />);
     expect(await screen.findByText("Repo sem verify:changed")).toBeInTheDocument();
@@ -346,6 +347,7 @@ describe("PrReviewBlocks", () => {
     live = {
       review: fullReview({ phase: "ready", reviewedSha: "abc", mergeGate: { sha: "abc", state: "passed", at: 5 } }),
       working: { author: false, reviewer: false },
+      steps: [],
     };
     renderApp(<PrReviewBlocks card={{ id: "c1", prs: [PR], review: reviewOf({ phase: "ready", mergeGateState: "failed" }) }} onOpenPanel={() => {}} />);
     expect(await screen.findByText("pronto pra merge")).toBeInTheDocument();
@@ -378,7 +380,7 @@ describe("PrReviewBlocks", () => {
 
   it("a closed review stops reading; a card that never had one never reads", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    live = { review: fullReview({ phase: "merged" }) };
+    live = { steps: [], review: fullReview({ phase: "merged" }) };
     const view = renderApp(<PrReviewBlocks card={{ id: "c1", prs: [PR], review: reviewOf({ phase: "merged" }) }} onOpenPanel={() => {}} />);
     await waitFor(() => expect(reviewGets).toBe(1));
     await tick(10_000);
@@ -392,7 +394,7 @@ describe("PrReviewBlocks", () => {
   });
 
   it("a cancelled live review gives the block back to the board's summary", async () => {
-    live = { review: fullReview({ phase: "cancelled" }) };
+    live = { steps: [], review: fullReview({ phase: "cancelled" }) };
     renderApp(<PrReviewBlocks card={{ id: "c1", prs: [PR], review: reviewOf({ phase: "ready" }) }} onOpenPanel={() => {}} />);
     await waitFor(() => expect(reviewGets).toBe(1));
     expect(screen.getByText("pronto pra merge")).toBeInTheDocument();
@@ -400,14 +402,14 @@ describe("PrReviewBlocks", () => {
 
   it("a closed live review loses to a NEWER review on the board's summary, and is read again to follow it", async () => {
     // r1 was merged on #10 and stopped being read.
-    live = { review: fullReview({ id: "r1", prNumber: 10, phase: "merged" }) };
+    live = { steps: [], review: fullReview({ id: "r1", prNumber: 10, phase: "merged" }) };
     const ui = (review: ReviewSummary) => <PrReviewBlocks card={{ id: "c1", prs: [prs[1]], review }} onOpenPanel={() => {}} />;
     const view = renderApp(ui(reviewOf({ id: "r1", prNumber: 10, phase: "merged" })));
     await waitFor(() => expect(reviewGets).toBe(1));
     expect(await screen.findByText("sem revisão")).toBeInTheDocument();
 
     // someone asked a review of #12 elsewhere: the board's summary now carries r2
-    live = { review: fullReview({ id: "r2", prNumber: 12, phase: "ready", round: 1 }) };
+    live = { steps: [], review: fullReview({ id: "r2", prNumber: 12, phase: "ready", round: 1 }) };
     view.rerender(ui(reviewOf({ id: "r2", prNumber: 12, phase: "reviewing", round: 1 })));
     // the summary speaks for #12 at once, not the stale merged r1...
     expect(screen.getByText("rodada 1/3")).toBeInTheDocument();
@@ -417,7 +419,7 @@ describe("PrReviewBlocks", () => {
   });
 
   it("an OPEN live review still wins over an older summary (the live read lands before the board polls)", async () => {
-    live = { review: fullReview({ id: "r2", prNumber: 12, phase: "reviewing", round: 1 }) };
+    live = { steps: [], review: fullReview({ id: "r2", prNumber: 12, phase: "reviewing", round: 1 }) };
     renderApp(
       <PrReviewBlocks card={{ id: "c1", prs: [prs[1]], review: reviewOf({ id: "r1", prNumber: 12, phase: "ready", round: 3 }) }} onOpenPanel={() => {}} />,
     );
@@ -467,7 +469,7 @@ describe("PrReviewBlocks", () => {
   });
 
   it("the live read saying merged takes the block away before the board polls again", async () => {
-    live = { review: fullReview({ phase: "merged" }) };
+    live = { steps: [], review: fullReview({ phase: "merged" }) };
     const { container } = renderApp(
       <PrReviewBlocks card={{ id: "c1", prs: [PR], review: reviewOf({ phase: "ready" }) }} onOpenPanel={() => {}} />,
     );
@@ -565,8 +567,8 @@ describe("PrReviewBlocks", () => {
 
     it("cada linha lê a revisão DELA e abre o painel do PR dela; a sem revisão não lê nada", async () => {
       perPr = {
-        600: { review: fullReview({ id: "r9", prNumber: 600, phase: "reviewing", round: 2 }), working: { author: false, reviewer: true } },
-        599: { review: fullReview({ id: "r8", prNumber: 599, phase: "ready", round: 1 }), working: { author: false, reviewer: false } },
+        600: { steps: [], review: fullReview({ id: "r9", prNumber: 600, phase: "reviewing", round: 2 }), working: { author: false, reviewer: true } },
+        599: { steps: [], review: fullReview({ id: "r8", prNumber: 599, phase: "ready", round: 1 }), working: { author: false, reviewer: false } },
       };
       const onOpenPanel = vi.fn();
       renderApp(
@@ -595,8 +597,8 @@ describe("PrReviewBlocks", () => {
     });
 
     it("caso real (PR #633): com a leitura ao vivo na tela, o card que anexou segue dizendo 'acompanha' e o de correção 'corrige'", async () => {
-      perPr = { 633: { review: fullReview({ id: "r633", prNumber: 633, phase: "reviewing", round: 1, cardId: "fix", hubCardId: "c1" }) } };
-      live = { review: fullReview({ id: "r633", prNumber: 553, phase: "reviewing", round: 1, cardId: "c1", hubCardId: "hub" }) };
+      perPr = { 633: { steps: [], review: fullReview({ id: "r633", prNumber: 633, phase: "reviewing", round: 1, cardId: "fix", hubCardId: "c1" }) } };
+      live = { steps: [], review: fullReview({ id: "r633", prNumber: 553, phase: "reviewing", round: 1, cardId: "c1", hubCardId: "hub" }) };
       const hubView = renderApp(
         <PrReviewBlocks card={{ id: "c1", prs: [attached(633)], review: reviewOf({ id: "r633", prNumber: 633, phase: "reviewing", round: 1, side: "hub" }) }} onOpenPanel={() => {}} />,
       );
@@ -614,7 +616,7 @@ describe("PrReviewBlocks", () => {
     });
 
     it("a leitura de um PR dizendo mergeado tira só a linha dele", async () => {
-      perPr = { 599: { review: fullReview({ id: "r8", prNumber: 599, phase: "merged" }) } };
+      perPr = { 599: { steps: [], review: fullReview({ id: "r8", prNumber: 599, phase: "merged" }) } };
       renderApp(
         <PrReviewBlocks
           card={{ id: "c1", prs: [attached(598), attached(599)], review: reviewOf({ id: "r8", prNumber: 599, phase: "ready" }) }}

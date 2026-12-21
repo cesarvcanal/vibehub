@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { Finding, Review, ReviewNews } from "./model.js";
 import {
-  analysisPrompt, authorFixPrompt, authorMergeGatePrompt, authorReviewNewsText, authorSuggestionsPrompt, phaseNoticeText, reviewerApprovePrompt, reviewerDeltaPrompt, reviewerRoundPrompt,
+  analysisPrompt, authorFixPrompt, authorMergeConflictPrompt, authorMergeGatePrompt, authorReviewNewsText, authorSuggestionsPrompt, phaseNoticeText, reviewerApprovePrompt, reviewerDeltaPrompt, reviewerRoundPrompt,
 } from "./prompts.js";
+import { RECHECK_SUBAGENT_DESCRIPTION } from "./workStep.constant.js";
 
 function review(findings: Finding[] = []): Review {
   return {
@@ -812,5 +813,41 @@ describe("correção e análise de PR seguem o fluxo de trabalho do repositório
 
   it("a reconferência da análise despacha o revisor que o repositório indica para revisão independente", () => {
     expect(analysisPrompt(analysisInput)).toMatch(/ {3}Reconferência:[^\n]*pelo agente ou pela skill de revisão independente que o repositório indica/);
+  });
+
+  it("a reconferência da análise dá ao subagente a description pela qual o painel reconhece a etapa", () => {
+    expect(analysisPrompt(analysisInput)).toMatch(new RegExp(` {3}Reconferência:[^\\n]*ferramenta Agent com description: "${RECHECK_SUBAGENT_DESCRIPTION}"`));
+  });
+});
+
+describe("frase de cada etapa pela ferramenta vibehub_step_summary", () => {
+  const analysisInput = { cardId: "analysis-card", prNumber: 7, prUrl: "u", branch: "b", base: "main" } as Parameters<typeof analysisPrompt>[0];
+  const reviewed = { ...review(), cardId: "author-card", reviewerCardId: "reviewer-card" };
+  it.each([
+    ["revisor, rodada 1", () => reviewerRoundPrompt(reviewed), "reviewer-card", ["codeReview"]],
+    ["revisor, rodada 2", () => reviewerDeltaPrompt({ ...reviewed, round: 2 }), "reviewer-card", ["codeReview"]],
+    ["autor, correção", () => authorFixPrompt(reviewed, []), "author-card", ["fixes", "simplify"]],
+    ["análise", () => analysisPrompt(analysisInput), "analysis-card", ["codeReview", "fixes", "simplify", "recheck", "delivery"]],
+  ])("%s pede a frase de cada etapa dele, no card certo", (_flow, build, cardId, steps) => {
+    const text = build();
+    expect(text).toContain("vibehub_step_summary");
+    for (const step of steps) {
+      expect(text).toContain(`vibehub_step_summary com card: "${cardId}", step "${step}"`);
+    }
+    expect(text).toMatch(/Se a ferramenta recusar, siga/);
+  });
+
+  it.each([
+    ["sugestões pedidas", () => authorSuggestionsPrompt(review(), [], { by: "ana" })],
+    ["verificação do merge vermelha", () => authorMergeGatePrompt(review())],
+    ["conflito com a base", () => authorMergeConflictPrompt(review())],
+  ])("o trabalho do autor fora da rodada de correção (%s) não pede a frase, porque não abre etapa", (_flow, build) => {
+    expect(build()).not.toContain("vibehub_step_summary");
+  });
+
+  it("a frase da revisão do código da análise vem antes das linhas de contingência", () => {
+    const text = analysisPrompt(analysisInput);
+    expect(text.indexOf('step "codeReview"')).toBeLessThan(text.indexOf("fleet_unavailable"));
+    expect(text.indexOf('step "codeReview"')).toBeLessThan(text.indexOf("rode-a de novo, uma vez"));
   });
 });

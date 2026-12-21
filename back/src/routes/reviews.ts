@@ -10,7 +10,7 @@ import {
 import { reachingCard, startReviewChecked } from "../services/review/start.js";
 import { mergeReviewedPr } from "../services/review/merge.js";
 import { isBusy } from "../services/maestro/maestro.js";
-import { readCardAgentFeed, watchCardFleet } from "../services/sdk/manager.js";
+import { readCardAgentFeed, sdkManager, watchCardFleet } from "../services/sdk/manager.js";
 import { activeReviewFor, getReview, listReviewsFollowedBy, listReviewsForCards, newest } from "../services/review/store.js";
 import { canMergeReview, fleetRunForReaders, isReviewClosed, type Review } from "../services/review/model.js";
 import {
@@ -26,6 +26,8 @@ import { InvalidWorkflowIdError } from "../services/sdk/workflowProbe.js";
 import {
   analysisVerdict, dimensionHealth, expectedDimensions, uncheckedDimensions,
 } from "../services/review/analysisModel.js";
+import { workStepStore } from "../services/review/workStep.store.js";
+import { workStepReadService } from "../services/review/workStepRead.service.js";
 import { CENTRAL_REFUSED, sendError, type ErrorStatusRule } from "./httpError.js";
 
 /**
@@ -135,7 +137,9 @@ export async function reviewRoutes(app: FastifyInstance): Promise<void> {
     const { review, merging } = await reviewForRead(found);
     const reviewerRoundOpen = (review.phase === "reviewing" || review.phase === "impasse") && review.lastSubmitRound !== review.round;
     const fleet = reviewerRoundOpen ? watchCardFleet(review.reviewerCardId).map(fleetRunForReaders) : [];
-    return await reply.send({ review, working: await sidesWorking(review), merging, fleet });
+    const steps = workStepReadService.listView(await workStepStore.listForReview(review.id));
+    sdkManager.markCardsViewed(workStepReadService.listRunningHelperCards(steps));
+    return await reply.send({ review, working: await sidesWorking(review), merging, fleet, steps });
   });
 
   app.get<{ Params: { id: string; runId: string; agentId: string }; Querystring: { pr?: string } }>(
@@ -178,7 +182,9 @@ export async function reviewRoutes(app: FastifyInstance): Promise<void> {
   app.get<{ Params: { id: string } }>("/api/cards/:id/analysis", { preHandler: requireCardAccess }, async (req, reply) => {
     await syncAnalysisWithGithub(req.params.id);
     const analysis = await getAnalysis(req.params.id);
-    if (!analysis) return await reply.send({ analysis: null });
+    const steps = workStepReadService.listView(await workStepStore.listForAnalysis(req.params.id));
+    sdkManager.markCardsViewed(workStepReadService.listRunningHelperCards(steps));
+    if (!analysis) return await reply.send(steps.length > 0 ? { analysis: null, steps } : { analysis: null });
     const health = Object.fromEntries(expectedDimensions(analysis).map((dimension) => [dimension, dimensionHealth(analysis, dimension)]));
     const card = await registry.getCard(req.params.id);
     const pr = card && analysedPr(card, analysis);
@@ -193,7 +199,7 @@ export async function reviewRoutes(app: FastifyInstance): Promise<void> {
     const previousRounds = (await listPreviousRounds(req.params.id)).map((round) => ({ ...round, verdict: analysisVerdict(round) }));
     return await reply.send({
       analysis, health, verdict: analysisVerdict(analysis), uncheckedDimensions: uncheckedDimensions(analysis), canMerge,
-      canRequestRound, previousRounds,
+      canRequestRound, previousRounds, steps,
       timeline: await listAnalysisTimeline(req.params.id),
       merging: isAnalysisMerging(req.params.id),
       ...(pr?.mergedAt !== undefined ? { mergedAt: pr.mergedAt } : {}),
@@ -201,6 +207,25 @@ export async function reviewRoutes(app: FastifyInstance): Promise<void> {
       ...(mergeGate ? { mergeGate } : {}),
     });
   });
+
+  app.get<{ Params: { id: string; stepId: string } }>(
+    "/api/cards/:id/work-steps/:stepId/timeline", { preHandler: requireCardAccess }, async (req, reply) => {
+      try {
+        const read = await workStepReadService.readTimeline(req.params.id, req.params.stepId);
+        if (!("error" in read)) return await reply.send(read);
+        switch (read.error) {
+          case "not_found":
+            return await reply.code(404).send({ error: "work step not found" });
+          case "timeline_unavailable":
+            return await reply.code(409).send({ error: "timeline_unavailable" });
+          case "probe_failed":
+            return await reply.code(502).send({ error: "could not read the work step timeline from the runner" });
+        }
+      } catch (err) {
+        return await sendError(reply, err, { fallback: 500 });
+      }
+    },
+  );
 
   app.get<{ Params: { id: string } }>("/api/cards/:id/analysis/conversation", { preHandler: requireCardAccess }, async (req, reply) => {
     const card = await registry.getCard(req.params.id);
