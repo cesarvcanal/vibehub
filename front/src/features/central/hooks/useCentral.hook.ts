@@ -15,7 +15,8 @@ export function useCentral(projectId: string): CentralState {
   const central = useQuery({
     queryKey: ["central", projectId],
     queryFn: () => centralService.ensureCentral(projectId),
-    staleTime: Infinity,
+    staleTime: 0,
+    gcTime: 0,
   });
   const features = useQuery({ queryKey: FEATURES_KEY, queryFn: boardApi.features, staleTime: FEATURES_STALE_MS });
 
