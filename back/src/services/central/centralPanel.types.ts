@@ -25,6 +25,7 @@ export interface CentralPendency {
   state: PendencyState;
   createdAt: number;
   answer?: string;
+  instruction?: string;
   answeredAt?: number;
   cancelledAt?: number;
 }
@@ -43,6 +44,13 @@ export interface CentralTask {
 export interface CentralPanel {
   pendencies: CentralPendency[];
   tasks: CentralTask[];
+}
+
+export type PendencyReply = Pick<CentralPendency, "answer" | "instruction">;
+
+export interface PendencyReplyInput {
+  answer?: unknown;
+  instruction?: unknown;
 }
 
 export interface PendencyInput {
