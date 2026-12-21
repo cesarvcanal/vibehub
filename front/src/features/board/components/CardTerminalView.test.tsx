@@ -2049,6 +2049,25 @@ describe("CardTerminalView — avisos de estado no cabeçalho da conversa", () =
     );
   });
 
+  it("os avisos da conversa aberta acompanham cada atualização da lista de conversas", async () => {
+    const client = testQueryClient();
+    renderWithCache([card({ openedAt: 10 })], client);
+    await screen.findByTestId("xterm");
+    expect(screen.queryByTestId("conversation-notices")).not.toBeInTheDocument();
+    act(() => {
+      client.setQueryData(cardsKey(project.id), [card({ openedAt: 10, review: { id: "r1", prNumber: 227, phase: "fixing", round: 2 } })]);
+    });
+    expect(await screen.findByTestId("conversation-notices")).toHaveTextContent("PR #227 · round 2/3");
+    act(() => {
+      client.setQueryData(cardsKey(project.id), [card({ openedAt: 10, review: { id: "r1", prNumber: 227, phase: "impasse", round: 3 } })]);
+    });
+    await waitFor(() => expect(screen.getByTestId("conversation-notices")).toHaveTextContent("PR #227 · impasse"));
+    act(() => {
+      client.setQueryData(cardsKey(project.id), [card({ openedAt: 10 })]);
+    });
+    await waitFor(() => expect(screen.queryByTestId("conversation-notices")).not.toBeInTheDocument());
+  });
+
   it("o PR com a verificação do merge reprovada diz o estado uma vez só, no bloco do PR, sem repetir nos avisos nem dizer pronto pra merge", async () => {
     renderWithCache([
       card({
