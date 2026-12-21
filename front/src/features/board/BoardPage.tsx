@@ -40,6 +40,7 @@ import {
   type BoardProject,
 } from "@/features/board/api";
 import { CentralView } from "@/features/central/components/CentralView.component";
+import { useCardAddress } from "@/features/central/hooks/useCardAddress.hook";
 import { centralLocationRule } from "@/features/central/rules/centralLocation.rule";
 import type { NewCard } from "@/api/types";
 import { t as translate, useT } from "@/i18n";
@@ -182,10 +183,17 @@ export function BoardPage() {
   const limit = deckLimit(isMobile);
   const projectExists = Boolean(selected);
 
+  const cardAddress = useCardAddress(selected?.id ?? null, cardId);
+
   React.useEffect(() => {
-    if (!cardId || !projectId || !projectExists) return;
+    if (!cardId || !projectId || !projectExists || cardAddress !== "workCard") return;
     setDeck((prev) => touchDeck(prev, { cardId, projectId }, limit));
-  }, [cardId, projectId, projectExists, limit]);
+  }, [cardId, projectId, projectExists, limit, cardAddress]);
+
+  React.useEffect(() => {
+    if (cardAddress !== "central" || !projectId) return;
+    setSearchParams(centralLocationRule.toSearchParams(projectId), { replace: true });
+  }, [cardAddress, projectId, setSearchParams]);
 
   // A deleted project takes its worktrees and its sessions with it; nothing of it stays connected.
   React.useEffect(() => {
@@ -215,7 +223,7 @@ export function BoardPage() {
     [],
   );
 
-  const cardOpen = Boolean(selected && cardId);
+  const cardOpen = Boolean(selected && cardId) && cardAddress !== "central";
   useDocumentTitle(boardTitle(selected?.name), !cardOpen);
   React.useEffect(() => {
     if (!cardOpen) return;

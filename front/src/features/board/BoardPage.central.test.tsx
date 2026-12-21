@@ -48,6 +48,7 @@ function serveInstall(role: "owner" | "member" = "member"): void {
     if (url === "/features") return Promise.resolve({ sdkChat: true, doneRetentionDays: 0 });
     if (url === "/accounts") return Promise.resolve({ accounts: [], defaultLabel: "Main" });
     if (url === "/platform-failures") return Promise.resolve({ failures: [] });
+    if (url === "/cards/central-1") return Promise.resolve({ card: CENTRAL });
     return Promise.reject(new Error(`unexpected GET ${url}`));
   });
   vi.mocked(post).mockImplementation((url: string) =>
@@ -119,6 +120,31 @@ describe("BoardPage — a central do projeto", () => {
     await screen.findByRole("link", { name: "Project central" });
     await screen.findByRole("heading", { name: "Pick a conversation" });
     expect(vi.mocked(post)).not.toHaveBeenCalled();
+  });
+
+  it("o id da central posto à mão no endereço de card leva à central, sem a tela de card com o terminal", async () => {
+    renderBoard("/?project=p1&card=central-1");
+    expect((await findCentralChat()).getAttribute("data-card")).toBe("central-1");
+    expect(screen.getByTestId("url")).toHaveTextContent("?project=p1&central=1");
+    expect(screen.queryByTestId("terminal")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("card-layout")).not.toBeInTheDocument();
+  });
+
+  it("a central pedida num projeto que não existe ou que a pessoa não alcança cai no board geral, sem criar nada", async () => {
+    renderBoard("/?project=ghost&central=1");
+    await screen.findByRole("link", { name: "fix the totals" });
+    await waitFor(() => expect(screen.getByTestId("url")).toHaveTextContent(/^$/));
+    expect(vi.mocked(post)).not.toHaveBeenCalled();
+    expect(screen.queryByRole("log")).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Project central" })).not.toBeInTheDocument();
+  });
+
+  it("a central de um projeto que a pessoa só pode ler mostra o erro com o botão de tentar de novo, sem o chat", async () => {
+    vi.mocked(post).mockRejectedValue(Object.assign(new Error("this project is not shared with you to work on"), { status: 403 }));
+    renderBoard("/?project=p1&central=1");
+    expect(await screen.findByText("The project central could not be opened.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
+    expect(screen.queryByRole("log")).not.toBeInTheDocument();
   });
 
   it("no celular a central ocupa a tela, e o botão do cabeçalho abre o menu por cima", async () => {
