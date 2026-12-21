@@ -379,6 +379,7 @@ export interface CentralPendency {
   centralId: string;
   question: string;
   options?: string[];
+  recommendedOption?: string;
   blocks: string;
   state: CentralPendencyState;
   createdAt: number;

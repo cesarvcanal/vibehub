@@ -1,7 +1,7 @@
 import * as registry from "../board/registry.js";
 import { effectiveAccountSlug } from "../board/registry.js";
 import { purgeMarkService } from "../board/purgeMark.service.js";
-import { reapplyCardIdentity, restoreMissingWorkspace } from "../board/workspace.js";
+import { cardWorkPaths, reapplyCardIdentity, restoreMissingWorkspace } from "../board/workspace.js";
 import { installCardSdkDriver, sdkDriverCommand } from "./driver.js";
 import { ensureDriverSession, liveDriverSession, type DriverSession } from "./manager.js";
 import { readLastContext } from "./lastContext.js";
@@ -10,6 +10,7 @@ import { transcriptDirFor } from "../maestro/cardSession.js";
 import { config } from "../../config/env.js";
 import { hostExecutor } from "../../runtime/host.js";
 import { logger } from "../../utils/logger.js";
+import { brainService } from "../brain/brain.js";
 
 /**
  * A card's native-chat driver started WITHOUT a browser — for an order that arrives from outside the
@@ -49,6 +50,7 @@ async function prepareAndSpawn(cardId: string): Promise<DriverSession> {
   await installCardSdkDriver();
   await restoreMissingWorkspace(card.id);
   await reapplyCardIdentity(card.id);
+  await brainService.refreshCoordinatorInstructions(card, cardWorkPaths(project, card).cwd);
   const transcriptDir = transcriptDirFor(project, card, effectiveAccountSlug(card, project));
   let latestSessionId: string | null = null;
   try {

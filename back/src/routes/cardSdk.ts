@@ -7,7 +7,7 @@ import { purgeMarkService } from "../services/board/purgeMark.service.js";
 import { recordCardActor, authorsTheTurn, isCardActor } from "../services/board/actor.js";
 import { getSettings } from "../services/settings/settings.js";
 import { installCardSdkDriver, sdkDriverCommand } from "../services/sdk/driver.js";
-import { reapplyCardIdentity, restoreMissingWorkspace } from "../services/board/workspace.js";
+import { cardWorkPaths, reapplyCardIdentity, restoreMissingWorkspace } from "../services/board/workspace.js";
 import {
   attachSocket,
   ensureDriverSession,
@@ -32,6 +32,7 @@ import { config } from "../config/env.js";
 import { hostExecutor } from "../runtime/host.js";
 import { logger } from "../utils/logger.js";
 import { streamCardFailureNotices } from "../services/platformFailures/cardNotice.js";
+import { brainService } from "../services/brain/brain.js";
 
 /**
  * SDK DRIVER websocket — `/api/cards/:id/sdk`. EXPERIMENTAL and gated by the `sdkDriver` setting
@@ -144,6 +145,12 @@ export async function cardSdkRoutes(app: FastifyInstance): Promise<void> {
         // point at a file that says who the author is, and the gh wrapper must be there (a runner
         // provisioned before it gets it here). Never throws; costs one docker exec per spawn.
         await reapplyCardIdentity(card.id);
+        try {
+          await brainService.refreshCoordinatorInstructions(card, cardWorkPaths(project, card).cwd);
+        } catch (error) {
+          refuseConnection(`could not write the coordinator instructions in the runner: ${(error as Error).message}`);
+          return;
+        }
       }
       // ONE read-only probe: the newest transcript in the card's worktree. It answers two things —
       // which session the driver must RESUME (the card's one conversation, whichever mode wrote it

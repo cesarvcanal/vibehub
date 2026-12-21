@@ -173,6 +173,45 @@ describe("CentralView com a central aberta, em tela larga", () => {
     expect(screen.getByRole("button", { name: "Downtown" })).toHaveProperty("disabled", true);
   });
 
+  it("depois de o servidor aceitar a resposta as opções seguem travadas até o painel recarregar sem a pendência", async () => {
+    servePanel({ pendencies: [STORE_PENDENCY], tasks: [] });
+    const reload: { finish: (panel: CentralPanel) => void } = { finish: () => undefined };
+    const reloadedPanel = new Promise<CentralPanel>((finish) => { reload.finish = finish; });
+    serveAnswer(() => {
+      vi.mocked(get).mockImplementation((url: string) => (url === "/cards/central-1/central/panel" ? reloadedPanel : Promise.resolve({ openPendencies: 0 })));
+      return Promise.resolve({ pendency: { ...STORE_PENDENCY, state: "answered", answer: "Downtown" } });
+    });
+    renderWorkspace();
+
+    await userEvent.click(await screen.findByRole("button", { name: "Downtown" }));
+    await waitFor(() => expect(panelCalls()).toBeGreaterThan(1));
+
+    expect(screen.getByRole("button", { name: "Downtown" })).toHaveProperty("disabled", true);
+    expect(screen.getByRole("button", { name: "Warehouse (recommended)" })).toHaveProperty("disabled", true);
+    reload.finish({ pendencies: [], tasks: [] });
+    await screen.findByText("Nothing is waiting on you. When the coordinator needs a decision, it shows up here.");
+  });
+
+  it("a opção recomendada leva a marca da tela, e a resposta enviada é só o texto da opção", async () => {
+    servePanel({ pendencies: [pendency("ship", { question: "Ship today?", options: ["Ship", "Hold"], recommendedOption: "Ship" })], tasks: [] });
+    serveAnswer(() => new Promise(() => undefined));
+    renderWorkspace();
+
+    const options = await screen.findByRole("group", { name: "Ship today?" });
+    expect(within(options).getAllByRole("button").map((button) => button.textContent)).toEqual(["Ship (recommended)", "Hold"]);
+    await userEvent.click(within(options).getByRole("button", { name: "Ship (recommended)" }));
+
+    expect(answerCalls()).toEqual([["/cards/central-1/central/pendencies/ship/answer", { answer: "Ship" }]]);
+  });
+
+  it("sem opção recomendada nenhuma opção leva a marca", async () => {
+    servePanel({ pendencies: [PUBLISH_PENDENCY], tasks: [] });
+    renderWorkspace();
+
+    const options = await screen.findByRole("group", { name: "Publish with the caveat?" });
+    expect(within(options).getAllByRole("button").map((button) => button.textContent)).toEqual(["Publish", "Hold"]);
+  });
+
   it("pergunta aberta tem campo de texto, e só envia quando há texto", async () => {
     servePanel({ pendencies: [pendency("open-question", { question: "What goes in the report?" })], tasks: [] });
     renderWorkspace();

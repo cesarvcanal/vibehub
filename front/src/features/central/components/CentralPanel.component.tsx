@@ -122,6 +122,7 @@ function ExpandedPendency({ pendency, panel }: { pendency: CentralPendency; pane
             >
               {sendingThisAnswer === option ? <Loader2 aria-hidden className="animate-spin" /> : null}
               {option}
+              {option === pendency.recommendedOption ? ` ${t("central.pendencies.recommended")}` : null}
             </Button>
           ))}
         </div>

@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
-import { Menu, Pin } from "lucide-react";
+import { Menu } from "lucide-react";
 import type { BoardProject } from "@/features/board/api";
+import { CentralAvatar } from "@/features/central/components/CentralAvatar.component";
 import { useT } from "@/i18n";
 
 export function CentralFrame({
@@ -25,7 +26,7 @@ export function CentralFrame({
         >
           <Menu className="h-4 w-4" />
         </button>
-        <Pin className="hidden h-4 w-4 shrink-0 text-primary lg:block" aria-hidden="true" />
+        <CentralAvatar className="hidden lg:flex" />
         <div className="min-w-0 flex-1">
           <h1 id="central-title" className="break-words text-sm font-semibold">
             {t("central.title", { project: project.name })}

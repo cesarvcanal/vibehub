@@ -384,6 +384,7 @@ export const ptBR: Record<string, string> = {
   "central.pendencies.title": "Pendências suas",
   "central.pendencies.empty": "Nada esperando por você. Quando o coordenador precisar de uma decisão sua, ela aparece aqui.",
   "central.pendencies.blocks": "Trava: {blocks}",
+  "central.pendencies.recommended": "(recomendado)",
   "central.pendencies.answerLabel": "Sua resposta",
   "central.pendencies.answerSend": "Responder",
   "central.pendencies.answerError": "A resposta não foi entregue: {reason}",
