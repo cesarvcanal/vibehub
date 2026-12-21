@@ -108,11 +108,24 @@ describe("GET /api/cards/:id/branch-pr", () => {
   it("card comum mostra o PR aberto à mão pela própria branch card/<slug>, sem esperar o deliver", async () => {
     const world = await createWorld();
     const cardId = await world.createCard();
-    const { getCard } = await import("../services/board/registry.js");
-    const worktreeSlug = (await getCard(cardId))?.worktreeSlug;
+    const { getCardWithProject } = await import("../services/board/registry.js");
+    const { card } = await getCardWithProject(cardId);
     const res = await readBranchPr(world.owner, cardId);
     expect(res.json()).toEqual({ kind: "workBranch", pr: OPEN_PR });
-    expect(findPullByHead).toHaveBeenCalledWith(expect.anything(), "acme", "erp", { head: `card/${worktreeSlug}`, base: "dev" });
+    expect(findPullByHead).toHaveBeenCalledWith(expect.anything(), "acme", "erp", { head: `card/${card.worktreeSlug}`, base: "dev" });
+  });
+
+  it("card de análise de PR não consulta o GitHub: o PR dele já está no card", async () => {
+    const world = await createWorld();
+    const { getCardWithProject, createAnalysisCard } = await import("../services/board/registry.js");
+    const { card: ownerCard } = await getCardWithProject(await world.createCard());
+    const ownerUserId = (await state.app.inject({ method: "GET", url: "/api/auth/me", headers: { cookie: world.owner } })).json().user.id as string;
+    const analysisCard = await createAnalysisCard({
+      projectId: ownerCard.projectId, accountSlug: undefined, prBranch: "fix-issue-46", title: "análise", ownerUserId,
+    });
+    const res = await readBranchPr(world.owner, analysisCard.id);
+    expect(res.json()).toEqual({ kind: null });
+    expect(findPullByHead).not.toHaveBeenCalled();
   });
 
   it("branch sem PR responde pr nulo", async () => {
