@@ -38,7 +38,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { XTerminal } from "@/features/board/components/XTerminal";
 import { ChatView } from "@/features/board/components/ChatView";
 import { SdkChatView } from "@/features/board/components/SdkChatView";
-import { CardWaitNotice } from "@/features/board/components/CardWaitNotice";
+import { CardWaitNotice } from "@/features/board/components/CardWaitNotice.component";
 import { ConversationNotices } from "@/features/board/components/ConversationNotices.component";
 import { VncPanel } from "@/features/board/components/VncPanel";
 import { PreviewChip, PreviewMenu } from "@/features/board/components/PreviewMenu";
