@@ -384,8 +384,14 @@ export interface CentralPendency {
   state: CentralPendencyState;
   createdAt: number;
   answer?: string;
+  instruction?: string;
   answeredAt?: number;
   cancelledAt?: number;
+}
+
+export interface CentralPendencyReply {
+  answer?: string;
+  instruction?: string;
 }
 
 export type CentralTaskState = "queued" | "working" | "waiting_owner" | "ready_for_review" | "delivered" | "cancelled";

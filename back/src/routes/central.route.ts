@@ -5,6 +5,7 @@ import { creatorAccountSlug } from "../auth/userGit.js";
 import { cardRegistry, getCard, type Card } from "../services/board/registry.js";
 import { centralService } from "../services/central/central.service.js";
 import { centralPanelService } from "../services/central/centralPanel.service.js";
+import type { PendencyReplyInput } from "../services/central/centralPanel.types.js";
 import { definitionRequestService } from "../services/central/definitionRequest.service.js";
 import { sendToCardAs } from "../services/maestro/asUser.js";
 import { NOT_FOUND, sendError, type ErrorStatusRule } from "./httpError.js";
@@ -52,7 +53,7 @@ export async function centralRoutes(app: FastifyInstance): Promise<void> {
     }
   });
 
-  app.post<{ Params: { id: string; pendencyId: string }; Body: { answer?: unknown } }>(
+  app.post<{ Params: { id: string; pendencyId: string }; Body: PendencyReplyInput }>(
     "/api/cards/:id/central/pendencies/:pendencyId/answer",
     { preHandler: requireCardWork },
     async (req, reply) => {
@@ -60,7 +61,7 @@ export async function centralRoutes(app: FastifyInstance): Promise<void> {
       try {
         const central = await readCentralOfRoute(req.params.id);
         const pendency = await centralPanelService.answerPendency(
-          central, req.params.pendencyId, req.body?.answer, (message) => sendToCardAs(person, { cardId: central.id, text: message }),
+          central, req.params.pendencyId, { answer: req.body?.answer, instruction: req.body?.instruction }, (message) => sendToCardAs(person, { cardId: central.id, text: message }),
         );
         return await reply.send({ pendency });
       } catch (error) {

@@ -1,13 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { Card, CentralPendency } from "@/api/types";
+import type { Card, CentralPendency, CentralPendencyReply } from "@/api/types";
 import { boardApi, cardsKey } from "@/features/board/api";
 import { centralPanelKey, centralSummaryKey } from "@/features/central/constants/centralQuery.constant";
 import { centralPanelRule, type CentralTaskGroups } from "@/features/central/rules/centralPanel.rule";
 import { centralService } from "@/features/central/services/central.service";
 
-export interface PendencyAnswer {
+export interface PendencyAnswer extends CentralPendencyReply {
   pendencyId: string;
-  answer: string;
 }
 
 export interface CentralPanelReady {
@@ -35,7 +34,7 @@ export function useCentralPanel(central: Pick<Card, "id" | "projectId">): { pane
   };
   const refreshPanel = () => void reloadPanel();
   const answer = useMutation({
-    mutationFn: ({ pendencyId, answer: chosenAnswer }: PendencyAnswer) => centralService.answerPendency(central.id, pendencyId, chosenAnswer),
+    mutationFn: ({ pendencyId, ...reply }: PendencyAnswer) => centralService.answerPendency(central.id, pendencyId, reply),
     onSettled: reloadPanel,
   });
 
