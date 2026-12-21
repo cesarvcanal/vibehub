@@ -98,6 +98,26 @@ describe("/mcp tools", () => {
     }
   });
 
+  it("the runner's token never gets the tools that answer in a person's name: not listed, and refused when called by name", async () => {
+    const cardHeaders = { authorization: `Bearer ${TOKEN}`, accept: "application/json, text/event-stream" };
+    const listed = await app.inject({
+      method: "POST", url: "/mcp", headers: cardHeaders, payload: { jsonrpc: "2.0", id: 4, method: "tools/list", params: {} },
+    });
+    const answered = await app.inject({
+      method: "POST", url: "/mcp", headers: cardHeaders,
+      payload: {
+        jsonrpc: "2.0", id: 5, method: "tools/call",
+        params: { name: "vibehub_answer_awaiting_item", arguments: { project: "any-project", origin: "request", item: "any-request", answer: "Yes" } },
+      },
+    });
+
+    expect(listed.statusCode).toBe(200);
+    expect(listed.body).toContain("vibehub_list_terminals");
+    expect(listed.body).not.toContain("vibehub_list_awaiting_answers");
+    expect(listed.body).not.toContain("vibehub_answer_awaiting_item");
+    expect(answered.body).toContain("Tool vibehub_answer_awaiting_item not found");
+  });
+
   it("send_to_terminal advertises the `from` parameter (the sender card, for chat attribution)", async () => {
     const res = await app.inject({
       method: "POST", url: "/mcp",

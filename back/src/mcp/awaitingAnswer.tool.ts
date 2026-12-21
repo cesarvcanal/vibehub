@@ -1,0 +1,73 @@
+import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { z } from "zod";
+import { canAccessProject } from "../auth/access.js";
+import type { PublicUser } from "../auth/users.js";
+import { cardRegistry } from "../services/board/registry.js";
+import { awaitingAnswerService } from "../services/central/awaitingAnswer.service.js";
+import { requireCardLevel } from "../services/maestro/asUser.js";
+import { withNews } from "./externalTools.js";
+import { ok, fail } from "./toolResult.js";
+
+const AWAITING_ORIGINS = ["request", "pendency"] as const;
+
+export function registerAwaitingAnswerTools(server: McpServer, user: PublicUser): void {
+  server.registerTool(
+    "vibehub_list_awaiting_answers",
+    {
+      description:
+        "List everything that waits for the user's own answer, across every project: `projects`, each with `projectId`, " +
+        "`projectName` and two lists. `requests` are definition requests other people sent from their cards, shown because the " +
+        "user is who decides in that project: `question`, `options` (absent = an open question), `recommendedOption`, `blocks` " +
+        "(what stays stopped), `blocksWorkNow` (true = that card cannot move until the answer), `kind` (definition = an open " +
+        "decision; validation = a decision already reached, proposed for approval) and, only when the user reaches the card, " +
+        "`requestedBy` and `cardTitle`. `pendencies` are decisions the coordinator of the user's own project central is waiting " +
+        "on: `question`, `options`, `recommendedOption`, `blocks`. Read each one to the user with its options, say which one is " +
+        "recommended, and answer with vibehub_answer_awaiting_item only what the user chose. An empty list means nothing waits.",
+      inputSchema: {},
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    async () => {
+      try {
+        return await withNews(user, ok({ projects: await awaitingAnswerService.listAwaitingAnswerOf(user) }));
+      } catch (error) {
+        return fail(error);
+      }
+    },
+  );
+
+  server.registerTool(
+    "vibehub_answer_awaiting_item",
+    {
+      description:
+        "Answer, as the user, one item of vibehub_list_awaiting_answers — the same as answering it on the board. Call it only " +
+        "with what the user said: never choose for them, not even the recommended option. With `options`: pass `answer` (one " +
+        "option, written exactly as listed), `instruction` (the user's own words, alone or next to the option), or both. " +
+        "Without `options` (an open question): pass only `answer`, the user's text. The answer reaches the conversation that " +
+        "asked and the item closes; it cannot be changed afterwards — repeating the same answer is harmless, a different one is " +
+        "refused. `not found` means the item is not the user's to answer.",
+      inputSchema: {
+        project: z.string().min(1).describe("the `projectId` the item is listed under"),
+        origin: z.enum(AWAITING_ORIGINS).describe("request = an item of `requests` (a person asked); pendency = an item of `pendencies` (the user's coordinator asked)"),
+        item: z.string().min(1).describe("the `id` of the request or of the pendency"),
+        answer: z.string().optional().describe("one of the item's `options`, exactly as listed; for an open question, the user's text"),
+        instruction: z.string().optional().describe("what the user added in their own words; only for an item with `options`"),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+    },
+    async (input) => {
+      try {
+        if (!(await canAccessProject(user, input.project))) throw new Error("project not found");
+        const reply = { answer: input.answer, instruction: input.instruction };
+        if (input.origin === "request") {
+          return await withNews(user, ok({ request: await awaitingAnswerService.answerRequestOfProjectAs(user, input.project, input.item, reply) }));
+        }
+        const ownCentral = (await cardRegistry.listCentralsOf(user.id)).find((central) => central.projectId === input.project);
+        if (!ownCentral) throw new Error("project central not found");
+        const central = await requireCardLevel(user, ownCentral.id, "work");
+        return await withNews(user, ok({ pendency: await awaitingAnswerService.answerPendencyAs(user, central, input.item, reply) }));
+      } catch (error) {
+        return fail(error);
+      }
+    },
+  );
+}
