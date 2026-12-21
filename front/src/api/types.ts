@@ -1115,7 +1115,7 @@ export interface AnalysisMergeRefusal {
   at: number;
 }
 
-export type CardAnalysisResponse = AnalysisReadModel | { analysis: null } | { analysis: null; steps: WorkStepView[] };
+export type CardAnalysisResponse = AnalysisReadModel | { analysis: null; steps?: WorkStepView[] };
 
 export interface AnalysisRoundAsked {
   round: number;

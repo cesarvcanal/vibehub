@@ -55,7 +55,7 @@ export function AnalysisPanel({ cardId, cardState, onClose }: { cardId: string; 
   const analysisQuery = useCardAnalysis(cardId, { enabled: true });
   const [chosenTab, setTab] = React.useState<"report" | "conversation">();
   const read = analysisQuery.data;
-  const steps = read !== undefined && "steps" in read ? read.steps : undefined;
+  const steps = read?.steps;
   const stepsRecorded = steps !== undefined && steps.length > 0;
   const conversationQuery = useAnalysisConversation(cardId, { followTalk: false, enabled: read !== undefined && !stepsRecorded });
   const tab = chosenTab ?? (conversationQuery.data || stepsRecorded ? "conversation" : "report");
