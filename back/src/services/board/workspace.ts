@@ -16,7 +16,7 @@ import {
   listGithubConnections,
   hibernateCard as registryHibernateCard,
   listAllCards, markCardActivity, assertBranchName, assertSessionId, effectiveAccountSlug, modelPin, isValidEffort, hasLiveSession,
-  markRestartPending,
+  markRestartPending, cardRegistry,
   type Card, type CardStatus, type Project, type RestartReason,
 } from "./registry.js";
 import { getSettings } from "../settings/settings.js";
@@ -1801,7 +1801,7 @@ export function lastActivityAt(card: Pick<Card, "statusAt" | "openedAt" | "human
  * follow `DONE_HIBERNATE_MS` instead. PURE/testable.
  */
 export function cardsToHibernate<
-  T extends Pick<Card, "id" | "openedAt" | "pausedAt" | "hibernatedAt" | "status" | "statusAt" | "humanActiveAt" | "activityAt"> & { column?: Card["column"] },
+  T extends Pick<Card, "id" | "openedAt" | "pausedAt" | "hibernatedAt" | "status" | "statusAt" | "humanActiveAt" | "activityAt" | "central"> & { column?: Card["column"] },
 >(
   cards: T[],
   now: number,
@@ -1809,6 +1809,7 @@ export function cardsToHibernate<
   inUse: (cardId: string) => boolean = () => false,
 ): T[] {
   return cards.filter((c) => {
+    if (cardRegistry.isCentralCard(c)) return false;
     if (!hasLiveSession(c)) return false;
     const silentFor = now - lastActivityAt(c);
     // A FINISHED card is put to sleep on its own, short clock — whatever the idle setting says, and

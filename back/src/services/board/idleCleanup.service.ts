@@ -25,13 +25,14 @@ export interface IdleCleanupSummary {
 
 type IdleCleanupCandidate = Pick<
   Card,
-  "column" | "openedAt" | "pausedAt" | "hibernatedAt" | "idleCleanup" | "statusAt" | "humanActiveAt" | "activityAt"
+  "column" | "openedAt" | "pausedAt" | "hibernatedAt" | "idleCleanup" | "statusAt" | "humanActiveAt" | "activityAt" | "central"
 >;
 
 export const idleCleanupService = {
   selectIdleCards<T extends IdleCleanupCandidate>(cards: readonly T[], now: number): T[] {
     const silentSince = now - IDLE_CLEANUP_DAYS * DAY_MS;
     return cards
+      .filter((card) => !cardRegistry.isCentralCard(card))
       .filter((card) => card.column !== "done" && Boolean(card.openedAt) && !hasLiveSession(card))
       .filter((card) => card.idleCleanup === undefined || card.idleCleanup === "running")
       .filter((card) => lastActivityAt(card) <= silentSince)

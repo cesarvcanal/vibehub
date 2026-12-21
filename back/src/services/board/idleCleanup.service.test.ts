@@ -83,6 +83,7 @@ describe("idleCleanupService.selectIdleCards", () => {
     { label: "que já perdeu os temporários e ninguém usou desde então", over: { idleCleanup: "cleaned" } },
     { label: "em que alguém digitou há 2 dias", over: { humanActiveAt: NOW - 2 * DAY } },
     { label: "que recebeu instrução de outro agente há 2 dias", over: { activityAt: NOW - 2 * DAY } },
+    { label: "que é a central do projeto, por mais tempo que esteja em silêncio", over: { central: true } },
   ])("deixa de fora o card $label", async ({ over }) => {
     const { idleCleanupService } = await createBoard();
     expect(idleCleanupService.selectIdleCards([idleCard(over)], NOW)).toEqual([]);

@@ -1080,6 +1080,20 @@ describe("restart (single and all) — a working card is protected", () => {
     expect(ws.cardsToHibernate(cards, now, 0)).toEqual([]);
   });
 
+  it.each([
+    ["ociosa numa coluna viva", { column: "waiting" as const }],
+    ["parada em Concluído", { column: "done" as const }],
+  ])("cardsToHibernate: a central do projeto nunca é escolhida, mesmo %s há dias", (_situation, where) => {
+    const now = 1_700_000_000_000;
+    const daysAgo = now - 5 * 24 * 60 * 60_000;
+    const silentSession = { openedAt: daysAgo, pausedAt: null, status: null, statusAt: daysAgo, ...where };
+    const cards = [
+      { id: "central", central: true as const, ...silentSession },
+      { id: "work", ...silentSession },
+    ];
+    expect(ws.cardsToHibernate(cards, now, 3 * 60 * 60_000).map((card) => card.id)).toEqual(["work"]);
+  });
+
   /**
    * THE INCIDENT (production, 2026-09-17): `openedAt` is stamped on the FIRST open and never
    * re-stamped, and a conversation held in the NATIVE CHAT never moves the hook-reported
