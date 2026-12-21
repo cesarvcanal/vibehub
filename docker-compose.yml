@@ -43,6 +43,9 @@ services:
       # a hop count) so the sign-in throttle sees each client, not the gateway. See .env.example.
       VIBEHUB_TRUST_PROXY: "${VIBEHUB_TRUST_PROXY:-}"
       VIBEHUB_MCP_TOKEN_TTL_DAYS: "${VIBEHUB_MCP_TOKEN_TTL_DAYS:-}"
+      VIBEHUB_ZAPI_INSTANCE_URL: "${VIBEHUB_ZAPI_INSTANCE_URL:-}"
+      VIBEHUB_ZAPI_CLIENT_TOKEN: "${VIBEHUB_ZAPI_CLIENT_TOKEN:-}"
+      VIBEHUB_DEFINITION_NOTICE_PHONE: "${VIBEHUB_DEFINITION_NOTICE_PHONE:-}"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - vibehub-data:/data
