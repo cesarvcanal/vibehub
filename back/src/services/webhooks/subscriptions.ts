@@ -7,7 +7,7 @@ import { userForAccessTokenHash } from "../../auth/oauth.js";
 import type { PublicUser } from "../../auth/users.js";
 import { runnerToken } from "../../runtime/runner.js";
 import { openSecret, sealSecret } from "../../secrets/vault.js";
-import { getCard } from "../board/registry.js";
+import { cardRegistry, getCard } from "../board/registry.js";
 import { canHear, eventsAfter, onCardEvent, type CardEvent } from "../events/cardEvents.js";
 import { CARD_EVENT, filterSchema, matches, occurrenceOf, type Filter } from "../../mcp/events.js";
 import { CallbackError, CallbackUrlError, assertCallbackUrl, postWebhook, type CallbackReason } from "./net.js";
@@ -177,8 +177,10 @@ async function holder(p: { key: string; credential: string }): Promise<PublicUse
 
 /** Subscribe-time ACL on the filters: a member may only name a card or project they can see. */
 async function assertMayFilter(user: PublicUser | null, args: Filter): Promise<void> {
-  if (args.cardId && !(user ? await cardLevel(user, args.cardId) : await getCard(args.cardId))) {
-    throw forbidden("not allowed to subscribe to this card");
+  if (args.cardId) {
+    const card = await getCard(args.cardId);
+    const boardMayFilter = card !== undefined && !cardRegistry.isCentralCard(card);
+    if (!(user ? await cardLevel(user, args.cardId) : boardMayFilter)) throw forbidden("not allowed to subscribe to this card");
   }
   if (args.projectId && user && !(await canAccessProject(user, args.projectId))) {
     throw forbidden("not allowed to subscribe to this project");

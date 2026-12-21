@@ -3,7 +3,7 @@ import { JsonStore } from "../../store/jsonStore.js";
 import { dataPath } from "../../config/env.js";
 import { visibleCards } from "../../auth/access.js";
 import type { PublicUser } from "../../auth/users.js";
-import { getCard, listAllCards, onCardConcluded, type CardStatus, type DeclaredState } from "../board/registry.js";
+import { cardRegistry, getCard, listAllCards, onCardConcluded, type CardStatus, type DeclaredState } from "../board/registry.js";
 import type { DriverEvent, UserQuestionItem } from "../sdk/protocol.js";
 import { logger } from "../../utils/logger.js";
 
@@ -156,12 +156,13 @@ export async function eventsAfter(cursor: number): Promise<{ events: CardEvent[]
 
 /**
  * Whether `user` hears about `event` — `null` is the board itself (a card's service token, which
- * reaches every card). The board's own rules (auth/access.ts), decided NOW, so a share taken away
+ * reaches every card but a project central, heard only by its person). The board's own rules (auth/access.ts), decided NOW, so a share taken away
  * also takes away what was not delivered yet; a card someone is working is heard only by them.
  */
 export async function canHear(user: PublicUser | null, event: CardEvent): Promise<boolean> {
-  if (!user) return true;
   const card = await getCard(event.cardId);
+  if (card && cardRegistry.isCentralCard(card)) return user !== null && card.ownerUserId === user.id;
+  if (!user) return true;
   if (!card || (card.actorUserId && card.actorUserId !== user.id)) return false;
   return (await visibleCards(user, [card])).length > 0;
 }
@@ -224,7 +225,8 @@ async function openFor(user: PublicUser, events: readonly CardEvent[], since = 0
   const ids = new Set(pending.map((e) => e.cardId));
   const cards = (await listAllCards())
     .filter((c) => ids.has(c.id) && c.column !== "done" && c.column !== "paused" && !c.pausedAt)
-    .filter((c) => !c.actorUserId || c.actorUserId === user.id);
+    .filter((c) => !c.actorUserId || c.actorUserId === user.id)
+    .filter((c) => !cardRegistry.isCentralCard(c) || c.ownerUserId === user.id);
   const heard = new Map((await visibleCards(user, cards)).map((c) => [c.id, c.parkedAt ?? 0]));
   // An event from before the card was last parked is over, however the card came back.
   return pending.filter((e) => heard.has(e.cardId) && e.at > heard.get(e.cardId)!);
