@@ -492,7 +492,7 @@ export function CardTerminalView({
    * is this file's own composer; in the chat the composer lives inside the chat view, which takes
    * these as its `footer`. Null for a card that never opened a PR.
    */
-  const prBlocks = card ? <PrReviewBlocks card={card} onOpenPanel={openReview} /> : null;
+  const prBlocks = card ? <PrReviewBlocks card={card} onOpenPanel={openReview} active={active} /> : null;
   const analysisCard = card?.pushBranch !== undefined;
   const [connection, setConnection] = React.useState<ConnectionState>("connecting");
 
@@ -1349,7 +1349,7 @@ export function CardTerminalView({
                 onUploadImage={uploadAttachment}
                 onStatus={setConnection}
                 terminalWorking={working}
-                footer={card ? <PrReviewBlocks card={card} onOpenPanel={openReview} askDecisions /> : null}
+                footer={card ? <PrReviewBlocks card={card} onOpenPanel={openReview} askDecisions active={active} /> : null}
                 account={{ slug: inUseSlug, name: accountName }}
                 accountNotice={accountLoan ? (
                   <AccountLoanNotice

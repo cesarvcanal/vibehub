@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
 import { act, cleanup, configure, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { renderApp, setupState } from "@/test/render";
+import { renderApp, setupState, testQueryClient } from "@/test/render";
+import { cardBranchPrKey } from "@/features/github/hooks/useCardBranchPr.hook";
 import { PrReviewBlock, PrReviewBlocks } from "@/features/review/components/PrReviewBlock.component";
 import { LANGUAGE_KEY, setLanguage } from "@/i18n";
 import {
@@ -105,7 +106,7 @@ describe("PrReviewBlock", () => {
   });
 
   it("no card de análise a PR não oferece Pedir revisão: o próprio card já é a análise dela", async () => {
-    renderApp(<PrReviewBlocks card={{ id: "c1", prs: [PR], pushBranch: PR.branch, status: "working" }} onOpenPanel={() => {}} />);
+    renderApp(<PrReviewBlocks active card={{ id: "c1", prs: [PR], pushBranch: PR.branch, status: "working" }} onOpenPanel={() => {}} />);
 
     expect(await screen.findByText("PR #553")).toBeInTheDocument();
     expect(await screen.findByText("analisando…")).toBeInTheDocument();
@@ -118,7 +119,7 @@ describe("PrReviewBlock", () => {
     analysisServer.answer = new Promise<CardAnalysisResponse>((resolve) => {
       answerRead.current = resolve;
     });
-    renderApp(<PrReviewBlocks card={{ id: "c1", prs: [PR], pushBranch: PR.branch, status: "waiting" }} onOpenPanel={() => {}} />);
+    renderApp(<PrReviewBlocks active card={{ id: "c1", prs: [PR], pushBranch: PR.branch, status: "waiting" }} onOpenPanel={() => {}} />);
 
     expect(await screen.findByText("Carregando")).toBeInTheDocument();
     expect(screen.queryByText("sem relatório")).toBeNull();
@@ -131,7 +132,7 @@ describe("PrReviewBlock", () => {
 
   it("leitura da análise que falhou vira pílula de erro, nunca sem relatório", async () => {
     analysisServer.answer = Promise.reject(new Error("boom"));
-    renderApp(<PrReviewBlocks card={{ id: "c1", prs: [PR], pushBranch: PR.branch, status: "waiting" }} onOpenPanel={() => {}} />);
+    renderApp(<PrReviewBlocks active card={{ id: "c1", prs: [PR], pushBranch: PR.branch, status: "waiting" }} onOpenPanel={() => {}} />);
 
     expect(await screen.findByText("erro ao ler a análise")).toBeInTheDocument();
     expect(screen.queryByText("sem relatório")).toBeNull();
@@ -140,7 +141,7 @@ describe("PrReviewBlock", () => {
   it("análise concluída e apta: a pílula conta os corrigidos e a linha abre o painel da análise", async () => {
     analysisServer.answer = aptAnalysis;
     const onOpenPanel = vi.fn();
-    renderApp(<PrReviewBlocks card={{ id: "c1", prs: [PR], pushBranch: PR.branch, status: "waiting" }} onOpenPanel={onOpenPanel} />);
+    renderApp(<PrReviewBlocks active card={{ id: "c1", prs: [PR], pushBranch: PR.branch, status: "waiting" }} onOpenPanel={onOpenPanel} />);
 
     expect(await screen.findByText("apto · 1 corrigido")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: /PR #553/ }));
@@ -149,12 +150,12 @@ describe("PrReviewBlock", () => {
 
   it("quando o turno do card de análise termina, a pílula relê o relatório que ele acabou de gravar", async () => {
     const card = { id: "c1", prs: [PR], pushBranch: PR.branch };
-    const view = renderApp(<PrReviewBlocks card={{ ...card, status: "working" }} onOpenPanel={() => {}} />);
+    const view = renderApp(<PrReviewBlocks active card={{ ...card, status: "working" }} onOpenPanel={() => {}} />);
     expect(await screen.findByText("analisando…")).toBeInTheDocument();
     const readsWhileWorking = analysisServer.reads;
 
     analysisServer.answer = aptAnalysis;
-    view.rerender(<PrReviewBlocks card={{ ...card, status: "waiting" }} onOpenPanel={() => {}} />);
+    view.rerender(<PrReviewBlocks active card={{ ...card, status: "waiting" }} onOpenPanel={() => {}} />);
 
     expect(await screen.findByText("apto · 1 corrigido")).toBeInTheDocument();
     expect(analysisServer.reads).toBe(readsWhileWorking + 1);
@@ -264,7 +265,7 @@ describe("PrReviewBlocks", () => {
   it("reads the review live: the board's summary says ready, the server is already on round 2 — and it keeps following", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     live = { review: fullReview({ phase: "reviewing", round: 2 }), working: { author: false, reviewer: true } };
-    renderApp(<PrReviewBlocks card={{ id: "c1", prs: [PR], review: reviewOf({ phase: "ready", round: 1 }) }} onOpenPanel={() => {}} />);
+    renderApp(<PrReviewBlocks active card={{ id: "c1", prs: [PR], review: reviewOf({ phase: "ready", round: 1 }) }} onOpenPanel={() => {}} />);
     // Until the first read lands, the summary speaks; then the live review does.
     expect(await screen.findByText("rodada 2/3")).toBeInTheDocument();
 
@@ -293,6 +294,7 @@ describe("PrReviewBlocks", () => {
       live = { review: fullReview({ phase: "reviewing", findings: [doubt], ...overrides }), working: { author: false, reviewer: false } };
       renderApp(
         <PrReviewBlocks
+          active
           card={{ id: "c1", prs: [PR], review: reviewOf({ phase: "reviewing" }) }}
           onOpenPanel={() => {}}
           askDecisions={askDecisions}
@@ -309,7 +311,7 @@ describe("PrReviewBlocks", () => {
   it("clicar no PR revisado abre o painel sem levar o evento do clique junto (o painel quebrava em JSON circular)", async () => {
     live = { review: fullReview({ phase: "ready", round: 1 }), working: { author: false, reviewer: false } };
     const onOpenPanel = vi.fn();
-    renderApp(<PrReviewBlocks card={{ id: "c1", prs: [PR], review: reviewOf({ phase: "ready", round: 1 }) }} onOpenPanel={onOpenPanel} />);
+    renderApp(<PrReviewBlocks active card={{ id: "c1", prs: [PR], review: reviewOf({ phase: "ready", round: 1 }) }} onOpenPanel={onOpenPanel} />);
     await userEvent.click(await screen.findByRole("button", { name: /PR #553/ }));
     expect(onOpenPanel).toHaveBeenCalledTimes(1);
     const arg = onOpenPanel.mock.calls[0]![0] as unknown;
@@ -326,7 +328,7 @@ describe("PrReviewBlocks", () => {
   ])("antes da primeira leitura, o PR pronto com a verificação do merge em %s diz isso, não pronto pra merge", (mergeGateState, label) => {
     get.mockImplementation(() => new Promise(() => {}));
     renderApp(
-      <PrReviewBlocks card={{ id: "c1", prs: [PR], review: reviewOf({ phase: "ready", mergeGateState }) }} onOpenPanel={() => {}} />,
+      <PrReviewBlocks active card={{ id: "c1", prs: [PR], review: reviewOf({ phase: "ready", mergeGateState }) }} onOpenPanel={() => {}} />,
     );
     expect(screen.getByText(label)).toBeInTheDocument();
     expect(screen.queryByText("pronto pra merge")).not.toBeInTheDocument();
@@ -337,7 +339,7 @@ describe("PrReviewBlocks", () => {
       review: fullReview({ phase: "ready", reviewedSha: "abc", mergeGate: { sha: "abc", state: "failed", at: 5, noVerifyScript: true } }),
       working: { author: false, reviewer: false },
     };
-    renderApp(<PrReviewBlocks card={{ id: "c1", prs: [PR], review: reviewOf({ phase: "ready" }) }} onOpenPanel={() => {}} />);
+    renderApp(<PrReviewBlocks active card={{ id: "c1", prs: [PR], review: reviewOf({ phase: "ready" }) }} onOpenPanel={() => {}} />);
     expect(await screen.findByText("Repo sem verify:changed")).toBeInTheDocument();
     expect(screen.queryByText("pronto pra merge")).not.toBeInTheDocument();
   });
@@ -347,7 +349,7 @@ describe("PrReviewBlocks", () => {
       review: fullReview({ phase: "ready", reviewedSha: "abc", mergeGate: { sha: "abc", state: "passed", at: 5 } }),
       working: { author: false, reviewer: false },
     };
-    renderApp(<PrReviewBlocks card={{ id: "c1", prs: [PR], review: reviewOf({ phase: "ready", mergeGateState: "failed" }) }} onOpenPanel={() => {}} />);
+    renderApp(<PrReviewBlocks active card={{ id: "c1", prs: [PR], review: reviewOf({ phase: "ready", mergeGateState: "failed" }) }} onOpenPanel={() => {}} />);
     expect(await screen.findByText("pronto pra merge")).toBeInTheDocument();
     expect(screen.queryByText("testes do merge falharam")).not.toBeInTheDocument();
   });
@@ -363,7 +365,7 @@ describe("PrReviewBlocks", () => {
       if (url === "/setup/state") return setupState();
       throw new Error(`unexpected ${url}`);
     });
-    renderApp(<PrReviewBlocks card={{ id: "c1", prs: [attached], review: reviewOf({ phase: "ready" }) }} onOpenPanel={() => {}} />);
+    renderApp(<PrReviewBlocks active card={{ id: "c1", prs: [attached], review: reviewOf({ phase: "ready" }) }} onOpenPanel={() => {}} />);
     expect(await screen.findByText("testes do merge falharam")).toBeInTheDocument();
     expect(screen.queryByText("pronto pra merge")).not.toBeInTheDocument();
   });
@@ -371,7 +373,7 @@ describe("PrReviewBlocks", () => {
   it("before the first read, a ready PR whose author's AI is working already reads IA trabalhando (the board's summary)", () => {
     get.mockImplementation(() => new Promise(() => {})); // the live read never lands
     renderApp(
-      <PrReviewBlocks card={{ id: "c1", prs: [PR], review: reviewOf({ phase: "ready", authorWorking: true }) }} onOpenPanel={() => {}} />,
+      <PrReviewBlocks active card={{ id: "c1", prs: [PR], review: reviewOf({ phase: "ready", authorWorking: true }) }} onOpenPanel={() => {}} />,
     );
     expect(screen.getByText("IA trabalhando")).toBeInTheDocument();
   });
@@ -379,21 +381,21 @@ describe("PrReviewBlocks", () => {
   it("a closed review stops reading; a card that never had one never reads", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     live = { review: fullReview({ phase: "merged" }) };
-    const view = renderApp(<PrReviewBlocks card={{ id: "c1", prs: [PR], review: reviewOf({ phase: "merged" }) }} onOpenPanel={() => {}} />);
+    const view = renderApp(<PrReviewBlocks active card={{ id: "c1", prs: [PR], review: reviewOf({ phase: "merged" }) }} onOpenPanel={() => {}} />);
     await waitFor(() => expect(reviewGets).toBe(1));
     await tick(10_000);
     expect(reviewGets).toBe(1);
     view.unmount();
 
     reviewGets = 0;
-    renderApp(<PrReviewBlocks card={{ id: "c1", prs: [PR] }} onOpenPanel={() => {}} />);
+    renderApp(<PrReviewBlocks active card={{ id: "c1", prs: [PR] }} onOpenPanel={() => {}} />);
     await tick(10_000);
     expect(reviewGets).toBe(0);
   });
 
   it("a cancelled live review gives the block back to the board's summary", async () => {
     live = { review: fullReview({ phase: "cancelled" }) };
-    renderApp(<PrReviewBlocks card={{ id: "c1", prs: [PR], review: reviewOf({ phase: "ready" }) }} onOpenPanel={() => {}} />);
+    renderApp(<PrReviewBlocks active card={{ id: "c1", prs: [PR], review: reviewOf({ phase: "ready" }) }} onOpenPanel={() => {}} />);
     await waitFor(() => expect(reviewGets).toBe(1));
     expect(screen.getByText("pronto pra merge")).toBeInTheDocument();
   });
@@ -401,7 +403,7 @@ describe("PrReviewBlocks", () => {
   it("a closed live review loses to a NEWER review on the board's summary, and is read again to follow it", async () => {
     // r1 was merged on #10 and stopped being read.
     live = { review: fullReview({ id: "r1", prNumber: 10, phase: "merged" }) };
-    const ui = (review: ReviewSummary) => <PrReviewBlocks card={{ id: "c1", prs: [prs[1]], review }} onOpenPanel={() => {}} />;
+    const ui = (review: ReviewSummary) => <PrReviewBlocks active card={{ id: "c1", prs: [prs[1]], review }} onOpenPanel={() => {}} />;
     const view = renderApp(ui(reviewOf({ id: "r1", prNumber: 10, phase: "merged" })));
     await waitFor(() => expect(reviewGets).toBe(1));
     expect(await screen.findByText("sem revisão")).toBeInTheDocument();
@@ -419,25 +421,25 @@ describe("PrReviewBlocks", () => {
   it("an OPEN live review still wins over an older summary (the live read lands before the board polls)", async () => {
     live = { review: fullReview({ id: "r2", prNumber: 12, phase: "reviewing", round: 1 }) };
     renderApp(
-      <PrReviewBlocks card={{ id: "c1", prs: [prs[1]], review: reviewOf({ id: "r1", prNumber: 12, phase: "ready", round: 3 }) }} onOpenPanel={() => {}} />,
+      <PrReviewBlocks active card={{ id: "c1", prs: [prs[1]], review: reviewOf({ id: "r1", prNumber: 12, phase: "ready", round: 3 }) }} onOpenPanel={() => {}} />,
     );
     expect(await screen.findByText("rodada 1/3")).toBeInTheDocument();
   });
 
   it("renders nothing for a card with no PR", () => {
-    const { container } = renderApp(<PrReviewBlocks card={{ id: "c1" }} onOpenPanel={() => {}} />);
+    const { container } = renderApp(<PrReviewBlocks active card={{ id: "c1" }} onOpenPanel={() => {}} />);
     expect(container).toBeEmptyDOMElement();
   });
 
   it("one block per PR, the newest first", () => {
-    renderApp(<PrReviewBlocks card={{ id: "c1", prs }} onOpenPanel={() => {}} />);
+    renderApp(<PrReviewBlocks active card={{ id: "c1", prs }} onOpenPanel={() => {}} />);
     const blocks = screen.getAllByTestId("pr-review-block");
     expect(blocks.map((b) => b.getAttribute("data-pr"))).toEqual(["12", "10"]);
   });
 
   it("the review pill goes to the PR it is about and only that one", () => {
     renderApp(
-      <PrReviewBlocks card={{ id: "c1", prs, review: reviewOf({ prNumber: 10 }) }} onOpenPanel={() => {}} />,
+      <PrReviewBlocks active card={{ id: "c1", prs, review: reviewOf({ prNumber: 10 }) }} onOpenPanel={() => {}} />,
     );
     const [newer, older] = screen.getAllByTestId("pr-review-block");
     expect(within(newer).getByText("sem revisão")).toBeInTheDocument();
@@ -448,6 +450,7 @@ describe("PrReviewBlocks", () => {
   it("a merged PR leaves the chat — what is left is what still needs a decision", () => {
     renderApp(
       <PrReviewBlocks
+        active
         card={{ id: "c1", prs: [{ ...prs[0], mergedAt: 400 }, prs[1]], review: reviewOf({ prNumber: 12 }) }}
         onOpenPanel={() => {}}
       />,
@@ -458,6 +461,7 @@ describe("PrReviewBlocks", () => {
   it("the PR of the current merged review leaves too: no 'mergeado' block above the composer", () => {
     renderApp(
       <PrReviewBlocks
+        active
         card={{ id: "c1", prs: [{ ...prs[0], mergedAt: 400 }, prs[1]], review: reviewOf({ prNumber: 10, phase: "merged" }) }}
         onOpenPanel={() => {}}
       />,
@@ -469,7 +473,7 @@ describe("PrReviewBlocks", () => {
   it("the live read saying merged takes the block away before the board polls again", async () => {
     live = { review: fullReview({ phase: "merged" }) };
     const { container } = renderApp(
-      <PrReviewBlocks card={{ id: "c1", prs: [PR], review: reviewOf({ phase: "ready" }) }} onOpenPanel={() => {}} />,
+      <PrReviewBlocks active card={{ id: "c1", prs: [PR], review: reviewOf({ phase: "ready" }) }} onOpenPanel={() => {}} />,
     );
     await waitFor(() => expect(container).toBeEmptyDOMElement());
   });
@@ -479,7 +483,7 @@ describe("PrReviewBlocks", () => {
     get.mockImplementation(async (url: string) => (url === "/cards/c1/branch-pr"
       ? { kind: "sourceBranch", pr: { number: 46, title: "fix: issue 46", url: "https://github.com/acme/erp/pull/46", state: "open", head: "fix-issue-46", base: "dev" } }
       : await base(url)));
-    renderApp(<PrReviewBlocks card={{ id: "c1", prs: [] }} onOpenPanel={() => {}} />);
+    renderApp(<PrReviewBlocks active card={{ id: "c1", prs: [] }} onOpenPanel={() => {}} />);
     expect(await screen.findByTestId("branch-pr-line")).toHaveTextContent("#46");
   });
 
@@ -488,8 +492,9 @@ describe("PrReviewBlocks", () => {
     get.mockImplementation(async (url: string) => (url === "/cards/c1/branch-pr"
       ? { kind: "workBranch", pr: { number: PR.number, title: "pedidos", url: PR.url, state: "open", head: PR.branch, base: PR.base } }
       : await base(url)));
-    renderApp(<PrReviewBlocks card={{ id: "c1", prs: [PR] }} onOpenPanel={() => {}} />);
-    await waitFor(() => expect(get).toHaveBeenCalledWith("/cards/c1/branch-pr"));
+    const queryClient = testQueryClient();
+    renderApp(<PrReviewBlocks active card={{ id: "c1", prs: [PR] }} onOpenPanel={() => {}} />, { queryClient });
+    await waitFor(() => expect(queryClient.getQueryState(cardBranchPrKey("c1"))?.status).toBe("success"));
     expect(await screen.findByTestId("pr-review-block")).toHaveAttribute("data-pr", "553");
     expect(screen.queryByTestId("branch-pr-line")).toBeNull();
   });
@@ -503,7 +508,7 @@ describe("PrReviewBlocks", () => {
       }
       throw new Error(`unexpected ${url}`);
     });
-    renderApp(<PrReviewBlocks card={{ id: "c1", prs: [prs[1]], actorUserId: "u2" }} onOpenPanel={() => {}} />);
+    renderApp(<PrReviewBlocks active card={{ id: "c1", prs: [prs[1]], actorUserId: "u2" }} onOpenPanel={() => {}} />);
 
     await userEvent.click(screen.getByRole("button", { name: "Pedir revisão" }));
     const author = (await screen.findByLabelText(/^Quem corrige/)) as HTMLSelectElement;
@@ -536,7 +541,7 @@ describe("PrReviewBlocks", () => {
     it("o cabeçalho não conta como pronto o PR aprovado com a verificação do merge reprovada, igual ao selo da linha dele", () => {
       get.mockImplementation(() => new Promise(() => {}));
       const failedGate = reviewOf({ id: "r7", prNumber: 7, phase: "ready", mergeGateState: "failed" });
-      renderApp(<PrReviewBlocks card={{ id: "c1", prs: [attached(7), attached(8)], reviews: [failedGate] }} onOpenPanel={() => {}} />);
+      renderApp(<PrReviewBlocks active card={{ id: "c1", prs: [attached(7), attached(8)], reviews: [failedGate] }} onOpenPanel={() => {}} />);
       const header = within(screen.getByTestId("pr-list")).getAllByRole("button")[0];
       expect(header).toHaveTextContent("2 PRs");
       expect(header).toHaveTextContent("1 aguardando decisão");
@@ -545,7 +550,7 @@ describe("PrReviewBlocks", () => {
     });
 
     it("um PR só: o bloco de sempre, sem cabeçalho", () => {
-      renderApp(<PrReviewBlocks card={{ id: "c1", prs: [PR] }} onOpenPanel={() => {}} />);
+      renderApp(<PrReviewBlocks active card={{ id: "c1", prs: [PR] }} onOpenPanel={() => {}} />);
       expect(screen.queryByTestId("pr-list")).toBeNull();
       expect(screen.getByTestId("pr-review-block")).toBeInTheDocument();
     });
@@ -556,7 +561,7 @@ describe("PrReviewBlocks", () => {
         review: reviewOf({ id: "r9", prNumber: 600, phase: "ready" }),
         reviews: [reviewOf({ id: "r9", prNumber: 600, phase: "ready" }), reviewOf({ id: "r8", prNumber: 599, phase: "fixing" })],
       };
-      const view = renderApp(<PrReviewBlocks card={card} onOpenPanel={() => {}} />);
+      const view = renderApp(<PrReviewBlocks active card={card} onOpenPanel={() => {}} />);
       const header = screen.getByRole("button", { name: /3 PRs/ });
       expect(header).toHaveTextContent("1 pronto · 1 em correção · 1 sem revisão");
       expect(header).toHaveAttribute("aria-expanded", "true");
@@ -568,7 +573,7 @@ describe("PrReviewBlocks", () => {
       expect(screen.queryByTestId("pr-list-rows")).toBeNull();
       expect(header).toHaveAttribute("aria-expanded", "false");
       view.unmount();
-      renderApp(<PrReviewBlocks card={card} onOpenPanel={() => {}} />);
+      renderApp(<PrReviewBlocks active card={card} onOpenPanel={() => {}} />);
       expect(screen.queryByTestId("pr-list-rows")).toBeNull();
       await userEvent.click(screen.getByRole("button", { name: /3 PRs/ }));
       expect(screen.getAllByTestId("pr-review-block")).toHaveLength(3);
@@ -582,6 +587,7 @@ describe("PrReviewBlocks", () => {
       const onOpenPanel = vi.fn();
       renderApp(
         <PrReviewBlocks
+          active
           card={{
             id: "c1", prs: [attached(598), attached(599), attached(600)],
             review: reviewOf({ id: "r9", prNumber: 600, phase: "reviewing", round: 1 }),
@@ -609,7 +615,7 @@ describe("PrReviewBlocks", () => {
       perPr = { 633: { review: fullReview({ id: "r633", prNumber: 633, phase: "reviewing", round: 1, cardId: "fix", hubCardId: "c1" }) } };
       live = { review: fullReview({ id: "r633", prNumber: 553, phase: "reviewing", round: 1, cardId: "c1", hubCardId: "hub" }) };
       const hubView = renderApp(
-        <PrReviewBlocks card={{ id: "c1", prs: [attached(633)], review: reviewOf({ id: "r633", prNumber: 633, phase: "reviewing", round: 1, side: "hub" }) }} onOpenPanel={() => {}} />,
+        <PrReviewBlocks active card={{ id: "c1", prs: [attached(633)], review: reviewOf({ id: "r633", prNumber: 633, phase: "reviewing", round: 1, side: "hub" }) }} onOpenPanel={() => {}} />,
       );
       await waitFor(() => expect(prGets).toContain(633));
       expect(await screen.findByText("rodada 1/3")).toBeInTheDocument();
@@ -617,7 +623,7 @@ describe("PrReviewBlocks", () => {
       hubView.unmount();
 
       renderApp(
-        <PrReviewBlocks card={{ id: "c1", prs: [PR], review: reviewOf({ id: "r633", prNumber: 553, phase: "reviewing", round: 1, side: "author" }) }} onOpenPanel={() => {}} />,
+        <PrReviewBlocks active card={{ id: "c1", prs: [PR], review: reviewOf({ id: "r633", prNumber: 553, phase: "reviewing", round: 1, side: "author" }) }} onOpenPanel={() => {}} />,
       );
       await waitFor(() => expect(reviewGets).toBeGreaterThan(0));
       expect(await screen.findByText("rodada 1/3")).toBeInTheDocument();
@@ -628,6 +634,7 @@ describe("PrReviewBlocks", () => {
       perPr = { 599: { review: fullReview({ id: "r8", prNumber: 599, phase: "merged" }) } };
       renderApp(
         <PrReviewBlocks
+          active
           card={{ id: "c1", prs: [attached(598), attached(599)], review: reviewOf({ id: "r8", prNumber: 599, phase: "ready" }) }}
           onOpenPanel={() => {}}
         />,
