@@ -16,7 +16,9 @@ const requestOptions = z.array(pendencyOption)
     "Omit only when the answer cannot be a choice: who decides then types it",
   );
 
-const NEXT_STEP_DRAFT = "tell the person in one sentence that this depends on who decides and that the draft waits for them to send it";
+const NEXT_STEP_DRAFT =
+  "tell the person in one sentence that this depends on who decides and that the draft waits for them to send it, " +
+  "then keep working on what does not depend on the answer";
 const NEXT_STEP_ALREADY_SENT =
   "this question was already sent to who decides and waits for their answer: do not ask it again, and keep working on what does not depend on it";
 
@@ -26,9 +28,14 @@ export function registerDefinitionRequestTools(server: McpServer): void {
     {
       description:
         "WORK CARDS ONLY. Draft a request to who decides in this project (one person per project, often not the person in this " +
-        "conversation). WHEN: a doubt whose answer is theirs to give — product, a business rule, priority, scope, cost, or anything " +
+        "conversation). BEFORE ASKING: look for the answer in what was already decided (this conversation, earlier answers, the " +
+        "project's instructions) and in the code; when it is known, or follows from a decision already taken, decide it yourself, " +
+        "say what you decided and why, and go on with no request. WHEN: only a doubt that nobody but who decides can answer — " +
+        "product, a business rule, priority, scope, cost, or anything " +
         "that cannot be undone. Say in one sentence that it depends on who decides in this project, call this with kind " +
-        "`definition`, and keep working on what does not depend on the answer. ALSO WHEN you and the person here reach a decision " +
+        "`definition`, and keep working on what does not depend on the answer: a request never stops the work by itself, stop only " +
+        "when nothing else can move. When the person talking to you here is who decides in this project, ask them right here " +
+        "instead of drafting a request. ALSO WHEN you and the person here reach a decision " +
         "of that nature in this conversation: it is a proposal, not a definition — call this with kind `validation`, the decision " +
         "reached as the first option and the alternative after it, before implementing what depends on it. NOT WHEN: a technical " +
         "doubt the person here or the code can settle is NOT a definition request — look it up, or ask here. It does NOT send: the " +
