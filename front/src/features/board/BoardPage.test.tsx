@@ -520,40 +520,28 @@ describe("BoardPage — os terminais abertos continuam vivos", () => {
   });
 });
 
-describe("BoardPage — a linha do PR pede o painel da revisão", () => {
+describe("BoardPage — o menu da conversa pede o painel da revisão", () => {
   beforeEach(() => {
     serveInstall({ cards: [BACKLOG_CARD, REVIEWED_CARD, WAITING_CARD] });
   });
 
-  it("clicar nela abre a conversa com review=1 na URL", async () => {
+  it("abrir a revisão pelo menu abre a conversa com review=1 na URL", async () => {
     const user = userEvent.setup();
     renderApp(<><RouterSearch /><BoardPage /></>, { route: "/?project=p1" });
-    await user.click(await findConversation(/PR #552/));
+    await user.click(await within(await screen.findByRole("navigation", { name: "Projects" })).findByRole("button", { name: "Actions for chase the flake" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Open this PR's review" }));
     await waitFor(() => expect(findActiveTerminal()).toHaveTextContent("c2"));
     expect(screen.getByTestId("url")).toHaveTextContent("?project=p1&card=c2&review=1");
   });
 
-  it("clicar nela com a conversa já aberta mantém a conversa aberta", async () => {
+  it("abrir a revisão pelo menu com a conversa já aberta mantém a conversa aberta", async () => {
     const user = userEvent.setup();
     renderApp(<><RouterSearch /><BoardPage /></>, { route: "/?project=p1&card=c2" });
     await waitFor(() => expect(findActiveTerminal()).toHaveTextContent("c2"));
-    await user.click(await findConversation(/PR #552/));
+    await user.click(await within(findSidebar()).findByRole("button", { name: "Actions for chase the flake" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Open this PR's review" }));
     await waitFor(() => expect(screen.getByTestId("url")).toHaveTextContent("review=1"));
     expect(screen.getByTestId("url")).toHaveTextContent("card=c2");
     expect(findActiveTerminal()).toHaveTextContent("c2");
   });
-
-  it("a linha acompanha a revisão a cada atualização da lista", async () => {
-    const serveReview = (review: BoardCard["review"], status: BoardCard["status"]) =>
-      serveInstall({ cards: [BACKLOG_CARD, { ...REVIEWED_CARD, review, status }, WAITING_CARD] });
-    serveReview({ id: "r1", prNumber: 552, phase: "ready", round: 1 }, null);
-    renderApp(<BoardPage />, { route: "/?project=p1" });
-    expect(await findConversation(/PR #552/)).toHaveTextContent("PR #552 · ready to merge");
-
-    serveReview({ id: "r1", prNumber: 552, phase: "ready", round: 1, authorWorking: true }, "working");
-    await waitFor(async () => expect(await findConversation(/PR #552/)).toHaveTextContent("PR #552 · AI working on it"), { timeout: 6_000 });
-
-    serveReview({ id: "r1", prNumber: 552, phase: "merged", round: 2 }, "waiting");
-    await waitFor(async () => expect(await findConversation(/PR #552/)).toHaveTextContent("PR #552 · merged"), { timeout: 6_000 });
-  }, 20_000);
 });

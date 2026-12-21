@@ -18,18 +18,15 @@ const ALLOWED_MARKDOWN = [
 const BOARD_DIR = "front/src/features/board/";
 const APPROVED_BOARD_FILES = [
   "front/src/features/board/components/CardAccountDialog.component.tsx",
+  "front/src/features/board/components/ConversationFolder.component.tsx",
   "front/src/features/board/components/ConversationList.component.test.tsx",
   "front/src/features/board/components/ConversationList.component.tsx",
   "front/src/features/board/components/ConversationNotices.component.test.tsx",
   "front/src/features/board/components/ConversationNotices.component.tsx",
   "front/src/features/board/components/ConversationRow.component.tsx",
-  "front/src/features/board/components/ProjectSidebar.component.analysisMerge.test.tsx",
-  "front/src/features/board/components/ProjectSidebar.component.reviewLine.test.tsx",
-  "front/src/features/board/components/ProjectSidebar.component.reviewSide.test.tsx",
   "front/src/features/board/components/ProjectSidebar.component.test.tsx",
   "front/src/features/board/components/ProjectSidebar.component.tsx",
   "front/src/features/board/hooks/useConversationActions.hook.ts",
-  "front/src/features/board/hooks/useHideDoneConversations.hook.ts",
   "front/src/features/board/rules/conversation.rule.test.ts",
   "front/src/features/board/rules/conversation.rule.ts",
 ];

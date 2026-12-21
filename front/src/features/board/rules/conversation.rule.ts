@@ -1,12 +1,15 @@
 import type { CardColumn } from "@/api/types";
 import type { BoardCard } from "@/features/board/api";
-import type { CardStateKind } from "@/features/board/lib/board";
+import { cardState, type CardStateKind } from "@/features/board/lib/board";
 
 export type ConversationTone = "awaiting_user" | "working" | "dormant" | "finished" | "idle";
 
-export interface ConversationFilter {
-  search: string;
-  hideDone: boolean;
+export type ConversationFolderKind = "dormant" | "finished";
+
+export interface ConversationGroups {
+  active: BoardCard[];
+  dormant: BoardCard[];
+  finished: BoardCard[];
 }
 
 const COMBINING_MARKS = /[\u0300-\u036f]/g;
@@ -68,14 +71,25 @@ export const conversationRule = {
     return text.normalize("NFD").replace(COMBINING_MARKS, "").trim().toLocaleLowerCase();
   },
 
-  listConversations(cards: BoardCard[], filter: ConversationFilter): BoardCard[] {
-    const searchedText = conversationRule.normalizeSearchText(filter.search);
-    const visibleCards = cards.filter(
-      (card) =>
-        !(filter.hideDone && card.column === "done") &&
-        conversationRule.normalizeSearchText(card.title).includes(searchedText),
-    );
-    const stampedCards = visibleCards.map((card) => ({ card, lastMessageAt: conversationRule.readLastMessageAt(card) }));
+  readFolder(card: BoardCard): ConversationFolderKind | null {
+    const state = cardState(card);
+    const tone = conversationRule.reduceStateToTone(state ? state.kind : null, card.column);
+    return tone === "dormant" || tone === "finished" ? tone : null;
+  },
+
+  groupConversations(cards: BoardCard[]): ConversationGroups {
+    const folderByCardId = new Map(cards.map((card) => [card.id, conversationRule.readFolder(card)]));
+    return {
+      active: cards.filter((card) => folderByCardId.get(card.id) === null),
+      dormant: cards.filter((card) => folderByCardId.get(card.id) === "dormant"),
+      finished: cards.filter((card) => folderByCardId.get(card.id) === "finished"),
+    };
+  },
+
+  listConversations(cards: BoardCard[], search: string): BoardCard[] {
+    const searchedText = conversationRule.normalizeSearchText(search);
+    const matchingCards = cards.filter((card) => conversationRule.normalizeSearchText(card.title).includes(searchedText));
+    const stampedCards = matchingCards.map((card) => ({ card, lastMessageAt: conversationRule.readLastMessageAt(card) }));
     const newestFirst = [...stampedCards].sort(
       (first, second) =>
         second.lastMessageAt - first.lastMessageAt ||

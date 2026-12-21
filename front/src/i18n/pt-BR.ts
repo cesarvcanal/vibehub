@@ -322,8 +322,6 @@ export const ptBR: Record<string, string> = {
     "O cérebro, os MCPs ou o modelo/conta desta conversa mudou enquanto ela trabalhava — " +
     "reinicia sozinha no novo quando ficar livre, sem interromper.",
   "card.lockedTo": "Presa: entrega só como PR para {branch}",
-  "card.waitChip": "Aguardando {title}",
-  "cardWait.anotherCard": "outra conversa",
   "card.claudeAccountMenu": "Conta Claude…",
   "kanban.accountDialog.title": "Conta Claude da conversa “{title}”",
   "kanban.accountDialog.body":
@@ -341,11 +339,12 @@ export const ptBR: Record<string, string> = {
   "conversations.list": "Conversas",
   "conversations.new": "Nova conversa",
   "conversations.search": "Buscar conversas",
-  "conversations.hideDone": "Ocultar concluídas",
+  "conversations.folder.dormant": "Hibernadas",
+  "conversations.folder.finished": "Concluídas",
   "conversations.notice.review": "PR #{num} · {status}",
   "conversations.empty": "Nenhuma conversa neste projeto ainda.",
   "conversations.emptyAll": "Nenhuma conversa ainda.",
-  "conversations.noMatch": "Nenhuma conversa bate com a busca e o filtro.",
+  "conversations.noMatch": "Nenhuma conversa bate com a busca.",
   "conversations.loadError": "Não foi possível carregar as conversas.",
   "conversations.state.working": "Trabalhando",
   "conversations.state.awaitingUser": "Aguardando você",

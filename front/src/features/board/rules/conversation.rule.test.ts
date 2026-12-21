@@ -85,33 +85,73 @@ describe("conversationRule.listConversations", () => {
   const legacy = createCard({ id: "legacy", title: "Card antigo", statusAt: 5_000 });
   const done = createCard({ id: "done", title: "Entregue", column: "done", lastMessageAt: 7_000 });
   const cards = [older, legacy, done, newer];
-  const everything = { search: "", hideDone: false };
 
   it("ordena pela última fala, a mais recente primeiro, misturando card novo e antigo", () => {
-    expect(conversationRule.listConversations(cards, everything).map((card) => card.id)).toEqual(["newer", "done", "legacy", "older"]);
+    expect(conversationRule.listConversations(cards, "").map((card) => card.id)).toEqual(["newer", "done", "legacy", "older"]);
   });
 
   it("mantém a ordem estável entre cards com a mesma última fala", () => {
     const first = createCard({ id: "a", lastMessageAt: 4_000, createdAt: 1 });
     const second = createCard({ id: "b", lastMessageAt: 4_000, createdAt: 2 });
-    expect(conversationRule.listConversations([second, first], everything).map((card) => card.id)).toEqual(["a", "b"]);
-    expect(conversationRule.listConversations([first, second], everything).map((card) => card.id)).toEqual(["a", "b"]);
-  });
-
-  it("oculta os concluídos quando o filtro está ligado", () => {
-    expect(conversationRule.listConversations(cards, { search: "", hideDone: true }).map((card) => card.id)).toEqual(["newer", "legacy", "older"]);
+    expect(conversationRule.listConversations([second, first], "").map((card) => card.id)).toEqual(["a", "b"]);
+    expect(conversationRule.listConversations([first, second], "").map((card) => card.id)).toEqual(["a", "b"]);
   });
 
   it("busca pelo título sem diferenciar maiúsculas nem acentos", () => {
     const accented = createCard({ id: "accented", title: "Conciliação bancária", lastMessageAt: 1 });
-    const found = conversationRule.listConversations([...cards, accented], { search: "  CONCILIACAO ", hideDone: false });
+    const found = conversationRule.listConversations([...cards, accented], "  CONCILIACAO ");
     expect(found.map((card) => card.id)).toEqual(["accented"]);
+  });
+
+  it("a busca acha a conversa hibernada e a concluída, que ficam em pasta", () => {
+    const asleep = createCard({ id: "asleep", title: "Frete dormindo", openedAt: 2_000, hibernatedAt: 3_000, lastMessageAt: 1 });
+    const found = conversationRule.listConversations([...cards, asleep], "e");
+    expect(found.map((card) => card.id)).toEqual(expect.arrayContaining(["asleep", "done"]));
   });
 
   it("não altera a lista recebida, que é o cache da consulta", () => {
     const received = [older, newer];
-    conversationRule.listConversations(received, everything);
+    conversationRule.listConversations(received, "");
     expect(received.map((card) => card.id)).toEqual(["older", "newer"]);
+  });
+});
+
+describe("conversationRule.readFolder", () => {
+  it.each<[string, Partial<BoardCard>, string | null]>([
+    ["hibernada", { openedAt: 2_000, hibernatedAt: 3_000 }, "dormant"],
+    ["pausada", { column: "paused", openedAt: 2_000, pausedAt: 3_000 }, "dormant"],
+    ["concluída", { column: "done", openedAt: 2_000 }, "finished"],
+    ["concluída e hibernada", { column: "done", openedAt: 2_000, hibernatedAt: 3_000 }, "finished"],
+    ["trabalhando", { column: "working", openedAt: 2_000, status: "working" }, null],
+    ["aguardando o usuário", { openedAt: 2_000, status: "waiting" }, null],
+    ["bloqueada", { openedAt: 2_000, status: "waiting", declaredState: "blocked" }, null],
+    ["pronta", { openedAt: 2_000, status: "waiting", declaredState: "ready" }, null],
+    ["aberta e parada", { openedAt: 2_000 }, null],
+    ["nunca iniciada", {}, null],
+    ["hibernada com pergunta aberta ao usuário", { openedAt: 2_000, hibernatedAt: 3_000, pendingQuestionAt: 2_500 }, null],
+    ["concluída que voltou a trabalhar", { column: "done", openedAt: 2_000, status: "working" }, null],
+  ])("a conversa %s fica na pasta %s", (_label, stamps, folder) => {
+    expect(conversationRule.readFolder(createCard(stamps))).toBe(folder);
+  });
+});
+
+describe("conversationRule.groupConversations", () => {
+  const busy = createCard({ id: "busy", column: "working", openedAt: 2_000, status: "working" });
+  const asleep = createCard({ id: "asleep", openedAt: 2_000, hibernatedAt: 3_000 });
+  const paused = createCard({ id: "paused", column: "paused", openedAt: 2_000, pausedAt: 3_000 });
+  const done = createCard({ id: "done", column: "done", openedAt: 2_000 });
+
+  it("separa as ativas das duas pastas, mantendo em cada grupo a ordem recebida", () => {
+    const groups = conversationRule.groupConversations([paused, done, busy, asleep]);
+    expect(groups.active.map((card) => card.id)).toEqual(["busy"]);
+    expect(groups.dormant.map((card) => card.id)).toEqual(["paused", "asleep"]);
+    expect(groups.finished.map((card) => card.id)).toEqual(["done"]);
+  });
+
+  it("sem conversa hibernada nem concluída, as pastas ficam vazias", () => {
+    const groups = conversationRule.groupConversations([busy]);
+    expect(groups.dormant).toEqual([]);
+    expect(groups.finished).toEqual([]);
   });
 });
 

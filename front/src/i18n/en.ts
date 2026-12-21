@@ -321,8 +321,6 @@ export const en: Record<string, string> = {
     "The brain, the MCP set or this conversation's model/account changed while it was working " +
     "— it restarts onto the new one once it goes idle, without interrupting.",
   "card.lockedTo": "Locked: delivers only as a PR against {branch}",
-  "card.waitChip": "Waiting for {title}",
-  "cardWait.anotherCard": "another conversation",
   "card.claudeAccountMenu": "Claude account…",
   "kanban.accountDialog.title": "Claude account for “{title}”",
   "kanban.accountDialog.body":
@@ -340,11 +338,12 @@ export const en: Record<string, string> = {
   "conversations.list": "Conversations",
   "conversations.new": "New conversation",
   "conversations.search": "Search conversations",
-  "conversations.hideDone": "Hide finished",
+  "conversations.folder.dormant": "Hibernated",
+  "conversations.folder.finished": "Finished",
   "conversations.notice.review": "PR #{num} · {status}",
   "conversations.empty": "No conversations in this project yet.",
   "conversations.emptyAll": "No conversations yet.",
-  "conversations.noMatch": "No conversation matches the search and the filter.",
+  "conversations.noMatch": "No conversation matches the search.",
   "conversations.loadError": "The conversations could not be loaded.",
   "conversations.state.working": "Working",
   "conversations.state.awaitingUser": "Waiting for you",
