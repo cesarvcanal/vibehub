@@ -6,7 +6,9 @@ import { apiErrorMessage } from "@/lib/apiError";
 import { DefinitionAnswerDetail } from "@/features/central/components/DefinitionAnswerDetail.component";
 import { DefinitionBlockingMark } from "@/features/central/components/DefinitionBlockingMark.component";
 import { DefinitionRequestOptions } from "@/features/central/components/DefinitionRequestOptions.component";
+import { DefinitionRequestReply } from "@/features/central/components/DefinitionRequestReply.component";
 import { useCardDefinitionRequests, type CardDefinitionRequestsState } from "@/features/central/hooks/useCardDefinitionRequests.hook";
+import type { PendencyReplyControls } from "@/features/central/types/pendencyReply.types";
 import { useT } from "@/i18n";
 
 type ReadyRequests = Extract<CardDefinitionRequestsState, { status: "ready" }>;
@@ -44,14 +46,26 @@ export function CardDefinitionRequests({ cardId }: { cardId: string }) {
       {drafts.map((request) => (
         <DraftRequest key={request.id} request={request} requests={requests} />
       ))}
-      {awaitingAnswer.map((request) => (
-        <div key={request.id} role="group" aria-label={request.question} className={QUIET_BLOCK_CLASS}>
-          <p className="break-words text-[11px] font-medium leading-snug text-muted-foreground">
-            {t("definitionRequest.card.awaiting", { kind: t(`definitionRequest.kind.${request.kind}`) })}
-          </p>
-          <p className="break-words text-[13px] leading-snug text-foreground">{request.question}</p>
-        </div>
-      ))}
+      {awaitingAnswer.map((request) =>
+        requests.canAnswer ? (
+          <div key={request.id} role="group" aria-label={request.question} className={BLOCK_CLASS}>
+            <p className="flex flex-wrap items-center gap-x-2 gap-y-1 break-words text-[11px] font-medium leading-snug text-amber-500">
+              {t("definitionRequest.card.awaiting", { kind: t(`definitionRequest.kind.${request.kind}`) })}
+              {request.blocksWorkNow ? <DefinitionBlockingMark /> : null}
+            </p>
+            <p className="break-words text-sm leading-snug text-foreground">{request.question}</p>
+            <p className="break-words text-[11px] leading-snug text-muted-foreground">{t("central.pendencies.blocks", { blocks: request.blocks })}</p>
+            <DeciderReply request={request} requests={requests} />
+          </div>
+        ) : (
+          <div key={request.id} role="group" aria-label={request.question} className={QUIET_BLOCK_CLASS}>
+            <p className="break-words text-[11px] font-medium leading-snug text-muted-foreground">
+              {t("definitionRequest.card.awaiting", { kind: t(`definitionRequest.kind.${request.kind}`) })}
+            </p>
+            <p className="break-words text-[13px] leading-snug text-foreground">{request.question}</p>
+          </div>
+        ),
+      )}
       {delivered.length > 0 ? (
         <div>
           <button
@@ -82,7 +96,7 @@ export function CardDefinitionRequests({ cardId }: { cardId: string }) {
 
 function DraftRequest({ request, requests }: { request: DefinitionRequest; requests: ReadyRequests }) {
   const t = useT();
-  const busy = requests.runningAction !== null;
+  const busy = requests.busy;
   const sending = requests.runningAction?.requestId === request.id && requests.runningAction.kind === "send";
 
   return (
@@ -92,13 +106,15 @@ function DraftRequest({ request, requests }: { request: DefinitionRequest; reque
         {request.blocksWorkNow ? <DefinitionBlockingMark /> : null}
       </p>
       <p className="break-words text-sm leading-snug text-foreground">{request.question}</p>
-      <DefinitionRequestOptions request={request} />
       <p className="break-words text-[11px] leading-snug text-muted-foreground">{t("central.pendencies.blocks", { blocks: request.blocks })}</p>
+      {requests.canAnswer ? <DeciderReply request={request} requests={requests} /> : <DefinitionRequestOptions request={request} />}
       <div className="flex flex-wrap gap-2">
-        <Button size="sm" disabled={busy} onClick={() => requests.runAction({ requestId: request.id, kind: "send" })} className={ACTION_BUTTON_CLASS}>
-          {sending ? <Loader2 aria-hidden className="animate-spin" /> : null}
-          {t("definitionRequest.card.send")}
-        </Button>
+        {requests.canAnswer ? null : (
+          <Button size="sm" disabled={busy} onClick={() => requests.runAction({ requestId: request.id, kind: "send" })} className={ACTION_BUTTON_CLASS}>
+            {sending ? <Loader2 aria-hidden className="animate-spin" /> : null}
+            {t("definitionRequest.card.send")}
+          </Button>
+        )}
         <Button
           size="sm"
           variant="outline"
@@ -135,7 +151,7 @@ function AnsweredRequest({ request, requests }: { request: DefinitionRequest; re
       ) : (
         <Button
           size="sm"
-          disabled={requests.runningAction !== null}
+          disabled={requests.busy}
           onClick={() => requests.runAction({ requestId: request.id, kind: "deliver" })}
           className={ACTION_BUTTON_CLASS}
         >
@@ -145,6 +161,27 @@ function AnsweredRequest({ request, requests }: { request: DefinitionRequest; re
       )}
       <ActionError request={request} requests={requests} />
     </div>
+  );
+}
+
+function DeciderReply({ request, requests }: { request: DefinitionRequest; requests: ReadyRequests }) {
+  const t = useT();
+  const replyControls: PendencyReplyControls = {
+    replyId: request.id,
+    sendingReply: requests.sendingAnswer?.requestId === request.id ? requests.sendingAnswer : null,
+    disabled: requests.busy,
+    onReply: (reply) => requests.answerRequest({ requestId: request.id, ...reply }),
+  };
+  return (
+    <>
+      <p className="break-words text-xs leading-snug text-muted-foreground">{t("definitionRequest.card.deciderHint")}</p>
+      <DefinitionRequestReply request={request} replyControls={replyControls} />
+      {requests.failedAnswer?.requestId === request.id ? (
+        <p role="alert" className="break-words text-xs leading-snug text-destructive">
+          {t("definitionRequest.panel.answerError", { reason: apiErrorMessage(requests.failedAnswer.error) })}
+        </p>
+      ) : null}
+    </>
   );
 }
 

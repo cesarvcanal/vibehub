@@ -6,10 +6,9 @@ import { Button } from "@/components/ui/button";
 import { apiErrorMessage } from "@/lib/apiError";
 import { cn } from "@/lib/utils";
 import { cardHref } from "@/features/board/lib/board";
-import { CentralPendencyAnswerForm } from "@/features/central/components/CentralPendencyAnswerForm.component";
-import { CentralPendencyOptions } from "@/features/central/components/CentralPendencyOptions.component";
 import { DefinitionBlockingMark } from "@/features/central/components/DefinitionBlockingMark.component";
 import { DefinitionRequestOptions } from "@/features/central/components/DefinitionRequestOptions.component";
+import { DefinitionRequestReply } from "@/features/central/components/DefinitionRequestReply.component";
 import { definitionRequestRule } from "@/features/central/rules/definitionRequest.rule";
 import { useProjectDefinitionRequests, type ProjectDefinitionRequestsReady } from "@/features/central/hooks/useProjectDefinitionRequests.hook";
 import type { PendencyReplyControls } from "@/features/central/types/pendencyReply.types";
@@ -128,7 +127,7 @@ function AwaitingRequest({
       ) : null}
       <p className="break-words text-sm leading-snug text-foreground">{request.question}</p>
       <p className="break-words text-[11px] font-medium leading-snug text-amber-500">{t("central.pendencies.blocks", { blocks: request.blocks })}</p>
-      <RequestReply request={request} canAnswer={requests.canAnswer} replyControls={replyControls} />
+      {requests.canAnswer ? <DefinitionRequestReply request={request} replyControls={replyControls} /> : <DefinitionRequestOptions request={request} />}
       {failedAnswer ? (
         <p role="alert" className="break-words text-xs leading-snug text-destructive">
           {t("definitionRequest.panel.answerError", { reason: apiErrorMessage(failedAnswer.error) })}
@@ -138,12 +137,3 @@ function AwaitingRequest({
   );
 }
 
-function RequestReply({
-  request, canAnswer, replyControls,
-}: { request: ProjectDefinitionRequest; canAnswer: boolean; replyControls: PendencyReplyControls }) {
-  if (!canAnswer) return <DefinitionRequestOptions request={request} />;
-  if (request.options === undefined) return <CentralPendencyAnswerForm {...replyControls} />;
-  return (
-    <CentralPendencyOptions question={request.question} options={request.options} recommendedOption={request.recommendedOption} {...replyControls} />
-  );
-}

@@ -425,6 +425,7 @@ export const ptBR: Record<string, string> = {
   "definitionRequest.sent.originUnreachable": "De uma conversa que você não alcança mais",
   "definitionRequest.sent.older": "Respostas mais antigas ({n})",
   "definitionRequest.sent.loadError": "Não foi possível carregar os pedidos que você enviou.",
+  "definitionRequest.card.deciderHint": "Você decide neste projeto: responda aqui mesmo.",
   "definitionRequest.card.send": "Enviar a quem decide",
   "definitionRequest.card.discard": "Descartar",
   "definitionRequest.card.actionError": "Não deu certo: {reason}",

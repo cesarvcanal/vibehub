@@ -11,8 +11,13 @@ export const definitionRequestService = {
 
   deciderPath: (projectId: string): string => `/projects/${encodeURIComponent(projectId)}/decider`,
 
-  listRequestsOfCard: (cardId: string): Promise<DefinitionRequest[]> =>
-    get<CardDefinitionRequests>(definitionRequestService.cardRequestsPath(cardId)).then((response) => response.requests),
+  listRequestsOfCard: (cardId: string): Promise<CardDefinitionRequests> =>
+    get<CardDefinitionRequests>(definitionRequestService.cardRequestsPath(cardId)),
+
+  answerRequestOnCard: (cardId: string, requestId: string, reply: CentralPendencyReply): Promise<DefinitionRequest> =>
+    post<DefinitionRequestResponse>(
+      `${definitionRequestService.cardRequestsPath(cardId)}/${encodeURIComponent(requestId)}/answer`, reply,
+    ).then((response) => response.request),
 
   sendDraft: (cardId: string, requestId: string): Promise<DefinitionRequest> =>
     post<DefinitionRequestResponse>(`${definitionRequestService.cardRequestsPath(cardId)}/${encodeURIComponent(requestId)}/send`).then(

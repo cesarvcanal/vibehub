@@ -424,6 +424,7 @@ export const en: Record<string, string> = {
   "definitionRequest.sent.originUnreachable": "From a conversation you no longer have access to",
   "definitionRequest.sent.older": "Older answers ({n})",
   "definitionRequest.sent.loadError": "The requests you sent could not be loaded.",
+  "definitionRequest.card.deciderHint": "You decide in this project: answer right here.",
   "definitionRequest.card.send": "Send to who decides",
   "definitionRequest.card.discard": "Discard",
   "definitionRequest.card.actionError": "It did not work: {reason}",

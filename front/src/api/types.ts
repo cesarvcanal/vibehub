@@ -457,6 +457,7 @@ export interface DefinitionRequest {
 }
 
 export interface CardDefinitionRequests {
+  canAnswer: boolean;
   requests: DefinitionRequest[];
 }
 
