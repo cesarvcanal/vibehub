@@ -200,6 +200,18 @@ describe("a central não sai do lugar nem some", () => {
     expect(read.statusCode).toBe(404);
   });
 
+  it("pedir a revisão de um PR pela central responde 409 e nenhuma revisão começa", async () => {
+    const world = await createWorldWithCentralOfAlex();
+    const asked = await world.app.inject({
+      method: "POST", url: `/api/cards/${world.centralId}/review`, headers: { cookie: world.alex.cookie },
+      payload: { prNumber: 1, reviewerUserId: world.blake.id, authorUserId: world.alex.id, mergerUserId: world.alex.id },
+    });
+    expect(asked.statusCode).toBe(409);
+    expect(asked.json().error).toMatch(/the project central cannot be reviewed/);
+    const reviews = await import("../services/review/store.js");
+    expect(await reviews.listReviewsForCards([world.centralId])).toEqual([]);
+  });
+
   it("o dono da instalação também não apaga a central de outra pessoa", async () => {
     const world = await createWorldWithCentralOfAlex();
     const deleted = await world.app.inject({ method: "DELETE", url: `/api/cards/${world.centralId}`, headers: { cookie: world.ownerCookie } });

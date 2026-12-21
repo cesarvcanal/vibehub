@@ -52,6 +52,7 @@ export async function startReviewChecked(input: {
   const missing = Object.entries(required).filter(([, v]) => !v).map(([k]) => k);
   if (missing.length) throw new Error(`papeis_obrigatorios: ${missing.join(", ")}`);
   if (card.reviewOf) throw new Error("card_de_revisor: o card de um revisor não é revisado");
+  registry.cardRegistry.assertNotCentralCard(card, "reviewed");
   if ((await cardLevel(requester, card.id)) !== "work") {
     throw new Error(`pessoa_sem_acesso: ${requester.username} não tem work neste card para pedir a revisão`);
   }
