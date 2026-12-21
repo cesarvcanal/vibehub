@@ -58,7 +58,8 @@ describe("CentralView", () => {
     vi.mocked(post).mockResolvedValue({ card: CENTRAL });
     renderCentral();
     expect(screen.getByRole("heading", { name: "storefront central" })).toBeTruthy();
-    expect(screen.getByText(/Permanent conversation, yours only/)).toBeTruthy();
+    expect(screen.getByText("This project's permanent conversation · delegates, follows up and checks · writes no code")).toBeTruthy();
+    expect(screen.queryByText(/yours only/)).toBeNull();
     await screen.findByRole("log");
   });
 

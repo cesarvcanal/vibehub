@@ -366,7 +366,7 @@ export const ptBR: Record<string, string> = {
   "conversations.pick.memberBody": "Abra uma da lista.",
   "central.entry": "Central do projeto",
   "central.title": "Central do {project}",
-  "central.subtitle": "Conversa permanente, só sua · delega, acompanha e confere · não escreve código",
+  "central.subtitle": "Conversa permanente deste projeto · delega, acompanha e confere · não escreve código",
   "central.chatAria": "Conversa com o coordenador do {project}",
   "central.loading": "Abrindo a central do projeto",
   "central.loadError": "Não foi possível abrir a central do projeto.",

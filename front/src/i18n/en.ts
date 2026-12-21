@@ -365,7 +365,7 @@ export const en: Record<string, string> = {
   "conversations.pick.memberBody": "Open one from the list.",
   "central.entry": "Project central",
   "central.title": "{project} central",
-  "central.subtitle": "Permanent conversation, yours only · delegates, follows up and checks · writes no code",
+  "central.subtitle": "This project's permanent conversation · delegates, follows up and checks · writes no code",
   "central.chatAria": "Conversation with the coordinator of {project}",
   "central.loading": "Opening the project central",
   "central.loadError": "The project central could not be opened.",
