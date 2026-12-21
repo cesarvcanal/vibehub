@@ -195,3 +195,43 @@ describe("VIBEHUB_MCP_TOKEN_TTL_DAYS", () => {
     },
   );
 });
+
+describe("the answered-definition notice (VIBEHUB_ZAPI_INSTANCE_URL, VIBEHUB_ZAPI_CLIENT_TOKEN, VIBEHUB_DEFINITION_NOTICE_PHONE)", () => {
+  const NOTICE_ENV = {
+    VIBEHUB_ZAPI_INSTANCE_URL: "https://zapi.example.test/instances/INSTANCE-1/token/INSTANCE-SECRET",
+    VIBEHUB_ZAPI_CLIENT_TOKEN: "CLIENT-SECRET",
+    VIBEHUB_DEFINITION_NOTICE_PHONE: "000000000000-group",
+  };
+  const loadAnsweredNotice = async (noticeEnv: Record<string, string | undefined>) => {
+    vi.resetModules();
+    for (const [name, value] of Object.entries(noticeEnv)) vi.stubEnv(name, value);
+    onTestFinished(() => { vi.unstubAllEnvs(); });
+    return (await import("./env.js")).config.answeredNotice;
+  };
+
+  it("is on with the three variables set, and reads the instance URL without a trailing slash", async () => {
+    const notice = await loadAnsweredNotice({ ...NOTICE_ENV, VIBEHUB_ZAPI_INSTANCE_URL: `${NOTICE_ENV.VIBEHUB_ZAPI_INSTANCE_URL}/` });
+
+    expect(notice).toEqual({
+      zapiInstanceUrl: NOTICE_ENV.VIBEHUB_ZAPI_INSTANCE_URL, zapiClientToken: "CLIENT-SECRET", phone: "000000000000-group",
+    });
+  });
+
+  it.each(Object.keys(NOTICE_ENV).flatMap((name) => [{ name, value: undefined }, { name, value: "" }]))(
+    "stays off, without stopping the boot, when $name is '$value'",
+    async ({ name, value }) => {
+      expect(await loadAnsweredNotice({ ...NOTICE_ENV, [name]: value })).toBeNull();
+    },
+  );
+
+  it.each(["zapi.example.test/instances/INSTANCE-SECRET", "ftp://zapi.example.test/INSTANCE-SECRET", "not a url INSTANCE-SECRET"])(
+    "REFUSES at boot an instance URL that is not http(s), naming the variable without printing the value",
+    async (invalidUrl) => {
+      const refusal = await loadAnsweredNotice({ ...NOTICE_ENV, VIBEHUB_ZAPI_INSTANCE_URL: invalidUrl }).catch((error: unknown) => error as Error);
+
+      expect(refusal).toBeInstanceOf(Error);
+      expect((refusal as Error).message).toContain("VIBEHUB_ZAPI_INSTANCE_URL");
+      expect((refusal as Error).message).not.toContain("INSTANCE-SECRET");
+    },
+  );
+});
