@@ -6,6 +6,7 @@ import { SessionGuard } from "@/components/SessionGuard";
 import { AppLayout } from "@/components/AppLayout";
 import { LoginPage } from "@/features/auth/LoginPage";
 import { SetupWizard } from "@/features/setup/SetupWizard";
+import { GuestCardPage } from "@/features/auth/pages/GuestCard.page";
 import { BoardPage } from "@/features/board/BoardPage";
 import { voiceReturn } from "@/features/voice/status";
 import { VoiceLabPage } from "@/features/voice/living/VoiceLabPage";
@@ -25,6 +26,7 @@ export function AppRoutes() {
         />
         {/* Public on purpose: on a fresh install there is nobody to authenticate as yet. */}
         <Route path={Paths.SETUP} element={<SetupWizard />} />
+        <Route path={Paths.GUEST} element={<GuestCardPage />} />
         <Route
           element={
             <ProtectedRoute>

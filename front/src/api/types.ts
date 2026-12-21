@@ -66,6 +66,38 @@ export interface SharesResponse {
   shares: Share[];
 }
 
+export type GuestLinkDuration = "1d" | "7d" | "30d" | "never";
+
+export interface GuestLink {
+  id: string;
+  cardId: string;
+  withOwnerMcps: boolean;
+  label?: string;
+  createdBy: string;
+  createdAt: number;
+  expiresAt: number | null;
+}
+
+export interface GuestLinksResponse {
+  links: GuestLink[];
+}
+
+export interface CreatedGuestLinkResponse {
+  link: GuestLink;
+  token: string;
+  session: SessionChange;
+}
+
+export interface GuestMeResponse {
+  guest: {
+    cardId: string;
+    project: Project;
+    label: string | null;
+    expiresAt: number | null;
+    withOwnerMcps: boolean;
+  };
+}
+
 /** `GET /api/auth/me` */
 export interface MeResponse {
   user: User;
