@@ -10,7 +10,7 @@ const CHECKS_TONE: Record<BranchPrChecksState, BadgeTone> = { passed: "ok", fail
 
 const CHECKS_ICON: Record<BranchPrChecksState, LucideIcon> = { passed: CircleCheck, failed: CircleX, pending: CircleDashed };
 
-export function BranchPrLine({ cardId, cardPrUrls, active }: { cardId: string; cardPrUrls: string[]; active: boolean }) {
+export function BranchPrLine({ cardId, active }: { cardId: string; active: boolean }) {
   const t = useT();
   const branchPrQuery = useCardBranchPr(cardId, { active });
   const branchPr = branchPrQuery.data;
@@ -23,8 +23,6 @@ export function BranchPrLine({ cardId, cardPrUrls, active }: { cardId: string; c
   }
   if (!branchPr?.kind || !branchPr.pr) return null;
   const { pr } = branchPr;
-  const isListedOnCard = cardPrUrls.includes(pr.url);
-  if (isListedOnCard) return null;
   return (
     <div
       data-testid="branch-pr-line"

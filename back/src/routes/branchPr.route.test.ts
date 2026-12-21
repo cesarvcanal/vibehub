@@ -48,9 +48,11 @@ const state = { dir: "", app: undefined as unknown as FastifyInstance };
 
 async function createWorld() {
   const { app } = state;
-  const owner = sessionCookie(await app.inject({
+  const ownerSetup = await app.inject({
     method: "POST", url: "/api/setup/owner", payload: { username: "owner", password: "supersecret" },
-  }));
+  });
+  const owner = sessionCookie(ownerSetup);
+  const ownerUserId = ownerSetup.json().user.id as string;
   const memberId = (await app.inject({
     method: "POST", url: "/api/users", headers: { cookie: owner },
     payload: { username: "mussa", password: "supersecret", role: "member" },
@@ -69,7 +71,7 @@ async function createWorld() {
   const shareCard = (cardId: string, level: "work" | "view") => app.inject({
     method: "POST", url: `/api/cards/${cardId}/shares`, headers: { cookie: owner }, payload: { userId: memberId, level },
   });
-  return { owner, member, createCard, shareCard };
+  return { owner, ownerUserId, member, projectId, createCard, shareCard };
 }
 
 const readBranchPr = (cookie: string, cardId: string) =>
@@ -117,13 +119,22 @@ describe("GET /api/cards/:id/branch-pr", () => {
 
   it("card de análise de PR não consulta o GitHub: o PR dele já está no card", async () => {
     const world = await createWorld();
-    const { getCardWithProject, createAnalysisCard } = await import("../services/board/registry.js");
-    const { card: ownerCard } = await getCardWithProject(await world.createCard());
-    const ownerUserId = (await state.app.inject({ method: "GET", url: "/api/auth/me", headers: { cookie: world.owner } })).json().user.id as string;
+    const { createAnalysisCard } = await import("../services/board/registry.js");
     const analysisCard = await createAnalysisCard({
-      projectId: ownerCard.projectId, accountSlug: undefined, prBranch: "fix-issue-46", title: "análise", ownerUserId,
+      projectId: world.projectId, accountSlug: undefined, prBranch: "fix-issue-46", title: "análise", ownerUserId: world.ownerUserId,
     });
     const res = await readBranchPr(world.owner, analysisCard.id);
+    expect(res.json()).toEqual({ kind: null });
+    expect(findPullByHead).not.toHaveBeenCalled();
+  });
+
+  it("card que já entregou o PR da própria branch não consulta o GitHub: o bloco do PR registrado já o mostra", async () => {
+    const world = await createWorld();
+    const cardId = await world.createCard();
+    const { getCardWithProject, recordCardPr } = await import("../services/board/registry.js");
+    const { card } = await getCardWithProject(cardId);
+    await recordCardPr(cardId, { number: 46, url: OPEN_PR.url, base: "dev", branch: `card/${card.worktreeSlug}` });
+    const res = await readBranchPr(world.owner, cardId);
     expect(res.json()).toEqual({ kind: null });
     expect(findPullByHead).not.toHaveBeenCalled();
   });

@@ -36,7 +36,7 @@ afterEach(() => {
 describe("BranchPrLine", () => {
   it("mostra o PR da branch de origem com título, estado, checks e os links do GitHub", async () => {
     answerBranchPr({ kind: "sourceBranch", pr: OPEN_PR });
-    renderApp(<BranchPrLine cardId="c1" cardPrUrls={[]} active />);
+    renderApp(<BranchPrLine cardId="c1" active />);
     const line = await screen.findByTestId("branch-pr-line");
     expect(line).toHaveTextContent("PR da branch de origem");
     expect(line).toHaveTextContent("#46");
@@ -48,7 +48,7 @@ describe("BranchPrLine", () => {
 
   it("card que trabalha dentro da branch chama o PR de PR da branch", async () => {
     answerBranchPr({ kind: "workBranch", pr: OPEN_PR });
-    renderApp(<BranchPrLine cardId="c1" cardPrUrls={[]} active />);
+    renderApp(<BranchPrLine cardId="c1" active />);
     expect(await screen.findByTestId("branch-pr-line")).toHaveTextContent("PR desta branch");
   });
 
@@ -58,7 +58,7 @@ describe("BranchPrLine", () => {
     { state: "closed", label: "Fechado" },
   ] as const)("PR $state aparece como $label", async ({ state, label }) => {
     answerBranchPr({ kind: "sourceBranch", pr: { ...OPEN_PR, state } });
-    renderApp(<BranchPrLine cardId="c1" cardPrUrls={[]} active />);
+    renderApp(<BranchPrLine cardId="c1" active />);
     expect(await screen.findByTestId("branch-pr-line")).toHaveTextContent(label);
   });
 
@@ -67,13 +67,13 @@ describe("BranchPrLine", () => {
     { checks: { state: "failed", passed: 2, total: 3 }, label: "Checks falharam (2/3 ok)" },
   ] as const)("checks $checks.state têm o rótulo certo", async ({ checks, label }) => {
     answerBranchPr({ kind: "sourceBranch", pr: { ...OPEN_PR, checks } });
-    renderApp(<BranchPrLine cardId="c1" cardPrUrls={[]} active />);
+    renderApp(<BranchPrLine cardId="c1" active />);
     expect(await screen.findByRole("link", { name: label })).toBeInTheDocument();
   });
 
   it("PR sem checks não mostra o selo", async () => {
     answerBranchPr({ kind: "sourceBranch", pr: { ...OPEN_PR, checks: undefined } });
-    renderApp(<BranchPrLine cardId="c1" cardPrUrls={[]} active />);
+    renderApp(<BranchPrLine cardId="c1" active />);
     await screen.findByTestId("branch-pr-line");
     expect(screen.queryByRole("link", { name: /checks/i })).not.toBeInTheDocument();
   });
@@ -83,7 +83,7 @@ describe("BranchPrLine", () => {
     { answer: { kind: "sourceBranch", pr: null } },
   ] as const)("não mostra nada quando não há PR ($answer.kind)", async ({ answer }) => {
     answerBranchPr(answer);
-    renderApp(<BranchPrLine cardId="c1" cardPrUrls={[]} active />);
+    renderApp(<BranchPrLine cardId="c1" active />);
     await waitFor(() => expect(countBranchPrReads()).toBe(1));
     expect(screen.queryByTestId("branch-pr-line")).not.toBeInTheDocument();
     expect(screen.queryByTestId("branch-pr-error")).not.toBeInTheDocument();
@@ -96,7 +96,7 @@ describe("BranchPrLine", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     onTestFinished(() => { vi.useRealTimers(); });
     answerBranchPr(answer);
-    renderApp(<BranchPrLine cardId="c1" cardPrUrls={[]} active />);
+    renderApp(<BranchPrLine cardId="c1" active />);
     await waitFor(() => expect(countBranchPrReads()).toBe(1));
     await vi.advanceTimersByTimeAsync(BRANCH_PR_REREAD_MS - 1_000);
     expect(countBranchPrReads()).toBe(1);
@@ -108,16 +108,16 @@ describe("BranchPrLine", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     onTestFinished(() => { vi.useRealTimers(); });
     answerBranchPr({ kind: "workBranch", pr: OPEN_PR });
-    const { rerender } = renderApp(<BranchPrLine cardId="c1" cardPrUrls={[]} active={false} />);
+    const { rerender } = renderApp(<BranchPrLine cardId="c1" active={false} />);
     await vi.advanceTimersByTimeAsync(BRANCH_PR_REREAD_MS + 1_000);
     expect(countBranchPrReads()).toBe(0);
-    rerender(<BranchPrLine cardId="c1" cardPrUrls={[]} active />);
+    rerender(<BranchPrLine cardId="c1" active />);
     expect(await screen.findByTestId("branch-pr-line")).toHaveTextContent("#46");
   });
 
   it("falha do GitHub vira aviso, não some em silêncio", async () => {
     get.mockRejectedValue(apiReject(502, "GitHub returned 502 while looking up the branch's pull request"));
-    renderApp(<BranchPrLine cardId="c1" cardPrUrls={[]} active />);
+    renderApp(<BranchPrLine cardId="c1" active />);
     expect(await screen.findByTestId("branch-pr-error")).toHaveTextContent("Não deu para ler o PR desta branch no GitHub");
   });
 });

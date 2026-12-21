@@ -12,7 +12,7 @@ export function useCardBranchPr(cardId: string, { active }: { active: boolean })
     enabled: active,
     refetchInterval: (query) => {
       const cardFollowsNoBranch = query.state.data?.kind === null;
-      return active && !cardFollowsNoBranch ? BRANCH_PR_REREAD_MS : false;
+      return cardFollowsNoBranch ? false : BRANCH_PR_REREAD_MS;
     },
     refetchOnWindowFocus: false,
   });

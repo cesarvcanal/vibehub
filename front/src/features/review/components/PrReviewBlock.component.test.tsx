@@ -1,8 +1,7 @@
 import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
 import { act, cleanup, configure, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { renderApp, setupState, testQueryClient } from "@/test/render";
-import { cardBranchPrKey } from "@/features/github/hooks/useCardBranchPr.hook";
+import { renderApp, setupState } from "@/test/render";
 import { PrReviewBlock, PrReviewBlocks } from "@/features/review/components/PrReviewBlock.component";
 import { LANGUAGE_KEY, setLanguage } from "@/i18n";
 import {
@@ -485,18 +484,6 @@ describe("PrReviewBlocks", () => {
       : await base(url)));
     renderApp(<PrReviewBlocks active card={{ id: "c1", prs: [] }} onOpenPanel={() => {}} />);
     expect(await screen.findByTestId("branch-pr-line")).toHaveTextContent("#46");
-  });
-
-  it("PR da branch que o card já entregou aparece uma vez só, no bloco do PR", async () => {
-    const base = get.getMockImplementation()!;
-    get.mockImplementation(async (url: string) => (url === "/cards/c1/branch-pr"
-      ? { kind: "workBranch", pr: { number: PR.number, title: "pedidos", url: PR.url, state: "open", head: PR.branch, base: PR.base } }
-      : await base(url)));
-    const queryClient = testQueryClient();
-    renderApp(<PrReviewBlocks active card={{ id: "c1", prs: [PR] }} onOpenPanel={() => {}} />, { queryClient });
-    await waitFor(() => expect(queryClient.getQueryState(cardBranchPrKey("c1"))?.status).toBe("success"));
-    expect(await screen.findByTestId("pr-review-block")).toHaveAttribute("data-pr", "553");
-    expect(screen.queryByTestId("branch-pr-line")).toBeNull();
   });
 
   it("hands the card's actor to the dialog as the suggested author", async () => {

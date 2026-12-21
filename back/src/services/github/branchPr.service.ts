@@ -16,13 +16,16 @@ export const branchPrService = {
     return { kind: lookup.kind, pr };
   },
 
-  planLookup(card: Pick<Card, "branch" | "base" | "pushBranch" | "worktreeSlug">, project: Pick<Project, "baseBranch">) {
+  planLookup(card: Pick<Card, "branch" | "base" | "pushBranch" | "worktreeSlug" | "prs">, project: Pick<Project, "baseBranch">) {
     const isAnalysisCard = card.pushBranch !== undefined;
     if (isAnalysisCard) return null;
     const isCutFromSourceBranch = !card.branch && card.base !== project.baseBranch;
     if (isCutFromSourceBranch) {
       return { kind: "sourceBranch" as const, pullFilter: { head: card.base, openOnly: true as const } };
     }
-    return { kind: "workBranch" as const, pullFilter: { head: cardBranch(card), base: card.base } };
+    const workBranch = cardBranch(card);
+    const hasDeliveredWorkBranchPr = (card.prs ?? []).some((pr) => !pr.attached && pr.branch === workBranch && pr.base === card.base);
+    if (hasDeliveredWorkBranchPr) return null;
+    return { kind: "workBranch" as const, pullFilter: { head: workBranch, base: card.base } };
   },
 };
