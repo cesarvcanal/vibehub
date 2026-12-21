@@ -98,25 +98,23 @@ async function step(steps: PurgeStep[], name: string, work: () => Promise<string
  * `incomplete` rather than claim a clean deletion.
  */
 export async function purgeCard(cardId: string, by?: string): Promise<PurgeReport | null> {
-  const card = await registry.getCard(cardId);
-  if (!card) return null;
-  registry.cardRegistry.assertNotCentralCard(card, "deleted");
-  const unmarkBeingPurged = purgeMarkService.markBeingPurged(card.id);
-  try {
-    return await purgeMarkedCard(card, by);
-  } finally {
-    unmarkBeingPurged();
-  }
+  return await cardPurgeService.purgeCardAfter(cardId, (card) => registry.cardRegistry.assertNotCentralCard(card, "deleted"), by);
 }
 
 export const cardPurgeService = {
   async purgeCentral(centralId: string, by?: string): Promise<PurgeReport | null> {
-    const central = await registry.getCard(centralId);
-    if (!central) return null;
-    if (!registry.cardRegistry.isCentralCard(central)) throw new Error("not a project central");
-    const unmarkBeingPurged = purgeMarkService.markBeingPurged(central.id);
+    return await cardPurgeService.purgeCardAfter(centralId, (card) => {
+      if (!registry.cardRegistry.isCentralCard(card)) throw new Error("not a project central");
+    }, by);
+  },
+
+  async purgeCardAfter(cardId: string, assertMayBePurged: (card: Card) => void, by?: string): Promise<PurgeReport | null> {
+    const card = await registry.getCard(cardId);
+    if (!card) return null;
+    assertMayBePurged(card);
+    const unmarkBeingPurged = purgeMarkService.markBeingPurged(card.id);
     try {
-      return await purgeMarkedCard(central, by);
+      return await purgeMarkedCard(card, by);
     } finally {
       unmarkBeingPurged();
     }

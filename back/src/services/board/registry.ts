@@ -1810,7 +1810,8 @@ interface ServerCardInit {
  * down before it. Base inherited from the project, session/slug DERIVED.
  */
 export async function createCard(input: CreateCardInput, fields: UpdateCardInput = {}, server: ServerCardInit = {}): Promise<Card> {
-  const title = cardRegistry.normalizeNewCardTitle(input.title);
+  const title = String(input.title ?? "").trim();
+  if (!title) throw new Error("title is required");
   return store.mutate((doc) => cardRegistry.insertCard(doc, { projectId: input.projectId, title }, fields, server));
 }
 
@@ -2088,12 +2089,6 @@ export const cardRegistry = {
     if (!turnEnded) return;
     card.lastMessageAt = at;
     card.lastMessageFrom = "agent";
-  },
-
-  normalizeNewCardTitle(rawTitle: string): string {
-    const title = String(rawTitle ?? "").trim();
-    if (!title) throw new Error("title is required");
-    return title;
   },
 
   insertCard(doc: BoardDoc, input: CreateCardInput, fields: UpdateCardInput, server: ServerCardInit): Card {
