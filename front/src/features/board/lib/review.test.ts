@@ -19,6 +19,7 @@ import {
   reviewIsOpen,
   reviewPill,
   reviewTurn,
+  reviewWaitsOnPerson,
   startErrorCode,
   startErrorRoles,
   stuckItems,
@@ -165,6 +166,37 @@ describe("vários PRs por card", () => {
       { kind: "ready", n: 1 }, { kind: "fixing", n: 2 }, { kind: "decision", n: 2 }, { kind: "none", n: 2 },
     ]);
     expect(prStripCounts([review({ phase: "reviewing" })])).toEqual([{ kind: "reviewing", n: 1 }]);
+  });
+
+  it.each<[NonNullable<ReviewSummary["mergeGateState"]>, string]>([
+    ["failed", "decision"],
+    ["conflictFailed", "decision"],
+    ["noVerifyScript", "decision"],
+    ["fixing", "fixing"],
+    ["conflict", "fixing"],
+    ["running", "ready"],
+  ])("o PR aprovado com a verificação do merge em %s conta no cabeçalho como %s", (mergeGateState, kind) => {
+    expect(prStripCounts([review({ phase: "ready", mergeGateState })])).toEqual([{ kind, n: 1 }]);
+  });
+
+  it("o PR aprovado com a verificação reprovada que a IA do autor já está corrigindo não conta como aguardando decisão", () => {
+    expect(prStripCounts([review({ phase: "ready", mergeGateState: "failed", authorWorking: true })])).toEqual([{ kind: "fixing", n: 1 }]);
+  });
+
+  it.each<[string, Partial<ReviewSummary>, boolean]>([
+    ["em impasse", { phase: "impasse" }, true],
+    ["com dúvida sem decisão", { phase: "reviewing", pendingQuestions: 1 }, true],
+    ["pronta com a verificação reprovada", { phase: "ready", mergeGateState: "failed" }, true],
+    ["pronta com conflito que a IA não resolveu", { phase: "ready", mergeGateState: "conflictFailed" }, true],
+    ["pronta num repositório sem verificação", { phase: "ready", mergeGateState: "noVerifyScript" }, true],
+    ["pronta com a verificação reprovada e a IA do autor trabalhando", { phase: "ready", mergeGateState: "failed", authorWorking: true }, false],
+    ["pronta com a verificação rodando", { phase: "ready", mergeGateState: "running" }, false],
+    ["pronta", { phase: "ready" }, false],
+    ["em rodada das IAs", { phase: "fixing" }, false],
+    ["mergeada", { phase: "merged" }, false],
+    ["cancelada com verificação reprovada", { phase: "cancelled", mergeGateState: "failed" }, false],
+  ])("a revisão %s espera uma pessoa: %s", (_label, overrides, waits) => {
+    expect(reviewWaitsOnPerson(review(overrides))).toBe(waits);
   });
 
   it("a chave da revisão de um PR fica debaixo da do card (invalidar o card renova todas)", () => {

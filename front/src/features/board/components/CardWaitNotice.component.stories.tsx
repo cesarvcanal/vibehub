@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { CardWaitNotice } from "@/features/board/components/CardWaitNotice";
+import { CardWaitNotice } from "@/features/board/components/CardWaitNotice.component";
 import type { CardWait } from "@/api/types";
 import type { BoardCard } from "@/features/board/api";
 
