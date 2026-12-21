@@ -1,0 +1,18 @@
+import { cardRegistry, type Card } from "../board/registry.js";
+import { prepareCard } from "../board/workspace.js";
+import { logger } from "../../utils/logger.js";
+
+export const centralService = {
+  async ensureCentral(input: { projectId: string; userId: string; accountSlug?: string }): Promise<Card> {
+    const { card, created } = await cardRegistry.ensureCentralCard(input);
+    if (!created) return card;
+    logger.info({ audit: true, action: "central.create", card: card.worktreeSlug, project: card.projectId, by: input.userId }, "project central created");
+    void prepareCard(card.id, "central.create").catch((error: unknown) => {
+      logger.warn(
+        { card: card.worktreeSlug, detail: (error as Error).message },
+        "pre-provisioning of the new project central failed (best-effort): the first chat connection provisions it",
+      );
+    });
+    return card;
+  },
+};
