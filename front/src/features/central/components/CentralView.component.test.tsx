@@ -32,6 +32,8 @@ function serveInstall(features: { sdkChat: boolean } | Error = { sdkChat: true }
     if (url === "/setup/state") return Promise.resolve(setupState());
     if (url === "/auth/me") return Promise.resolve({ user: { id: "u1", username: "sam", role: "member" } });
     if (url === "/features") return features instanceof Error ? Promise.reject(features) : Promise.resolve(features);
+    if (url === "/cards/central-1/central/panel") return Promise.resolve({ pendencies: [], tasks: [] });
+    if (url === "/projects/p1/cards") return Promise.resolve({ cards: [] });
     return Promise.reject(new Error(`unexpected GET ${url}`));
   });
 }
@@ -60,6 +62,14 @@ describe("CentralView", () => {
     expect(screen.getByRole("heading", { name: "storefront central" })).toBeTruthy();
     expect(screen.getByText("This project's permanent conversation · delegates, follows up and checks · writes no code")).toBeTruthy();
     expect(screen.queryByText(/yours only/)).toBeNull();
+    await screen.findByRole("log");
+  });
+
+  it("o cabeçalho traz o mesmo marcador de conversa da linha do menu", async () => {
+    vi.mocked(post).mockResolvedValue({ card: CENTRAL });
+    renderCentral();
+    const title = screen.getByRole("heading", { name: "storefront central" });
+    expect(title.closest("header")!.querySelector("[data-testid='central-avatar']")).not.toBeNull();
     await screen.findByRole("log");
   });
 

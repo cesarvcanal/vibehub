@@ -35,6 +35,7 @@ import { workStepStore } from "../review/workStep.store.js";
 import { workStepTracker } from "../review/workStepTracker.service.js";
 import { purgeMarkService } from "./purgeMark.service.js";
 import { cardEventService } from "../events/cardEvents.js";
+import { centralPanelService } from "../central/centralPanel.service.js";
 
 /**
  * CARD PURGE — deleting a card ERASES the card, not the tile that showed it.
@@ -241,6 +242,10 @@ async function eraseEverything(card: Card, steps: PurgeStep[], by?: string, proj
   await step(steps, "events", async () => {
     const deleted = await cardEventService.deleteEventsOfCard(card.id);
     return deleted ? `${deleted} event(s) deleted` : undefined;
+  });
+  await step(steps, "central-panel", async () => {
+    const deleted = await centralPanelService.deletePanelOfCentral(card.id);
+    return deleted ? `${deleted} pendency and task record(s) deleted` : undefined;
   });
 }
 

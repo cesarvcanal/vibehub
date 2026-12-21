@@ -236,6 +236,8 @@ export function baseBranchNotice(base: string): string {
   ].join("\n");
 }
 
+const COORDINATOR_INSTRUCTIONS_DELIM = "VIBEHUB_COORDINATOR_INSTRUCTIONS";
+const COORDINATOR_INSTRUCTIONS_TIMEOUT_MS = 30_000;
 const COORDINATOR_PERSONA_FILE = join(dirname(fileURLToPath(import.meta.url)), "personas", "coordinator.md");
 
 export const brainService = {
@@ -260,6 +262,18 @@ export const brainService = {
     if (cardRegistry.isCentralCard(card)) return [brainService.coordinatorPersona()];
     if (cardRegistry.isAnalysisOrReviewerCard(card)) return [];
     return [card.locked === true ? lockedCardNotice(card.base) : baseBranchNotice(card.base)];
+  },
+
+  async refreshCoordinatorInstructions(card: Card, worktreePath: string): Promise<void> {
+    if (!cardRegistry.isCentralCard(card)) return;
+    const projectText = await resolveProjectBrainText(card.projectId);
+    const script = [
+      "set -e",
+      `docker exec -i ${shQuote(config.runner.container)} bash -s <<'${COORDINATOR_INSTRUCTIONS_DELIM}'`,
+      ...projectBrainWriteLines(worktreePath, brainService.brainTextForCard(projectText, card)),
+      COORDINATOR_INSTRUCTIONS_DELIM,
+    ].join("\n");
+    await hostExecutor().runScript(script, { timeoutMs: COORDINATOR_INSTRUCTIONS_TIMEOUT_MS });
   },
 
   brainTextForCard(

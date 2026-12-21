@@ -375,6 +375,48 @@ export interface CentralResponse {
   card: Card;
 }
 
+export type CentralPendencyState = "open" | "answered" | "cancelled";
+
+export interface CentralPendency {
+  id: string;
+  centralId: string;
+  question: string;
+  options?: string[];
+  recommendedOption?: string;
+  blocks: string;
+  state: CentralPendencyState;
+  createdAt: number;
+  answer?: string;
+  answeredAt?: number;
+  cancelledAt?: number;
+}
+
+export type CentralTaskState = "queued" | "working" | "waiting_owner" | "ready_for_review" | "delivered" | "cancelled";
+
+export interface CentralTask {
+  id: string;
+  centralId: string;
+  title: string;
+  state: CentralTaskState;
+  note?: string;
+  cardId?: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface CentralPanel {
+  pendencies: CentralPendency[];
+  tasks: CentralTask[];
+}
+
+export interface CentralPendencyAnswerResponse {
+  pendency: CentralPendency;
+}
+
+export interface CentralSummary {
+  openPendencies: number;
+}
+
 /**
  * `GET /api/features` — install-wide flags every signed-in user can read (settings stay
  * owner-only). `sdkChat` true = the Chat tab of EVERY card is the native (SDK) chat; false = the

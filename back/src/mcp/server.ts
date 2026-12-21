@@ -6,6 +6,7 @@ import { registerMaestroTools } from "./tools.js";
 import { registerCredentialTools } from "./credentialTools.js";
 import { registerPlatformFailureTools } from "./platformFailureTools.js";
 import { registerAttachmentTools } from "./attachmentTools.js";
+import { registerCentralPanelTools } from "./centralPanel.tool.js";
 import { registerExternalTools } from "./externalTools.js";
 import { registerEvents, type Principal } from "./events.js";
 import type { PublicUser } from "../auth/users.js";
@@ -81,6 +82,7 @@ export function createMcpServer(actor = "mcp", user?: PublicUser, principal?: Pr
   registerCredentialTools(server, actor);
   registerPlatformFailureTools(server);
   registerAttachmentTools(server);
+  registerCentralPanelTools(server, { changesAllowed: actor === "card" });
   registerEvents(server, null, principal);
   return server;
 }
