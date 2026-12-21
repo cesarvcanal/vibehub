@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { requireSession, requestUser } from "../auth/session.js";
-import { cardLevel, requireCardAccess, requireCardWork, requestCardLevel } from "../auth/access.js";
+import { cardLevel, requireCardAccess, requireCardWork, refuseCardGuest, requestCardLevel } from "../auth/access.js";
 import { getUserGit, linkedAccountSlug } from "../auth/userGit.js";
 import type { PublicUser } from "../auth/users.js";
 import * as registry from "../services/board/registry.js";
@@ -112,7 +112,7 @@ const REVIEW_NOT_FOUND: ErrorStatusRule = [/not found|achado desconhecido/i, 404
 const str = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
 
 export async function reviewRoutes(app: FastifyInstance): Promise<void> {
-  app.get<{ Params: { id: string } }>("/api/cards/:id/people", { preHandler: requireCardAccess }, async (req, reply) => {
+  app.get<{ Params: { id: string } }>("/api/cards/:id/people", { preHandler: [requireCardAccess, refuseCardGuest] }, async (req, reply) => {
     const card = await registry.getCard(req.params.id);
     if (!card) return await reply.code(404).send({ error: "card not found" });
     return await reply.send({ people: await cardPeople(card) });
@@ -237,7 +237,7 @@ export async function reviewRoutes(app: FastifyInstance): Promise<void> {
     }
   });
 
-  app.post<{ Params: { id: string } }>("/api/cards/:id/analysis/merge-gate", { preHandler: requireCardWork }, async (req, reply) => {
+  app.post<{ Params: { id: string } }>("/api/cards/:id/analysis/merge-gate", { preHandler: [requireCardWork, refuseCardGuest] }, async (req, reply) => {
     try {
       const outcome = await startAnalysisMergeGate(req.params.id, { again: true });
       if (outcome.kind !== "refused") return await reply.send({ mergeGate: outcome.mergeGate });
@@ -248,7 +248,7 @@ export async function reviewRoutes(app: FastifyInstance): Promise<void> {
     }
   });
 
-  app.post<{ Params: { id: string } }>("/api/cards/:id/analysis/rounds", { preHandler: requireCardWork }, async (req, reply) => {
+  app.post<{ Params: { id: string } }>("/api/cards/:id/analysis/rounds", { preHandler: [requireCardWork, refuseCardGuest] }, async (req, reply) => {
     try {
       const outcome = await requestAnalysisRoundFromPanel(req.params.id, (await requestUser(req))!.username);
       return await reply.send({ round: outcome.request.round, delivered: outcome.delivered });
@@ -258,7 +258,7 @@ export async function reviewRoutes(app: FastifyInstance): Promise<void> {
     }
   });
 
-  app.post<{ Params: { id: string } }>("/api/cards/:id/analysis/merge", { preHandler: requireCardWork }, async (req, reply) => {
+  app.post<{ Params: { id: string } }>("/api/cards/:id/analysis/merge", { preHandler: [requireCardWork, refuseCardGuest] }, async (req, reply) => {
     try {
       const outcome = await mergeAnalysedPr(req.params.id, (await requestUser(req))!);
       if (outcome.kind === "merged") return await reply.send({ result: outcome.result });
@@ -270,7 +270,7 @@ export async function reviewRoutes(app: FastifyInstance): Promise<void> {
   });
 
   app.post<{ Params: { id: string }; Body: StartBody }>(
-    "/api/cards/:id/review", { preHandler: requireCardWork },
+    "/api/cards/:id/review", { preHandler: [requireCardWork, refuseCardGuest] },
     async (req, reply) => {
       const user = (await requestUser(req))!;
       const body = req.body ?? {};

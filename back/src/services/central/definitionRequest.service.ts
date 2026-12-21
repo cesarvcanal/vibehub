@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { JsonStore } from "../../store/jsonStore.js";
-import { dataPath } from "../../config/env.js";
+import { config, dataPath, type AnsweredNoticeConfig } from "../../config/env.js";
+import { clipLine } from "../../utils/clipLine.js";
 import { logger } from "../../utils/logger.js";
 import { canWorkOnProject } from "../../auth/access.js";
 import { findUser, listUsers, type PublicUser } from "../../auth/users.js";
@@ -8,10 +9,11 @@ import { cardRegistry, getCard, getProject, type Card, type Project } from "../b
 import { purgeMarkService } from "../board/purgeMark.service.js";
 import { originOfUser, type MessageOrigin } from "../chat/provenance.js";
 import { sdkManager } from "../sdk/manager.js";
+import { zapiClient } from "../zapi/zapi.client.js";
 import { PANEL_CHANGED_FRAME, centralPanelService } from "./centralPanel.service.js";
 import type { PendencyReplyInput } from "./centralPanel.types.js";
 import {
-  ANSWER_DELIVERY_CLAIM_TTL_MS, DEFINITION_REQUESTS_CHANGED_FRAME, MAX_ANSWERED_DEFINITION_REQUESTS_PER_PROJECT,
+  ANSWER_DELIVERY_CLAIM_TTL_MS, ANSWERED_NOTICE_QUESTION_MAX, ANSWERED_NOTICE_TIMEOUT_MS, DEFINITION_REQUESTS_CHANGED_FRAME, MAX_ANSWERED_DEFINITION_REQUESTS_PER_PROJECT,
   MAX_OPEN_DEFINITION_REQUESTS_PER_CARD,
   type DeciderRequestView, type DefinitionRequest, type DefinitionRequestInput, type DefinitionRequestView, type PersonName, type ProjectDecider,
 } from "./definitionRequest.types.js";
@@ -135,9 +137,11 @@ export const definitionRequestService = {
     if (project?.deciderUserId !== undefined) await definitionRequestService.notifyPanelOf(projectId, project.deciderUserId);
   },
 
-  async notifyRequestChanged(request: Pick<DefinitionRequest, "cardId" | "projectId" | "state">): Promise<void> {
+  async notifyRequestChanged(request: Pick<DefinitionRequest, "cardId" | "projectId" | "state" | "sentByUserId">): Promise<void> {
     sdkManager.notifyCardSockets(request.cardId, DEFINITION_REQUESTS_CHANGED_FRAME);
-    if (request.state !== "draft") await definitionRequestService.notifyDeciderPanel(request.projectId);
+    if (request.state === "draft") return;
+    await definitionRequestService.notifyDeciderPanel(request.projectId);
+    if (request.sentByUserId !== undefined) await definitionRequestService.notifyPanelOf(request.projectId, request.sentByUserId);
   },
 
   async describeRequests(requests: readonly DefinitionRequest[]): Promise<DefinitionRequestView[]> {
@@ -196,15 +200,10 @@ export const definitionRequestService = {
     return drafted.request;
   },
 
-  async listRequestsOfCard(card: Card): Promise<DefinitionRequestView[]> {
+  async listRequestsOfCard(cardId: string): Promise<DefinitionRequestView[]> {
     const doc = await store.load();
-    const keepsAnswered = cardRegistry.isCentralCard(card);
-    const shownOnCard = doc.requests.filter(
-      (request) =>
-        request.cardId === card.id &&
-        (keepsAnswered || definitionRequestService.isOpen(request) || definitionRequestService.isAwaitingDelivery(request)),
-    );
-    return await definitionRequestService.describeRequests(shownOnCard.map(definitionRequestService.toRequest));
+    const requestsOfCard = doc.requests.filter((request) => request.cardId === cardId);
+    return await definitionRequestService.describeRequests(requestsOfCard.map(definitionRequestService.toRequest));
   },
 
   async listCardIdsWithDraft(): Promise<string[]> {
@@ -245,6 +244,20 @@ export const definitionRequestService = {
     return await definitionRequestService.describeRequests(seenByDecider.map(definitionRequestService.toRequest));
   },
 
+  async listAwaitingAnswerOfProjects(projectIds: readonly string[]): Promise<DefinitionRequestView[]> {
+    const doc = await store.load();
+    const awaitingAnswer = doc.requests.filter((request) => request.state === "sent" && projectIds.includes(request.projectId));
+    return await definitionRequestService.describeRequests(awaitingAnswer.map(definitionRequestService.toRequest));
+  },
+
+  async listRequestsSentBy(projectId: string, senderUserId: string): Promise<DefinitionRequestView[]> {
+    const doc = await store.load();
+    const sentBySender = doc.requests.filter(
+      (request) => request.projectId === projectId && request.state !== "draft" && request.sentByUserId === senderUserId,
+    );
+    return await definitionRequestService.describeRequests(sentBySender.map(definitionRequestService.toRequest));
+  },
+
   toDeciderView(
     { deliveryError, cardId, cardTitle, sentByUserId, requestedBy, ...request }: DefinitionRequestView, cardReachable: boolean,
   ): DeciderRequestView {
@@ -275,26 +288,53 @@ export const definitionRequestService = {
   },
 
   async answerRequest(
-    projectId: string, requestId: string, replyInput: PendencyReplyInput, answerer: PublicUser, deliver: AnswerDelivery,
+    origin: { projectId: string } | { card: Pick<Card, "id" | "ownerUserId"> },
+    requestId: string, replyInput: PendencyReplyInput, answerer: PublicUser, deliver: AnswerDelivery,
   ): Promise<DefinitionRequest> {
     const answered = await store.mutate((doc) => {
-      const request = definitionRequestService.findRequest(doc, { projectId }, requestId);
-      if (request.state === "draft") throw new Error("definition request not found");
+      const request = definitionRequestService.findRequest(doc, "card" in origin ? { cardId: origin.card.id } : origin, requestId);
+      const draftAnsweredOnCard = request.state === "draft" && "card" in origin ? origin.card : null;
+      if (request.state === "draft" && !draftAnsweredOnCard) throw new Error("definition request not found");
       const reply = centralPanelService.normalizeReply(request, replyInput);
       if (request.state === "answered" && centralPanelService.isSameReply(request, reply)) {
         return { request: definitionRequestService.toRequest(request), changed: false };
       }
-      if (request.state !== "sent") throw new Error(`this definition request is no longer open (${request.state})`);
+      if (request.state === "answered") throw new Error(`this definition request is no longer open (${request.state})`);
+      const now = Date.now();
+      if (draftAnsweredOnCard) {
+        request.sentAt = now;
+        if (typeof draftAnsweredOnCard.ownerUserId === "string") request.sentByUserId = draftAnsweredOnCard.ownerUserId;
+      }
       request.state = "answered";
       Object.assign(request, reply);
       request.answeredByUserId = answerer.id;
-      request.answeredAt = Date.now();
+      request.answeredAt = now;
       return { request: definitionRequestService.toRequest(request), changed: true };
     });
     if (!answered.changed) return answered.request;
-    await definitionRequestService.notifyDeciderPanel(projectId);
+    await definitionRequestService.notifyDeciderPanel(answered.request.projectId);
     definitionRequestService.startAnswerDelivery(answered.request.cardId, requestId, deliver);
+    if (config.answeredNotice !== null) definitionRequestService.startAnsweredNotice(config.answeredNotice, answered.request, answerer);
     return answered.request;
+  },
+
+  composeAnsweredNotice(question: string, deciderName: string, projectName: string): string {
+    return `Definição feita por ${deciderName}: "${clipLine(question, ANSWERED_NOTICE_QUESTION_MAX)}" (projeto ${projectName}). Veja no VibeHub.`;
+  },
+
+  async sendAnsweredNotice(notice: AnsweredNoticeConfig, request: Pick<DefinitionRequest, "projectId" | "question">, answerer: PublicUser): Promise<void> {
+    const project = await definitionRequestService.requireProject(request.projectId);
+    await zapiClient.sendText({
+      instanceUrl: notice.zapiInstanceUrl, clientToken: notice.zapiClientToken, phone: notice.phone,
+      message: definitionRequestService.composeAnsweredNotice(request.question, answerer.username, project.name),
+      timeoutMs: ANSWERED_NOTICE_TIMEOUT_MS,
+    });
+  },
+
+  startAnsweredNotice(notice: AnsweredNoticeConfig, request: Pick<DefinitionRequest, "id" | "projectId" | "question">, answerer: PublicUser): void {
+    void definitionRequestService.sendAnsweredNotice(notice, request, answerer).catch((error: unknown) => {
+      logger.warn({ definitionRequest: request.id, detail: (error as Error).message }, "answered definition request could not be announced to the notice group");
+    });
   },
 
   startAnswerDelivery(cardId: string, requestId: string, deliver: AnswerDelivery): void {

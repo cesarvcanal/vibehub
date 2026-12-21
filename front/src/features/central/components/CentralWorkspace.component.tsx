@@ -1,13 +1,16 @@
+import * as React from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import type { Card } from "@/api/types";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
-import type { BoardProject } from "@/features/board/api";
 import { useCardFileUpload } from "@/features/attachments/hooks/useCardFileUpload.hook";
+import type { BoardProject } from "@/features/board/api";
 import { SdkChatView } from "@/features/board/components/SdkChatView";
-import { CentralDefinitionRequests } from "@/features/central/components/CentralDefinitionRequests.component";
+import { AllProjectsAwaiting } from "@/features/central/components/AllProjectsAwaiting.component";
+import { CardDefinitionRequests } from "@/features/central/components/CardDefinitionRequests.component";
 import { CentralPanel } from "@/features/central/components/CentralPanel.component";
 import { cardDefinitionRequestsKey } from "@/features/central/constants/definitionRequestQuery.constant";
 import { DefinitionRequestSection } from "@/features/central/components/DefinitionRequestSection.component";
+import { SentDefinitionRequestSection } from "@/features/central/components/SentDefinitionRequestSection.component";
 import { useCentralPanel } from "@/features/central/hooks/useCentralPanel.hook";
 import { useT } from "@/i18n";
 
@@ -21,13 +24,18 @@ export function CentralWorkspace({ project, central, drawer }: { project: BoardP
   const queryClient = useQueryClient();
   const { panelState, refreshPanel } = useCentralPanel(central);
   const { uploadAttachment } = useCardFileUpload(central.id);
-  const panelLead = (
-    <>
-      <DefinitionRequestSection central={central} />
-      <CentralDefinitionRequests centralId={central.id} />
-    </>
+  const [allProjectsShown, setAllProjectsShown] = React.useState(false);
+  const panel = allProjectsShown ? (
+    <AllProjectsAwaiting onBack={() => setAllProjectsShown(false)} />
+  ) : (
+    <CentralPanel
+      panelState={panelState}
+      projectId={project.id}
+      requestsFromPeople={<DefinitionRequestSection central={central} />}
+      sentRequests={<SentDefinitionRequestSection central={central} />}
+      onShowAllProjects={() => setAllProjectsShown(true)}
+    />
   );
-  const panel = <CentralPanel panelState={panelState} projectId={project.id} lead={panelLead} />;
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1">
@@ -36,8 +44,12 @@ export function CentralWorkspace({ project, central, drawer }: { project: BoardP
           cardId={central.id}
           ariaLabel={t("central.chatAria", { project: project.name })}
           onUploadImage={uploadAttachment}
+          footer={<CardDefinitionRequests cardId={central.id} />}
           onCentralPanelChanged={refreshPanel}
-          onDefinitionRequestsChanged={() => void queryClient.invalidateQueries({ queryKey: cardDefinitionRequestsKey(central.id) })}
+          onDefinitionRequestsChanged={() => {
+            void queryClient.invalidateQueries({ queryKey: cardDefinitionRequestsKey(central.id) });
+            refreshPanel();
+          }}
           onStatus={(connection) => {
             if (connection === "open") refreshPanel();
           }}

@@ -1,6 +1,6 @@
 import { SLOT_SPACE, VNC_PORT_BASE, CDP_PORT_BASE, isBrowserSlotPort } from "../browser/ports.js";
 import { shQuote } from "../../runtime/host.js";
-import { SESSION_COOKIE } from "../../auth/session.js";
+import { GUEST_COOKIE, SESSION_COOKIE } from "../../auth/session.js";
 
 /**
  * PREVIEW — open, in the USER'S OWN BROWSER, an app that a card's agent started inside the runner
@@ -193,16 +193,13 @@ const DROP_HEADERS = new Set([
   "x-forwarded-host", "x-forwarded-proto", "x-forwarded-for", "x-forwarded-prefix",
 ]);
 
-/**
- * Removes vibehub's own session cookie from a Cookie header before it crosses into the previewed
- * app. That app is the user's, running in their runner — but the session cookie is a bearer
- * credential for vibehub itself, and no upstream needs it. PURE.
- */
-export function stripSessionCookie(cookieHeader: string): string {
+const VIBEHUB_COOKIE_PREFIXES = [`${SESSION_COOKIE}=`, `${GUEST_COOKIE}=`];
+
+export function stripVibehubCookies(cookieHeader: string): string {
   return cookieHeader
     .split(";")
-    .map((p) => p.trim())
-    .filter((p) => p && !p.startsWith(`${SESSION_COOKIE}=`))
+    .map((part) => part.trim())
+    .filter((part) => part && !VIBEHUB_COOKIE_PREFIXES.some((prefix) => part.startsWith(prefix)))
     .join("; ");
 }
 
@@ -241,7 +238,7 @@ export function buildProxyHead(o: ProxyHeadOpts): string {
     if (o.kind === "http" && key.startsWith("sec-websocket-")) continue;
     for (const value of Array.isArray(rawValue) ? rawValue : [rawValue]) {
       if (key === "cookie") {
-        const kept = stripSessionCookie(value);
+        const kept = stripVibehubCookies(value);
         if (kept) push("cookie", kept);
       } else {
         push(name, value);

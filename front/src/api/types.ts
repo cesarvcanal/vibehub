@@ -66,6 +66,38 @@ export interface SharesResponse {
   shares: Share[];
 }
 
+export type GuestLinkDuration = "1d" | "7d" | "30d" | "never";
+
+export interface GuestLink {
+  id: string;
+  cardId: string;
+  withOwnerMcps: boolean;
+  label?: string;
+  createdBy: string;
+  createdAt: number;
+  expiresAt: number | null;
+}
+
+export interface GuestLinksResponse {
+  links: GuestLink[];
+}
+
+export interface CreatedGuestLinkResponse {
+  link: GuestLink;
+  token: string;
+  session: SessionChange;
+}
+
+export interface GuestMeResponse {
+  guest: {
+    cardId: string;
+    project: Project;
+    label: string | null;
+    expiresAt: number | null;
+    withOwnerMcps: boolean;
+  };
+}
+
 /** `GET /api/auth/me` */
 export interface MeResponse {
   user: User;
@@ -415,6 +447,18 @@ export interface CentralPanel {
   tasks: CentralTask[];
 }
 
+export interface AwaitingAnswersProject {
+  projectId: string;
+  projectName: string;
+  centralId?: string;
+  pendencies: CentralPendency[];
+  requests: ProjectDefinitionRequest[];
+}
+
+export interface AwaitingAnswers {
+  projects: AwaitingAnswersProject[];
+}
+
 export interface CentralPendencyAnswerResponse {
   pendency: CentralPendency;
 }
@@ -457,6 +501,7 @@ export interface DefinitionRequest {
 }
 
 export interface CardDefinitionRequests {
+  canAnswer: boolean;
   requests: DefinitionRequest[];
 }
 
@@ -469,6 +514,10 @@ export interface ProjectDefinitionRequest extends Omit<DefinitionRequest, "cardI
 
 export interface ProjectDefinitionRequests {
   canAnswer: boolean;
+  requests: ProjectDefinitionRequest[];
+}
+
+export interface SentDefinitionRequests {
   requests: ProjectDefinitionRequest[];
 }
 

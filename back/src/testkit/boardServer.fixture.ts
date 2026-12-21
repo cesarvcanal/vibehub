@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FastifyInstance } from "fastify";
 import { onTestFinished, vi } from "vitest";
-import { mockHostExecutor } from "./fakeHost.js";
+import { mockHostExecutor, type FakePipeCommand } from "./fakeHost.js";
 import { sessionCookie } from "./sessionCookie.js";
 
 const PASSWORD = "supersecret";
@@ -17,7 +17,7 @@ export interface BoardServer {
   shareProject(projectId: string, userId: string, level: "work" | "view"): Promise<void>;
 }
 
-export async function bootBoardServer(): Promise<BoardServer> {
+export async function bootBoardServer(opts: { pipeCommand?: FakePipeCommand } = {}): Promise<BoardServer> {
   const dataDir = mkdtempSync(join(tmpdir(), "vibehub-board-server-"));
   vi.resetModules();
   const env = await import("../config/env.js");
@@ -38,7 +38,7 @@ export async function bootBoardServer(): Promise<BoardServer> {
   mockHostExecutor(async (script) => {
     runnerScripts.push(script);
     return { stdout: "", stderr: "" };
-  });
+  }, opts.pipeCommand);
   const { buildServer } = await import("../server.js");
   const app = await buildServer();
   await app.ready();

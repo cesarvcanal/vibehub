@@ -1,6 +1,6 @@
 import type { FastifyInstance } from "fastify";
-import { requireOwner, requireSession } from "../auth/session.js";
-import { requireCardAccess, requireCardWork } from "../auth/access.js";
+import { requireOwner } from "../auth/session.js";
+import { requireCardAccess, requireCardWork, requireSessionOrCardGuest } from "../auth/access.js";
 import * as registry from "../services/board/registry.js";
 import { cardWorkPaths, restartStaggered, applyProjectBrainEverywhere } from "../services/board/workspace.js";
 import { setAccountToken, removeAccountToken, accountsTokenStatus } from "../services/accounts/token.js";
@@ -302,7 +302,7 @@ export async function agentRoutes(app: FastifyInstance): Promise<void> {
   // transcribe at all", which is what the composer of a card asks on mount — and a member
   // working on a card they were given has a microphone like anybody else. It carries no key
   // and no secret, only booleans. Storing the keys (below) is the owner's.
-  app.get("/api/transcribe", { preHandler: requireSession }, async (_req, reply) => {
+  app.get("/api/transcribe", { preHandler: requireSessionOrCardGuest }, async (_req, reply) => {
     return await reply.send(await transcribeStatus());
   });
 

@@ -13,7 +13,7 @@ import {
   parseResponseHead,
   parsePreviewTarget,
   prefixRedirectPath,
-  stripSessionCookie,
+  stripVibehubCookies,
   stoppedPreviewPage,
   tunnelRemoteCommand,
   escapeHtml,
@@ -189,11 +189,12 @@ describe("isValidPreviewPort", () => {
   });
 });
 
-describe("stripSessionCookie", () => {
-  it("removes only vibehub's session, keeping the app's own cookies", () => {
-    expect(stripSessionCookie("vibehub_session=abc.1.def; theme=dark; sid=x")).toBe("theme=dark; sid=x");
-    expect(stripSessionCookie("theme=dark")).toBe("theme=dark");
-    expect(stripSessionCookie("vibehub_session=abc")).toBe("");
+describe("stripVibehubCookies", () => {
+  it("removes vibehub's session and guest cookies, keeping the app's own cookies", () => {
+    expect(stripVibehubCookies("vibehub_session=abc.1.def; theme=dark; sid=x")).toBe("theme=dark; sid=x");
+    expect(stripVibehubCookies("theme=dark")).toBe("theme=dark");
+    expect(stripVibehubCookies("vibehub_session=abc")).toBe("");
+    expect(stripVibehubCookies("vibehub_session_guest=id.1.mac; theme=dark")).toBe("theme=dark");
   });
 });
 

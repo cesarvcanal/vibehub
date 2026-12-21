@@ -1,7 +1,9 @@
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { CentralPanel, CentralPendency, CentralTask, CentralTaskState, DefinitionRequest, ProjectDefinitionRequests } from "@/api/types";
+import type {
+  AwaitingAnswersProject, CentralPanel, CentralPendency, CentralTask, CentralTaskState, DefinitionRequest, ProjectDefinitionRequests, SentDefinitionRequests,
+} from "@/api/types";
 import type { BoardCard, BoardProject } from "@/features/board/api";
 import { CentralView } from "@/features/central/components/CentralView.component";
 import { THREE_COLUMNS_QUERY } from "@/features/central/constants/centralQuery.constant";
@@ -27,12 +29,16 @@ interface ChatCallbacks {
 const chatCallbacks: ChatCallbacks = {};
 
 vi.mock("@/features/board/components/SdkChatView", () => ({
-  SdkChatView: (props: ChatCallbacks & { cardId: string }) => {
+  SdkChatView: (props: ChatCallbacks & { cardId: string; footer?: React.ReactNode }) => {
     chatCallbacks.onCentralPanelChanged = props.onCentralPanelChanged;
     chatCallbacks.onDefinitionRequestsChanged = props.onDefinitionRequestsChanged;
     chatCallbacks.onStatus = props.onStatus;
     chatCallbacks.onUploadImage = props.onUploadImage;
-    return <div role="log" data-card={props.cardId} />;
+    return (
+      <div role="log" data-card={props.cardId}>
+        {props.footer}
+      </div>
+    );
   },
 }));
 
@@ -56,10 +62,18 @@ function task(id: string, state: CentralTaskState, fields: Partial<CentralTask> 
 const STORE_PENDENCY = pendency("store", { question: "Which store for the test?", options: ["Warehouse (recommended)", "Downtown"], createdAt: 10 });
 const PUBLISH_PENDENCY = pendency("publish", { question: "Publish with the caveat?", options: ["Publish", "Hold"], createdAt: 20 });
 
+const OTHER_PROJECT_AWAITING: AwaitingAnswersProject = {
+  projectId: "p2", projectName: "deliveries", centralId: "central-2",
+  pendencies: [{ id: "route", centralId: "central-2", question: "Which route first?", options: ["North", "South"], blocks: "The route plan", state: "open", createdAt: 1 }],
+  requests: [],
+};
 const NO_DEFINITION_REQUESTS: ProjectDefinitionRequests = { canAnswer: false, requests: [] };
+const SENT_REQUESTS_URL = "/projects/p1/definition-requests/sent";
+const NO_SENT_REQUESTS: SentDefinitionRequests = { requests: [] };
 
 function servePanel(
-  panel: CentralPanel | Error, definitionRequests: ProjectDefinitionRequests = NO_DEFINITION_REQUESTS, ownRequests: DefinitionRequest[] = [],
+  panel: CentralPanel | Error, definitionRequests: ProjectDefinitionRequests = NO_DEFINITION_REQUESTS, sentRequests: SentDefinitionRequests = NO_SENT_REQUESTS,
+  centralRequests: DefinitionRequest[] = [],
 ): void {
   vi.mocked(get).mockImplementation((url: string) => {
     if (url === "/setup/state") return Promise.resolve(setupState());
@@ -68,7 +82,9 @@ function servePanel(
     if (url === "/projects/p1/cards") return Promise.resolve({ cards: [WORK_CARD] });
     if (url === "/cards/central-1/central/panel") return panel instanceof Error ? Promise.reject(panel) : Promise.resolve(panel);
     if (url === "/projects/p1/definition-requests") return Promise.resolve(definitionRequests);
-    if (url === "/cards/central-1/definition-requests") return Promise.resolve({ requests: ownRequests });
+    if (url === SENT_REQUESTS_URL) return Promise.resolve(sentRequests);
+    if (url === "/cards/central-1/definition-requests") return Promise.resolve({ canAnswer: false, requests: centralRequests });
+    if (url === "/me/awaiting-answers") return Promise.resolve({ projects: [OTHER_PROJECT_AWAITING] });
     return Promise.reject(new Error(`unexpected GET ${url}`));
   });
 }
@@ -116,9 +132,22 @@ describe("CentralView com a central aberta, em tela larga", () => {
     expect(within(panel).getByText("Blocks: Task of store")).toBeTruthy();
     expect(within(panel).getByRole("button", { name: /Publish with the caveat\?/, expanded: false })).toBeTruthy();
     expect(within(panel).queryByText("Question answered?")).toBeNull();
-    expect(within(panel).getByRole("heading", { name: "Waiting on you 2" })).toBeTruthy();
+    expect(within(panel).getByRole("heading", { name: "Questions from the coordinator 2" })).toBeTruthy();
     expect(screen.getByRole("log").getAttribute("data-card")).toBe("central-1");
     expect(screen.queryByRole("button", { name: /Open decisions and tasks/ })).toBeNull();
+  });
+
+  it("Todos os projetos, no topo do painel ao lado da conversa, mostra o que espera resposta nos outros projetos, e voltar devolve o painel", async () => {
+    servePanel({ pendencies: [STORE_PENDENCY], tasks: [] });
+    renderWorkspace();
+    const panel = await screen.findByRole("complementary", { name: "Decisions and tasks" });
+
+    await userEvent.click(await within(panel).findByRole("button", { name: "All projects" }));
+
+    expect(await within(panel).findByRole("link", { name: "deliveries" })).toHaveAttribute("href", "/?project=p2&central=1");
+    expect(within(panel).queryByText("Which store for the test?")).toBeNull();
+    await userEvent.click(within(panel).getByRole("button", { name: "Back to this project" }));
+    expect(await within(panel).findByText("Which store for the test?")).toBeTruthy();
   });
 
   it("os pedidos de definição dos cards do projeto vêm antes das pendências da própria central, e o aviso do painel os relê", async () => {
@@ -147,32 +176,67 @@ describe("CentralView com a central aberta, em tela larga", () => {
     );
   });
 
-  it("a resposta de quem decide à pergunta da própria central aparece no painel como respondida, e o aviso da conversa a relê", async () => {
-    servePanel({ pendencies: [], tasks: [] }, NO_DEFINITION_REQUESTS, [{
-      id: "r2", projectId: "p1", cardId: "central-1", kind: "definition", question: "Keep a price history table?", blocks: "Price history",
-      blocksWorkNow: false, state: "answered", createdAt: 1, sentAt: 2, answer: "Current history plus a mandatory reason",
-      answeredBy: { id: "u3", username: "cesar" }, answeredAt: 3, deliveredAt: 4,
-    }]);
+  it("separa os pedidos de pessoas, as pendências do coordenador e os pedidos que a pessoa enviou, nesta ordem, e o aviso do painel relê os enviados", async () => {
+    const requestFields = {
+      projectId: "p1", cardId: "work-1", kind: "definition" as const, blocks: "The checkout total", blocksWorkNow: false, createdAt: 1, sentAt: 2,
+      cardTitle: "Checkout rounding", cardReachable: true,
+    };
+    servePanel(
+      { pendencies: [STORE_PENDENCY], tasks: [task("queued", "queued")] },
+      { canAnswer: true, requests: [{ ...requestFields, id: "received", question: "Round up or down?", state: "sent", requestedBy: { id: "u2", username: "robin" } }] },
+      {
+        requests: [{
+          ...requestFields, id: "sent", question: "Which currency?", state: "answered", answer: "The customer's", answeredAt: 5, deliveredAt: 6,
+          requestedBy: { id: "u1", username: "sam" }, answeredBy: { id: "u2", username: "robin" },
+        }],
+      },
+    );
     renderWorkspace();
 
     const panel = await screen.findByRole("complementary", { name: "Decisions and tasks" });
-    const answered = await within(panel).findByRole("group", { name: "Keep a price history table?" });
-    expect(within(answered).getByText("Answered")).toBeTruthy();
-    expect(within(answered).getByText("cesar answered: Current history plus a mandatory reason")).toBeTruthy();
+    await within(panel).findByRole("article", { name: "Which currency?" });
+    expect(within(panel).getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent)).toEqual([
+      "Requests from people1", "Questions from the coordinator1", "Requests you sent", "Tasks1",
+    ]);
+    expect(within(panel).getByText("Sent by people working on this project, from their conversations, for you to decide.")).toBeTruthy();
+    expect(within(panel).getByText("Raised by the agent of this Central about the work you asked for here.")).toBeTruthy();
 
-    const readsOfOwn = (): number => vi.mocked(get).mock.calls.filter(([url]) => url === "/cards/central-1/definition-requests").length;
-    const readsBefore = readsOfOwn();
+    const readsBefore = vi.mocked(get).mock.calls.filter(([url]) => url === SENT_REQUESTS_URL).length;
+    act(() => chatCallbacks.onCentralPanelChanged?.());
+    await waitFor(() => expect(vi.mocked(get).mock.calls.filter(([url]) => url === SENT_REQUESTS_URL).length).toBe(readsBefore + 1));
+  });
+
+  it("o rascunho que a central preparou para quem decide aparece junto da conversa e é enviado pela própria central", async () => {
+    servePanel({ pendencies: [], tasks: [] }, NO_DEFINITION_REQUESTS, NO_SENT_REQUESTS, [{
+      id: "r9", projectId: "p1", cardId: "central-1", kind: "definition", question: "Keep a price history table?", options: ["Yes", "No"],
+      blocks: "Price history", blocksWorkNow: false, state: "draft", createdAt: 1,
+    }]);
+    renderWorkspace();
+
+    const conversation = await screen.findByRole("log");
+    const draft = await within(conversation).findByRole("group", { name: "Keep a price history table?" });
+    await userEvent.click(within(draft).getByRole("button", { name: "Send to who decides" }));
+
+    expect(answerCalls()).toEqual([["/cards/central-1/definition-requests/r9/send"]]);
+  });
+
+  it("o aviso de pedido mudado que chega pela conversa da central relê os pedidos dela e o painel", async () => {
+    servePanel({ pendencies: [], tasks: [] });
+    renderWorkspace();
+    await screen.findByRole("log");
+    const reads = (url: string): number => vi.mocked(get).mock.calls.filter(([calledUrl]) => calledUrl === url).length;
+    await waitFor(() => expect(reads("/cards/central-1/definition-requests")).toBe(1));
+    const sentBefore = reads(SENT_REQUESTS_URL);
+
     act(() => chatCallbacks.onDefinitionRequestsChanged?.());
-    await waitFor(() => expect(readsOfOwn()).toBe(readsBefore + 1));
+
+    await waitFor(() => expect(reads("/cards/central-1/definition-requests")).toBe(2));
+    await waitFor(() => expect(reads(SENT_REQUESTS_URL)).toBe(sentBefore + 1));
   });
 
   it("a imagem colada na conversa da central sobe para a central, e o caminho vai na mensagem", async () => {
     servePanel({ pendencies: [], tasks: [] });
-    vi.mocked(post).mockImplementation((url: string) => {
-      if (url === "/projects/p1/central") return Promise.resolve({ card: CENTRAL });
-      if (url === "/cards/central-1/upload") return Promise.resolve({ path: "/work/.uploads/central-1/1-print.png" });
-      return Promise.reject(new Error(`unexpected POST ${url}`));
-    });
+    serveAnswer(() => Promise.resolve({ path: "/work/.uploads/central-1/1-print.png" }));
     renderWorkspace();
     await screen.findByRole("log");
 
@@ -180,7 +244,7 @@ describe("CentralView com a central aberta, em tela larga", () => {
     const path = await chatCallbacks.onUploadImage?.(print);
 
     expect(path).toBe("/work/.uploads/central-1/1-print.png");
-    expect(vi.mocked(post).mock.calls.filter(([url]) => url === "/cards/central-1/upload").map(([, body]) => body)).toEqual([print]);
+    expect(answerCalls().map(([url, body]) => [url, body])).toEqual([["/cards/central-1/upload", print]]);
   });
 
   it("clicar na pendência recolhida expande as opções dela", async () => {
@@ -228,6 +292,7 @@ describe("CentralView com a central aberta, em tela larga", () => {
     serveAnswer(() => {
       vi.mocked(get).mockImplementation((url: string) => {
         if (url === "/cards/central-1/central/panel") return reloadedPanel;
+        if (url === SENT_REQUESTS_URL) return Promise.resolve(NO_SENT_REQUESTS);
         return Promise.resolve(url === "/projects/p1/definition-requests" ? NO_DEFINITION_REQUESTS : { openPendencies: 0 });
       });
       return Promise.resolve({ pendency: { ...STORE_PENDENCY, state: "answered", answer: "Downtown" } });
@@ -451,5 +516,21 @@ describe("CentralView com a central aberta, em tela estreita", () => {
     expect(answerCalls()).toEqual([["/cards/central-1/central/pendencies/store/answer", { answer: "Downtown" }]]);
     await userEvent.click(within(drawer).getByRole("button", { name: "Close" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("na gaveta, Todos os projetos troca o painel pela visão de todos os projetos, responde ali e volta ao painel deste projeto", async () => {
+    servePanel({ pendencies: [STORE_PENDENCY], tasks: [task("only", "working")] });
+    renderWorkspace();
+    await userEvent.click(await screen.findByRole("button", { name: /Open decisions and tasks: 1 decision/ }));
+    const drawer = await screen.findByRole("dialog", { name: "Decisions and tasks" });
+
+    await userEvent.click(within(drawer).getByRole("button", { name: "All projects" }));
+
+    const deliveries = await within(drawer).findByRole("region", { name: "deliveries" });
+    expect(within(drawer).queryByText("Task only")).toBeNull();
+    await userEvent.click(within(deliveries).getByRole("button", { name: "South" }));
+    expect(answerCalls()).toEqual([["/cards/central-2/central/pendencies/route/answer", { answer: "South" }]]);
+    await userEvent.click(within(drawer).getByRole("button", { name: "Back to this project" }));
+    expect(await within(drawer).findByText("Task only")).toBeTruthy();
   });
 });

@@ -3316,3 +3316,18 @@ describe("restoreMissingWorkspace — a IA apagou a própria worktree", () => {
     expect(runScript).not.toHaveBeenCalled();
   });
 });
+
+describe("MCPs do dono desligados no card", () => {
+  it("cada regra vira um argumento citado de --disallowedTools, antes do --resume", () => {
+    const line = ws.sessionCommand({ resumeSessionId: "0b7c6a4e-1f2d-4c3b-9a8e-7d6c5b4a3f21", mcpDenyRules: ["mcp__erp-multiverso__*", "mcp__tech-multi__*"] });
+    expect(line).toContain(`claude --disallowedTools 'mcp__erp-multiverso__*' 'mcp__tech-multi__*' --resume 0b7c6a4e-1f2d-4c3b-9a8e-7d6c5b4a3f21`);
+  });
+
+  it("sem regras, a linha do claude fica como sempre", () => {
+    expect(ws.sessionCommand({ mcpDenyRules: [] })).toBe(CLAUDE);
+  });
+
+  it.each([["mcp__a b__*"], ["Bash"], ["mcp__erp; rm -rf /__*"]])("regra fora do formato (%s) nunca chega ao shell", (rule) => {
+    expect(() => ws.sessionCommand({ mcpDenyRules: [rule] })).toThrow(/invalid MCP deny rule/);
+  });
+});

@@ -14,6 +14,7 @@ import {
   MoreHorizontal,
   Pause,
   RotateCw,
+  Share2,
   TerminalSquare,
   X,
 } from "lucide-react";
@@ -42,6 +43,8 @@ import { CardWaitNotice } from "@/features/board/components/CardWaitNotice.compo
 import { ConversationNotices } from "@/features/board/components/ConversationNotices.component";
 import { VncPanel } from "@/features/board/components/VncPanel";
 import { PreviewChip, PreviewMenu } from "@/features/board/components/PreviewMenu";
+import { ShareDialog } from "@/features/board/components/ShareDialog";
+import { shareRule } from "@/features/auth/rules/share.rule";
 import { TerminalComposer } from "@/features/board/components/TerminalComposer";
 import { CardOutbox } from "@/features/board/components/CardOutbox";
 import { SdkQueueTray } from "@/features/board/components/SdkQueueTray";
@@ -132,6 +135,7 @@ export function CardTerminalView({
   onBack,
   onOpenMenu,
   onClose,
+  guest = false,
 }: {
   project: BoardProject;
   cardId: string;
@@ -157,6 +161,7 @@ export function CardTerminalView({
    * it, so its socket stops reconnecting into a session that is gone.
    */
   onClose?: () => void;
+  guest?: boolean;
 }) {
   const t = useT();
   // A member has been given this card to work on, not the install around it: the account pill reads
@@ -459,6 +464,7 @@ export function CardTerminalView({
 
   const [editingTitle, setEditingTitle] = React.useState<string | null>(null);
   const [shellOpen, setShellOpen] = React.useState(false);
+  const [shareOpen, setShareOpen] = React.useState(false);
   const [browserOpen, setBrowserOpen] = React.useState(false);
   /**
    * The PR review's panel — a column to the right, like the browser's. Asked for by clicking the
@@ -834,9 +840,10 @@ export function CardTerminalView({
    * is beside you, but an arrow where every other app puts one costs nothing and the Escape
    * shortcut is unchanged.
    */
+  const canShare = !guest && card !== null && shareRule.canShareCard(card, user, isOwner);
   const identity = (
     <>
-      <Tooltip>
+      {guest ? null : <Tooltip>
         <TooltipTrigger asChild>
           <Button
             variant="ghost"
@@ -850,7 +857,7 @@ export function CardTerminalView({
           </Button>
         </TooltipTrigger>
         <TooltipContent side="bottom">{t("cardView.back")}</TooltipContent>
-      </Tooltip>
+      </Tooltip>}
       {onOpenMenu ? (
         <Button
           variant="ghost"
@@ -974,8 +981,18 @@ export function CardTerminalView({
         <div className="flex shrink-0 items-center gap-1.5">
           {/* The two extra panes of THIS card. They were a footer row; a footer row costs a line of
               terminal, and these are configuration-weight controls that belong beside the pills. */}
+          {canShare ? (
+            <PaneToggle
+              label={t("cardView.share")}
+              open={shareOpen}
+              disabled={false}
+              icon={<Share2 className="h-3.5 w-3.5" />}
+              onClick={() => setShareOpen(true)}
+              hint={t("cardView.shareHint")}
+            />
+          ) : null}
           <PreviewChip cardId={cardId} previews={card?.previews} />
-          <PreviewMenu cardId={cardId} disabled={!showTerminal} previews={card?.previews} />
+          {guest ? null : <PreviewMenu cardId={cardId} disabled={!showTerminal} previews={card?.previews} />}
           <PaneToggle
             label={t("cardView.browser")}
             open={browserOpen}
@@ -986,13 +1003,15 @@ export function CardTerminalView({
             onClick={toggleBrowserPane}
             hint={browserTitle}
           />
-          <PaneToggle
-            label={t("cardView.shell")}
-            open={shellOpen}
-            disabled={!showTerminal}
-            icon={<TerminalSquare className="h-3.5 w-3.5" />}
-            onClick={() => setShellOpen((v) => !v)}
-          />
+          {guest ? null : (
+            <PaneToggle
+              label={t("cardView.shell")}
+              open={shellOpen}
+              disabled={!showTerminal}
+              icon={<TerminalSquare className="h-3.5 w-3.5" />}
+              onClick={() => setShellOpen((v) => !v)}
+            />
+          )}
           {card ? (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
@@ -1105,7 +1124,16 @@ export function CardTerminalView({
       <div className="ml-auto flex shrink-0 items-center gap-1.5">
         {card ? <PlanUsageMeter cardId={cardId} accountName={accountName} active={active} isOwner={isOwner} className="h-9 rounded-md" /> : null}
         {showTerminal ? <ConnectionIndicator state={connection} /> : null}
-        <PreviewMenu cardId={cardId} compact disabled={!showTerminal} previews={card?.previews} />
+        {canShare ? (
+          <IconAction
+            label={t("cardView.share")}
+            hint={t("cardView.shareHint")}
+            busy={false}
+            icon={<Share2 className="h-4 w-4" />}
+            onClick={() => setShareOpen(true)}
+          />
+        ) : null}
+        {guest ? null : <PreviewMenu cardId={cardId} compact disabled={!showTerminal} previews={card?.previews} />}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button
@@ -1128,13 +1156,15 @@ export function CardTerminalView({
               {t("cardView.browser")}
               {browserLive ? <ActivityDot busy={browserBusy} /> : null}
             </DropdownMenuCheckboxItem>
-            <DropdownMenuCheckboxItem
-              checked={shellOpen}
-              disabled={!showTerminal}
-              onSelect={() => setShellOpen((v) => !v)}
-            >
-              {t("cardView.shell")}
-            </DropdownMenuCheckboxItem>
+            {guest ? null : (
+              <DropdownMenuCheckboxItem
+                checked={shellOpen}
+                disabled={!showTerminal}
+                onSelect={() => setShellOpen((v) => !v)}
+              >
+                {t("cardView.shell")}
+              </DropdownMenuCheckboxItem>
+            )}
             {card ? (
               <>
                 <DropdownMenuSeparator />
@@ -1425,6 +1455,9 @@ export function CardTerminalView({
         </div>
       )}
 
+      {shareOpen && card ? (
+        <ShareDialog kind="card" targetId={card.id} title={card.title} open onOpenChange={setShareOpen} />
+      ) : null}
     </div>
   );
 }

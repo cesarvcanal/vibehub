@@ -2113,3 +2113,51 @@ describe("CardTerminalView — avisos de estado no cabeçalho da conversa", () =
     expect(await screen.findByTestId("review-panel")).toHaveAttribute("data-card", "c1");
   });
 });
+
+describe("CardTerminalView — compartilhar o card pelo cabeçalho", () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    serve();
+    mockPost.mockResolvedValue({ card: card({ openedAt: 10 }) });
+  });
+
+  it("o dono da instalação vê Compartilhar ao lado do Preview, e o botão abre o diálogo do card", async () => {
+    const user = userEvent.setup();
+    renderWithCache([card({ openedAt: 10 })]);
+    const shareButtons = await screen.findAllByRole("button", { name: "Share" });
+    await user.click(shareButtons[0]);
+    expect(await screen.findByTestId("share-dialog")).toBeInTheDocument();
+    expect(screen.getByText("Share this card")).toBeInTheDocument();
+  });
+
+  it("um membro que não criou o card não vê Compartilhar", async () => {
+    serveMember();
+    renderWithCache([card({ openedAt: 10, ownerUserId: "9" })]);
+    await screen.findByRole("heading", { name: "fix the totals" });
+    expect(screen.queryByRole("button", { name: "Share" })).toBeNull();
+  });
+
+  it("o membro que criou o card vê Compartilhar", async () => {
+    serveMember();
+    renderWithCache([card({ openedAt: 10, ownerUserId: "2" })]);
+    expect((await screen.findAllByRole("button", { name: "Share" })).length).toBeGreaterThan(0);
+  });
+
+  it("a central do projeto não se compartilha por aqui", async () => {
+    renderWithCache([card({ openedAt: 10, central: true })]);
+    await screen.findByRole("heading", { name: "fix the totals" });
+    expect(screen.queryByRole("button", { name: "Share" })).toBeNull();
+  });
+
+  it("o convidado não vê Compartilhar, nem o Voltar, nem o menu de previews, nem o Shell do runner", async () => {
+    const client = testQueryClient();
+    client.setQueryData(cardsKey(project.id), [card({ openedAt: 10 })]);
+    writeCardMode("c1", "terminal");
+    renderApp(<CardTerminalView project={project} cardId="c1" guest onBack={vi.fn()} />, { queryClient: client });
+    await screen.findByRole("heading", { name: "fix the totals" });
+    expect(screen.queryByRole("button", { name: "Share" })).toBeNull();
+    expect(screen.queryByTestId("card-back")).toBeNull();
+    expect(screen.queryByRole("button", { name: /preview/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Shell" })).toBeNull();
+  });
+});

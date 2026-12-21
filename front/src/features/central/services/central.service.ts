@@ -1,5 +1,5 @@
 import { get, post } from "@/lib/api";
-import type { Card, CentralPanel, CentralPendency, CentralPendencyAnswerResponse, CentralPendencyReply, CentralResponse, CentralSummary } from "@/api/types";
+import type { AwaitingAnswersProject, AwaitingAnswers, Card, CentralPanel, CentralPendency, CentralPendencyAnswerResponse, CentralPendencyReply, CentralResponse, CentralSummary } from "@/api/types";
 
 export const centralService = {
   ensureCentral: (projectId: string): Promise<Card> =>
@@ -10,6 +10,8 @@ export const centralService = {
 
   readPanel: (centralId: string): Promise<CentralPanel> =>
     get<CentralPanel>(`/cards/${encodeURIComponent(centralId)}/central/panel`),
+
+  listAwaitingAnswers: (): Promise<AwaitingAnswersProject[]> => get<AwaitingAnswers>("/me/awaiting-answers").then((response) => response.projects),
 
   answerPendency: (centralId: string, pendencyId: string, reply: CentralPendencyReply): Promise<CentralPendency> =>
     post<CentralPendencyAnswerResponse>(

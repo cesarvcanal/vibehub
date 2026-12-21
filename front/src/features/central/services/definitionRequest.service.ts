@@ -1,6 +1,7 @@
 import { del, get, post, put } from "@/lib/api";
 import type {
-  CardDefinitionRequests, CentralPendencyReply, DefinitionRequest, DefinitionRequestResponse, ProjectDecider, ProjectDefinitionRequests,
+  CardDefinitionRequests, CentralPendencyReply, DefinitionRequest, DefinitionRequestResponse, ProjectDecider, ProjectDefinitionRequest,
+  ProjectDefinitionRequests, SentDefinitionRequests,
 } from "@/api/types";
 
 export const definitionRequestService = {
@@ -10,8 +11,13 @@ export const definitionRequestService = {
 
   deciderPath: (projectId: string): string => `/projects/${encodeURIComponent(projectId)}/decider`,
 
-  listRequestsOfCard: (cardId: string): Promise<DefinitionRequest[]> =>
-    get<CardDefinitionRequests>(definitionRequestService.cardRequestsPath(cardId)).then((response) => response.requests),
+  listRequestsOfCard: (cardId: string): Promise<CardDefinitionRequests> =>
+    get<CardDefinitionRequests>(definitionRequestService.cardRequestsPath(cardId)),
+
+  answerRequestOnCard: (cardId: string, requestId: string, reply: CentralPendencyReply): Promise<DefinitionRequest> =>
+    post<DefinitionRequestResponse>(
+      `${definitionRequestService.cardRequestsPath(cardId)}/${encodeURIComponent(requestId)}/answer`, reply,
+    ).then((response) => response.request),
 
   sendDraft: (cardId: string, requestId: string): Promise<DefinitionRequest> =>
     post<DefinitionRequestResponse>(`${definitionRequestService.cardRequestsPath(cardId)}/${encodeURIComponent(requestId)}/send`).then(
@@ -28,6 +34,9 @@ export const definitionRequestService = {
 
   listRequestsOfProject: (projectId: string): Promise<ProjectDefinitionRequests> =>
     get<ProjectDefinitionRequests>(definitionRequestService.projectRequestsPath(projectId)),
+
+  listSentRequests: (projectId: string): Promise<ProjectDefinitionRequest[]> =>
+    get<SentDefinitionRequests>(`${definitionRequestService.projectRequestsPath(projectId)}/sent`).then((response) => response.requests),
 
   answerRequest: (projectId: string, requestId: string, reply: CentralPendencyReply): Promise<DefinitionRequest> =>
     post<DefinitionRequestResponse>(

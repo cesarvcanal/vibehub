@@ -26,11 +26,11 @@ function request(id: string, fields: Partial<DefinitionRequest> = {}): Definitio
   };
 }
 
-function serveRequests(requests: DefinitionRequest[] | Error): void {
+function serveRequests(requests: DefinitionRequest[] | Error, canAnswer = false): void {
   vi.mocked(get).mockImplementation((url: string) => {
     if (url === "/setup/state") return Promise.resolve(setupState());
     if (url === "/auth/me") return Promise.resolve({ user: { id: "u1", username: "sam", role: "member" } });
-    if (url === REQUESTS_URL) return requests instanceof Error ? Promise.reject(requests) : Promise.resolve({ requests });
+    if (url === REQUESTS_URL) return requests instanceof Error ? Promise.reject(requests) : Promise.resolve({ canAnswer, requests });
     return Promise.reject(new Error(`unexpected GET ${url}`));
   });
 }
@@ -101,8 +101,31 @@ describe("CardDefinitionRequests", () => {
     renderRequests();
 
     const sent = await screen.findByRole("group", { name: "Round the total up or down?" });
-    expect(within(sent).getByText("Definition request · waiting on who decides")).toBeInTheDocument();
+    expect(within(sent).getByText("Definition request · sent, waiting on who decides")).toBeInTheDocument();
     expect(within(sent).queryByRole("button")).not.toBeInTheDocument();
+  });
+
+  it("guarda as respostas já entregues atrás de um botão, com a opção escolhida, a instrução, quem respondeu e quando", async () => {
+    const answeredAt = Date.UTC(2026, 0, 10, 12, 0, 0);
+    serveRequests([
+      request("r1", {
+        state: "answered", answer: "Round down", instruction: "Keep two decimal places.", answeredBy: { id: "u2", username: "robin" },
+        answeredAt, deliveredAt: answeredAt + 1,
+      }),
+    ]);
+    renderRequests();
+
+    const received = await screen.findByRole("button", { name: "Answers received (1)", expanded: false });
+    expect(screen.queryByRole("group", { name: "Round the total up or down?" })).not.toBeInTheDocument();
+
+    await userEvent.click(received);
+
+    const answered = screen.getByRole("group", { name: "Round the total up or down?" });
+    expect(within(answered).getByText("Chosen option").nextElementSibling).toHaveTextContent("Round down");
+    expect(within(answered).getByText("Instruction").nextElementSibling).toHaveTextContent("Keep two decimal places.");
+    expect(within(answered).getByText(/Answered by robin/)).toBeInTheDocument();
+    expect(within(answered).getByRole("time")).toHaveAttribute("datetime", new Date(answeredAt).toISOString());
+    expect(within(answered).queryByRole("button")).not.toBeInTheDocument();
   });
 
   it("mostra a resposta que ainda não entrou na conversa, com o motivo, e a leva à conversa", async () => {
@@ -116,7 +139,8 @@ describe("CardDefinitionRequests", () => {
     renderRequests();
 
     const answered = await screen.findByRole("group", { name: "Round the total up or down?" });
-    expect(within(answered).getByText("robin answered: Round down")).toBeInTheDocument();
+    expect(within(answered).getByText("Chosen option").nextElementSibling).toHaveTextContent("Round down");
+    expect(within(answered).getByText(/Answered by robin/)).toBeInTheDocument();
     expect(within(answered).getByText("The answer has not entered this conversation yet: the card is paused")).toBeInTheDocument();
 
     await userEvent.click(within(answered).getByRole("button", { name: "Bring the answer into the conversation" }));
@@ -133,6 +157,59 @@ describe("CardDefinitionRequests", () => {
     const answered = await screen.findByRole("group", { name: "Round the total up or down?" });
     expect(within(answered).getByText("The answer is entering this conversation…")).toBeInTheDocument();
     expect(within(answered).queryByRole("button")).not.toBeInTheDocument();
+  });
+
+  it("quem decide responde o rascunho ali mesmo com um clique na opção, uma vez só, sem botão de enviar", async () => {
+    serveRequests([request("r1")], true);
+    vi.mocked(post).mockReturnValue(new Promise(() => undefined));
+    renderRequests();
+
+    const draft = (await screen.findAllByRole("group", { name: "Round the total up or down?" }))[0]!;
+    expect(within(draft).getByText("You decide in this project: answer right here.")).toBeInTheDocument();
+    expect(within(draft).queryByRole("button", { name: "Send to who decides" })).not.toBeInTheDocument();
+
+    await userEvent.click(within(draft).getByRole("button", { name: "Round down (recommended)" }));
+
+    expect(vi.mocked(post).mock.calls).toEqual([[`${REQUESTS_URL}/r1/answer`, { answer: "Round down" }]]);
+    expect(within(draft).getByRole("button", { name: "Round down (recommended)" })).toBeDisabled();
+    expect(within(draft).getByRole("button", { name: "Round up" })).toBeDisabled();
+    expect(within(draft).getByRole("button", { name: "Discard" })).toBeDisabled();
+  });
+
+  it("quem decide responde o pedido já enviado com a opção e a instrução juntas", async () => {
+    serveRequests([request("r1", { state: "sent", sentAt: 2 })], true);
+    vi.mocked(post).mockResolvedValue({ request: request("r1", { state: "answered", answer: "Round up" }) });
+    renderRequests();
+
+    const sent = (await screen.findAllByRole("group", { name: "Round the total up or down?" }))[0]!;
+    await userEvent.type(within(sent).getByRole("textbox", { name: "Instruction or another answer (optional)" }), "Keep two decimal places.");
+    await userEvent.click(within(sent).getByRole("button", { name: "Round up" }));
+
+    expect(vi.mocked(post).mock.calls).toEqual([[`${REQUESTS_URL}/r1/answer`, { answer: "Round up", instruction: "Keep two decimal places." }]]);
+    await waitFor(() => expect(vi.mocked(get).mock.calls.filter(([url]) => url === REQUESTS_URL)).toHaveLength(2));
+  });
+
+  it("quem decide escreve a resposta da pergunta aberta ali mesmo", async () => {
+    serveRequests([request("r1", { options: undefined, recommendedOption: undefined })], true);
+    vi.mocked(post).mockReturnValue(new Promise(() => undefined));
+    renderRequests();
+
+    const draft = await screen.findByRole("group", { name: "Round the total up or down?" });
+    await userEvent.type(within(draft).getByRole("textbox", { name: "Your answer" }), "Use the customer's currency.");
+    await userEvent.click(within(draft).getByRole("button", { name: "Answer" }));
+
+    expect(vi.mocked(post).mock.calls).toEqual([[`${REQUESTS_URL}/r1/answer`, { answer: "Use the customer's currency." }]]);
+  });
+
+  it("mostra a quem decide o motivo quando a resposta é recusada, e deixa responder de novo", async () => {
+    serveRequests([request("r1")], true);
+    vi.mocked(post).mockRejectedValue(apiReject(409, "this definition request is no longer open (answered)"));
+    renderRequests();
+
+    await userEvent.click(await screen.findByRole("button", { name: "Round up" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("The answer was not recorded: this definition request is no longer open (answered)");
+    expect(screen.getByRole("button", { name: "Round up" })).toBeEnabled();
   });
 
   it("não ocupa a conversa quando o card não tem pedido", async () => {

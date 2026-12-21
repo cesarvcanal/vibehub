@@ -29,6 +29,7 @@ function serve(shares: unknown[] = [], users = [OWNER, ALEX, KIM]) {
     if (url === "/setup/state") return setupState();
     if (url === "/users") return { users };
     if (url === "/cards/c1/shares") return { shares };
+    if (url === "/cards/c1/guest-links") return { links: [] };
     throw new Error(`unexpected ${url}`);
   });
 }
@@ -66,10 +67,28 @@ describe("ShareDialog", () => {
     await waitFor(() => expect(del).toHaveBeenCalledWith("/cards/c1/shares/u2"));
   });
 
+  it("a card offers the guest link too; a project does not", async () => {
+    get.mockImplementation(async (url: string) => {
+      if (url === "/auth/me") return { user: OWNER };
+      if (url === "/setup/state") return setupState();
+      if (url === "/users") return { users: [OWNER, ALEX] };
+      if (url === "/cards/c1/shares" || url === "/projects/p1/shares") return { shares: [] };
+      if (url === "/cards/c1/guest-links") return { links: [] };
+      throw new Error(`unexpected ${url}`);
+    });
+    const card = renderApp(<ShareDialog kind="card" targetId="c1" title="conciliação" open onOpenChange={() => {}} />);
+    expect(await screen.findByTestId("guest-links")).toBeInTheDocument();
+    card.unmount();
+
+    renderApp(<ShareDialog kind="project" targetId="p1" title="multi" open onOpenChange={() => {}} />);
+    await screen.findByText("alex");
+    expect(screen.queryByTestId("guest-links")).toBeNull();
+  });
+
   it("says which step is missing when there is nobody to share with", async () => {
     serve([], [OWNER]);
     renderApp(<ShareDialog kind="card" targetId="c1" title="conciliação" open onOpenChange={() => {}} />);
     expect(await screen.findByText(/Create an account first/)).toBeInTheDocument();
-    expect(screen.queryByRole("combobox")).toBeNull();
+    expect(screen.queryByLabelText(/'s access$/)).toBeNull();
   });
 });

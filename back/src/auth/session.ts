@@ -28,6 +28,8 @@ export function sessionCookieName(raw: string | undefined): string {
 }
 export const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 
+export const GUEST_COOKIE = `${SESSION_COOKIE}_guest`;
+
 let keyPromise: Promise<Buffer> | null = null;
 
 async function signingKey(): Promise<Buffer> {
@@ -38,6 +40,10 @@ async function signingKey(): Promise<Buffer> {
 async function loadOrCreateKey(): Promise<Buffer> {
   if (config.sessionSecret) return Buffer.from(config.sessionSecret, "utf8");
   return (await loadOrCreateKeyFile(dataPath("session.key"))).key;
+}
+
+export async function signWithSessionKey(payload: string): Promise<string> {
+  return createHmac("sha256", await signingKey()).update(payload).digest("hex");
 }
 
 /** Builds the signed token for a user. PURE apart from reading the key. */
@@ -182,12 +188,12 @@ export async function setDeviceCookie(reply: FastifyReply, username: string): Pr
  * The session token inside a raw Cookie header — the upgrade path has no Fastify to parse it (the
  * preview tunnel's handshake, the open-socket registry in sessionSockets.ts).
  */
-export function sessionTokenFromCookieHeader(header: string | undefined): string | null {
+export function sessionTokenFromCookieHeader(header: string | undefined, cookieName: string = SESSION_COOKIE): string | null {
   if (!header) return null;
   for (const part of header.split(";")) {
     const eq = part.indexOf("=");
     if (eq < 0) continue;
-    if (part.slice(0, eq).trim() === SESSION_COOKIE) {
+    if (part.slice(0, eq).trim() === cookieName) {
       try {
         return decodeURIComponent(part.slice(eq + 1).trim());
       } catch {

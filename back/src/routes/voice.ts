@@ -1,6 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import { requireSession, requestUser, sessionUserId } from "../auth/session.js";
-import { requireCardWork } from "../auth/access.js";
+import { requireCardWork, requireSessionOrCardGuest } from "../auth/access.js";
 import { cardCallDelegation, cardCallInstructions, createLiveSession, voiceLiveStatus, SDP_MAX_BYTES, VoiceLiveError } from "../services/voice/live.js";
 import { parseVoiceTurns, saveVoiceTurns } from "../services/voice/turns.js";
 import { parseVoiceDrop } from "../services/voice/drop.js";
@@ -32,7 +32,7 @@ const BOARD_REFUSALS: readonly ErrorStatusRule[] = [
  */
 export async function voiceRoutes(app: FastifyInstance): Promise<void> {
   /** Booleans only: is the mode on, can the server reach a key, can it read answers aloud. */
-  app.get("/api/voice/live", { preHandler: requireSession }, async (_req, reply) => {
+  app.get("/api/voice/live", { preHandler: requireSessionOrCardGuest }, async (_req, reply) => {
     const [live, speech] = await Promise.all([voiceLiveStatus(), speechAvailable()]);
     return await reply.send({ ...live, speech });
   });

@@ -42,14 +42,17 @@ describe("o pedido de definição feito pela central do projeto", () => {
     expect(requests[0]).not.toHaveProperty("cardTitle");
   });
 
-  it("no card de trabalho a resposta já entregue sai da lista do card, como antes", async () => {
+  it("nos pedidos que a pessoa enviou, a resposta ao pedido da central aparece marcada como vinda dela", async () => {
     const world = await createDefinitionWorld();
-    await world.startWorkChat();
-    const sent = await world.sendRequest();
-
+    await world.startCentralChat();
+    const sent = await world.sendRequest({ card: world.centralId });
     await world.answerRequest(world.blake.cookie, sent.id, CHOSEN);
 
-    expect(await world.requestsOfCard(world.alex.cookie)).toEqual([]);
+    const listed = await world.app.inject({
+      method: "GET", url: `/api/projects/${world.projectId}/definition-requests/sent`, headers: { cookie: world.alex.cookie },
+    });
+
+    expect(listed.json().requests).toEqual([expect.objectContaining({ id: sent.id, state: "answered", answer: CHOSEN, fromCentral: true })]);
   });
 
   it("quem decide não pede a si mesmo nem pela própria central", async () => {

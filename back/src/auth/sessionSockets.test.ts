@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { WebSocketServer, WebSocket } from "ws";
+import { PassThrough } from "node:stream";
 
 /**
  * The registry works on the server's `upgrade` event, not on any one route: a plain `ws` server
@@ -119,5 +120,44 @@ describe("endCardSockets", () => {
     expect(otherPerson.ws.readyState).toBe(WebSocket.OPEN);
     otherCard.ws.close();
     otherPerson.ws.close();
+  });
+});
+
+describe("endSocketAt", () => {
+  it("encerra a conexão quando o link do convidado vence, e não antes", async () => {
+    const { sockets } = await fresh();
+    vi.useFakeTimers();
+    try {
+      const socket = new PassThrough();
+      sockets.endSocketAt(socket, Date.now() + 60_000);
+      vi.advanceTimersByTime(59_999);
+      expect(socket.destroyed).toBe(false);
+      vi.advanceTimersByTime(1);
+      expect(socket.destroyed).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("validade além do maior timer do Node rearma até vencer", async () => {
+    const { sockets } = await fresh();
+    vi.useFakeTimers();
+    try {
+      const socket = new PassThrough();
+      sockets.endSocketAt(socket, Date.now() + 30 * 24 * 60 * 60 * 1000);
+      vi.advanceTimersByTime(25 * 24 * 60 * 60 * 1000);
+      expect(socket.destroyed).toBe(false);
+      vi.advanceTimersByTime(5 * 24 * 60 * 60 * 1000);
+      expect(socket.destroyed).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("já vencido encerra na hora", async () => {
+    const { sockets } = await fresh();
+    const socket = new PassThrough();
+    sockets.endSocketAt(socket, Date.now() - 1);
+    expect(socket.destroyed).toBe(true);
   });
 });

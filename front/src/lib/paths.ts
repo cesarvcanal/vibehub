@@ -3,6 +3,7 @@ export const Paths = {
   BOARD: "/",
   LOGIN: "/login",
   SETUP: "/setup",
+  GUEST: "/guest",
   /** The GPT-Live voice mode POC — reachable by URL only, off unless the server enables it. */
   VOICE: "/voice",
   /** The living orb's calibration bench (V37 controls) — for developers, by URL only. */
