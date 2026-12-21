@@ -447,6 +447,18 @@ export interface CentralPanel {
   tasks: CentralTask[];
 }
 
+export interface AwaitingAnswersProject {
+  projectId: string;
+  projectName: string;
+  centralId?: string;
+  pendencies: CentralPendency[];
+  requests: ProjectDefinitionRequest[];
+}
+
+export interface AwaitingAnswers {
+  projects: AwaitingAnswersProject[];
+}
+
 export interface CentralPendencyAnswerResponse {
   pendency: CentralPendency;
 }

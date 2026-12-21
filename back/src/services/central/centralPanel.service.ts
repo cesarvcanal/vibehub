@@ -146,6 +146,13 @@ export const centralPanelService = {
     return { pendencies: panel.pendencies.filter((pendency) => pendency.state === "open"), tasks: panel.tasks };
   },
 
+  async listOpenPendenciesOfCentrals(centralIds: readonly string[]): Promise<CentralPendency[]> {
+    const doc = await store.load();
+    return doc.pendencies
+      .filter((pendency) => pendency.state === "open" && centralIds.includes(pendency.centralId))
+      .map(centralPanelService.toPendency);
+  },
+
   async countOpenPendencies(centralId: string): Promise<number> {
     return (await centralPanelService.readOpenPanel(centralId)).pendencies.length;
   },
