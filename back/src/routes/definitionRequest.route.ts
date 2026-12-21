@@ -1,5 +1,5 @@
 import type { FastifyInstance } from "fastify";
-import { cardLevel, requireCardWork, requireProjectAccess } from "../auth/access.js";
+import { cardLevel, requestCardLevel, requireCardAccess, requireCardWork, requireProjectAccess } from "../auth/access.js";
 import { requestUser, requireOwner, requireSession } from "../auth/session.js";
 import type { PublicUser } from "../auth/users.js";
 import { getCard, type Card } from "../services/board/registry.js";
@@ -48,7 +48,8 @@ export async function definitionRequestRoutes(app: FastifyInstance): Promise<voi
     return await reply.send({ cardIds: cardIdsWithDraft.filter((_cardId, position) => levels[position] === "work") });
   });
 
-  app.get<{ Params: { id: string } }>("/api/cards/:id/definition-requests", { preHandler: requireCardWork }, async (req, reply) => {
+  app.get<{ Params: { id: string } }>("/api/cards/:id/definition-requests", { preHandler: requireCardAccess }, async (req, reply) => {
+    if (requestCardLevel(req) !== "work") return await reply.send({ requests: [] });
     return await reply.send({ requests: await definitionRequestService.listRequestsOfCard(req.params.id) });
   });
 

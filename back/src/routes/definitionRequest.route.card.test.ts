@@ -95,11 +95,11 @@ describe("o rascunho do pedido na conversa do card", () => {
     expect(refused.json().error).toMatch(/you are who decides in this project/);
   });
 
-  it("quem só lê o card não lista, não envia e não descarta: 403, e o rascunho fica como estava", async () => {
+  it("quem só lê o card recebe a lista vazia e não envia nem descarta: 403, e o rascunho fica como estava", async () => {
     const world = await createDefinitionWorld();
     const draft = await world.draftRequest();
 
-    expect((await listRequests(world, world.casey.cookie)).statusCode).toBe(403);
+    expect((await listRequests(world, world.casey.cookie)).json()).toEqual({ requests: [] });
     expect((await sendDraft(world, world.casey.cookie, draft.id)).statusCode).toBe(403);
     expect((await discardDraft(world, world.casey.cookie, draft.id)).statusCode).toBe(403);
     expect((await world.requestsOfCard(world.alex.cookie))[0]).toMatchObject({ id: draft.id, state: "draft" });
