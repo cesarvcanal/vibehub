@@ -6,6 +6,15 @@ const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
 const DAY_MS = 24 * HOUR_MS;
 
+describe("dateUtils.formatShortDateTime", () => {
+  it.each([
+    ["en", "1/10/26, 12:00 PM"],
+    ["pt-BR", "10/01/2026, 12:00"],
+  ])("escreve a data e a hora curtas no idioma %s", (locale, expected) => {
+    expect(dateUtils.formatShortDateTime(NOW, locale, "UTC").replace(/\u202f/g, " ")).toBe(expected);
+  });
+});
+
 describe("dateUtils.readElapsedTime", () => {
   it.each([
     ["menos de um minuto é agora", NOW - 59_000, { unit: "now" }],

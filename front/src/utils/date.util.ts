@@ -5,6 +5,10 @@ const DAY_MS = 24 * HOUR_MS;
 export type ElapsedTime = { unit: "now" } | { unit: "minutes" | "hours" | "days"; value: number };
 
 export const dateUtils = {
+  formatShortDateTime(instant: number, locale: string, timeZone?: string): string {
+    return new Intl.DateTimeFormat(locale, { dateStyle: "short", timeStyle: "short", timeZone }).format(new Date(instant));
+  },
+
   readElapsedTime(pastInstant: number, now: number): ElapsedTime {
     const elapsedMs = now - pastInstant;
     if (elapsedMs < MINUTE_MS) return { unit: "now" };

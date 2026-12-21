@@ -28,7 +28,9 @@ const TASK_STATE_CLASS: Record<CentralTaskTone, string> = {
 
 const SECTION_TITLE_CLASS = "flex items-baseline gap-1.5 text-[13px] font-semibold text-foreground";
 
-export function CentralPanel({ panelState, projectId, lead }: { panelState: CentralPanelState; projectId: string; lead: React.ReactNode }) {
+export function CentralPanel({
+  panelState, projectId, requestsFromPeople, sentRequests,
+}: { panelState: CentralPanelState; projectId: string; requestsFromPeople: React.ReactNode; sentRequests: React.ReactNode }) {
   const t = useT();
 
   if (panelState.status === "loading") {
@@ -51,8 +53,9 @@ export function CentralPanel({ panelState, projectId, lead }: { panelState: Cent
   }
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto overflow-x-hidden p-3">
-      {lead}
+      {requestsFromPeople}
       <PendencySection panel={panelState} />
+      {sentRequests}
       <TaskSection panel={panelState} projectId={projectId} />
     </div>
   );
@@ -70,9 +73,10 @@ function PendencySection({ panel }: { panel: CentralPanelReady }) {
         {t("central.pendencies.title")}
         {panel.openPendencies.length > 0 ? <span className="tabular-nums text-amber-500">{panel.openPendencies.length}</span> : null}
       </h2>
-      {expandedPendency === undefined ? (
-        <p className="break-words text-xs leading-relaxed text-muted-foreground">{t("central.pendencies.empty")}</p>
-      ) : (
+      <p className="break-words text-xs leading-relaxed text-muted-foreground">
+        {expandedPendency === undefined ? t("central.pendencies.empty") : t("central.pendencies.hint")}
+      </p>
+      {expandedPendency === undefined ? null : (
         <ul className="space-y-2">
           {panel.openPendencies.map((pendency) => (
             <li key={pendency.id}>

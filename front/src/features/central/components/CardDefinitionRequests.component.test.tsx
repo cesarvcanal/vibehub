@@ -101,8 +101,31 @@ describe("CardDefinitionRequests", () => {
     renderRequests();
 
     const sent = await screen.findByRole("group", { name: "Round the total up or down?" });
-    expect(within(sent).getByText("Definition request · waiting on who decides")).toBeInTheDocument();
+    expect(within(sent).getByText("Definition request · sent, waiting on who decides")).toBeInTheDocument();
     expect(within(sent).queryByRole("button")).not.toBeInTheDocument();
+  });
+
+  it("guarda as respostas já entregues atrás de um botão, com a opção escolhida, a instrução, quem respondeu e quando", async () => {
+    const answeredAt = Date.UTC(2026, 0, 10, 12, 0, 0);
+    serveRequests([
+      request("r1", {
+        state: "answered", answer: "Round down", instruction: "Keep two decimal places.", answeredBy: { id: "u2", username: "robin" },
+        answeredAt, deliveredAt: answeredAt + 1,
+      }),
+    ]);
+    renderRequests();
+
+    const received = await screen.findByRole("button", { name: "Answers received (1)", expanded: false });
+    expect(screen.queryByRole("group", { name: "Round the total up or down?" })).not.toBeInTheDocument();
+
+    await userEvent.click(received);
+
+    const answered = screen.getByRole("group", { name: "Round the total up or down?" });
+    expect(within(answered).getByText("Chosen option").nextElementSibling).toHaveTextContent("Round down");
+    expect(within(answered).getByText("Instruction").nextElementSibling).toHaveTextContent("Keep two decimal places.");
+    expect(within(answered).getByText(/Answered by robin/)).toBeInTheDocument();
+    expect(within(answered).getByRole("time")).toHaveAttribute("datetime", new Date(answeredAt).toISOString());
+    expect(within(answered).queryByRole("button")).not.toBeInTheDocument();
   });
 
   it("mostra a resposta que ainda não entrou na conversa, com o motivo, e a leva à conversa", async () => {
@@ -116,7 +139,8 @@ describe("CardDefinitionRequests", () => {
     renderRequests();
 
     const answered = await screen.findByRole("group", { name: "Round the total up or down?" });
-    expect(within(answered).getByText("robin answered: Round down")).toBeInTheDocument();
+    expect(within(answered).getByText("Chosen option").nextElementSibling).toHaveTextContent("Round down");
+    expect(within(answered).getByText(/Answered by robin/)).toBeInTheDocument();
     expect(within(answered).getByText("The answer has not entered this conversation yet: the card is paused")).toBeInTheDocument();
 
     await userEvent.click(within(answered).getByRole("button", { name: "Bring the answer into the conversation" }));
