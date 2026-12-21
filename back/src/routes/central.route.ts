@@ -3,11 +3,11 @@ import { canWorkOnProject, requireCardAccess, requireCardWork, requireProjectAcc
 import { requestUser } from "../auth/session.js";
 import { creatorAccountSlug } from "../auth/userGit.js";
 import { cardRegistry, getCard, type Card } from "../services/board/registry.js";
+import { awaitingAnswerService } from "../services/central/awaitingAnswer.service.js";
 import { centralService } from "../services/central/central.service.js";
 import { centralPanelService } from "../services/central/centralPanel.service.js";
 import type { PendencyReplyInput } from "../services/central/centralPanel.types.js";
 import { definitionRequestService } from "../services/central/definitionRequest.service.js";
-import { sendToCardAs } from "../services/maestro/asUser.js";
 import { NOT_FOUND, sendError, type ErrorStatusRule } from "./httpError.js";
 
 const PENDENCY_CLOSED: ErrorStatusRule = [/^this pendency is (no longer open|being answered)/, 409];
@@ -60,8 +60,8 @@ export async function centralRoutes(app: FastifyInstance): Promise<void> {
       const person = (await requestUser(req))!;
       try {
         const central = await readCentralOfRoute(req.params.id);
-        const pendency = await centralPanelService.answerPendency(
-          central, req.params.pendencyId, { answer: req.body?.answer, instruction: req.body?.instruction }, (message) => sendToCardAs(person, { cardId: central.id, text: message }),
+        const pendency = await awaitingAnswerService.answerPendencyAs(
+          person, central, req.params.pendencyId, { answer: req.body?.answer, instruction: req.body?.instruction },
         );
         return await reply.send({ pendency });
       } catch (error) {
