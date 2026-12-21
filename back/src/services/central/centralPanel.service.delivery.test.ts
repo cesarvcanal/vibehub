@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { createCentralWorld, type CentralWorld } from "../../testkit/centralWorld.fixture.js";
 
-const OPTIONS = ["Ship it (recommended)", "Hold"];
+const OPTIONS = ["Ship it", "Hold"];
 
 const panelWrites = { failing: false };
 

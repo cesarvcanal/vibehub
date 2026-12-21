@@ -19,7 +19,10 @@ const workCard = z.string().describe("id of the work card of this project that e
 const LINE_BREAK_OR_CONTROL = /[\p{Cc}\p{Zl}\p{Zp}]/u;
 const singleLine = (maxLength: number) => z.string().trim().min(1).max(maxLength)
   .refine((text) => !LINE_BREAK_OR_CONTROL.test(text), "must be a single line of plain text, with no line break, tab or control character");
-const pendencyOptions = z.array(singleLine(PENDENCY_OPTION_MAX))
+const RECOMMENDED_MARK = /\((recommended|recomendad[oa])\)/i;
+const pendencyOption = singleLine(PENDENCY_OPTION_MAX)
+  .refine((option) => !RECOMMENDED_MARK.test(option), "an option must not carry the recommended mark in its text: set recommendFirstOption instead");
+const pendencyOptions = z.array(pendencyOption)
   .min(PENDENCY_OPTIONS_MIN).max(PENDENCY_OPTIONS_MAX)
   .refine((options) => new Set(options).size === options.length, "options must be different from each other")
   .describe(
@@ -66,13 +69,18 @@ export function registerCentralPanelTools(server: McpServer, { changesAllowed }:
         card: ownCentralId,
         question: singleLine(PENDENCY_QUESTION_MAX).describe("the question itself, one decision, understandable without this conversation"),
         options: pendencyOptions.optional(),
+        recommendFirstOption: z.boolean().optional().describe(
+          "true when the first option is the one you recommend: the panel marks it for the person, in their language. Never write the mark in the text of an option",
+        ),
         blocks: singleLine(PENDENCY_BLOCKS_MAX).describe("what stays stopped until the person answers — a task title or a few words"),
       },
     },
     async (input) => {
       try {
         const central = await requireCentral(input.card);
-        return ok({ pendency: await centralPanelService.createPendency(central, { question: input.question, options: input.options, blocks: input.blocks }) });
+        return ok({ pendency: await centralPanelService.createPendency(central, {
+          question: input.question, options: input.options, recommendFirstOption: input.recommendFirstOption, blocks: input.blocks,
+        }) });
       } catch (error) {
         return fail(error);
       }

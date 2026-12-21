@@ -20,6 +20,7 @@ export interface CentralPendency {
   centralId: string;
   question: string;
   options?: string[];
+  recommendedOption?: string;
   blocks: string;
   state: PendencyState;
   createdAt: number;
@@ -45,6 +46,7 @@ export interface CentralPanel {
 }
 
 export interface PendencyInput {
+  recommendFirstOption?: boolean;
   question: string;
   options?: string[];
   blocks: string;

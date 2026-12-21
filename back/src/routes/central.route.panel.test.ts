@@ -6,7 +6,7 @@ import { FakeSocket } from "../testkit/fakeSocket.js";
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 60_000 });
 
 const QUESTION = "Which store do I use for the test with real data?";
-const OPTIONS = ["Warehouse (recommended)", "Downtown"];
+const OPTIONS = ["Warehouse", "Downtown"];
 
 interface PanelBody {
   pendencies: Array<{ id: string; question: string; state: string; answer?: string; answeredAt?: number; options?: string[] }>;

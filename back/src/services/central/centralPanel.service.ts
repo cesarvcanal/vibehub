@@ -150,6 +150,7 @@ export const centralPanelService = {
   },
 
   async createPendency(central: Card, input: PendencyInput): Promise<CentralPendency> {
+    if (input.recommendFirstOption && !input.options) throw new Error("recommendFirstOption needs options: an open question has nothing to recommend");
     const created = await centralPanelService.mutatePanel((doc) => {
       centralPanelService.assertLiveCentral(central);
       const openPendencies = doc.pendencies.filter((pendency) => pendency.centralId === central.id && pendency.state === "open");
@@ -161,6 +162,7 @@ export const centralPanelService = {
       const pendency: StoredPendency = {
         id: randomUUID(), centralId: central.id, question: input.question,
         ...(input.options ? { options: input.options } : {}),
+        ...(input.options && input.recommendFirstOption ? { recommendedOption: input.options[0] } : {}),
         blocks: input.blocks, state: "open", createdAt: Date.now(),
       };
       doc.pendencies.push(pendency);

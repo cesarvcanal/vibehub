@@ -34,10 +34,10 @@ describe("as pendências que o coordenador registra pela ferramenta", () => {
     const createdAfter = Date.now();
 
     const created = await world.callTool("vibehub_central_pendency_create", {
-      card: world.centralId, question: QUESTION, options: ["Publish (recommended)", "Hold"], blocks: BLOCKS,
+      card: world.centralId, question: QUESTION, options: ["Publish", "Hold"], blocks: BLOCKS,
     });
 
-    expect(created.pendency).toMatchObject({ question: QUESTION, options: ["Publish (recommended)", "Hold"], blocks: BLOCKS, state: "open" });
+    expect(created.pendency).toMatchObject({ question: QUESTION, options: ["Publish", "Hold"], blocks: BLOCKS, state: "open" });
     expect((created.pendency as { createdAt: number }).createdAt).toBeGreaterThanOrEqual(createdAfter);
     expect((await readPanel(world)).pendencies).toEqual([created.pendency]);
   });
@@ -247,6 +247,42 @@ describe("o texto de uma pendência não carrega linha nem caractere de controle
     );
 
     expect(refused.body).toContain("must be a single line of plain text");
+    expect((await readPanel(world)).pendencies).toEqual([]);
+  });
+});
+
+describe("a opção recomendada de uma pendência", () => {
+  it("fica num campo próprio com o texto da primeira opção, e as opções seguem sem marca", async () => {
+    const world = await createCentralWorld();
+
+    const created = await world.callTool("vibehub_central_pendency_create", {
+      card: world.centralId, question: QUESTION, options: ["Publish", "Hold"], recommendFirstOption: true, blocks: BLOCKS,
+    });
+
+    expect(created.pendency).toMatchObject({ options: ["Publish", "Hold"], recommendedOption: "Publish" });
+    expect((await readPanel(world)).pendencies[0]).toMatchObject({ recommendedOption: "Publish" });
+  });
+
+  it("sem recomendação pedida a pendência não tem o campo", async () => {
+    const world = await createCentralWorld();
+
+    const created = await world.callTool("vibehub_central_pendency_create", { card: world.centralId, question: QUESTION, options: ["Publish", "Hold"], blocks: BLOCKS });
+
+    expect(created.pendency).not.toHaveProperty("recommendedOption");
+  });
+
+  it.each([
+    ["a marca em inglês escrita no texto de uma opção", { options: ["Publish (recommended)", "Hold"] }, /must not carry the recommended mark/],
+    ["a marca em português escrita no texto de uma opção", { options: ["Publicar (Recomendado)", "Segurar"] }, /must not carry the recommended mark/],
+    ["a recomendação numa pergunta aberta", { recommendFirstOption: true }, /recommendFirstOption needs options/],
+  ])("%s é recusada e nada é registrado", async (_case, fields, refusal) => {
+    const world = await createCentralWorld();
+
+    const refused = await callToolOverHttp(
+      world, { authorization: "Bearer runner-token" }, "vibehub_central_pendency_create", { card: world.centralId, question: QUESTION, blocks: BLOCKS, ...fields },
+    );
+
+    expect(refused.body).toMatch(refusal);
     expect((await readPanel(world)).pendencies).toEqual([]);
   });
 });

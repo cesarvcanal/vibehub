@@ -383,6 +383,7 @@ export const en: Record<string, string> = {
   "central.pendencies.title": "Waiting on you",
   "central.pendencies.empty": "Nothing is waiting on you. When the coordinator needs a decision, it shows up here.",
   "central.pendencies.blocks": "Blocks: {blocks}",
+  "central.pendencies.recommended": "(recommended)",
   "central.pendencies.answerLabel": "Your answer",
   "central.pendencies.answerSend": "Answer",
   "central.pendencies.answerError": "The answer was not delivered: {reason}",
