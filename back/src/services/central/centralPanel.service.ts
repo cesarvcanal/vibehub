@@ -56,6 +56,10 @@ export const centralPanelService = {
     return pendency.answering !== undefined && now - pendency.answering.at < ANSWER_CLAIM_TTL_MS;
   },
 
+  toQuotedLine(text: string): string {
+    return `> ${text.replace(/\s+/g, " ").trim()}`;
+  },
+
   async saveDeliveredAnswers(): Promise<void> {
     const deliveredIds = [...answersOnTheirWay].filter(([, onItsWay]) => onItsWay.deliveredAt !== undefined).map(([pendencyId]) => pendencyId);
     if (deliveredIds.length === 0) return;
@@ -199,7 +203,7 @@ export const centralPanelService = {
     if (claimed.answered) return claimed.answered;
     answersOnTheirWay.set(pendencyId, { answer: claimed.text });
     try {
-      await deliverToConversation(`[answer to the pendency "${claimed.question}"]\n${claimed.text}`);
+      await deliverToConversation(`${centralPanelService.toQuotedLine(claimed.question)}\n${claimed.text}`);
     } catch (error) {
       answersOnTheirWay.delete(pendencyId);
       await store.mutate((doc) => {

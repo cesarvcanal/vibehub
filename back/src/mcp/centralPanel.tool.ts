@@ -16,7 +16,10 @@ const taskState = z.enum(TASK_STATES).describe(
 const taskTitle = z.string().trim().min(1).max(TASK_TITLE_MAX).describe("what the task is, in the person's words — one short line");
 const taskNote = z.string().trim().max(TASK_NOTE_MAX).describe("one short line on where it stands (\"running the tests\", \"waits for your approval\")");
 const workCard = z.string().describe("id of the work card of this project that executes the task, when one already does");
-const pendencyOptions = z.array(z.string().trim().min(1).max(PENDENCY_OPTION_MAX))
+const LINE_BREAK_OR_CONTROL = /[\p{Cc}\p{Zl}\p{Zp}]/u;
+const singleLine = (maxLength: number) => z.string().trim().min(1).max(maxLength)
+  .refine((text) => !LINE_BREAK_OR_CONTROL.test(text), "must be a single line of plain text, with no line break, tab or control character");
+const pendencyOptions = z.array(singleLine(PENDENCY_OPTION_MAX))
   .min(PENDENCY_OPTIONS_MIN).max(PENDENCY_OPTIONS_MAX)
   .refine((options) => new Set(options).size === options.length, "options must be different from each other")
   .describe(
@@ -59,9 +62,9 @@ export function registerCentralPanelTools(server: McpServer): void {
         "person and the pendency closes by itself. One decision per pendency; say in `blocks` what stays stopped until it is answered.",
       inputSchema: {
         card: ownCentralId,
-        question: z.string().trim().min(1).max(PENDENCY_QUESTION_MAX).describe("the question itself, one decision, understandable without this conversation"),
+        question: singleLine(PENDENCY_QUESTION_MAX).describe("the question itself, one decision, understandable without this conversation"),
         options: pendencyOptions.optional(),
-        blocks: z.string().trim().min(1).max(PENDENCY_BLOCKS_MAX).describe("what stays stopped until the person answers — a task title or a few words"),
+        blocks: singleLine(PENDENCY_BLOCKS_MAX).describe("what stays stopped until the person answers — a task title or a few words"),
       },
     },
     async (input) => {
