@@ -276,15 +276,17 @@ export function PrReviewBlocks({
   card,
   onOpenPanel,
   askDecisions = false,
+  active,
 }: {
   card: Pick<Card, "id" | "prs" | "review" | "reviews" | "actorUserId" | "pushBranch" | "status">;
   /** Show the review's panel — of THIS PR, on a card that reads one review per PR. */
   onOpenPanel: (prNumber?: number) => void;
   askDecisions?: boolean;
+  active: boolean;
 }) {
   return (
     <>
-      <BranchPrLine cardId={card.id} />
+      <BranchPrLine cardId={card.id} active={active} />
       {readsPerPr(card)
         ? <PerPrBlocks card={card} onOpenPanel={onOpenPanel} askDecisions={askDecisions} />
         : <CardReviewBlocks card={card} onOpenPanel={onOpenPanel} askDecisions={askDecisions} />}

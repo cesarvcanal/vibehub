@@ -6,6 +6,9 @@
  * crashes the UI.
  */
 
+import type { CommandAgentTool } from "@/features/board/lib/sdkChat";
+import type { AgentTimelineData, TimelineItem } from "@/features/board/lib/sdkDetail";
+
 /* ------------------------------------------------------------------ auth */
 
 /**
@@ -1139,6 +1142,7 @@ export interface AnalysisReadModel {
   lastMergeRefusal?: AnalysisMergeRefusal;
   mergeGate?: AnalysisMergeGate;
   timeline: AnalysisTimelineEntry[];
+  steps: WorkStepView[];
 }
 
 export const DELIVER_REASONS = [
@@ -1175,7 +1179,7 @@ export interface AnalysisMergeRefusal {
   at: number;
 }
 
-export type CardAnalysisResponse = AnalysisReadModel | { analysis: null };
+export type CardAnalysisResponse = AnalysisReadModel | { analysis: null; steps?: WorkStepView[] };
 
 export interface AnalysisRoundAsked {
   round: number;
@@ -1304,6 +1308,24 @@ export interface ReviewFleetAgent {
   endedAt?: number;
 }
 
+export type WorkStepKind = "codeReview" | "fixes" | "simplify" | "recheck" | "delivery";
+export type WorkStepSide = "reviewer" | "author";
+
+export interface WorkStepView {
+  id: string;
+  flow: { kind: "review"; side: WorkStepSide } | { kind: "analysis" };
+  round: number;
+  kind: WorkStepKind;
+  startedAt: number;
+  endedAt?: number;
+  actions?: number;
+  summary?: string;
+  status: "running" | "done" | "failed" | "interrupted";
+  currentTool?: CommandAgentTool;
+}
+
+export type WorkStepTimelineResponse = { timeline: AgentTimelineData } | { items: TimelineItem[] };
+
 export interface ReviewFleetRun {
   runId: string;
   name: string;
@@ -1327,9 +1349,8 @@ export interface ReviewWorking {
   reviewer: boolean;
 }
 
-export interface ReviewResponse {
-  review: Review | null;
-  /** Absent when there is no review (and from a server that predates it: read as nobody working). */
+interface OpenReviewResponse {
+  review: Review;
   working?: ReviewWorking;
   /**
    * Whether a merge of the review is running on the server right now. False after a deploy killed one
@@ -1337,12 +1358,15 @@ export interface ReviewResponse {
    */
   merging?: boolean;
   fleet?: ReviewFleetRun[];
+  steps: WorkStepView[];
   /**
    * Client-side only: which read from the server this answer is (`useLiveReview` numbers them as they
    * start). An action's answer put in the cache keeps the number of the read it replaced.
    */
   readSeq?: number;
 }
+
+export type ReviewResponse = OpenReviewResponse | { review: null; readSeq?: number };
 
 /** Somebody who can take a role in a review. `canReview` = has a Claude account of their own. */
 export interface Person {

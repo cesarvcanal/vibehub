@@ -27,6 +27,8 @@ import {
   isRecordedByLegacyFleet, type AnalysisFinding, type AnalysisStepInput,
 } from "../services/review/analysisModel.js";
 import { recordAnalysisStep } from "../services/review/analysisTimeline.js";
+import { workStepTrackerService } from "../services/review/workStepTracker.service.js";
+import { WORK_STEP_KINDS } from "../services/review/workStep.constant.js";
 import { ok, fail } from "./toolResult.js";
 import { canWorkOnProject, visibleCards } from "../auth/access.js";
 import { cancelCardWait, createCardWait } from "../services/waits/waits.js";
@@ -992,6 +994,31 @@ export function registerMaestroTools(server: McpServer, actor: string): void {
       try {
         const { card, step } = analysisStepInput.parse(a);
         return ok(await recordAnalysisStep(card, step));
+      } catch (e) {
+        return fail(e);
+      }
+    },
+  );
+
+  server.registerTool(
+    "vibehub_step_summary",
+    {
+      description:
+        "REVIEW AND PR ANALYSIS CARDS, the panel's step list: record, in one sentence, what a step you just finished " +
+        "did, so whoever follows the card reads the result without opening the step. `card` = YOUR OWN " +
+        "$VIBEHUB_CARD_ID; `step` is the kind of the step (codeReview, fixes, simplify, recheck, delivery) and the " +
+        "sentence goes to your card's running step of that kind, else to its latest one in the card's current round. `summary` is up to 160 characters, in the " +
+        "words of someone who uses the system (e.g. \"3 achados: 2 bloqueiam, 1 sugestão\"). Returns the updated step, " +
+        "or { error } when the current round of your card has no step of that kind: the error is harmless, go on with your work.",
+      inputSchema: {
+        card: z.string().describe("your own card id — the $VIBEHUB_CARD_ID of this terminal"),
+        step: z.enum(WORK_STEP_KINDS).describe("the kind of the step the sentence is about"),
+        summary: z.string().min(1).max(160).describe("what the step did, in one sentence"),
+      },
+    },
+    async (a) => {
+      try {
+        return ok(await workStepTrackerService.setSummary(a.card, a.step, a.summary));
       } catch (e) {
         return fail(e);
       }

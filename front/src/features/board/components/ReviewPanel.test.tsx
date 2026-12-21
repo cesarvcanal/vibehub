@@ -6,7 +6,7 @@ import { renderApp, setupState } from "@/test/render";
 import { ProtectedRoute } from "@/components/ProtectedRoute";
 import { ReviewPanel } from "./ReviewPanel";
 import { LANGUAGE_KEY, setLanguage } from "@/i18n";
-import type { Finding, Review } from "@/api/types";
+import type { Finding, Review, WorkStepView } from "@/api/types";
 
 vi.setConfig({ testTimeout: 30_000 });
 configure({ asyncUtilTimeout: 8_000 });
@@ -64,7 +64,7 @@ function serve() {
     if (url === "/cards/c1/review") {
       reviewGets += 1;
       if (!current) return { review: null };
-      return merging === undefined ? { review: current, working } : { review: current, working, merging };
+      return merging === undefined ? { steps: [], review: current, working } : { steps: [], review: current, working, merging };
     }
     if (url.startsWith("/cards/c1/review/conversation/")) return { conversation: null };
     if (url === "/cards/c1/people") {
@@ -120,7 +120,7 @@ describe("ReviewPanel de um PR (card com vários)", () => {
     const base = get.getMockImplementation()!;
     get.mockImplementation(async (url: string) => {
       urls.push(url);
-      if (url === "/cards/c1/review?pr=599") return { review: review({ prNumber: 599 }), working };
+      if (url === "/cards/c1/review?pr=599") return { steps: [], review: review({ prNumber: 599 }), working };
       return await base(url);
     });
     renderApp(<ReviewPanel cardId="c1" prNumber={599} onClose={vi.fn()} />);
@@ -197,7 +197,7 @@ describe("ReviewPanel — o que mostra", () => {
         { id: "a03f", label: "juiz", phase: "Julgamento", model: "opus", status: "running", toolCount: 0 },
       ],
     }];
-    get.mockImplementation(async (url: string) => (url === "/cards/c1/review" ? { review: current, working, fleet } : served(url)));
+    get.mockImplementation(async (url: string) => (url === "/cards/c1/review" ? { steps: [], review: current, working, fleet } : served(url)));
     open("aut", review({ phase: "reviewing", round: 1 }));
     await loaded();
     const messages = await screen.findAllByTestId("fleet-chat-message");
@@ -234,7 +234,7 @@ describe("ReviewPanel — o que mostra", () => {
       ],
     };
     get.mockImplementation(async (url: string) => {
-      if (url === "/cards/c1/review") return { review: current, working, fleet };
+      if (url === "/cards/c1/review") return { steps: [], review: current, working, fleet };
       if (url === "/cards/c1/review/conversation/wf_abc12") return { conversation };
       return served(url);
     });
@@ -270,7 +270,7 @@ describe("ReviewPanel — o que mostra", () => {
       const served = get.getMockImplementation()!;
       const state = { finished: false };
       get.mockImplementation(async (url: string) => {
-        if (url === "/cards/c1/review") return { review: current, working, fleet: runningFleet(state.finished) };
+        if (url === "/cards/c1/review") return { steps: [], review: current, working, fleet: runningFleet(state.finished) };
         if (url === conversationUrl) return state.finished ? await new Promise(() => undefined) : { conversation: speeches };
         return served(url);
       });
@@ -287,7 +287,7 @@ describe("ReviewPanel — o que mostra", () => {
       const state = { finished: false };
       const lastSpeech = { agentId: "a01f", at: 8, kind: "text", text: "Validado: passa por assertWorkflowId." };
       get.mockImplementation(async (url: string) => {
-        if (url === "/cards/c1/review") return { review: current, working, fleet: runningFleet(state.finished) };
+        if (url === "/cards/c1/review") return { steps: [], review: current, working, fleet: runningFleet(state.finished) };
         if (url === conversationUrl) return { conversation: state.finished ? { ...speeches, items: [...speeches.items, lastSpeech] } : speeches };
         return served(url);
       });
@@ -301,7 +301,7 @@ describe("ReviewPanel — o que mostra", () => {
     it("uma leitura que falha no meio da rodada mantém as falas já lidas, com o aviso de que a última não veio", async () => {
       const served = get.getMockImplementation()!;
       get.mockImplementation(async (url: string) => {
-        if (url === "/cards/c1/review") return { review: current, working, fleet: runningFleet(false) };
+        if (url === "/cards/c1/review") return { steps: [], review: current, working, fleet: runningFleet(false) };
         if (url === conversationUrl) {
           if (conversationReads() > 1) throw new Error("runner parado");
           return { conversation: speeches };
@@ -319,7 +319,7 @@ describe("ReviewPanel — o que mostra", () => {
       vi.useFakeTimers({ shouldAdvanceTime: true });
       const served = get.getMockImplementation()!;
       get.mockImplementation(async (url: string) => {
-        if (url === "/cards/c1/review") return { review: current, working, fleet: runningFleet(false) };
+        if (url === "/cards/c1/review") return { steps: [], review: current, working, fleet: runningFleet(false) };
         if (url === conversationUrl) return { conversation: speeches };
         return served(url);
       });
@@ -342,7 +342,7 @@ describe("ReviewPanel — o que mostra", () => {
       agents: [{ id: "a01f", label: "contexto", phase: "Contexto", model: "opus", status: "done" as const, endedAt: 1, result: '{"summary":"O PR mexe em 3 arquivos."}' }],
     }];
     get.mockImplementation(async (url: string) => {
-      if (url === "/cards/c1/review") return { review: current, working, fleet };
+      if (url === "/cards/c1/review") return { steps: [], review: current, working, fleet };
       if (url === "/cards/c1/review/conversation/wf_abc12") throw new Error("runner parado");
       return served(url);
     });
@@ -360,7 +360,7 @@ describe("ReviewPanel — o que mostra", () => {
     }];
     const steps = [{ at: 1, kind: "tool", tool: "Read", target: "back/src/auth.ts" }, { at: 2, kind: "text", text: "Lendo o fluxo de login." }];
     get.mockImplementation(async (url: string) => {
-      if (url === "/cards/c1/review") return { review: current, working, fleet };
+      if (url === "/cards/c1/review") return { steps: [], review: current, working, fleet };
       if (url === "/cards/c1/review/agents/wf_abc12/a01f/feed") return { items: steps };
       return served(url);
     });
@@ -385,7 +385,7 @@ describe("ReviewPanel — o que mostra", () => {
       agents: [{ id: "a01f", label: "contexto", phase: "Contexto", model: "opus", status: "done" as const, endedAt: 1, result: "ok" }],
     }];
     get.mockImplementation(async (url: string) => {
-      if (url === "/cards/c1/review") return { review: current, working, fleet };
+      if (url === "/cards/c1/review") return { steps: [], review: current, working, fleet };
       if (url === "/cards/c1/review/agents/wf_abc12/a01f/feed") throw new Error("the reviewer's session is not open");
       return served(url);
     });
@@ -414,7 +414,7 @@ describe("ReviewPanel — o que mostra", () => {
 
     it("cada rodada com agentes abre com a sua divisória, na ordem, com os agentes dela", async () => {
       const served = get.getMockImplementation()!;
-      get.mockImplementation(async (url: string) => (url === "/cards/c1/review" ? { review: current, working, fleet: [agentRun("wf_r2", "achado da rodada 2")] } : served(url)));
+      get.mockImplementation(async (url: string) => (url === "/cards/c1/review" ? { steps: [], review: current, working, fleet: [agentRun("wf_r2", "achado da rodada 2")] } : served(url)));
       open("aut", twoRounds());
       await loaded();
       const timeline = await screen.findByTestId("review-agents");
@@ -457,6 +457,26 @@ describe("ReviewPanel — o que mostra", () => {
       expect(screen.getByText("O revisor roda o /code-review da Anthropic; os achados aparecem na aba Achados.")).toBeInTheDocument();
       expect(screen.queryByText("Reunindo a frota de agentes")).toBeNull();
       expect(screen.queryByRole("status", { name: "Carregando a conversa" })).toBeNull();
+      expect(get.mock.calls.filter(([url]) => String(url).includes("/review/conversation/"))).toEqual([]);
+    });
+
+    it("revisão com etapas mostra as etapas de cada lado, com o nome de quem revisa e de quem corrige, no lugar da frota, sem ler a conversa da frota", async () => {
+      const base = get.getMockImplementation()!;
+      const steps: WorkStepView[] = [
+        { id: "s1", flow: { kind: "review", side: "reviewer" }, round: 1, kind: "codeReview", startedAt: 1_000, endedAt: 2_000, status: "done", summary: "3 achados" },
+        { id: "s2", flow: { kind: "review", side: "author" }, round: 1, kind: "fixes", startedAt: 3_000, status: "running" },
+      ];
+      get.mockImplementation(async (url: string) => (url === "/cards/c1/review" ? { review: current, working, steps } : await base(url)));
+      open("aut", twoRounds());
+      await loaded();
+      const agents = await screen.findByTestId("review-agents");
+      expect(await within(agents).findByText("Revisor (mussa)")).toBeInTheDocument();
+      expect(within(agents).getByText("Autor (albert)")).toBeInTheDocument();
+      expect(within(agents).getAllByTestId("work-step").map((row) => row.textContent)).toEqual([
+        expect.stringContaining("3 achados"), expect.stringContaining("Correções"),
+      ]);
+      expect(screen.queryByText("O revisor roda o /code-review da Anthropic; os achados aparecem na aba Achados.")).toBeNull();
+      expect(within(agents).queryByText("achado da rodada 1")).toBeNull();
       expect(get.mock.calls.filter(([url]) => String(url).includes("/review/conversation/"))).toEqual([]);
     });
   });
@@ -1190,7 +1210,7 @@ describe("ReviewPanel — merge", () => {
     });
     post.mockImplementation(async (url: string) => {
       if (url.endsWith("/merge")) throw failure(409, { error: "merge já em andamento", reason: "merging" });
-      return { review: current };
+      return { steps: [], review: current };
     });
     open("mer", withSuggestion);
     await loaded();

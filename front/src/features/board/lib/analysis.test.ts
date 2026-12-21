@@ -22,7 +22,7 @@ const readModel = (
   canRequestRound: false,
   canMerge: false,
   merging: false,
-  timeline: [],
+  timeline: [], steps: [],
 });
 
 const loaded = (data: CardAnalysisResponse) => ({ status: "success" as const, data });

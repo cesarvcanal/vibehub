@@ -133,6 +133,8 @@ const base: ReviewPanelViewProps = {
   onDecide: () => {},
   onDecideSuggestions: (_choice, done) => done(),
   onClose: () => {},
+  steps: [],
+  stepTimeline: () => null,
 };
 
 const meta = {

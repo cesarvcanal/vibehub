@@ -494,7 +494,7 @@ export function CardTerminalView({
    * is this file's own composer; in the chat the composer lives inside the chat view, which takes
    * these as its `footer`. Null for a card that never opened a PR.
    */
-  const prBlocks = card ? <PrReviewBlocks card={card} onOpenPanel={openReview} /> : null;
+  const prBlocks = card ? <PrReviewBlocks card={card} onOpenPanel={openReview} active={active} /> : null;
   const analysisCard = card?.pushBranch !== undefined;
   const [connection, setConnection] = React.useState<ConnectionState>("connecting");
 
@@ -1354,7 +1354,7 @@ export function CardTerminalView({
                 footer={
                   <>
                     <CardDefinitionRequests cardId={cardId} />
-                    {card ? <PrReviewBlocks card={card} onOpenPanel={openReview} askDecisions /> : null}
+                    {card ? <PrReviewBlocks card={card} onOpenPanel={openReview} askDecisions active={active} /> : null}
                   </>
                 }
                 onDefinitionRequestsChanged={() => void queryClient.invalidateQueries({ queryKey: cardDefinitionRequestsKey(cardId) })}

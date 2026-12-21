@@ -26,7 +26,7 @@ const report = (over: Partial<AnalysisReport> = {}): AnalysisReport => ({
 const readModel = (over: Partial<AnalysisReadModel> = {}): AnalysisReadModel => ({
   analysis: report(), previousRounds: [], canRequestRound: true, health: {
     correctness: "ok", security: "ok", performance: "ok", contracts: "ok", tests: "ok", repoRules: "ok",
-  }, verdict: "apt", uncheckedDimensions: [], canMerge: false, merging: false, timeline: [], ...over,
+  }, verdict: "apt", uncheckedDimensions: [], canMerge: false, merging: false, timeline: [], steps: [], ...over,
 });
 
 function renderRequest(read: AnalysisReadModel, cardWorking = false) {

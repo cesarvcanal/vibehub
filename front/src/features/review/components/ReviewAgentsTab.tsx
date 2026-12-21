@@ -1,20 +1,26 @@
+import type * as React from "react";
 import { RotateCw } from "lucide-react";
-import type { Review, ReviewFleetRun, ReviewWorking } from "@/api/types";
+import type { Review, ReviewFleetRun, ReviewWorking, WorkStepView } from "@/api/types";
 import { Button } from "@/components/ui/button";
 import { JumpToLatest, useStickToBottom } from "@/features/board/components/JumpToLatest";
 import { ReviewFleet, type RunAgentDetail } from "@/features/board/components/ReviewFleet";
 import { nextFleetRound, type RerunAvailability } from "@/features/board/lib/review";
 import { fleetsByRound } from "@/features/board/lib/reviewFleet";
-import { chatClockText } from "@/features/board/lib/fleetChat";
 import type { RunConversationRead } from "@/features/board/types/reviewConversation";
+import { RoundSeparator } from "@/features/review/components/RoundSeparator.component";
+import { WorkSteps } from "@/features/review/components/WorkSteps.component";
+import type { WorkStepSides } from "@/features/review/types/workStep.types";
 import { useT } from "@/i18n";
 
 export function ReviewAgentsTab({
-  review, working, fleet, conversations, agentDetail, rerun, busy, onRerun,
+  review, working, fleet, steps, sides, stepTimeline, conversations, agentDetail, rerun, busy, onRerun,
 }: {
   review: Review;
   working: ReviewWorking;
   fleet: ReviewFleetRun[];
+  steps: WorkStepView[];
+  sides: WorkStepSides;
+  stepTimeline: (step: WorkStepView) => React.ReactNode;
   conversations?: ReadonlyMap<string, RunConversationRead>;
   agentDetail?: RunAgentDetail;
   rerun: RerunAvailability;
@@ -26,7 +32,8 @@ export function ReviewAgentsTab({
   const runsByRound = fleetsByRound(review, fleet);
   const rounds = [...runsByRound.keys()].sort((first, second) => first - second);
   const agentsAnswered = [...runsByRound.values()].flat().reduce((total, run) => total + run.done, 0);
-  const stick = useStickToBottom(`${rounds.length}:${agentsAnswered}`);
+  const stepsSeen = steps.map((step) => `${step.id}:${step.status}`).join("|");
+  const stick = useStickToBottom(`${rounds.length}:${agentsAnswered}:${stepsSeen}`);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2">
@@ -40,7 +47,9 @@ export function ReviewAgentsTab({
           aria-label={t("review.tab.agents")}
           className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-y-auto overflow-x-hidden px-0.5 py-2"
         >
-          {rounds.length === 0 ? (
+          {steps.length > 0 ? (
+            <WorkSteps steps={steps} sides={sides} timeline={stepTimeline} />
+          ) : rounds.length === 0 ? (
             <p className="mx-auto max-w-[34ch] py-6 text-center text-xs leading-relaxed text-muted-foreground">{t("review.agents.codeReview")}</p>
           ) : (
             rounds.map((round) => (
@@ -77,17 +86,9 @@ function RoundAgents({
   conversations?: ReadonlyMap<string, RunConversationRead>;
   agentDetail?: RunAgentDetail;
 }) {
-  const t = useT();
   return (
     <section className="flex min-w-0 flex-col gap-2">
-      <div data-testid="review-agents-round" className="flex items-center gap-2 py-1.5 text-xs font-semibold text-foreground/80">
-        <span aria-hidden className="h-px flex-1 bg-border" />
-        <span className="rounded-full border border-border/70 bg-card/60 px-2.5 py-0.5">
-          {t("review.agents.round", { round })}
-          <span className="ml-1.5 font-normal text-muted-foreground">{chatClockText(runs[0]!.at)}</span>
-        </span>
-        <span aria-hidden className="h-px flex-1 bg-border" />
-      </div>
+      <RoundSeparator round={round} at={runs[0]!.at} />
       <ReviewFleet round={round} runs={runs} conversations={conversations} agentDetail={agentDetail} />
     </section>
   );
