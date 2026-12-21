@@ -250,3 +250,31 @@ describe("o texto de uma pendência não carrega linha nem caractere de controle
     expect((await readPanel(world)).pendencies).toEqual([]);
   });
 });
+
+describe("pela porta do navegador o painel só se lê", () => {
+  it.each([
+    ["vibehub_central_pendency_create", (world: CentralWorld) => ({ card: world.centralId, question: QUESTION, blocks: BLOCKS })],
+    ["vibehub_central_pendency_cancel", (world: CentralWorld, pendencyId: string) => ({ card: world.centralId, pendency: pendencyId })],
+    ["vibehub_central_task_create", (world: CentralWorld) => ({ card: world.centralId, title: "Planted by the browser" })],
+    ["vibehub_central_task_update", (world: CentralWorld, _pendencyId: string, taskId: string) => ({ card: world.centralId, task: taskId, state: "cancelled" })],
+  ])("o dono da instalação chama %s com a sessão dele e o painel da central alheia não muda", async (toolName, toolArgumentsOf) => {
+    const world = await createCentralWorld();
+    const pendency = (await world.callTool("vibehub_central_pendency_create", { card: world.centralId, question: QUESTION, blocks: BLOCKS })).pendency as { id: string };
+    const task = await createTask(world);
+    const panelBefore = await readPanel(world);
+
+    const answered = await callToolOverHttp(world, { cookie: world.ownerCookie }, toolName, toolArgumentsOf(world, pendency.id, task.id));
+
+    expect(answered.body).toMatch(/isError|not found|Unknown tool/i);
+    expect(await readPanel(world)).toEqual(panelBefore);
+  });
+
+  it("o dono da instalação ainda lê o painel pela sessão, como lê pela tela", async () => {
+    const world = await createCentralWorld();
+    await createTask(world);
+
+    const answered = await callToolOverHttp(world, { cookie: world.ownerCookie }, "vibehub_central_panel_read", { card: world.centralId });
+
+    expect(answered.body).toContain("Rounding in the report");
+  });
+});

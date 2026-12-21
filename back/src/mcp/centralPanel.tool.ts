@@ -33,7 +33,7 @@ async function requireCentral(cardId: string): Promise<Card> {
   return card;
 }
 
-export function registerCentralPanelTools(server: McpServer): void {
+export function registerCentralPanelTools(server: McpServer, { changesAllowed }: { changesAllowed: boolean }): void {
   server.registerTool(
     "vibehub_central_panel_read",
     {
@@ -52,6 +52,8 @@ export function registerCentralPanelTools(server: McpServer): void {
       }
     },
   );
+
+  if (!changesAllowed) return;
 
   server.registerTool(
     "vibehub_central_pendency_create",
