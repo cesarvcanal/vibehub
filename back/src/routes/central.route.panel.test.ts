@@ -31,7 +31,7 @@ function answerPendency(world: CentralWorld, cookie: string | undefined, pendenc
 }
 
 async function pendencyOf(world: CentralWorld, pendencyId: string) {
-  const panel = (await readPanel(world, world.alex.cookie)).json() as PanelBody;
+  const panel = (await world.callTool("vibehub_central_panel_read", { card: world.centralId })) as unknown as PanelBody;
   return panel.pendencies.find((pendency) => pendency.id === pendencyId)!;
 }
 
@@ -249,6 +249,20 @@ describe("POST /api/cards/:id/central/pendencies/:pendencyId/answer", () => {
     clock.mockRestore();
     expect(retried.statusCode).toBe(200);
     expect(turnsCarrying(driver, OPTIONS[0]!)).toBe(1);
+  });
+
+  it("o painel que a tela lê traz só as pendências abertas; as respondidas e as canceladas ficam fora", async () => {
+    const world = await createCentralWorld();
+    const answeredId = await createPendency(world);
+    const cancelledId = await createPendency(world);
+    const openId = await createPendency(world);
+    await world.startCentralChat();
+    await answerPendency(world, world.alex.cookie, answeredId, OPTIONS[0]);
+    await world.callTool("vibehub_central_pendency_cancel", { card: world.centralId, pendency: cancelledId });
+
+    const panel = (await readPanel(world, world.alex.cookie)).json() as PanelBody;
+
+    expect(panel.pendencies.map((pendency) => pendency.id)).toEqual([openId]);
   });
 });
 

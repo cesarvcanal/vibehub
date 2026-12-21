@@ -44,7 +44,7 @@ export async function centralRoutes(app: FastifyInstance): Promise<void> {
   app.get<{ Params: { id: string } }>("/api/cards/:id/central/panel", { preHandler: requireCardAccess }, async (req, reply) => {
     try {
       const central = await readCentralOfRoute(req.params.id);
-      return await reply.send(await centralPanelService.readPanel(central.id));
+      return await reply.send(await centralPanelService.readOpenPanel(central.id));
     } catch (error) {
       return await sendError(reply, error);
     }
