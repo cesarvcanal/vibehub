@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClientProvider } from "@tanstack/react-query";
-import { CardWaitNotice } from "./CardWaitNotice";
+import { CardWaitNotice } from "@/features/board/components/CardWaitNotice.component";
 import { del, post } from "@/lib/api";
 import { testQueryClient } from "@/test/render";
 import type { CardWait } from "@/api/types";
@@ -37,15 +37,27 @@ function renderNotice(wait: CardWait, waitTargetTitle?: string, column: BoardCar
 describe("CardWaitNotice", () => {
   it("diz quem o card aguarda e o que fará depois, com o botão de cancelar", () => {
     renderNotice(WAIT, "Captura de falhas");
-    expect(screen.getByTestId("card-wait-notice")).toHaveTextContent('This card is waiting for the card "Captura de falhas" to finish');
+    expect(screen.getByTestId("card-wait-notice")).toHaveTextContent('This conversation is waiting for the conversation "Captura de falhas" to finish');
     expect(screen.getByText(/faça o PR complementar/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Cancel wait" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Wake now" })).toBeNull();
   });
 
+  it("a espera que falhou é anunciada como alerta", () => {
+    renderNotice({ ...WAIT, readyAt: 2, failure: { at: 3, reason: "runner fora do ar" } }, "Captura de falhas", "paused");
+    expect(screen.getByRole("alert")).toHaveAttribute("data-testid", "card-wait-notice");
+    expect(screen.getByRole("alert")).toHaveTextContent("runner fora do ar");
+  });
+
+  it("a espera em curso não é alerta", () => {
+    renderNotice(WAIT, "Captura de falhas");
+    expect(screen.getByRole("status")).toHaveAttribute("data-testid", "card-wait-notice");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("sem acesso ao card esperado fala de outro card, sem o título", () => {
     renderNotice(WAIT);
-    expect(screen.getByTestId("card-wait-notice")).toHaveTextContent("This card is waiting for the awaited card to finish");
+    expect(screen.getByTestId("card-wait-notice")).toHaveTextContent("This conversation is waiting for the awaited conversation to finish");
   });
 
   it("cancelar chama a rota do card e atualiza o board", async () => {
@@ -63,6 +75,14 @@ describe("CardWaitNotice", () => {
     await userEvent.click(screen.getByRole("button", { name: "Wake now" }));
     await waitFor(() => expect(post).toHaveBeenCalledWith("/cards/waiting/wait/fire"));
     expect(await screen.findByRole("alert")).toHaveTextContent("runner fora do ar");
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
+  });
+
+  it("cancelar a espera em curso que o servidor recusa anuncia o erro como alerta", async () => {
+    vi.mocked(del).mockRejectedValueOnce(Object.assign(new Error("x"), { response: { data: { error: "espera já encerrada" } } }));
+    renderNotice(WAIT, "Captura de falhas");
+    await userEvent.click(screen.getByRole("button", { name: "Cancel wait" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("espera já encerrada");
   });
 
   it("acordar agora que falha pelo mesmo motivo já mostrado não repete o motivo", async () => {
@@ -70,7 +90,8 @@ describe("CardWaitNotice", () => {
     renderNotice({ ...WAIT, readyAt: 2, outcome: "concluded", failure: { at: 3, reason: "sessão sumiu" } }, "Captura de falhas");
     await userEvent.click(screen.getByRole("button", { name: "Wake now" }));
     await waitFor(() => expect(screen.getByRole("button", { name: "Wake now" })).toBeEnabled());
-    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getAllByText(/sessão sumiu/)).toHaveLength(1);
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
   });
 
   it("card esperado terminou e o card está pausado: avisa que continua ao sair de Pausado, sem acordar agora", () => {
@@ -82,7 +103,7 @@ describe("CardWaitNotice", () => {
   it("card esperado terminou e o card fora de Pausado: diz que está acordando, sem falar de Pausado, e oferece acordar agora", () => {
     renderNotice({ ...WAIT, readyAt: 2, outcome: "concluded" }, "Captura de falhas", "working");
     const notice = screen.getByTestId("card-wait-notice");
-    expect(notice).toHaveTextContent('Waking this card: the card "Captura de falhas" already finished.');
+    expect(notice).toHaveTextContent('Waking this conversation: the conversation "Captura de falhas" already finished.');
     expect(notice).not.toHaveTextContent(/Paused/);
     expect(screen.getByRole("button", { name: "Wake now" })).toBeInTheDocument();
   });

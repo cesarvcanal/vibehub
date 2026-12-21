@@ -366,7 +366,12 @@ async function relayReview(
       // With the native chat in use, the text becomes a driver turn; typed into tmux it would go to ANOTHER
       // Claude process and the conversation would fork.
       viaNativeChat: true,
-      beforeDeliver: async () => recordCardActor(await findUser(userId), cardId),
+      beforeDeliver: async () => {
+        await recordCardActor(await findUser(userId), cardId);
+        if ((await getCard(cardId))?.actorUserId !== userId) {
+          throw new Error(`o ${side === "author" ? "autor" : "revisor"} da revisão não trabalha mais no card; compartilhe o card com essa pessoa para trabalhar e tente de novo`);
+        }
+      },
     });
     if (opts.carriesNews) {
       await mutateReview(r.id, (x) => {
@@ -803,13 +808,14 @@ async function createFixCard(hub: Card, pr: CardPr, accountSlug: string | undefi
   const fix = await createCard(
     { projectId: hub.projectId, title: `Correção PR #${pr.number} · ${pr.title || hub.title}` },
     { base: pr.base, branch: pr.branch, accountSlug, column: "waiting" },
+    { ownerUserId: hub.ownerUserId ?? null },
   );
   await recordCardPr(fix.id, { number: pr.number, url: pr.url, base: pr.base, branch: pr.branch });
   return fix;
 }
 
 /** Grants `work` to a person on a card (card share), when they do not have it yet. */
-async function ensureWork(userId: string, cardId: string): Promise<void> {
+export async function ensureWork(userId: string, cardId: string): Promise<void> {
   const user = await findUser(userId);
   if (user && (await cardLevel(user, cardId)) !== "work") {
     await shareWith({ kind: "card", targetId: cardId, userId: user.id, level: "work" });
@@ -837,6 +843,7 @@ export async function startReview(input: {
   mergerUserId: string;
   /** What whoever merges already ordered for the end (`Review.mergeAuthorized`, `Review.concludeWhenMerged`). */
   orders?: ReviewOrders;
+  requesterUserId: string;
   by: string;
 }): Promise<Review> {
   const review = await serialStart(async () => {
@@ -869,6 +876,25 @@ export async function startReview(input: {
     if (pr.attached) {
       const working = await cardOnBranch(card.projectId, pr.branch);
       if (working) {
+        const requester = (await findUser(input.requesterUserId)) ?? null;
+        if (working.id !== card.id && (await cardLevel(requester, working.id)) !== "work") {
+          throw new Error(
+            `branch_em_outro_card: a branch do PR #${pr.number} já é trabalhada por um card que você não alcança para trabalhar; ` +
+              "peça a revisão a quem trabalha nela",
+          );
+        }
+        const maySharePrBranchCard = requester?.role === "owner" || working.ownerUserId === requester?.id;
+        if (working.id !== card.id && !maySharePrBranchCard) {
+          const roleLevels = await Promise.all(
+            [input.authorUserId, input.mergerUserId].map(async (userId) => cardLevel((await findUser(userId)) ?? null, working.id)),
+          );
+          if (roleLevels.some((level) => level !== "work")) {
+            throw new Error(
+              `branch_em_outro_card: a branch do PR #${pr.number} é trabalhada por um card que não é seu, e o autor ou quem mergeia ` +
+                "não trabalha nele; peça ao dono desse card que o compartilhe com eles ou que peça a revisão",
+            );
+          }
+        }
         authorCard = working;
       } else {
         const authorAccount = await linkedAccountSlug(input.authorUserId);
@@ -883,7 +909,7 @@ export async function startReview(input: {
     let reviewerCard: Card | undefined;
     try {
       reviewerCard = await createReviewerCard({
-        authorCard, reviewerAccountSlug: cardAccountSlug(reviewerAccount), prBranch: pr.branch, title: `Revisão PR #${pr.number} · ${pr.title || card.title}`,
+        authorCard, reviewerUserId: input.reviewerUserId, reviewerAccountSlug: cardAccountSlug(reviewerAccount), prBranch: pr.branch, title: `Revisão PR #${pr.number} · ${pr.title || card.title}`,
       });
       const now = Date.now();
       const fresh: Review = {
@@ -912,10 +938,6 @@ export async function startReview(input: {
       if (input.orders) applyReviewOrders(fresh, input.orders, card.id);
       if (fixCard) note(fresh, "system", `A correção roda no card "${fixCard.title}", na conta Claude do autor.`);
       else if (authorCard.id !== card.id) note(fresh, "system", `A correção roda no card "${authorCard.title}", que já trabalha a branch do PR.`);
-      // The reviewer acts on their card through the relay's `recordCardActor`, which only lands with `work`.
-      // Owner and project share already give that; someone who only reaches the author's card gets a `work`
-      // share on the reviewer's card — otherwise `gh pr review` would go out on another person's account.
-      await ensureWork(input.reviewerUserId, reviewerCard.id);
       // The fix on a card that is not the one that asked: the author (actor at each relay) and the merger
       // (the merge operates on the author's card) need `work` there too — the route only checked the asking card.
       if (authorCard.id !== card.id) {

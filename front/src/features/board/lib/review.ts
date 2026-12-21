@@ -104,6 +104,11 @@ export function reviewPill(
   }
 }
 
+export function reviewWaitsOnPerson(review: ReviewSummary): boolean {
+  if (review.phase === "impasse" || awaitingDecision(review)) return true;
+  return reviewPill(review, { authorWorking: review.authorWorking, gate: review.mergeGateState }).tone === "critical";
+}
+
 /**
  * The PRs of a card the chat has a block for, newest first: only the ones still OPEN. A merged PR is
  * work done and leaves the chat — the card's line in the sidebar still says "mergeado", and the panel
@@ -154,8 +159,8 @@ export function prStripCounts(reviews: (ReviewSummary | undefined)[]): { kind: P
   const n: Record<PrStripCount, number> = { ready: 0, fixing: 0, reviewing: 0, decision: 0, none: 0 };
   for (const r of reviews) {
     if (!r || r.phase === "cancelled" || r.phase === "merged") n.none += 1;
-    else if (r.phase === "ready") n.ready += 1;
-    else if (r.phase === "impasse" || awaitingDecision(r)) n.decision += 1;
+    else if (r.phase === "impasse" || reviewWaitsOnPerson(r)) n.decision += 1;
+    else if (r.phase === "ready") n[r.mergeGateState === undefined || r.mergeGateState === "running" ? "ready" : "fixing"] += 1;
     else n[r.phase] += 1;
   }
   return (["ready", "fixing", "reviewing", "decision", "none"] as const).filter((k) => n[k] > 0).map((kind) => ({ kind, n: n[kind] }));

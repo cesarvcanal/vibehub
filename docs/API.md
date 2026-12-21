@@ -19,10 +19,11 @@ Two, and only two:
 - **owner** — the install is theirs: every project and card, the Claude accounts, the vault, the MCP
   servers, the brain, the settings, the runner, and the people. The setup wizard creates the first
   one.
-- **member** — somebody the owner invited. They see only what has been **shared** with them: a card,
-  or a whole project (every card in it, including the ones created later). A share carries a level —
-  `work` (their terminal types into the session) or `view` (they read it; nothing they send reaches
-  the agent). A card reached both ways takes the STRONGER of the two levels.
+- **member** — somebody the owner invited. They see the cards they **created** (`Card.ownerUserId`)
+  and the cards **shared** with them, one card at a time. A card share carries a level — `work` (their
+  terminal types into the session) or `view` (they read it; nothing they send reaches the agent).
+  Sharing a whole **project** at `work` lets them create cards in it; it does not show them the cards
+  other people created there.
 
 Routes marked **owner** answer `403 { "error": "owner only" }` to a member. A card-scoped route that
 CHANGES the card or reaches its session answers `403` to a `view` share. Card-scoped routes
@@ -56,7 +57,7 @@ an install with no owner is an install nobody can administer.
 | POST | `/api/users` | `{ username, password, role? }` → `{ user }`; `role` defaults to `"member"` |
 | PATCH | `/api/users/:id` | `{ password?, role?, githubConnectionId?, gitName?, gitEmail?, claudeAccountSlug? }` → `{ user, git? }`. `githubConnectionId`/`gitName`/`gitEmail` are that person's git identity; `null` CLEARS one (back to inheriting), an absent field is untouched. A `githubConnectionId` that does not exist is a 400. `claudeAccountSlug` is the Claude account the cards this person CREATES run on (an unknown slug is a 400; cards they already have keep theirs) |
 | GET | `/api/me/git` | `{ git? }` — my own git identity. Any session, not just the owner's |
-| PATCH | `/api/me/git` | `{ githubConnectionId?, gitName?, gitEmail? }` → `{ git }`. The same write as above, for MYSELF: a PAT expires, and rotating it must not be the owner's task. `role`/`password` are ignored here — those stay the owner's |
+| PATCH | `/api/me/git` | `{ githubConnectionId?, gitName?, gitEmail? }` → `{ git }`. The same write as above, for MYSELF: the commit author is mine to change. `role`/`password` are ignored here — those stay the owner's. A **member** may send `githubConnectionId` only as the connection the owner already gave them, or `null` to give it back (their cards then push with no account until the owner links one); any other id answers `403`, whether or not it exists — which GitHub account a person pushes with is the owner's call |
 | DELETE | `/api/users/:id` | `{ ok: true, user }`; removing YOURSELF also clears your session cookie. The removed account's open websockets are closed |
 
 ## Settings
@@ -117,15 +118,18 @@ running.
 
 ## Sharing
 
-**owner** only. Sharing with another owner is refused (400) — they already see everything.
+A card is shared by the **owner** or by the member who created it (`Card.ownerUserId`); a member who
+only reaches the card through a share gets `403`. A project is shared by the **owner** only. Sharing
+with an owner is refused (400) — they already see everything — and so is sharing a card with the
+member who created it.
 
 | Method | Path | Body / notes |
 |---|---|---|
 | GET | `/api/cards/:id/shares` | `{ shares: [{ kind, targetId, userId, username, level, createdAt }] }` |
 | POST | `/api/cards/:id/shares` | `{ userId, level? }` → `{ share }`; `level` defaults to `"work"`. Idempotent: sharing again only sets the level |
-| DELETE | `/api/cards/:id/shares/:userId` | `{ ok: true, removed }` — `removed: false` when there was no share |
+| DELETE | `/api/cards/:id/shares/:userId` | `{ ok: true, removed }` — `removed: false` when there was no share. Ends the websockets that person had open on the card, as does lowering their share from `work` to `view` |
 | GET | `/api/projects/:id/shares` | same shape, for a whole project |
-| POST | `/api/projects/:id/shares` | `{ userId, level? }` — every card in the project, now and later |
+| POST | `/api/projects/:id/shares` | `{ userId, level? }` — `work` lets the member create cards in the project (each one is theirs); `view` only shows them the project. Neither shows them the cards of other people |
 | DELETE | `/api/projects/:id/shares/:userId` | — |
 
 A share never outlives what it points at: deleting a card, a project (with its cards) or a person
@@ -152,12 +156,12 @@ that card.
 | PATCH | `/api/projects/:id/order` | `{ position }` — sidebar position |
 | GET | `/api/projects/:id/cards` | `{ cards: Card[] }` |
 | GET | `/api/cards` | `{ cards: Card[] }` — every card in the install, for the views that cut across projects (the sidebar's Recent list) |
-| POST | `/api/cards` | `{ projectId, title }` plus any editable field (`branch`, `base`, `locked`, `accountSlug`, `model`, `effort`, `resumeSessionId`), applied through the same validation an edit uses. Answers immediately and **pre-provisions the workspace in the background** (clone, worktree, tmux), so the first open is instant |
+| POST | `/api/cards` | the **owner**, or a member with a `work` share on the project (`404` when the project is not visible to them, `403` when it is shared read-only). The card belongs to whoever created it (`ownerUserId`). `{ projectId, title }` plus any editable field — from a member, only the fields the PATCH below accepts from one; any other refuses the creation with `403` — (`branch`, `base`, `locked`, `accountSlug`, `model`, `effort`, `resumeSessionId`), applied through the same validation an edit uses. Answers immediately and **pre-provisions the workspace in the background** (clone, worktree, tmux), so the first open is instant |
 | GET | `/api/cards/:id` | `{ card }` |
 | DELETE | `/api/cards/:id/wait` | **work** — cancels the wait this card registered with `vibehub_wait_for_card` → `{ ok: true }`; 404 when there is none |
 | POST | `/api/cards/:id/wait/fire` | **work** — wakes this card now with the wait's instruction → `{ fired: true }`; 409 when the awaited card has not finished, this card is paused, or a wake is already running |
 | PATCH | `/api/cards/:id` | **work** — `{ title?, column?, position?, model?, effort?, accountSlug?, branch?, base?, locked?, resumeSessionId? }` → `{ card, session }`. All-or-nothing: one invalid field and nothing is applied. A **member** (with `work`) may send only `title`, `column`, `position`, `model` and `effort` — any other field refuses the whole patch with `403 { error: "only the owner can change: …" }`. `accountSlug`/`branch`/`resumeSessionId`: `null` clears (back to the project's account / `card/<slug>` / `claude -c`); `model` is a family alias (`fable`/`opus`/`sonnet`/`haiku`) that the CLI resolves to its newest release — a versioned id from an older client (`claude-opus-5`) is stored as its family; `effort` is `low`/`medium`/`high`/`xhigh`/`max`; both: `null`/`""` clears, and a change restarts the live session (or flags it while Claude works). A `sdkChat` field is still accepted (owner only) and stored, but nothing reads it: whether a card's Chat tab is the native chat is the install-wide `sdkDriver` setting. `locked` is the per-card lock described below (`null`/`false` unlocks) — moving to `done` is always manual. A column is not just a label: moving **into `paused` pauses the card for real** (same rules as the pause route) and moving a paused card into `waiting`/`working` **resumes it** (the session comes back in the background) |
-| DELETE | `/api/cards/:id` | **owner** — a PURGE, not a hide: `{ ok: true, incomplete: string[], steps }`. Kills both tmux sessions and the SDK driver, the preview servers and the card's browser; then erases the native chat history, the provenance log, the in-flight marker, the queued messages, the worktree, **the `card/<slug>` branch the card created, LOCALLY** (a branch that existed before the card — `dev`, `prod`, an imported session — is left alone, and nothing remote is ever touched: the script carries no `push`/`fetch`/`gh`), `/work/.uploads/<id>`, the card's `/tmp/vibehub/<id>` (after killing every runner process born with its `VIBEHUB_CARD_ID`), the browser profile, the gh-token file and the Claude Code transcripts/prompt history of the card's cwd in every account profile. The card leaves the board even when the runner is down — `incomplete` names the steps that did not finish and the hourly orphan sweep collects them. Nothing pushed to GitHub is touched |
+| DELETE | `/api/cards/:id` | the **owner**, or the member who created the card (`403` to a member who only has a share on it) — a PURGE, not a hide: `{ ok: true, incomplete: string[], steps }`. Kills both tmux sessions and the SDK driver, the preview servers and the card's browser; then erases the native chat history, the provenance log, the in-flight marker, the queued messages, the worktree, **the `card/<slug>` branch the card created, LOCALLY** (a branch that existed before the card — `dev`, `prod`, an imported session — is left alone, and nothing remote is ever touched: the script carries no `push`/`fetch`/`gh`), `/work/.uploads/<id>`, the card's `/tmp/vibehub/<id>` (after killing every runner process born with its `VIBEHUB_CARD_ID`), the browser profile, the gh-token file and the Claude Code transcripts/prompt history of the card's cwd in every account profile. The card leaves the board even when the runner is down — `incomplete` names the steps that did not finish and the hourly orphan sweep collects them. Nothing pushed to GitHub is touched |
 | POST | `/api/cards/:id/open` | attach-or-create the tmux session; returns the card. Also resumes a paused or hibernated one |
 | POST | `/api/cards/:id/pause` | moves the card to `paused` and ends its tmux sessions. A card that is REALLY working (the runner is asked, not the dot) becomes a *pending* pause: the session lives until Claude finishes. A stale `working` dot — a card parked on Claude's "Resume from summary" screen never fires a Stop hook — does not defer anything: it is paused on the spot |
 | POST | `/api/cards/:id/hibernate` | kills tmux and stamps `hibernatedAt` — the card KEEPS its column and position and loses its dot; a card with nothing to hibernate (never opened, already cold, or `working`) comes back unchanged |
@@ -372,16 +376,16 @@ a project's PR and can merge it.
 
 | Method | Path | Body / notes |
 |---|---|---|
-| GET | `/api/projects/:id/prs` | **any session**, project visible (else 404) — `{ pulls }`, the project's open PRs as the caller's GitHub account sees them. 403 `{ error, login, repo }` when that account cannot see the repository; 502 when GitHub fails |
+| GET | `/api/projects/:id/prs` | **any session**, project visible (else 404) — `{ pulls }`, the project's open PRs as the caller's GitHub account sees them. A PR under analysis carries `analysisCardId` when the caller reaches that card, and `analysisByAnotherPerson: true` (no id) when they do not. 403 `{ error, login, repo }` when that account cannot see the repository; 502 when GitHub fails |
 | WS | `/api/projects/:id/prs/live` | project visible — who is looking at which PR. The client sends `{ type: "claim" \| "release", prNumber }`; the server sends `claims`, `pulls-changed`, `claim-refused` and, to a `view` share that claims, `{ type: "error", code: "read_only" }` |
 | GET | `/api/projects/:id/analysis-people` | **any session**, project visible — `{ people }` who may review or co-author an analysis there |
-| POST | `/api/projects/:id/prs/:number/analysis` | `work` on the project — `{ reviewerUserId, coauthorUserId? }` → `{ card, created }`: creates (or reuses) the analysis card. 409 `{ error, username }` while another person is setting up that PR's analysis |
+| POST | `/api/projects/:id/prs/:number/analysis` | `work` on the project — `{ reviewerUserId, coauthorUserId? }` → `{ card, created }`: creates the analysis card, or answers with the existing one when the caller reaches it. 400 `analise_de_outra_pessoa` when the PR is already being analysed in a card the caller does not reach (no card, no id). 409 `{ error, username }` while another person is setting up that PR's analysis |
 | GET | `/api/cards/:id/analysis` | **view** — `{ analysis, health, verdict, uncheckedDimensions, canMerge, merging, mergedAt?, lastMergeRefusal?, mergeGate? }`; `{ analysis: null }` before the first report |
 | GET | `/api/cards/:id/analysis/conversation` | **view** — `{ conversation }` of the analysis fleet |
 | POST | `/api/cards/:id/analysis/merge-gate` | **work** — runs the merge gate again → `{ mergeGate }`, or the refusal with its status |
 | POST | `/api/cards/:id/analysis/merge` | **work** — merges the analysed PR as the caller → `{ result }`, or the refusal with its status |
 | GET | `/api/cards/:id/people` | **view** — `{ people }` who can take a role in this card's review |
-| POST | `/api/cards/:id/review` | **work** — `{ prNumber, reviewerUserId, authorUserId?, coauthorUserId?, mergerUserId? }` → `{ review }`: starts a review of that PR |
+| POST | `/api/cards/:id/review` | **work** — `{ prNumber, reviewerUserId, authorUserId?, coauthorUserId?, mergerUserId? }` → `{ review }`: starts a review of that PR. The reviewer's card it creates belongs to the reviewer. 400 `branch_em_outro_card` when the PR is an attached one whose branch is worked by a card the caller has no `work` on, or that the caller works on without owning while the author or the merger does not work on it (only that card's owner or the install's owner shares it with them through a review) |
 | GET | `/api/cards/:id/review?pr=` | **view** — `{ review, working, merging, fleet }` for the active (or latest) review; `pr` picks one PR among those the card follows. `{ review: null }` when there is none |
 | GET | `/api/cards/:id/review/agents/:runId/:agentId/feed` | **view** — `{ items }`, the recent steps of one reviewer subagent. 400 bad id, 409 reviewer session closed, 502 runner probe failed |
 | GET | `/api/cards/:id/review/conversation/:runId` | **view** — `{ conversation }` of one reviewer fleet run |
@@ -426,7 +430,7 @@ those files is the full contract. "Own card" = the caller passes its `$VIBEHUB_C
 | **Coordinating cards** | |
 | `vibehub_list_terminals` | lists the cards with their `base` (the branch each was cut from, where its PR goes) and situation (`working`, `waiting`, `paused`, `done`, `no session`); `project` filters |
 | `vibehub_list_projects` | lists every project (id, name, repository, base branch), even one with no card yet, and whether the person who gave the calling card its order may create a card there (`canCreateCard`, `reason`) |
-| `vibehub_create_card` | creates a card in any project, at the top of its backlog, authored by the person who gave the calling card its order; refused with the reason unless that person is the owner and the GitHub account their cards use can push to the project's repository |
+| `vibehub_create_card` | creates a card in any project, at the top of its backlog, authored by the person who gave the calling card its order; refused with the reason unless that person may work on the project (the owner, or a member with a `work` share on it) and the GitHub account their cards use can push to the project's repository. The card belongs to that person |
 | `vibehub_send_to_terminal` | delivers an instruction to another card as a message of its conversation (see below); wakes a hibernated or never-opened card; refuses a card paused on purpose and a PR reviewer card. `from` = the caller's own card id, shown as the sender; `inReplyTo` closes the event it answers |
 | `vibehub_read_terminal` | reads that card's last assistant answers (`last`, default 3), stripped to text; works on a paused card |
 | `vibehub_wait_for_card` | own card — wakes the caller with `instruction` when the awaited card gets a PR merged through vibehub (on `base`, if given), is concluded or is deleted. One wait per card; refused for itself, a card already in done and a cycle |
@@ -484,17 +488,21 @@ connector URL is `https://<that domain>/mcp`.
 | POST | `/oauth/register` | **public** — RFC 7591. `{ client_name, redirect_uris }`; https, or loopback http. At most 100 clients. |
 | GET | `/oauth/authorize` | **public** — the sign-in page (vibehub username + password). An unknown client or unregistered `redirect_uri` is an error page, never a redirect. |
 | POST | `/oauth/authorize` | **public**, form — signs in, issues a 10-minute single-use code, sends the browser back with `code`, `state`, `iss`. Failures throttled per address+username. |
-| POST | `/oauth/token` | **public**, form — `grant_type=authorization_code` + `code_verifier` → `{ access_token: "vhm_…", expires_in }` (90 days, no refresh token). |
+| POST | `/oauth/token` | **public**, form — `grant_type=authorization_code` + `code_verifier` → `{ access_token: "vhm_…", expires_in }`. No refresh token. `expires_in` is the lifetime in seconds — 90 days unless the operator set `VIBEHUB_MCP_TOKEN_TTL_DAYS` — and is **absent** when that variable is `0`: the token never expires. |
 
-Tokens are stored hashed in `oauth.json` and die with the account, or when its password changes.
+Tokens are stored hashed in `oauth.json` and die with the account, or when its password changes —
+the only two ways to revoke a token that never expires. `VIBEHUB_MCP_TOKEN_TTL_DAYS` (whole days,
+`0` to `9999`, default `90`; anything else stops the boot) applies to tokens issued from then on: a
+token keeps the lifetime it was issued with, so shortening the setting does not expire a token that
+was issued without one.
 
 The tools below are the whole set an OAuth caller gets (`back/src/mcp/externalTools.ts`).
 
 | Tool | Who / what |
 |---|---|
-| `vibehub_list_projects` | the projects the user reaches; `canCreateCards` (owner only) |
+| `vibehub_list_projects` | the projects the user reaches; `canCreateCards` — whether they may create a card in at least one of them (the owner in all, a member in the projects shared with them at `work`) |
 | `vibehub_list_terminals` | the cards the user reaches, with their `base` and `access` (`work` / `view`) |
-| `vibehub_create_card` | **owner** — creates a card and opens it (answers `opening` while the workspace is prepared) |
+| `vibehub_create_card` | the owner, or a member with a `work` share on the project — creates a card, which is theirs, and opens it (answers `opening` while the workspace is prepared) |
 | `vibehub_open_card` | `work` — opens or resumes a session |
 | `vibehub_send_to_terminal` | `work` — the user's own message, attributed to them; delivered the way the in-card tool delivers (a turn of the native chat when it is live or can be started, else typed at the terminal prompt). Wakes a sleeping card; refuses a card paused on purpose or asleep in `done`. Returns `sentAt` |
 | `vibehub_wait_for_card` | `view` — holds up to 50 s until the turn ends or the card needs the user: `outcome` `finished` / `question` / `permission` / `timeout` / `not_started` / `no session`, with `answers`, `activity` and what is pending. `since` = the send's `sentAt` |

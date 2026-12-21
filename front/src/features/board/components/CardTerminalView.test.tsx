@@ -1967,3 +1967,126 @@ describe("CardTerminalView — merge guardado esperando a verificação", () => 
     expect(screen.queryByText("merge queued")).not.toBeInTheDocument();
   });
 });
+
+describe("CardTerminalView — avisos de estado no cabeçalho da conversa", () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    serve();
+  });
+
+  it("com o reinício marcado para o fim do turno, o cabeçalho diz que a conversa atualiza quando terminar", async () => {
+    renderWithCache([card({ openedAt: 10, status: "working", restartPendingAt: 20 })]);
+    const notice = await screen.findByText("Updating when it finishes…");
+    expect(notice.closest("[title]")?.getAttribute("title")).toContain("restart");
+  });
+
+  it("com a pausa pendente, o cabeçalho não fala em atualizar, porque a pausa vence", async () => {
+    renderWithCache([card({ openedAt: 10, column: "paused", status: "working", restartPendingAt: 20 })]);
+    await screen.findByTestId("xterm");
+    expect(screen.queryByText("Updating when it finishes…")).not.toBeInTheDocument();
+  });
+
+  it("com as dependências removidas pela faxina, o cabeçalho avisa", async () => {
+    renderWithCache([card({ openedAt: 10, idleCleanup: "dependencies_removed" })]);
+    expect(await screen.findByText("Dependencies removed to free disk space")).toBeInTheDocument();
+  });
+
+  it("com a branch presa na base, o cabeçalho mostra a base e explica que a entrega é só por PR", async () => {
+    renderWithCache([card({ openedAt: 10, locked: true, base: "release" })]);
+    const lock = await screen.findByTestId("card-locked-base");
+    expect(lock).toHaveTextContent("release");
+    expect(lock).toHaveAttribute("title", "Locked: delivers only as a PR against release");
+  });
+
+  it("a conversa sem nenhum desses estados não mostra aviso nenhum no cabeçalho", async () => {
+    renderWithCache([card({ openedAt: 10, base: "release" })]);
+    await screen.findByTestId("xterm");
+    expect(screen.queryByText("Updating when it finishes…")).not.toBeInTheDocument();
+    expect(screen.queryByText("Dependencies removed to free disk space")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("card-locked-base")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("conversation-notices")).not.toBeInTheDocument();
+  });
+
+  it.each<[string, Partial<BoardCard>, string]>([
+    ["o resumo que o agente deixou", { status: "waiting", declaredState: "blocked", declaredSummary: "falta a chave do gateway" }, "falta a chave do gateway"],
+    ["a pausa que espera o agente ficar livre", { column: "paused", status: "working" }, "Pausing when idle…"],
+    ["o merge da análise rodando", { analysisMerging: true }, "merging the PR…"],
+    [
+      "a revisão parada na verificação do merge",
+      { review: { id: "r1", prNumber: 227, phase: "ready", round: 1, mergeGateState: "noVerifyScript" } },
+      "PR #227 · Repo without verify:changed",
+    ],
+  ])("a conversa aberta mostra, acima do trabalho, %s, que saiu da linha da lista", async (_label, signals, notice) => {
+    renderWithCache([card({ openedAt: 10, ...signals })]);
+    await screen.findByTestId("xterm");
+    expect(screen.getByTestId("card-main-pane")).toContainElement(screen.getByTestId("conversation-notices"));
+    expect(screen.getByTestId("conversation-notices")).toHaveTextContent(notice);
+  });
+
+  it("a conversa aberta que espera outra continua mostrando o aviso da espera, com o motivo quando ela falha", async () => {
+    renderWithCache([
+      card({
+        openedAt: 10,
+        waitTargetTitle: "migração",
+        waitingFor: { cardId: "target", instruction: "abrir o PR", createdAt: 1, createdBy: "u1", readyAt: 2, failure: { at: 3, reason: "runner fora do ar" } },
+      }),
+    ]);
+    expect(await screen.findByTestId("card-wait-notice")).toHaveTextContent(
+      'This conversation could not be woken after the conversation "migração" finished: runner fora do ar',
+    );
+  });
+
+  it("a conversa aberta com merge na fila diz isso no cabeçalho, com a branch de destino na dica", async () => {
+    renderWithCache([
+      card({
+        openedAt: 10,
+        mergeOrder: { sha: "b3ca4b2", target: "main", prUrl: "https://github.com/o/r/pull/411", orderedBy: "u1", connectionId: "gh1", orderedAt: 1 },
+      }),
+    ]);
+    expect(await screen.findByText("merge queued")).toHaveAttribute(
+      "title",
+      "merge into main queued: goes out once the PR's verification passes",
+    );
+  });
+
+  it("os avisos da conversa aberta acompanham cada atualização da lista de conversas", async () => {
+    const client = testQueryClient();
+    renderWithCache([card({ openedAt: 10 })], client);
+    await screen.findByTestId("xterm");
+    expect(screen.queryByTestId("conversation-notices")).not.toBeInTheDocument();
+    act(() => {
+      client.setQueryData(cardsKey(project.id), [card({ openedAt: 10, review: { id: "r1", prNumber: 227, phase: "fixing", round: 2 } })]);
+    });
+    expect(await screen.findByTestId("conversation-notices")).toHaveTextContent("PR #227 · round 2/3");
+    act(() => {
+      client.setQueryData(cardsKey(project.id), [card({ openedAt: 10, review: { id: "r1", prNumber: 227, phase: "impasse", round: 3 } })]);
+    });
+    await waitFor(() => expect(screen.getByTestId("conversation-notices")).toHaveTextContent("PR #227 · impasse"));
+    act(() => {
+      client.setQueryData(cardsKey(project.id), [card({ openedAt: 10 })]);
+    });
+    await waitFor(() => expect(screen.queryByTestId("conversation-notices")).not.toBeInTheDocument());
+  });
+
+  it("o PR com a verificação do merge reprovada diz o estado uma vez só, no bloco do PR, sem repetir nos avisos nem dizer pronto pra merge", async () => {
+    renderWithCache([
+      card({
+        openedAt: 10,
+        prs: [{ number: 227, url: "https://github.com/o/r/pull/227", base: "main", branch: "card/c1", openedAt: 5 }],
+        review: { id: "r1", prNumber: 227, phase: "ready", round: 1, mergeGateState: "noVerifyScript" },
+      }),
+    ]);
+    await screen.findByTestId("xterm");
+    expect(within(await screen.findByTestId("pr-review-block")).getByText("Repo without verify:changed")).toBeInTheDocument();
+    expect(screen.getAllByText(/Repo without verify:changed/)).toHaveLength(1);
+    expect(screen.queryByText("ready to merge")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("conversation-notices")).not.toBeInTheDocument();
+  });
+
+  it("o clique na linha da revisão, nos avisos, abre o painel da revisão dentro da conversa", async () => {
+    renderWithCache([card({ openedAt: 10, review: { id: "r1", prNumber: 227, phase: "fixing", round: 2 } })]);
+    await screen.findByTestId("xterm");
+    await userEvent.click(within(screen.getByTestId("conversation-notices")).getByRole("link", { name: "PR #227 · round 2/3" }));
+    expect(await screen.findByTestId("review-panel")).toHaveAttribute("data-card", "c1");
+  });
+});

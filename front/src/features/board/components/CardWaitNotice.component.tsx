@@ -36,7 +36,7 @@ export function CardWaitNotice({ card, wait }: { card: BoardCard; wait: CardWait
   return (
     <div
       data-testid="card-wait-notice"
-      role="status"
+      role={phase === "failed" ? "alert" : "status"}
       className={cn(
         "mb-1.5 flex flex-wrap items-start gap-2 rounded-md border px-3 py-2 text-xs",
         phase === "failed" ? "border-destructive/50 bg-destructive/10" : "border-sky-500/40 bg-sky-500/10",
@@ -46,7 +46,7 @@ export function CardWaitNotice({ card, wait }: { card: BoardCard; wait: CardWait
       <div className="min-w-0 flex-1 basis-60 space-y-0.5">
         <p className="break-words">{headline}</p>
         <p className="break-words text-muted-foreground">{t("cardWait.instruction", { instruction: wait.instruction })}</p>
-        {failedAction ? <p role="alert" className="break-words text-destructive">{failedAction}</p> : null}
+        {failedAction ? <p role={phase === "failed" ? undefined : "alert"} className="break-words text-destructive">{failedAction}</p> : null}
       </div>
       <div className="flex shrink-0 gap-1.5">
         {phase === "waking" || phase === "failed" ? (

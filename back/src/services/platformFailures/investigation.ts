@@ -153,6 +153,7 @@ async function createInvestigationCard(failure: PlatformFailure, owner: PublicUs
   const card = await registry.createCard(
     { projectId: selfProjectId, title: `Falha da plataforma: ${failure.symptom.slice(0, CARD_TITLE_SYMPTOM_CHARS)}` },
     accountSlug ? { accountSlug } : {},
+    { ownerUserId: owner.id },
   );
   await setPlatformFailureInvestigationCard(failure.id, card.id);
   return card;

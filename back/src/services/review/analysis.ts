@@ -1,4 +1,4 @@
-import { visibleCards } from "../../auth/access.js";
+import { cardLevel, visibleCards } from "../../auth/access.js";
 import { creatorAccountSlug, getUserGit } from "../../auth/userGit.js";
 import { findUser, listUsers, type PublicUser } from "../../auth/users.js";
 import { recordCardActor } from "../board/actor.js";
@@ -25,6 +25,7 @@ import {
 import { readPrSeen } from "./analysisMerge.js";
 import { analysisPrompt } from "./prompts.js";
 import { activeReviewForPr } from "./store.js";
+import { ensureWork } from "./orchestrator.js";
 import { announcePullsChanged, prClaimHolder } from "./prClaims.js";
 
 /**
@@ -50,6 +51,7 @@ const ANALYSIS_ORIGIN: MessageOrigin = { kind: "system", name: "análise de PR" 
 export interface ProjectPull extends OpenPull {
   /** The active analysis card of this PR, when there is one. */
   analysisCardId?: string;
+  analysisByAnotherPerson?: true;
   /**
    * The PR's branch is a name vibehub refuses (`assertBranchName`: accents, `+`, `@`, over 80 chars): the
    * analysis card could not be cut from it. Present only when true.
@@ -150,13 +152,13 @@ export async function listProjectPulls(projectId: string, user: PublicUser): Pro
   const { connection, owner, repo } = await projectRepoAccess(projectId, user);
   const [pulls, cards] = await Promise.all([listOpenPulls(connection.id, owner, repo), listCards(projectId)]);
   if (!pulls) throw new RepoAccessError(connection.login, `${owner}/${repo}`);
-  // Only the cards this user reaches: a card-only share sees the project, never the others' cards.
-  const reachable = await visibleCards(user, cards);
+  const reachableCardIds = new Set((await visibleCards(user, cards)).map((card) => card.id));
   return Promise.all(pulls.map(async (pull) => {
-    const card = await findActiveAnalysisCard(reachable, pull.url);
+    const card = await findActiveAnalysisCard(cards, pull.url);
+    const analysis = card === undefined ? {} : reachableCardIds.has(card.id) ? { analysisCardId: card.id } : { analysisByAnotherPerson: true as const };
     return {
       ...pull,
-      ...(card ? { analysisCardId: card.id } : {}),
+      ...analysis,
       ...(isSupportedBranch(pull.branch) ? {} : { unsupportedBranch: true as const }),
     };
   }));
@@ -234,6 +236,9 @@ export async function startAnalysis(input: {
   const by = `analysis:${input.requester.username}`;
   return await serialPerPr(pull.url, async () => {
     const existing = await findActiveAnalysisCard(await listCards(input.projectId), pull.url);
+    if (existing && (await cardLevel(input.requester, existing.id)) === null) {
+      throw new Error(`analise_de_outra_pessoa: o PR #${pull.number} já está em análise por outra pessoa`);
+    }
     if (existing) return { card: existing, created: false, prompt: Promise.resolve() };
 
     const card = await createAnalysisCard({
@@ -241,6 +246,7 @@ export async function startAnalysis(input: {
       accountSlug: await creatorAccountSlug(reviewer.id),
       prBranch: pull.branch,
       title: `Análise PR #${pull.number} · ${pull.title}`,
+      ownerUserId: input.requester.id,
     });
     try {
       // Recorded before answering: it is what makes the next click find this card instead of opening another.
@@ -248,6 +254,7 @@ export async function startAnalysis(input: {
       await saveAnalysisRoles({
         cardId: card.id, reviewerUserId: reviewer.id, ...(coauthor ? { coauthorUserId: coauthor.id } : {}),
       });
+      await ensureWork(reviewer.id, card.id);
     } catch (err) {
       await purgeCard(card.id, by);
       throw err;

@@ -8,7 +8,9 @@ import { config } from "../../config/env.js";
 import { runnerSettingsJson, statusUrl } from "../../runtime/runner.js";
 import { gitAuthHeaderFor, tokenFor } from "../github/client.js";
 import { resolveIdentity, type EffectiveIdentity } from "../github/identity.js";
-import { getUserGit, assertGitName, assertGitEmail } from "../../auth/userGit.js";
+import { assertGitName, assertGitEmail } from "../../auth/userGit.js";
+import type { PublicUser } from "../../auth/users.js";
+import { identityPersonService } from "../github/identityPerson.service.js";
 import {
   getCard, getCardWithProject, getProject, applyOpenTerminal, markPrepared, pauseCard as registryPauseCard,
   listGithubConnections,
@@ -32,13 +34,14 @@ import { mcpInjectLines, resolveMcpInjections, type McpInjection } from "../mcp/
 import { pluginInstallLines, enabledPlugins } from "../plugins/plugins.js";
 import { autoCompactExport } from "../../runtime/autoCompact.js";
 import {
-  brainInjectLines, resolveBrainText, projectBrainWriteLines, resolveProjectBrainText, brainTextForCard,
+  brainInjectLines, resolveBrainText, projectBrainWriteLines, resolveProjectBrainText, brainService,
   PROJECT_BRAIN_FILE,
 } from "../brain/brain.js";
 import { logger } from "../../utils/logger.js";
 import { testWorkerTmuxArgs } from "../../runtime/testWorkers.js";
 import { installNodeWrapperLines } from "../../runtime/testQueue.script.js";
 import { CARD_ID_RE } from "./cardId.js";
+import { killCardProcessLines } from "./cardProcess.script.js";
 import { CREATE_CARD_TMPDIR, cardTmpDir, cardTmpEnv } from "./cardTmp.js";
 import { applyLiveEffort, cardDriverActivity } from "./agentState.js";
 import { recordMessage } from "../events/cardEvents.js";
@@ -737,7 +740,7 @@ async function tearDownIfDeleted(card: Card, project: Project): Promise<void> {
  * lock: the state the script uses (openedAt/pausedAt/account) is the one in force after any earlier
  * provisioning.
  */
-async function provisionWorkspace(cardId: string): Promise<ProvisionResult> {
+async function provisionWorkspace(cardId: string, actingUser?: PublicUser | null): Promise<ProvisionResult> {
   // The KEY is resolved before the queue is entered (it names the clone this script will write to);
   // the card and the project are read AGAIN inside, because what matters to the script is the state
   // in force after whoever was ahead in the queue has finished.
@@ -774,17 +777,14 @@ async function provisionWorkspace(cardId: string): Promise<ProvisionResult> {
 
     // The account's long-lived token (vault) — seeded into the profile inside the script (stdin).
     const oauthToken = await resolveAccountToken(accountSlug);
-    // The identity IN FORCE for this card: the ACTOR's (whoever sent it the latest order), falling
-    // back to the project's connection and the install's `settings.git` — see services/github/identity.ts.
-    // A card with no actor resolves to exactly what it resolved to before actors existed.
     // BEST-EFFORT: a missing/unconfigured connection must not stop a card from opening — absent
     // means the token file is removed and only then does the card fall back to the ambient login.
-    const identity = await cardIdentity(card, project);
+    const identity = await cardIdentity(card, project, actingUser);
     let ghToken: string | undefined;
     try {
       // Passed even when undefined: `tokenFor` owns the LAST resort ("the first connected account"),
       // and routing that through here instead would be the same rule written twice.
-      ghToken = await tokenFor(identity.connectionId);
+      if (!identity.ownConnectionRequired) ghToken = await tokenFor(identity.connectionId);
     } catch (e) {
       logger.warn({ card: card.worktreeSlug, detail: (e as Error).message }, "GitHub connection token not resolved on open (ambient gh login)");
     }
@@ -820,7 +820,7 @@ async function provisionWorkspace(cardId: string): Promise<ProvisionResult> {
     // so the agent reads "this card only opens a PR against <base>" as project memory instead of
     // discovering it when the delivery refuses to merge. Skipped when the resolve above FAILED
     // (undefined): writing only the notice there would wipe the project brain already on disk.
-    const projectBrain = resolvedProjectBrain !== undefined ? brainTextForCard(resolvedProjectBrain, card) : undefined;
+    const projectBrain = resolvedProjectBrain !== undefined ? brainService.brainTextForCard(resolvedProjectBrain, card) : undefined;
 
     const script = buildOpenScript({
       containerName: config.runner.container,
@@ -875,8 +875,8 @@ async function provisionWorkspace(cardId: string): Promise<ProvisionResult> {
  * lock) instead of racing — and the idempotent script that runs afterwards only confirms what is
  * already there.
  */
-export async function openCard(cardId: string, by?: string): Promise<Card> {
-  const { card, accountSlug } = await provisionWorkspace(cardId);
+export async function openCard(cardId: string, by?: string, actingUser?: PublicUser | null): Promise<Card> {
+  const { card, accountSlug } = await provisionWorkspace(cardId, actingUser);
   const updated = (await applyOpenTerminal(card.id)) ?? card;
   logger.info(
     {
@@ -2088,7 +2088,7 @@ export async function applyProjectBrainEverywhere(
     for (const card of cards) {
       // Per card, not once: a LOCKED card's file keeps its notice — the sweep must not be the thing
       // that strips the lock from the session until the next open.
-      lines.push(...projectBrainWriteLines(cardWorkPaths(project, card).cwd, brainTextForCard(text, card)));
+      lines.push(...projectBrainWriteLines(cardWorkPaths(project, card).cwd, brainService.brainTextForCard(text, card)));
     }
     lines.push(OPEN_DELIM);
     try {
@@ -2274,21 +2274,7 @@ export function buildCardPurgeScript(o: CardPurgeScriptOpts): string {
   ].join("\n");
 }
 
-export function killCardProcessLines(cardIds: readonly string[]): string[] {
-  const invalidCardId = cardIds.find((cardId) => !CARD_ID_RE.test(cardId));
-  if (invalidCardId !== undefined) throw new Error(`invalid card id for a process kill: '${invalidCardId}'`);
-  if (cardIds.length === 0) return [];
-  const environPatterns = cardIds.map((cardId) => `-e ${shQuote(`VIBEHUB_CARD_ID=${cardId}`)}`).join(" ");
-  return [
-    `CARD_PIDS=$(grep -lsxzF ${environPatterns} /proc/[0-9]*/environ | cut -d/ -f3 | ` +
-      `while read -r PROCESS_ID; do [ "$PROCESS_ID" = 1 ] || [ "$PROCESS_ID" = "$$" ] || [ "$(cat "/proc/$PROCESS_ID/comm" 2>/dev/null)" = ${shQuote(TMUX_SERVER_COMM)} ] || echo "$PROCESS_ID"; done)`,
-    '[ -n "$CARD_PIDS" ] && kill -TERM $CARD_PIDS 2>/dev/null || true',
-    'if [ -n "$CARD_PIDS" ]; then sleep 1; kill -KILL $CARD_PIDS 2>/dev/null || true; fi',
-  ];
-}
-
 const PURGE_FREED_MARKER = "VIBEHUB_PURGE_FREED_KB";
-export const TMUX_SERVER_COMM = "tmux: server";
 const PURGE_MEASURE_TIMEOUT_S = 60;
 
 export function parsePurgeFreedBytes(stdout: string): number | undefined {
@@ -2356,11 +2342,11 @@ export async function purgeCardWorkspace(
 // Identity in force on a card
 // ---------------------------------------------------------------------------
 
-/** The identity this card operates with right now (actor -> project -> install). */
-async function cardIdentity(card: Card, project: Project): Promise<EffectiveIdentity> {
-  const actor = card.actorUserId ? await getUserGit(card.actorUserId) : null;
+async function cardIdentity(card: Card, project: Project, actingUser?: PublicUser | null): Promise<EffectiveIdentity> {
+  const person = await identityPersonService.readCardIdentityPerson(card, actingUser);
   return resolveIdentity({
-    actor, project, settings: await getSettings(), connections: await listGithubConnections(),
+    actor: person.git, actorRole: person.user?.role, project, settings: await getSettings(), connections: await listGithubConnections(),
+    projectConnectionWithheld: person.projectConnectionWithheld,
   });
 }
 
@@ -2410,7 +2396,7 @@ function syncCardIdentity(cardId: string, opts: { onlyIfOpened: boolean }): Prom
     const identity = await cardIdentity(card, project);
     let token: string | undefined;
     try {
-      token = await tokenFor(identity.connectionId);
+      if (!identity.ownConnectionRequired) token = await tokenFor(identity.connectionId);
     } catch {
       /* no usable connection -> the token file is removed and the card falls back to ambient gh */
     }

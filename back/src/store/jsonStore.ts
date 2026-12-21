@@ -36,7 +36,7 @@ export class JsonStore<T extends object> {
     private readonly file: string,
     private readonly seed: () => T,
     /** Migrates/normalizes a document read from disk (fills fields added by later versions). */
-    private readonly normalize: (raw: unknown) => T = (raw) => raw as T,
+    private readonly normalize: (raw: unknown) => T | Promise<T> = (raw) => raw as T,
   ) {}
 
   /** Reads the document (cached after first load). Missing file = seed, not an error. */
@@ -54,7 +54,7 @@ export class JsonStore<T extends object> {
       // which only costs one extra reload — the other order could pair new content with no reload.
       const stamp = toStamp(await stat(this.file));
       const raw = await readFile(this.file, "utf8");
-      this.cache = this.normalize(JSON.parse(raw));
+      this.cache = await this.normalize(JSON.parse(raw));
       this.stamp = stamp;
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;

@@ -6,7 +6,7 @@ import { isEntryPoint } from "./utils/entryPoint.js";
 import { buildServer } from "./server.js";
 import { startPauseReconciler, sweepCardUploads, sweepIdleCards } from "./services/board/workspace.js";
 import { reconcileStaleWorking } from "./services/board/status.js";
-import { clearStaleVoiceCalls } from "./services/board/registry.js";
+import { cardRegistry, clearStaleVoiceCalls } from "./services/board/registry.js";
 import { sweepOrphanCardData } from "./services/board/purge.js";
 import { sweepDoneCards, DONE_SWEEP_INTERVAL_MS } from "./services/board/retention.js";
 import { checkStatusHookReach } from "./runtime/runner.js";
@@ -18,6 +18,7 @@ import { startPlatformFailureWatch } from "./services/platformFailures/watch.js"
 import { startCardWaitWatch } from "./services/waits/waits.js";
 import { startRunnerReaper } from "./services/reaper/reaper.js";
 import { startTmpSweep } from "./services/reaper/tmpSweep.js";
+import { idleCleanupService } from "./services/board/idleCleanup.service.js";
 import { pruneStaleInflightOwners, startInflightOwnerHeartbeat } from "./services/sdk/inflight.js";
 import { handOffSdkOnShutdown, resumeAfterDriverCrash, resumeInterruptedTurns } from "./services/sdk/resume.js";
 import { watchAccountRefusals } from "./services/sdk/backupAccountSwitch.js";
@@ -108,6 +109,7 @@ function startDoneRetentionSweep(): NodeJS.Timeout {
 async function main(): Promise<void> {
   logUnownedRejections();
   await mkdir(config.dataDir, { recursive: true });
+  await cardRegistry.migrateLegacyCardOwners();
   const app = await buildServer();
   // The outbox backstop. Started HERE and not in buildServer(): tests build servers by the dozen
   // and none of them wants a timer poking at a runner.
@@ -147,6 +149,7 @@ async function main(): Promise<void> {
   // for the same reason as the others: tests must not inherit a timer that kills processes.
   startRunnerReaper();
   startTmpSweep();
+  idleCleanupService.startIdleCleanup();
   // A deploy that changed what a session is born with (env, flags) restarts the board's sessions,
   // staggered: idle now, working when they go idle. Fire-and-forget, after listen. See sessionSpec.ts.
   void restartSessionsIfSpecChanged();

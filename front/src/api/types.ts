@@ -439,6 +439,8 @@ export type CardColumn = "backlog" | "waiting" | "working" | "paused" | "done";
 /** What the Claude hook callback (`POST /api/runner/status`) reports. */
 export type CardStatus = "working" | "waiting";
 
+export type MessageAuthor = "user" | "agent";
+
 export interface Project {
   id: string;
   name: string;
@@ -500,6 +502,8 @@ export interface Card {
   /** Live hook status. Absent/null = no running Claude process. */
   status?: CardStatus | null;
   statusAt?: number;
+  lastMessageAt?: number;
+  lastMessageFrom?: MessageAuthor;
   accountSlug?: string;
   accountLoan?: AccountLoan;
   /** Family alias the card pins (`opus`); the CLI resolves it to the newest release. */
@@ -524,6 +528,7 @@ export interface Card {
    * Opening the card clears it (the session comes back with `claude -c`, same conversation).
    */
   hibernatedAt?: number | null;
+  idleCleanup?: "running" | "cleaned" | "dependencies_removed";
   /**
    * The shared brain, the MCP set, or this card's own model/account (`config`) changed while it was
    * mid-turn. Claude only reads any of them at start-up, so the server defers the restart instead of
@@ -639,6 +644,7 @@ export interface ProjectPull {
   updatedAt: string;
   /** The card analysing it right now, when there is one. */
   analysisCardId?: string;
+  analysisByAnotherPerson?: true;
   /** Its branch has a name vibehub refuses for a card (accents, `+`, over 80 chars): it cannot be analysed. */
   unsupportedBranch?: true;
 }

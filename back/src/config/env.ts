@@ -23,6 +23,14 @@ function port(name: string, fallback: number): number {
   return n;
 }
 
+function mcpTokenTtlDays(name: string, defaultDays: number): number {
+  const configuredDays = str(name, String(defaultDays));
+  if (!/^\d{1,4}$/.test(configuredDays)) {
+    throw new Error(`${name} must be a whole number of days from 0 to 9999 (0 = the token never expires), not '${configuredDays}'`);
+  }
+  return Number(configuredDays);
+}
+
 /** VIBEHUB_RUNNER_KIND: exactly `local` or `ssh`. Anything else (`SSH`, a typo) silently meant local. */
 function runnerKind(name: string): RunnerHostKind {
   const v = str(name, "local");
@@ -169,6 +177,7 @@ export interface VibehubConfig {
    * unset (who the client is was never declared), which also switches the per-address ceiling off.
    */
   trustProxy: string | number | false;
+  mcpTokenTtlDays: number;
   logLevel: string;
   /**
    * POC of the GPT-Live voice mode (services/voice/live.ts). OFF unless VIBEHUB_VOICE_LIVE=1, so an
@@ -202,6 +211,7 @@ export const config: VibehubConfig = {
   sessionSecret: str("VIBEHUB_SESSION_SECRET", ""),
   insecureCookies: str("VIBEHUB_INSECURE_COOKIES", "") === "1",
   trustProxy: trustProxy("VIBEHUB_TRUST_PROXY"),
+  mcpTokenTtlDays: mcpTokenTtlDays("VIBEHUB_MCP_TOKEN_TTL_DAYS", 90),
   logLevel: str("VIBEHUB_LOG_LEVEL", "info"),
   voiceLive: {
     enabled: str("VIBEHUB_VOICE_LIVE", "") === "1",

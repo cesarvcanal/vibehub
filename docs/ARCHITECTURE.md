@@ -90,7 +90,29 @@ Two deliberate exceptions:
   so a `done` card stays done while the session merely exists, and the tool calls an agent makes
   after concluding its own card mid-turn do not pull it back. A hook never takes a card out of
   `paused`: the dying session's own hooks land after the pause, so leaving it is always a person's
-  action (opening or dragging the card).
+  action (opening the card).
+
+## Who spoke last
+
+The conversation list is ordered by `lastMessageAt`, stamped on the card together with
+`lastMessageFrom` (`user` or `agent`) in `services/board/registry.ts`. The two authors are stamped
+at two different places, because a card can start working without anybody having spoken:
+
+- **`user`** is stamped by `cardRegistry.saveUserMessage`, only when the `UserPromptSubmit` hook reports
+  (`POST /api/runner/status` asked as `text/plain`, which only that hook does). It is the one event
+  Claude Code fires exactly when a prompt is submitted, in the terminal and in the native chat
+  alike; keystrokes are not a submission, and the driver's own reports cannot tell a person's
+  message from a task resuming. A prompt the board itself delivers (a queued message, another
+  card's message) fires the same hook and counts as a message received.
+- **`agent`** is stamped by `setAgentMessage`, on the first report that is not `working` on a card
+  that was working: the end of a turn, or the agent stopping to ask for permission.
+
+A `working` report by itself never changes the author or the time: a session that resumes after a
+permission request, a background task that holds the card at work, or the first keystroke that
+revives a finished card are not somebody speaking. Reports in the middle of a turn do not move the
+stamp, so `board.json` is not rewritten per tool call, and pausing or hibernating a card keeps it
+(unlike `statusAt`, which those clear). A card written before the fields existed has neither: the
+list falls back to its activity stamps and shows no author.
 
 ## Two ways to read one session
 
@@ -137,7 +159,7 @@ Switching cards in the browser is a change of which pane is VISIBLE, not a recon
 open joins a deck of live panes (`front/src/features/board/lib/deck.ts`): the pane stays mounted
 with its socket — the terminal's, or the chat's — and the scrollback (or the transcript, and the
 half-written message in the field) stays where you left it. Hopping between agents costs nothing,
-and going back to the kanban parks the whole deck off screen, still connected.
+and going back to the conversation list parks the whole deck off screen, still connected.
 
 Three consequences worth knowing:
 
@@ -175,6 +197,32 @@ the card's SDK driver.
 
 Waking up is opening the card (or any hook report): `hibernatedAt` is cleared and the attach
 recreates the session with `claude -c`, same conversation.
+
+A card that stays without a session keeps costing disk: its worktree holds the dependencies an
+agent installed, and its temp directory holds what the test runs left behind. The **idle cleanup**
+(`services/board/idleCleanup.service.ts`, hourly, one `docker exec` per pass) takes every card
+outside `done` that has no session and has shown no sign of life for 3 days (`IDLE_CLEANUP_DAYS`)
+and removes, in the runner, the `node_modules` directories of its worktree that `git check-ignore`,
+asked from the directory that holds each one, reports as ignored, plus the contents of
+`/tmp/vibehub/<cardId>`. Code, branch, uncommitted work,
+uploads and the conversation are never touched; a `node_modules` that sits in no git repository at
+all stays, since nothing says it can be reinstalled. Temp files go first, which gives the pass room
+to write the notice below when both sit on the same disk; if that notice cannot be written, the
+dependencies of that card stay and the card is retried on the next pass, so a disk with no free
+space at all gets no dependencies removed until something else frees room. A pass cleans at most 10
+cards (`IDLE_CLEANUP_MAX_CARDS`); a card with any live process born with its `VIBEHUB_CARD_ID` is
+skipped without using one of those 10 and is retried on the next pass.
+
+The card carries the outcome in `idleCleanup`. Every card of a pass is marked `running` before the
+script goes out, and ends as `dependencies_removed`, `cleaned` (only temp files left) or unmarked
+(in use, or beyond the 10). A card found still `running` by a later pass belonged to one that died
+halfway, so that pass assumes its dependencies are gone. While the mark is `dependencies_removed`
+the board says so on the card. The agent is told through the card's `CLAUDE.local.md`: the pass
+itself puts a notice at the top of that file the moment it deletes dependencies, so the notice is
+there before any session starts, and every open rewrites the file with the notice while the mark
+is `dependencies_removed` or `running`. The agent's first turn clears the mark, so the card is
+cleaned again only after another 3 idle days. A card that keeps a live process after its session
+ended is never cleaned: the pass does not kill anything.
 
 ## State
 
@@ -309,21 +357,132 @@ WORK.
 - Owner: every project and card, the Claude accounts, the vault, the MCP servers, the shared brain,
   the settings, the runner container, and the list of people. Also `/mcp` from a browser session —
   those tools reach every card on the board and can type into any of them.
-- Member: what has been shared with them, their own password, and their own commit author and
-  GitHub connection (`/api/me/git`). Nothing else is drawn in the UI, and nothing else answers on
-  the API. An external MCP client a person connects through OAuth (`auth/oauth.ts`) acts as that
-  person, with the same reach.
+- Member: the cards they created, the cards shared with them, their own password and their own
+  commit author (`/api/me/git`). Nothing else is drawn in the UI, and nothing else answers on the
+  API. An external MCP client a person connects through OAuth (`auth/oauth.ts`) acts as that person,
+  with the same reach.
+
+Every card has ONE owner, `Card.ownerUserId`: whoever created it, by any door (the board, a card
+creating another card, the external MCP, a PR analysis). The reviewer's card of a PR review belongs
+to the REVIEWER — the author of the PR cannot open, type into, share or delete it — and the fix card
+of an attached PR takes the owner of the card that attached it. A card whose `ownerUserId` is `null` has
+no owner: only the install's owner sees it (plus whoever it is shared with), and it becomes the card
+of the first install OWNER who gives it an order (`recordCardActor`, in `services/board/actor.ts`),
+even one who was already its actor — a member promoted to owner takes the card with their next
+order. A member working on it through a share never becomes its owner that way. While such a card
+has neither an owner nor an actor who still has a user, it does not push, open a PR or receive a
+token with the project's GitHub account when a member is the one opening it, or — when nobody is
+(a delivery, a background open) — while any member holds a `work` share on it: the delivery is
+refused saying that an install owner takes the card by giving it an order
+(`identityPersonService.readCardIdentityPerson`, in `services/github/identityPerson.service.ts`).
+
+Every card the code creates writes the field: the person's id, or `null` when there is no person
+behind it (an import, the fix card of a card with no owner).
+
+Cards from before the field get their owner ONCE, when the server starts
+(`cardRegistry.migrateLegacyCardOwners`, in `services/board/registry.ts`, called before the server
+listens). The rule (`cardOwnerService.resolveOwner`, in `services/board/cardOwner.service.ts`) walks
+the people the card knows, in this order — the PERSONS who sent it messages (the provenance log,
+`provenance/<cardId>.ndjson`, the oldest record of a person on a card: the board never stored who
+created one; a username only counts for an account that already existed when the message was sent),
+then its participants, then its last actor — and gives the card to the first of them who still
+exists AND is an install owner. A `member` never becomes an owner by the migration; with no install
+owner among the candidates the card is written with `ownerUserId: null`.
+
+Nobody loses the work they had. A project share used to give its cards and stops doing so here, so
+the same run writes a `work` share on the card itself for each member who worked on it through the
+PROJECT share: the member candidates of the card, and the roles of each review not yet merged or
+cancelled (author, co-author and merger on the author's card, the reviewer on the reviewer's card)
+on the cards this run is resolving. A card share that already exists is never changed, whatever its
+level, and a card that already has the field gets nothing: a share taken away later never comes
+back on a restart.
+
+The run writes `board.json` and then a mark of its own, `card-owner-migration.json`
+(`{ migratedAt }`). After the mark, a card without the field is told apart by its `createdAt`:
+
+- created AFTER the mark — written by a back of the previous version during a deploy — it is read
+  as having no owner;
+- created BEFORE the mark — the board on disk is older than the migration: a restored backup, or a
+  board overwritten by the previous version — it is a card from before the field again, and the
+  next start runs the same rule on it (owner for the install owner among its candidates, `work`
+  card share for the members who worked through the project share). The audit log records it as
+  `board.card_owner_migration_of_restored_board`, with the number of cards and shares.
+
+While a card still waits for the migration, giving it an order does not make anybody its owner: the
+migration decides, with the people the card knows at that moment.
+
+If something the migration reads cannot be read (a provenance log, the reviews), the board still
+loads, the failure goes to the audit log (`board.card_owner_migration_failed`), nothing is marked
+and the next start tries again; until then the cards without the field are seen by the install's
+owner only. A mark that cannot be parsed stops the start with an error naming the file: restore it
+from a backup, or delete it — the migration then runs once more and only resolves cards that have
+no owner field.
+
+Restoring a backup of the data directory: restore `board.json` and keep (or restore)
+`card-owner-migration.json` as it is, then restart the server — the restart is what runs the rule
+on the cards that came back without the field. Until that restart those cards are seen by the
+install's owner only. Shares created or removed after the backup was taken are whatever the backup
+holds; the migration only adds the `work` card shares described above.
+
+A round of a review is never delivered to a card its person no longer works on: the relay fails
+with the reason and the review stops in `impasse` until the card is shared and somebody retries.
+
+To see what the migration would decide on a copy of an install's data, without writing anything —
+each card with its source, its owner and its member candidates, then the card shares it would
+create for them (open reviews are not simulated):
+
+```sh
+cd back && npx tsx scripts/cardOwnerDryRun.ts <board.json> <users.json> <provenance dir>
+```
+
+What a member may do with a card:
+
+| The member | Sees it | Works in it (type, send, pause, rename, move) | Deletes it, shares it |
+|---|---|---|---|
+| created it | yes | yes | yes |
+| has a `work` share on it | yes | yes | no |
+| has a `view` share on it | yes | no | no |
+| only has a share on its project | no | no | no |
 
 A **share** is `{ kind: "card" | "project", targetId, userId, level }` living in `board.json`
-beside the cards. Two levels: `work` — their terminal types into the same tmux session yours does —
-and `view` — the output streams to them and nothing they press reaches the pty (the websocket
-attaches read-only, resizes included, because tmux sizes a window to its smallest client). Sharing a
-PROJECT is the standing version of sharing a card: every card in it, including the ones created
-afterwards. A card reached both ways takes the stronger of the two levels, and a share never
-outlives the card, the project, or the person it names.
+beside the cards. On a CARD the two levels are `work` — their terminal types into the same tmux
+session yours does — and `view` — the output streams to them and nothing they press reaches the pty
+(the websocket attaches read-only, resizes included, because tmux sizes a window to its smallest
+client). On a PROJECT, `work` is the right to work THERE — create cards in it (each one theirs),
+ask for a PR analysis — and `view` only puts the project on their board. A project share never
+shows a member the cards other people created in it: cards are handed over one at a time, by the
+install's owner or by the member who created the card. A project is on a member's board when it is
+shared with them or holds a card they reach. A share never outlives the card, the project, or the
+person it names. Taking a card share away, or lowering it from `work` to `view`, ends the websockets
+that person had open on that card (`endCardSockets`, in `auth/sessionSockets.ts`): the level is
+decided at each socket's handshake, so the next one answers for the access they have now. The
+sockets are found by the card id the route read (`trackCardSocket`, called by the card gates), not
+by the URL, so an id written with URL escapes is ended like any other.
+
+Nothing the review flows do hands a member a card they do not reach. Asking for the review of an
+attached PR whose branch another card already works on needs `work` on THAT card too
+(`branch_em_outro_card` otherwise); only that card's owner or the install's owner makes the review
+share it with the author and the merger — anybody else gets the review only when both already work
+on it, and nothing is written. Asking for the analysis of a PR somebody else is already
+analysing answers `analise_de_outra_pessoa` instead of their card; the PR list marks such a PR with
+`analysisByAnotherPerson` and no card id.
+
+Which GitHub connection a person pushes with is the owner's call: through `/api/me/git` a member
+keeps the connection the owner gave them or gives it back, and cannot pick another one — a
+connection is another person's GitHub account. A member with no connection of their own does not
+borrow one: a card whose latest order came from them — or a card they created, before any order or
+when whoever gave the latest one is no longer a user
+(`identityPersonService`, in `services/github/identityPerson.service.ts`) — gets no GitHub token in
+the runner, and its push, PR and GitHub reads fail saying so (`resolveIdentity`, in
+`services/github/identity.ts`). The install's owner still falls back to the project's connection,
+then the install's first one. A card with no token uses whatever `gh` login the RUNNER itself holds,
+if somebody logged one in there: the runner is one shared environment, and per-person runners are
+what closes that.
 
 Fastify preHandlers in `auth/session.ts` and `auth/access.ts` carry it; which route wears which is
-in [AGENTS.md §10](../AGENTS.md#10-segurança-autorização-e-escopo). Routes that act for nobody yet
+in [AGENTS.md §10](../AGENTS.md#10-segurança-autorização-e-escopo). `requireCardOwner` is the gate
+of what belongs to whoever created the card (deleting it, sharing it): the install's owner passes,
+a member needs to be the card's owner. Routes that act for nobody yet
 or carry their own credential (login, logout and setup, the OAuth metadata, `/mcp`, the runner's
 status hook) wear none and set their trust boundary themselves. `auth/access.ts` is also where the
 board listings are narrowed (`visibleProjects`/`visibleCards`), so a member's board is filtered
@@ -332,9 +491,10 @@ rather than refused.
 **What sharing does NOT reach yet: the agent inside the card.** Every card's Claude gets the vibehub
 MCP registered with the RUNNER's token (`services/mcp/mcp.ts`), and that token is install-wide — the
 maestro tools it unlocks can list, read and type into every terminal on the board, whoever is at the
-keyboard. So a member working in a card they were given can ask its agent for what their browser
-would refuse them. Scoping those tools to the card that holds them (a token per card) is the next
-piece of this work; until then, share cards with people you would trust with the board.
+keyboard. So a member working in a card — their own or one they were given — can ask its agent for what
+their browser would refuse them. Every card also runs in the same runner container, where one card
+can read another's files. Scoping those tools to the card that holds them (a token per card) is the
+next piece of this work; until then, invite as members only people you would trust with the board.
 
 `cardLevel` (`auth/access.ts`) is the one function that answers "what may this person do with this
 card"; every card gate and every listing is built on it, which is why no route asks for a role.
@@ -349,7 +509,8 @@ card"; every card gate and every listing is built on it, which is why no route a
   `work` level — a chat message, a keystroke in its terminal, a maestro relay, a delivery
   (`services/board/actor.ts`); opening or watching a card never takes the authorship. A card with no
   actor resolves from the project, then the install. So two people sharing a card each commit as
-  themselves.
+  themselves. The one exception is the TOKEN of a member: an actor with the `member` role and no
+  GitHub connection of their own gets none, instead of the project's or the install's.
 - That identity is enforced through per-card FILES read AT CALL TIME, never exported into a session
   (a process's environment is frozen at birth, so a `GH_TOKEN` exported then would push as the
   previous person after a switch). Every card process is born with `GIT_CONFIG_*` env including a

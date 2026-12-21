@@ -4,6 +4,9 @@ import { dataPath } from "../../config/env.js";
 import { logger } from "../../utils/logger.js";
 import { allocateBrowserSlot, cardBrowserSlot, isBrowserSlotPort, rememberBrowserSlot, SLOT_SPACE } from "../browser/ports.js";
 import { UUID_RE } from "./cardId.js";
+import { cardOwnerService } from "./cardOwner.service.js";
+import { findUser, listUsers } from "../../auth/users.js";
+import { PROVENANCE_DIR } from "../chat/provenance.js";
 import { backupChainOf, nextBackupAccount, type ExhaustedAccount } from "../accounts/backupChain.js";
 import { DEFAULT_ACCOUNT_SLUG } from "../accounts/profiles.js";
 import { markWaitsReady, parseCardWait, type CardWait, type WaitFailure } from "./cardWait.js";
@@ -42,6 +45,8 @@ export const BOARD_COLUMNS: readonly BoardColumn[] = ["backlog", "waiting", "wor
 
 /** Status reported by the Claude Code hooks running inside the runner. */
 export type CardStatus = "working" | "waiting";
+
+export type MessageAuthor = "user" | "agent";
 
 /**
  * DECLARED STATE — what the agent inside a card SAYS about its own work, reported through the
@@ -317,6 +322,8 @@ export interface CardPr {
   title?: string;
 }
 
+export type IdleCleanupState = "running" | "cleaned" | "dependencies_removed";
+
 export interface Card {
   id: string;
   projectId: string;
@@ -333,6 +340,8 @@ export interface Card {
   /** Last status reported by the hooks (the dot): working = green, waiting = amber, null = no dot. */
   status?: CardStatus | null;
   statusAt?: number;
+  lastMessageAt?: number;
+  lastMessageFrom?: MessageAuthor;
   /** Claude account for THIS card. Absent = inherit the project's (absent there = default account). */
   accountSlug?: string;
   accountLoan?: AccountLoan;
@@ -379,6 +388,7 @@ export interface Card {
    * alive again, whoever started it.
    */
   hibernatedAt?: number | null;
+  idleCleanup?: IdleCleanupState;
   /**
    * PENDING brain/MCP update: when the brain or the MCP servers are saved while Claude is WORKING on
    * this card, we do not restart right away (that would interrupt the task in flight) — we stamp the
@@ -407,6 +417,7 @@ export interface Card {
    * account can never be borrowed. Absent = only the current actor (cards before this field).
    */
   participantUserIds?: string[];
+  ownerUserId?: string | null;
   /** Where the pending restart came from — a label for the badge only: "brain" | "mcp" | "config". */
   restartReason?: RestartReason;
   /**
@@ -585,12 +596,6 @@ export interface Share {
   createdAt: number;
 }
 
-/** The stronger of two levels — `work` beats `view`. PURE. */
-export function strongerLevel(a: ShareLevel | null, b: ShareLevel | null): ShareLevel | null {
-  if (a === "work" || b === "work") return "work";
-  return a ?? b ?? null;
-}
-
 export type McpKind = "stdio" | "http" | "sse";
 export const MCP_KINDS: readonly McpKind[] = ["stdio", "http", "sse"] as const;
 
@@ -751,19 +756,36 @@ export interface BoardDoc {
   shares: Share[];
 }
 
+interface OwnerMigrationMark {
+  migratedAt?: number;
+}
+
+const OWNER_MIGRATION_MARK_FILE = dataPath("card-owner-migration.json");
+
+const ownerMigrationStore = new JsonStore<OwnerMigrationMark>(
+  OWNER_MIGRATION_MARK_FILE,
+  () => ({}),
+  (raw) => {
+    const migratedAt = (raw as OwnerMigrationMark | null)?.migratedAt;
+    return typeof migratedAt === "number" ? { migratedAt } : {};
+  },
+);
+
 const store = new JsonStore<BoardDoc>(
   dataPath("board.json"),
   () => ({
     config: {}, accounts: [], projects: [], cards: [], mcps: [], mcpDrops: [], browserSlotHolds: [],
     githubConnections: [], shares: [],
   }),
-  (raw) => {
+  async (raw) => {
     const doc = raw as Partial<BoardDoc> | null;
     return {
       config: doc?.config && typeof doc.config === "object" ? doc.config : {},
       accounts: Array.isArray(doc?.accounts) ? doc.accounts : [],
       projects: Array.isArray(doc?.projects) ? doc.projects : [],
-      cards: assignBrowserSlots(readCardWaits(readReviewFields(readModelPins(Array.isArray(doc?.cards) ? doc.cards : [])))),
+      cards: await cardRegistry.readCardsOfMigratedBoard(
+        assignBrowserSlots(readCardWaits(readReviewFields(readModelPins(Array.isArray(doc?.cards) ? doc.cards : [])))),
+      ),
       mcps: Array.isArray(doc?.mcps) ? doc.mcps : [],
       mcpDrops: Array.isArray(doc?.mcpDrops)
         ? (doc.mcpDrops as unknown[]).map(parseMcpDrop).filter((d): d is McpDrop => d !== null)
@@ -1775,6 +1797,7 @@ interface ServerCardInit {
   /** Makes this an ANALYSIS card that pushes to that branch (see `Card.pushBranch`). */
   pushBranch?: string;
   actorUserId?: string;
+  ownerUserId?: string | null;
 }
 
 /**
@@ -1821,6 +1844,7 @@ export async function createCard(input: CreateCardInput, fields: UpdateCardInput
       card.reviewOf = author.id;
     }
     if (server.pushBranch !== undefined) card.pushBranch = assertBranchName(server.pushBranch);
+    card.ownerUserId = server.ownerUserId ?? null;
     if (server.actorUserId !== undefined) {
       card.actorUserId = server.actorUserId;
       card.actorAt = now;
@@ -1983,6 +2007,7 @@ export async function markCardPrMerged(cardId: string, base: string, number: num
  */
 export async function createReviewerCard(input: {
   authorCard: Card;
+  reviewerUserId: string;
   reviewerAccountSlug: string | undefined;
   prBranch: string;
   title: string;
@@ -1991,7 +2016,7 @@ export async function createReviewerCard(input: {
   return createCard(
     { projectId: authorCard.projectId, title: input.title },
     { base: input.prBranch, accountSlug: input.reviewerAccountSlug, column: "waiting" },
-    { reviewOf: authorCard.id, branchFor: (slug) => `review/${slug}` },
+    { reviewOf: authorCard.id, branchFor: (slug) => `review/${slug}`, ownerUserId: input.reviewerUserId },
   );
 }
 
@@ -2008,11 +2033,12 @@ export async function createAnalysisCard(input: {
   accountSlug: string | undefined;
   prBranch: string;
   title: string;
+  ownerUserId: string;
 }): Promise<Card> {
   return createCard(
     { projectId: input.projectId, title: input.title },
     { base: input.prBranch, accountSlug: input.accountSlug, column: "waiting" },
-    { pushBranch: input.prBranch },
+    { pushBranch: input.prBranch, ownerUserId: input.ownerUserId },
   );
 }
 
@@ -2026,6 +2052,85 @@ export function openAnalysisCards(cards: Card[], prUrl: string): Card[] {
 }
 
 export const cardRegistry = {
+  async readOwnerMigrationMark(): Promise<OwnerMigrationMark> {
+    return await ownerMigrationStore.load().catch((error: Error) => {
+      throw new Error(
+        `the card owner migration mark is unreadable (${OWNER_MIGRATION_MARK_FILE}): restore it from a backup, or delete it and start again ` +
+          `(the migration then runs once more and only resolves cards that have no owner field) — ${error.message}`,
+      );
+    });
+  },
+
+  async readCardsOfMigratedBoard(cards: Card[]): Promise<Card[]> {
+    const { migratedAt } = await cardRegistry.readOwnerMigrationMark();
+    if (migratedAt === undefined) return cards;
+    return cards.map((card) => {
+      const wasCreatedAfterMigration = cardOwnerService.awaitsOwnerResolution(card) && card.createdAt >= migratedAt;
+      return wasCreatedAfterMigration ? { ...card, ownerUserId: null } : card;
+    });
+  },
+
+  async migrateLegacyCardOwners(): Promise<"migrated" | "already-migrated" | "failed"> {
+    const boardWasMigratedBefore = (await cardRegistry.readOwnerMigrationMark()).migratedAt !== undefined;
+    try {
+      const board = await store.load();
+      if (boardWasMigratedBefore && !board.cards.some((card) => cardOwnerService.awaitsOwnerResolution(card))) return "already-migrated";
+      // limitation: a top-level import closes the cycle registry → review store → review model → maestro → registry
+      const { listOpenReviews } = await import("../review/store.js");
+      const migration = await cardOwnerService.planLegacyBoardMigration(
+        board.cards, await listUsers(), board.shares, await listOpenReviews(), dataPath(PROVENANCE_DIR),
+      );
+      const ownerByCardId = new Map(migration.resolutions.map((resolution) => [resolution.cardId, resolution.ownerUserId]));
+      const migratedAt = Date.now();
+      await store.mutate((doc) => {
+        const cardsAwaitingOwner = doc.cards.filter((card) => cardOwnerService.awaitsOwnerResolution(card));
+        for (const card of cardsAwaitingOwner) card.ownerUserId = ownerByCardId.get(card.id) ?? null;
+        const missingGrants = migration.workGrants.filter((grant) =>
+          !doc.shares.some((share) => share.kind === "card" && share.targetId === grant.cardId && share.userId === grant.userId));
+        doc.shares.push(...missingGrants.map((grant): Share => (
+          { kind: "card", targetId: grant.cardId, userId: grant.userId, level: "work", createdAt: migratedAt }
+        )));
+      });
+      const migrated = { cards: migration.resolutions.length, shares: migration.workGrants.length };
+      if (boardWasMigratedBefore) {
+        logger.warn(
+          { audit: true, action: "board.card_owner_migration_of_restored_board", ...migrated },
+          "cards from before the owner field were back in board.json after the migration (a restored backup, or a previous version " +
+            "that wrote the board): they went through the owner migration again",
+        );
+        return "migrated";
+      }
+      await ownerMigrationStore.mutate((mark) => {
+        mark.migratedAt = migratedAt;
+      });
+      logger.info({ audit: true, action: "board.card_owner_migration", ...migrated }, "card owners migrated");
+      return "migrated";
+    } catch (error) {
+      logger.error(
+        { audit: true, action: "board.card_owner_migration_failed", detail: (error as Error).message },
+        "card owner migration failed: cards from before the owner field stay visible to the install owner only, and the migration runs again on the next start",
+      );
+      return "failed";
+    }
+  },
+
+  async saveUserMessage(cardId: string, at: number = Date.now()): Promise<Card | undefined> {
+    return store.mutate((doc) => {
+      const card = doc.cards.find((listedCard) => listedCard.id === cardId);
+      if (!card) return undefined;
+      card.lastMessageAt = at;
+      card.lastMessageFrom = "user";
+      return card;
+    });
+  },
+
+  setAgentMessage(card: Card, reportedStatus: CardStatus, at: number): void {
+    const turnEnded = reportedStatus !== "working" && card.status === "working";
+    if (!turnEnded) return;
+    card.lastMessageAt = at;
+    card.lastMessageFrom = "agent";
+  },
+
   isAnalysisOrReviewerCard(card: Pick<Card, "pushBranch" | "reviewOf">): boolean {
     return card.pushBranch !== undefined || card.reviewOf !== undefined;
   },
@@ -2045,6 +2150,18 @@ export const cardRegistry = {
       ...openCards.flatMap((card) => (card.branch === undefined ? [] : [card.branch])),
       ...openCards.flatMap((card) => (card.prs ?? []).map((pr) => pr.base)),
     ]);
+  },
+
+  async saveIdleCleanupStates(
+    cleanups: ReadonlyArray<{ cardId: string; state: IdleCleanupState | undefined }>,
+  ): Promise<void> {
+    await store.mutate((doc) => {
+      for (const cleanup of cleanups) {
+        const card = doc.cards.find((candidate) => candidate.id === cleanup.cardId);
+        if (!card || card.idleCleanup === "dependencies_removed") continue;
+        card.idleCleanup = cleanup.state;
+      }
+    });
   },
 };
 
@@ -2084,9 +2201,13 @@ export async function stampCardActor(
   const id = String(cardId ?? "");
   const user = String(userId ?? "");
   if (!id || !user) return null;
+  const cardBeforeOrder = (await store.load()).cards.find((candidate) => candidate.id === id);
+  const takesOwnerlessCard =
+    cardBeforeOrder !== undefined && cardOwnerService.isOwnerless(cardBeforeOrder) && (await findUser(user))?.role === "owner";
   return await store.mutate((doc) => {
     const card = doc.cards.find((c) => c.id === id);
     if (!card) return null;
+    if (cardOwnerService.isOwnerless(card) && takesOwnerlessCard) card.ownerUserId = user;
     if (card.actorUserId === user) return { changed: false, card: { ...card } };
     // The actor being REPLACED gave this card an order too (a card from before the list existed has
     // only its actor to show for it).
@@ -2370,6 +2491,7 @@ export async function applyCardStatus(cardId: string, status: CardStatus): Promi
     // CARRIES OUT the pause (stamps pausedAt, clears the dot). Killing the tmux session is the
     // caller's job (see shouldEndSessionOnStatus).
     if (card.column === "paused" && hasLiveSession(card)) {
+      cardRegistry.setAgentMessage(card, status, Date.now());
       if (status === "working") {
         card.status = status;
         card.statusAt = Date.now();
@@ -2397,12 +2519,14 @@ export async function applyCardStatus(cardId: string, status: CardStatus): Promi
     // incoherence the board must not show. A report made DURING this turn arrives while the status
     // is already `working`, so it survives the hooks that keep firing until the turn ends.
     const reactivate = reactivatesOnActivity(card, status); // read BEFORE the status is overwritten
+    cardRegistry.setAgentMessage(card, status, Date.now());
     if (status === "working" && card.status !== "working") {
       card.declaredState = undefined;
       card.declaredSummary = undefined;
       // Same for the question the last turn closed on: a new turn is the conversation moving on
       // (an answer, or the agent going on by itself). Its end decides again.
       card.pendingQuestionAt = null;
+      card.idleCleanup = undefined;
     }
     card.status = status;
     card.statusAt = Date.now();

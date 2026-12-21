@@ -30,7 +30,7 @@ import { recordAnalysisStep } from "../services/review/analysisTimeline.js";
 import { workStepTracker } from "../services/review/workStepTracker.service.js";
 import { WORK_STEP_KINDS } from "../services/review/workStep.constant.js";
 import { ok, fail } from "./toolResult.js";
-import { visibleCards } from "../auth/access.js";
+import { canWorkOnProject, visibleCards } from "../auth/access.js";
 import { cancelCardWait, createCardWait } from "../services/waits/waits.js";
 import { WAIT_INSTRUCTION_MAX } from "../services/board/cardWait.js";
 
@@ -313,11 +313,14 @@ async function personBehind(fromCardId: string): Promise<PublicUser> {
 }
 
 async function cardCreationRefusals(person: PublicUser, projects: Project[]): Promise<Map<string, string | null>> {
-  if (person.role !== "owner") {
-    const ownerOnly = `only the owner can create cards — '${person.username}' gave this card its order; ask the owner to create it`;
-    return new Map(projects.map((project) => [project.id, ownerOnly]));
-  }
-  return await repoPushRefusals(person, projects);
+  const workable = await Promise.all(projects.map((project) => canWorkOnProject(person, project.id)));
+  const workableProjects = projects.filter((_project, projectIndex) => workable[projectIndex]);
+  const notSharedProjects = projects.filter((_project, projectIndex) => !workable[projectIndex]);
+  const notSharedRefusals = notSharedProjects.map((project) => [
+    project.id,
+    `'${project.name}' is not shared with '${person.username}' to work on, and they gave this card its order; ask the owner to share the project or to create the card`,
+  ] as const);
+  return new Map([...(await repoPushRefusals(person, workableProjects)), ...notSharedRefusals]);
 }
 
 export function registerMaestroTools(server: McpServer, actor: string): void {

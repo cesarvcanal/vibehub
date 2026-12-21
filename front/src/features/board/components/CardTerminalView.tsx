@@ -8,6 +8,7 @@ import {
   Check,
   GitMerge,
   Loader2,
+  Lock,
   Menu,
   MonitorPlay,
   MoreHorizontal,
@@ -17,6 +18,7 @@ import {
   X,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { conversationRule } from "@/features/board/rules/conversation.rule";
 import { useAuth } from "@/providers/auth";
 import { useIsMobile } from "@/lib/useIsMobile";
 import { apiErrorMessage } from "@/lib/apiError";
@@ -36,7 +38,8 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { XTerminal } from "@/features/board/components/XTerminal";
 import { ChatView } from "@/features/board/components/ChatView";
 import { SdkChatView } from "@/features/board/components/SdkChatView";
-import { CardWaitNotice } from "@/features/board/components/CardWaitNotice";
+import { CardWaitNotice } from "@/features/board/components/CardWaitNotice.component";
+import { ConversationNotices } from "@/features/board/components/ConversationNotices.component";
 import { VncPanel } from "@/features/board/components/VncPanel";
 import { PreviewChip, PreviewMenu } from "@/features/board/components/PreviewMenu";
 import { TerminalComposer } from "@/features/board/components/TerminalComposer";
@@ -942,6 +945,26 @@ export function CardTerminalView({
               {t("card.mergeQueuedShort")}
             </span>
           ) : null}
+          {card && conversationRule.isRestartPending(card) ? (
+            <span title={t("card.updatingWhenFinishesHint")} className="shrink-0 whitespace-nowrap text-xs text-muted-foreground">
+              {t("card.updatingWhenFinishes")}
+            </span>
+          ) : null}
+          {card?.idleCleanup === "dependencies_removed" ? (
+            <span title={t("card.dependenciesRemovedHint")} className="min-w-0 truncate text-xs text-muted-foreground">
+              {t("card.dependenciesRemoved")}
+            </span>
+          ) : null}
+          {card?.locked ? (
+            <span
+              data-testid="card-locked-base"
+              title={t("card.lockedTo", { branch: card.base ?? "" })}
+              className={cn("inline-flex min-w-0 shrink-0 items-center gap-1 text-xs", BADGE_TEXT.warn)}
+            >
+              <Lock aria-hidden className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate font-mono">{card.base}</span>
+            </span>
+          ) : null}
           <span className="hidden min-w-0 truncate text-xs text-muted-foreground/80 md:inline md:shrink-0">
         · {project.name}
       </span>
@@ -1301,6 +1324,9 @@ export function CardTerminalView({
               mainCovered && "pointer-events-none invisible absolute inset-0",
             )}
           >
+            {card ? (
+              <ConversationNotices card={card} doneRetentionDays={features.data?.doneRetentionDays} onOpenReview={openReview} />
+            ) : null}
             {card?.waitingFor ? <CardWaitNotice card={card} wait={card.waitingFor} /> : null}
             {mode === "chat" && features.data === undefined ? (
               /* The install flag is not here yet (cold cache). WHICH chat this install uses is that

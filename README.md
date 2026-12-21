@@ -1,6 +1,6 @@
 <h1 align="center">vibehub</h1>
 
-<p align="center"><strong>A kanban board where every card is a live Claude Code terminal — running on your server, not your laptop.</strong></p>
+<p align="center"><strong>A list of conversations where every card is a live Claude Code terminal — running on your server, not your laptop.</strong></p>
 
 <p align="center">
   <a href="https://github.com/cesarvcanal/vibehub/blob/main/LICENSE"><img src="https://img.shields.io/github/license/cesarvcanal/vibehub" alt="License" /></a>
@@ -18,12 +18,14 @@ forty minutes.
 vibehub is a small web app that fixes that. Point it at a machine with Docker, open it in a browser,
 and you get:
 
-- **A board.** Projects on the left, cards in columns. Every card is a real Claude Code session in
-  its own git worktree.
-- **Columns that move themselves.** Claude Code hooks report back on every prompt, stop, and
-  permission request, so a card sits in **Working** while the agent runs and slides to **Waiting**
-  the moment it needs you. `Backlog` and `Paused` never move on their own; a card in `Done` goes
-  back to **Working** only when a new turn starts in it.
+- **A list of conversations.** A project picker at the top of the sidebar, and under it every
+  card of that project, ordered by who spoke last. Every card is a real Claude Code session in its
+  own git worktree, and it opens beside the list.
+- **Three colours that keep themselves up to date.** Claude Code hooks report back on every prompt,
+  stop, and permission request, so a conversation is blue (**Working**) while the agent runs and
+  turns amber (**Waiting for you**) the moment it needs you. Everything that is stopped (finished,
+  paused, hibernated, not started) is grey, and the state is always written beside the colour. A
+  finished card goes back to **Working** only when a new turn starts in it.
 - **A native chat per card.** A card opens on its **Chat** tab, which by default is the native
   chat: the agent runs through the Claude Agent SDK (a driver process inside the runner) and its
   tools, questions and permission requests arrive as structured messages. The owner can switch it
@@ -32,12 +34,11 @@ and you get:
 - **A terminal that is actually a terminal.** The **Terminal** tab is xterm over a websocket into
   tmux: colours, copy on select, paste, image paste, links. Close the tab, open it on another
   machine, the session is still there.
-- **The conversations you were just in, one click away.** On the all-projects view, the top of the
-  sidebar lists every card you have opened that is not in `Done`, across every project, newest
-  first: ten at a time, with "show more" for the next ten. Opening a project, or a card in it,
-  swaps that list for the project switcher.
+- **Every project at once, when you want it.** Pick "All projects" in the picker and the list shows
+  the conversations of every project you can reach, newest first, with a search box and a switch
+  that hides the finished ones.
 - **Terminals that go cold on their own.** A card nobody has touched for a few hours (three, by
-  default) has its session closed and turns grey where it stands — same column, same place, same
+  default) has its session closed and turns grey where it stands — same place in the list, same
   conversation when you open it again. What you are working on now stops looking like what you
   walked away from yesterday.
 - **The people you work with.** Create an account for a teammate and hand them one card — or a
@@ -131,6 +132,7 @@ Everything is an environment variable with a working default. The ones that matt
 | `VIBEHUB_SECRET_KEY` | generated | Vault master key. Lose it and the stored tokens are gone. |
 | `VIBEHUB_INSECURE_COOKIES` | `0` | Set to `1` when serving over plain http. |
 | `VIBEHUB_TRUST_PROXY` | unset | Who the sign-in client is. Behind a gateway, name it (its address/CIDR, `loopback`, `uniquelocal`, or a hop count) so `X-Forwarded-For` is honoured — otherwise every request shares the gateway's address and ten wrong passwords from anyone lock that account out for 15 minutes in every browser that has not signed in as it before (a browser that has keeps its own count). `docker-compose.yml` passes it through from `.env`. `0` = no gateway (the peer is the client). Any other value requires the gateway to be the only way in — publish the port as `127.0.0.1:3010:3010` — or a client reaching it directly forges `X-Forwarded-For` past the throttle (warned at boot). Set either way, it also enables the per-address ceiling on failed sign-ins (30/min across usernames); unset, that ceiling stays off, because behind an undeclared gateway it would let anyone switch sign-in off for everybody. |
+| `VIBEHUB_MCP_TOKEN_TTL_DAYS` | `90` | How many days a token of the external MCP (ChatGPT, Claude.ai, a headless agent) lives before the client must sign in again. `0` = the token never expires, for a client that cannot open a browser to renew it; it then ends only with the account or a password change. Whole days, `0` to `9999`; anything else stops the boot. Applies to tokens issued after the change. `docker-compose.yml` passes it through from `.env`. |
 
 ## Development
 

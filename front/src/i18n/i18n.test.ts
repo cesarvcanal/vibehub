@@ -84,25 +84,23 @@ describe("interpolation", () => {
   });
 
   it("interpolates through t", () => {
-    expect(t("card.projectChip", { name: "vibehub" })).toBe("Project: vibehub");
+    expect(t("sidebar.shareProject", { name: "vibehub" })).toBe("Share project vibehub");
     setLanguage("pt-BR");
-    expect(t("card.projectChip", { name: "vibehub" })).toBe("Projeto: vibehub");
+    expect(t("sidebar.shareProject", { name: "vibehub" })).toBe("Compartilhar projeto vibehub");
   });
 });
 
 describe("plurals", () => {
   it("picks the .one form for exactly one and .other for everything else", () => {
-    expect(t("board.cards", { n: 1 })).toBe("1 card");
-    expect(t("board.cards", { n: 0 })).toBe("0 cards");
-    expect(t("board.cards", { n: 7 })).toBe("7 cards");
-    expect(t("board.projects", { n: 1 })).toBe("1 project");
-    expect(t("board.projects", { n: 3 })).toBe("3 projects");
+    expect(t("card.purgeDays", { n: 1 })).toBe("1 day");
+    expect(t("card.purgeDays", { n: 0 })).toBe("0 days");
+    expect(t("card.purgeDays", { n: 7 })).toBe("7 days");
   });
 
   it("agrees in Portuguese too", () => {
     setLanguage("pt-BR");
-    expect(t("board.projects", { n: 1 })).toBe("1 projeto");
-    expect(t("board.projects", { n: 4 })).toBe("4 projetos");
+    expect(t("card.purgeDays", { n: 1 })).toBe("1 dia");
+    expect(t("card.purgeDays", { n: 4 })).toBe("4 dias");
     expect(t("applyOutcome.now", { n: 1 })).toBe("aplicado a 1 terminal");
     expect(t("applyOutcome.now", { n: 2 })).toBe("aplicado a 2 terminais");
   });

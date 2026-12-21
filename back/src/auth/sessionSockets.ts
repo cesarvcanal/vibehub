@@ -22,6 +22,8 @@ import { sessionTokenFromCookieHeader, verifySessionUser } from "./session.js";
 /** userId → (raw socket → the session token it was opened with). */
 const openSockets = new Map<string, Map<Duplex, string>>();
 
+const cardSocketsByUser = new Map<string, Map<Duplex, string>>();
+
 function claimedUserId(token: string): string {
   return token.split(".")[0] ?? "";
 }
@@ -63,4 +65,20 @@ export async function endRevokedSessionSockets(userId: string): Promise<void> {
   await Promise.all([...sockets].map(async ([socket, token]) => {
     if (!(await verifySessionUser(token))) socket.destroy();
   }));
+}
+
+export function trackCardSocket(userId: string, cardId: string, socket: Duplex): void {
+  if (socket.destroyed) return;
+  const cardIdBySocket = cardSocketsByUser.get(userId) ?? new Map<Duplex, string>();
+  cardSocketsByUser.set(userId, cardIdBySocket);
+  cardIdBySocket.set(socket, cardId);
+  socket.once("close", () => {
+    cardIdBySocket.delete(socket);
+    if (cardIdBySocket.size === 0 && cardSocketsByUser.get(userId) === cardIdBySocket) cardSocketsByUser.delete(userId);
+  });
+}
+
+export function endCardSockets(userId: string, cardId: string): void {
+  const socketsOnCard = [...(cardSocketsByUser.get(userId) ?? [])].filter(([, socketCardId]) => socketCardId === cardId);
+  for (const [socket] of socketsOnCard) socket.destroy();
 }
