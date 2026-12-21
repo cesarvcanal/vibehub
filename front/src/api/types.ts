@@ -464,6 +464,7 @@ export interface ProjectDefinitionRequest extends Omit<DefinitionRequest, "cardI
   cardId?: string;
   cardReachable: boolean;
   deliveryFailed?: true;
+  fromCentral?: true;
 }
 
 export interface ProjectDefinitionRequests {

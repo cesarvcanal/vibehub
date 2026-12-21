@@ -424,6 +424,7 @@ export const en: Record<string, string> = {
   "definitionRequest.panel.empty": "No request is waiting on you. When someone working on this project needs a decision of yours, it shows up here.",
   "definitionRequest.panel.readOnly": "Only who decides in this project answers. You read these as the owner of the installation.",
   "definitionRequest.panel.origin": "{name} asked, from",
+  "definitionRequest.panel.originCentral": "{name} asked, from their project central",
   "definitionRequest.panel.originUnreachable": "From a conversation of this project you do not have access to",
   "definitionRequest.panel.validation": "Decision already taken in the conversation, for you to validate",
   "definitionRequest.panel.answered": "Answered ({n})",

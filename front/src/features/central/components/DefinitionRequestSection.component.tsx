@@ -107,19 +107,7 @@ function AwaitingRequest({
         </p>
       ) : null}
       <p className="break-words text-[11px] leading-snug text-muted-foreground">
-        {request.cardReachable && request.cardId !== undefined ? (
-          <>
-            <span>{t("definitionRequest.panel.origin", { name: requesterName })}</span>{" "}
-            <Link
-              to={cardHref(projectId, request.cardId)}
-              className="font-medium text-foreground underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              {request.cardTitle}
-            </Link>
-          </>
-        ) : (
-          t("definitionRequest.panel.originUnreachable")
-        )}
+        <RequestOrigin request={request} projectId={projectId} requesterName={requesterName} />
       </p>
       {request.kind === "validation" ? (
         <p className="break-words text-[11px] font-medium leading-snug text-amber-500">{t("definitionRequest.panel.validation")}</p>
@@ -133,6 +121,25 @@ function AwaitingRequest({
         </p>
       ) : null}
     </article>
+  );
+}
+
+function RequestOrigin({
+  request, projectId, requesterName,
+}: { request: ProjectDefinitionRequest; projectId: string; requesterName: string }) {
+  const t = useT();
+  if (request.fromCentral) return <>{t("definitionRequest.panel.originCentral", { name: requesterName })}</>;
+  if (!request.cardReachable || request.cardId === undefined) return <>{t("definitionRequest.panel.originUnreachable")}</>;
+  return (
+    <>
+      <span>{t("definitionRequest.panel.origin", { name: requesterName })}</span>{" "}
+      <Link
+        to={cardHref(projectId, request.cardId)}
+        className="font-medium text-foreground underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        {request.cardTitle}
+      </Link>
+    </>
   );
 }
 

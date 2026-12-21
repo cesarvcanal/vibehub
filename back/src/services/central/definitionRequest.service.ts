@@ -144,7 +144,9 @@ export const definitionRequestService = {
     const peopleById = new Map((await listUsers()).map((person) => [person.id, definitionRequestService.toPersonName(person)]));
     const requestingCardIds = [...new Set(requests.map((request) => request.cardId))];
     const requestingCards = await Promise.all(requestingCardIds.map((cardId) => getCard(cardId)));
-    const cardTitleById = new Map(requestingCards.flatMap((card) => (card ? [[card.id, card.title] as const] : [])));
+    const liveCards = requestingCards.filter((card) => card !== undefined);
+    const cardTitleById = new Map(liveCards.map((card) => [card.id, card.title] as const));
+    const centralIds = new Set(liveCards.filter(cardRegistry.isCentralCard).map((card) => card.id));
     return requests.map((request) => {
       const requestedBy = request.sentByUserId === undefined ? undefined : peopleById.get(request.sentByUserId);
       const answeredBy = request.answeredByUserId === undefined ? undefined : peopleById.get(request.answeredByUserId);
@@ -154,6 +156,7 @@ export const definitionRequestService = {
         ...(requestedBy ? { requestedBy } : {}),
         ...(answeredBy ? { answeredBy } : {}),
         ...(cardTitle === undefined ? {} : { cardTitle }),
+        ...(centralIds.has(request.cardId) ? { fromCentral: true as const } : {}),
       };
     });
   },
@@ -245,8 +248,11 @@ export const definitionRequestService = {
   toDeciderView(
     { deliveryError, cardId, cardTitle, sentByUserId, requestedBy, ...request }: DefinitionRequestView, cardReachable: boolean,
   ): DeciderRequestView {
-    const origin = cardReachable ? { cardId, cardTitle, sentByUserId, requestedBy } : {};
-    return { ...request, cardReachable, ...origin, ...(deliveryError === undefined ? {} : { deliveryFailed: true }) };
+    const deliveryState = deliveryError === undefined ? {} : { deliveryFailed: true as const };
+    const requester = { sentByUserId, requestedBy };
+    if (request.fromCentral) return { ...request, cardReachable: false, ...requester, ...deliveryState };
+    const origin = cardReachable ? { cardId, cardTitle, ...requester } : {};
+    return { ...request, cardReachable, ...origin, ...deliveryState };
   },
 
   async countAwaitingAnswerOf(projectId: string, personId: string): Promise<number> {

@@ -31,6 +31,17 @@ describe("o pedido de definição feito pela central do projeto", () => {
     ]);
   });
 
+  it("quem decide vê quem perguntou e que a pergunta veio da central dessa pessoa, sem link para a conversa dela", async () => {
+    const world = await createDefinitionWorld();
+    const sent = await world.sendRequest({ card: world.centralId });
+
+    const { requests } = await world.requestsOfProject(world.blake.cookie);
+
+    expect(requests).toEqual([expect.objectContaining({ id: sent.id, fromCentral: true, requestedBy: { id: world.alex.id, username: "alex" } })]);
+    expect(requests[0]).not.toHaveProperty("cardId");
+    expect(requests[0]).not.toHaveProperty("cardTitle");
+  });
+
   it("no card de trabalho a resposta já entregue sai da lista do card, como antes", async () => {
     const world = await createDefinitionWorld();
     await world.startWorkChat();

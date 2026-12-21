@@ -425,6 +425,7 @@ export const ptBR: Record<string, string> = {
   "definitionRequest.panel.empty": "Nenhum pedido espera por você. Quando alguém que trabalha neste projeto precisar de uma decisão sua, ela aparece aqui.",
   "definitionRequest.panel.readOnly": "Só quem decide neste projeto responde. Você lê estes pedidos como dono da instalação.",
   "definitionRequest.panel.origin": "{name} pediu, na conversa",
+  "definitionRequest.panel.originCentral": "{name} pediu, pela central do projeto",
   "definitionRequest.panel.originUnreachable": "De uma conversa deste projeto que você não alcança",
   "definitionRequest.panel.validation": "Decisão já tomada na conversa, para você validar",
   "definitionRequest.panel.answered": "Respondidos ({n})",
