@@ -32,6 +32,8 @@ function serveInstall(features: { sdkChat: boolean } | Error = { sdkChat: true }
     if (url === "/setup/state") return Promise.resolve(setupState());
     if (url === "/auth/me") return Promise.resolve({ user: { id: "u1", username: "sam", role: "member" } });
     if (url === "/features") return features instanceof Error ? Promise.reject(features) : Promise.resolve(features);
+    if (url === "/cards/central-1/central/panel") return Promise.resolve({ pendencies: [], tasks: [] });
+    if (url === "/projects/p1/cards") return Promise.resolve({ cards: [] });
     return Promise.reject(new Error(`unexpected GET ${url}`));
   });
 }
