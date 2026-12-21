@@ -8,7 +8,7 @@ import { definitionRequestRule } from "@/features/central/rules/definitionReques
 import { useCardDefinitionRequests, type CardDefinitionRequestsState } from "@/features/central/hooks/useCardDefinitionRequests.hook";
 import { useT } from "@/i18n";
 
-type ReadyRequests = Extract<CardDefinitionRequestsState, { status: "ready" }>;
+export type ReadyRequests = Extract<CardDefinitionRequestsState, { status: "ready" }>;
 
 const BLOCK_CLASS = "space-y-2 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3";
 const ACTION_BUTTON_CLASS = "min-h-11 lg:min-h-9";
@@ -40,18 +40,25 @@ export function CardDefinitionRequests({ cardId }: { cardId: string }) {
         <DraftRequest key={request.id} request={request} requests={requests} />
       ))}
       {awaitingAnswer.map((request) => (
-        <div key={request.id} role="group" aria-label={request.question} className="space-y-1 rounded-lg border border-border/80 bg-card/60 px-3 py-2">
-          <p className="break-words text-[11px] font-medium leading-snug text-muted-foreground">
-            {t("definitionRequest.card.awaiting", { kind: t(`definitionRequest.kind.${request.kind}`) })}
-          </p>
-          <p className="break-words text-[13px] leading-snug text-foreground">{request.question}</p>
-        </div>
+        <AwaitingAnswerRequest key={request.id} request={request} />
       ))}
     </div>
   );
 }
 
-function DraftRequest({ request, requests }: { request: DefinitionRequest; requests: ReadyRequests }) {
+export function AwaitingAnswerRequest({ request }: { request: DefinitionRequest }) {
+  const t = useT();
+  return (
+    <div role="group" aria-label={request.question} className="space-y-1 rounded-lg border border-border/80 bg-card/60 px-3 py-2">
+      <p className="break-words text-[11px] font-medium leading-snug text-muted-foreground">
+        {t("definitionRequest.card.awaiting", { kind: t(`definitionRequest.kind.${request.kind}`) })}
+      </p>
+      <p className="break-words text-[13px] leading-snug text-foreground">{request.question}</p>
+    </div>
+  );
+}
+
+export function DraftRequest({ request, requests }: { request: DefinitionRequest; requests: ReadyRequests }) {
   const t = useT();
   const busy = requests.runningAction !== null;
   const sending = requests.runningAction?.requestId === request.id && requests.runningAction.kind === "send";
@@ -85,7 +92,7 @@ function DraftRequest({ request, requests }: { request: DefinitionRequest; reque
   );
 }
 
-function AnsweredRequest({ request, requests }: { request: DefinitionRequest; requests: ReadyRequests }) {
+export function AnsweredRequest({ request, requests }: { request: DefinitionRequest; requests: ReadyRequests }) {
   const t = useT();
   const delivering = requests.runningAction?.requestId === request.id;
 

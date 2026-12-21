@@ -419,6 +419,8 @@ export const ptBR: Record<string, string> = {
   "definitionRequest.card.delivering": "A resposta está entrando nesta conversa…",
   "definitionRequest.card.loadError": "Não foi possível carregar os pedidos de definição desta conversa.",
   "definitionRequest.card.draftMark": "Pedido de definição esperando você enviar",
+  "definitionRequest.central.title": "Suas perguntas a quem decide",
+  "definitionRequest.central.answered": "Respondida",
   "definitionRequest.panel.title": "Pedidos de definição",
   "definitionRequest.panel.empty": "Nenhum pedido espera por você. Quando alguém que trabalha neste projeto precisar de uma decisão sua, ela aparece aqui.",
   "definitionRequest.panel.readOnly": "Só quem decide neste projeto responde. Você lê estes pedidos como dono da instalação.",

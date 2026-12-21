@@ -418,6 +418,8 @@ export const en: Record<string, string> = {
   "definitionRequest.card.delivering": "The answer is entering this conversation…",
   "definitionRequest.card.loadError": "The definition requests of this conversation could not be loaded.",
   "definitionRequest.card.draftMark": "Definition request waiting for you to send",
+  "definitionRequest.central.title": "Your questions to who decides",
+  "definitionRequest.central.answered": "Answered",
   "definitionRequest.panel.title": "Definition requests",
   "definitionRequest.panel.empty": "No request is waiting on you. When someone working on this project needs a decision of yours, it shows up here.",
   "definitionRequest.panel.readOnly": "Only who decides in this project answers. You read these as the owner of the installation.",

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { CentralPanel, CentralPendency, CentralTask, CentralTaskState, ProjectDefinitionRequests } from "@/api/types";
+import type { CentralPanel, CentralPendency, CentralTask, CentralTaskState, DefinitionRequest, ProjectDefinitionRequests } from "@/api/types";
 import type { BoardCard, BoardProject } from "@/features/board/api";
 import { CentralView } from "@/features/central/components/CentralView.component";
 import { THREE_COLUMNS_QUERY } from "@/features/central/constants/centralQuery.constant";
@@ -17,11 +17,18 @@ vi.mock("@/lib/api", () => ({
   del: vi.fn(),
 }));
 
-const chatCallbacks: { onCentralPanelChanged?: () => void; onStatus?: (connection: string) => void } = {};
+interface ChatCallbacks {
+  onCentralPanelChanged?: () => void;
+  onDefinitionRequestsChanged?: () => void;
+  onStatus?: (connection: string) => void;
+}
+
+const chatCallbacks: ChatCallbacks = {};
 
 vi.mock("@/features/board/components/SdkChatView", () => ({
-  SdkChatView: (props: { cardId: string; onCentralPanelChanged?: () => void; onStatus?: (connection: string) => void }) => {
+  SdkChatView: (props: ChatCallbacks & { cardId: string }) => {
     chatCallbacks.onCentralPanelChanged = props.onCentralPanelChanged;
+    chatCallbacks.onDefinitionRequestsChanged = props.onDefinitionRequestsChanged;
     chatCallbacks.onStatus = props.onStatus;
     return <div role="log" data-card={props.cardId} />;
   },
@@ -49,7 +56,9 @@ const PUBLISH_PENDENCY = pendency("publish", { question: "Publish with the cavea
 
 const NO_DEFINITION_REQUESTS: ProjectDefinitionRequests = { canAnswer: false, requests: [] };
 
-function servePanel(panel: CentralPanel | Error, definitionRequests: ProjectDefinitionRequests = NO_DEFINITION_REQUESTS): void {
+function servePanel(
+  panel: CentralPanel | Error, definitionRequests: ProjectDefinitionRequests = NO_DEFINITION_REQUESTS, ownRequests: DefinitionRequest[] = [],
+): void {
   vi.mocked(get).mockImplementation((url: string) => {
     if (url === "/setup/state") return Promise.resolve(setupState());
     if (url === "/auth/me") return Promise.resolve({ user: { id: "u1", username: "sam", role: "member" } });
@@ -57,6 +66,7 @@ function servePanel(panel: CentralPanel | Error, definitionRequests: ProjectDefi
     if (url === "/projects/p1/cards") return Promise.resolve({ cards: [WORK_CARD] });
     if (url === "/cards/central-1/central/panel") return panel instanceof Error ? Promise.reject(panel) : Promise.resolve(panel);
     if (url === "/projects/p1/definition-requests") return Promise.resolve(definitionRequests);
+    if (url === "/cards/central-1/definition-requests") return Promise.resolve({ requests: ownRequests });
     return Promise.reject(new Error(`unexpected GET ${url}`));
   });
 }
@@ -133,6 +143,25 @@ describe("CentralView com a central aberta, em tela larga", () => {
     await waitFor(() =>
       expect(vi.mocked(get).mock.calls.filter(([url]) => url === "/projects/p1/definition-requests").length).toBe(readsBefore + 1),
     );
+  });
+
+  it("a resposta de quem decide à pergunta da própria central aparece no painel como respondida, e o aviso da conversa a relê", async () => {
+    servePanel({ pendencies: [], tasks: [] }, NO_DEFINITION_REQUESTS, [{
+      id: "r2", projectId: "p1", cardId: "central-1", kind: "definition", question: "Keep a price history table?", blocks: "Price history",
+      blocksWorkNow: false, state: "answered", createdAt: 1, sentAt: 2, answer: "Current history plus a mandatory reason",
+      answeredBy: { id: "u3", username: "cesar" }, answeredAt: 3, deliveredAt: 4,
+    }]);
+    renderWorkspace();
+
+    const panel = await screen.findByRole("complementary", { name: "Decisions and tasks" });
+    const answered = await within(panel).findByRole("group", { name: "Keep a price history table?" });
+    expect(within(answered).getByText("Answered")).toBeTruthy();
+    expect(within(answered).getByText("cesar answered: Current history plus a mandatory reason")).toBeTruthy();
+
+    const readsOfOwn = (): number => vi.mocked(get).mock.calls.filter(([url]) => url === "/cards/central-1/definition-requests").length;
+    const readsBefore = readsOfOwn();
+    act(() => chatCallbacks.onDefinitionRequestsChanged?.());
+    await waitFor(() => expect(readsOfOwn()).toBe(readsBefore + 1));
   });
 
   it("clicar na pendência recolhida expande as opções dela", async () => {
