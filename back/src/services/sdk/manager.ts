@@ -414,6 +414,11 @@ export const sdkManager = {
     broadcast(session, { type: "login_restored" });
     return true;
   },
+
+  notifyCardSockets(cardId: string, frame: object): void {
+    const session = liveDriverSession(cardId);
+    if (session) broadcast(session, frame);
+  },
 };
 
 /** The card's LIVE driver, or null — never spawns one. */
