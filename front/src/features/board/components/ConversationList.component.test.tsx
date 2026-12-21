@@ -712,6 +712,19 @@ describe("ConversationList — as pastas de hibernadas e de concluídas", () => 
     expect(screen.queryByRole("link", { name: "entregue ontem" })).not.toBeInTheDocument();
   });
 
+  it("o botão da pasta aponta a lista que ele abre, e a lista aberta leva o nome da pasta", async () => {
+    const user = userEvent.setup();
+    renderProjectSidebarWithMockedApi(createConversations(Date.now()));
+    await screen.findByRole("link", { name: "rodando os testes" });
+    const controlledId = findFolderButton("Finished").getAttribute("aria-controls");
+    expect(controlledId).toBeTruthy();
+    expect(document.getElementById(controlledId ?? "")).not.toBeVisible();
+    await user.click(findFolderButton("Finished"));
+    const folderList = screen.getByRole("list", { name: "Finished" });
+    expect(folderList).toHaveAttribute("id", controlledId);
+    expect(within(folderList).getByRole("link", { name: "entregue ontem" })).toBeInTheDocument();
+  });
+
   it("a pasta aberta num projeto não aparece aberta no outro projeto", async () => {
     const now = Date.now();
     const user = userEvent.setup();
