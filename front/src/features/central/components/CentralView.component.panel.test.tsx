@@ -183,6 +183,43 @@ describe("CentralView com a central aberta, em tela larga", () => {
     expect(within(options).getAllByRole("button").map((button) => button.textContent)).toEqual(["Publish", "Hold"]);
   });
 
+  it("a instrução escrita vai junto com a opção clicada, em campo próprio", async () => {
+    servePanel({ pendencies: [PUBLISH_PENDENCY], tasks: [] });
+    serveAnswer(() => new Promise(() => undefined));
+    renderWorkspace();
+
+    await userEvent.type(await screen.findByRole("textbox", { name: "Instruction or another answer (optional)" }), "Only after lunch");
+    await userEvent.click(screen.getByRole("button", { name: "Hold" }));
+
+    expect(answerCalls()).toEqual([["/cards/central-1/central/pendencies/publish/answer", { answer: "Hold", instruction: "Only after lunch" }]]);
+  });
+
+  it("com texto escrito a pessoa pode responder só com ele, sem escolher opção", async () => {
+    servePanel({ pendencies: [PUBLISH_PENDENCY], tasks: [] });
+    serveAnswer(() => new Promise(() => undefined));
+    renderWorkspace();
+
+    await userEvent.type(await screen.findByRole("textbox", { name: "Instruction or another answer (optional)" }), "Publish half today");
+    await userEvent.click(screen.getByRole("button", { name: "Answer with this text only" }));
+
+    expect(answerCalls()).toEqual([["/cards/central-1/central/pendencies/publish/answer", { instruction: "Publish half today" }]]);
+    expect(screen.getByRole("button", { name: "Answer with this text only" })).toHaveProperty("disabled", true);
+    expect(screen.getByRole("button", { name: "Hold" })).toHaveProperty("disabled", true);
+  });
+
+  it.each([["vazio", ""], ["só com espaços", "   "]])("com o campo de instrução %s o clique na opção envia só a opção, e não há botão de responder só com texto", async (_case, typed) => {
+    servePanel({ pendencies: [PUBLISH_PENDENCY], tasks: [] });
+    serveAnswer(() => new Promise(() => undefined));
+    renderWorkspace();
+
+    const instruction = await screen.findByRole("textbox", { name: "Instruction or another answer (optional)" });
+    if (typed) await userEvent.type(instruction, typed);
+    expect(screen.queryByRole("button", { name: "Answer with this text only" })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Publish" }));
+
+    expect(answerCalls()).toEqual([["/cards/central-1/central/pendencies/publish/answer", { answer: "Publish" }]]);
+  });
+
   it("pergunta aberta tem campo de texto, e só envia quando há texto", async () => {
     servePanel({ pendencies: [pendency("open-question", { question: "What goes in the report?" })], tasks: [] });
     renderWorkspace();
