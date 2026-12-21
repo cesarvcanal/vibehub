@@ -39,6 +39,8 @@ import {
   type BoardCard,
   type BoardProject,
 } from "@/features/board/api";
+import { CentralView } from "@/features/central/components/CentralView.component";
+import { centralLocationRule } from "@/features/central/rules/centralLocation.rule";
 import type { NewCard } from "@/api/types";
 import { t as translate, useT } from "@/i18n";
 import { PlatformFailuresButton } from "@/features/platformFailures/components/PlatformFailuresButton";
@@ -71,6 +73,9 @@ export function BoardPage() {
     },
     [setSearchParams],
   );
+
+  const centralOpen = selected !== null && centralLocationRule.isCentralRequested(searchParams);
+  const openCentral = (nextProjectId: string) => setSearchParams(centralLocationRule.toSearchParams(nextProjectId));
 
   const openCard = (nextProjectId: string, nextCardId: string) =>
     go(nextProjectId, projectId === nextProjectId && cardId === nextCardId ? null : nextCardId);
@@ -108,7 +113,7 @@ export function BoardPage() {
   // The drawer, on screens where the sidebar is not part of the page.
   const [menuOpen, setMenuOpen] = React.useState(false);
   // Any navigation closes it: on a phone the drawer covers the thing it just navigated to.
-  const location = `${projectId ?? ""}:${cardId ?? ""}`;
+  const location = `${projectId ?? ""}:${cardId ?? ""}:${centralOpen ? "central" : ""}`;
   React.useEffect(() => setMenuOpen(false), [location]);
 
   // The install's Claude accounts feed the new-card dialog, which only the owner can open — and
@@ -230,10 +235,12 @@ export function BoardPage() {
       projects={projects}
       selectedProjectId={selected?.id ?? null}
       selectedCardId={selected ? cardId : null}
+      centralOpen={centralOpen}
       mobileOpen={menuOpen}
       onCloseMobile={() => setMenuOpen(false)}
       onSelectProject={(selectedId) => go(selectedId)}
       onOpenCard={openCard}
+      onOpenCentral={openCentral}
       onOpenReview={openReview}
       onReorder={(id, position) => reorderMutation.mutate({ id, position })}
       onNewProject={() => setNewProjectOpen(true)}
@@ -374,10 +381,13 @@ export function BoardPage() {
     </section>
   );
 
-  const showInlineMenu = isMobile && !cardOpen && projects.length > 0;
+  const fillsViewport = cardOpen || centralOpen;
+  const showInlineMenu = isMobile && !fillsViewport && projects.length > 0;
+  const centralMiddle = centralOpen && selected ? <CentralView project={selected} onOpenMenu={() => setMenuOpen(true)} /> : null;
+  const middle = showInlineMenu ? sidebar(true) : centralMiddle ?? boardMiddle;
 
   return (
-    <div className={cardOpen ? "h-full" : "space-y-5"}>
+    <div className={fillsViewport ? "h-full" : "space-y-5"}>
       {/* THE frame. Same element, same children, in both states — see the note at the top: the deck
           below only stays connected because it never changes its place in this tree. With a card
           open the row is exactly one viewport tall; on the board it is as tall as its content. */}
@@ -388,16 +398,16 @@ export function BoardPage() {
           // `overflow-hidden`: the card view is a fixed screen. Anything a pane spills (panes are
           // absolutely positioned, so they never clip on their own) would otherwise grow the shell's
           // scroll area and let the whole card view be scrolled up into empty background.
-          cardOpen ? "min-h-[420px] overflow-hidden lg:items-stretch" : "lg:items-start",
+          fillsViewport ? "min-h-[420px] overflow-hidden lg:items-stretch" : "lg:items-start",
         )}
-        style={cardOpen ? { height: cardViewHeight(undefined, isMobile) } : undefined}
+        style={fillsViewport ? { height: cardViewHeight(undefined, isMobile) } : undefined}
       >
         {/* No projects at all: there is nothing to list, and the invitation below is the whole page.
             When the phone menu IS the page, the sidebar moves into the middle slot instead — one
             instance, never both, so the poll stays single. */}
         {projects.length > 0 && !showInlineMenu ? sidebar() : null}
         {cardOpen ? null : (
-          <div className="min-w-0 flex-1">{showInlineMenu ? sidebar(true) : boardMiddle}</div>
+          <div className={cn("min-w-0 flex-1", centralOpen && "min-h-0")}>{middle}</div>
         )}
         <TerminalDeck
           entries={deck}

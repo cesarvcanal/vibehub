@@ -373,6 +373,10 @@ export interface Transcription {
  * owner-only). `sdkChat` true = the Chat tab of EVERY card is the native (SDK) chat; false = the
  * classic transcript chat. It replaced the per-card `sdkChat` opt-in (2026-08-31).
  */
+export interface CentralResponse {
+  card: Card;
+}
+
 export interface InstallFeatures {
   sdkChat: boolean;
   /**
@@ -492,6 +496,7 @@ export interface Card {
    * Set by the owner when the card is created (or from the card's options later). Absent = free.
    */
   locked?: boolean;
+  central?: true;
   /** tmux session name inside the runner. Derived by the server — never user input. */
   tmuxSession: string;
   /** Worktree directory slug inside the runner. Derived by the server. */
