@@ -195,7 +195,8 @@ describe("conversationRule.readMarker", () => {
     ["com a verificação do merge rodando", { review: createReview({ mergeGateState: "running" }) }],
     ["com a verificação reprovada que a IA do autor está corrigindo", { review: createReview({ mergeGateState: "fixing" }) }],
     ["com o conflito do merge que a IA do autor está resolvendo", { review: createReview({ mergeGateState: "conflict" }) }],
-    ["com um dos vários PRs em revisão", { review: createReview(), reviews: [createReview(), createReview({ id: "r2", prNumber: 228, phase: "reviewing" })] }],
+    ["com um PR em revisão e outro já mergeado", { review: createReview({ phase: "merged" }), reviews: [createReview({ phase: "merged" }), createReview({ id: "r2", prNumber: 228, phase: "reviewing" })] }],
+    ["com a verificação reprovada e a IA do autor trabalhando no PR", { review: createReview({ mergeGateState: "failed", authorWorking: true }) }],
   ])("a conversa que devolveu a vez %s ganha o marcador de trabalhando", (_label, signals) => {
     const card = createCard({ openedAt: 2_000, status: "waiting", ...signals });
     expect(conversationRule.readMarker(card)).toEqual({ tone: "working", labelKey: "conversations.state.working" });
@@ -210,6 +211,10 @@ describe("conversationRule.readMarker", () => {
     ["a revisão de PR esperando a decisão de uma pessoa", { review: createReview({ phase: "reviewing", pendingQuestions: 1 }) }],
     ["a revisão de PR em impasse", { review: createReview({ phase: "impasse" }) }],
     ["o PR pronto para merge", { review: createReview() }],
+    ["a revisão de PR rodando e a espera por outra conversa que falhou", { waitingFor: FAILED_WAIT, review: createReview({ phase: "reviewing" }) }],
+    ["um PR em revisão e outro pronto para merge", { review: createReview(), reviews: [createReview(), createReview({ id: "r2", prNumber: 228, phase: "reviewing" })] }],
+    ["a verificação do merge reprovada", { review: createReview({ mergeGateState: "failed" }) }],
+    ["o PR pronto num repositório sem verificação do merge", { review: createReview({ mergeGateState: "noVerifyScript" }) }],
     ["um PR em revisão e outro em impasse", { review: createReview({ phase: "reviewing" }), reviews: [createReview({ phase: "reviewing" }), createReview({ id: "r2", prNumber: 228, phase: "impasse" })] }],
     ["a revisão de PR rodando e uma pergunta aberta ao usuário", { pendingQuestionAt: 2_500, review: createReview({ phase: "reviewing" }) }],
     ["a revisão de PR rodando e o agente declarando que precisa do usuário", { declaredState: "needs_me", review: createReview({ phase: "reviewing" }) }],
