@@ -2,6 +2,7 @@ import { describe, it, expect, vi, onTestFinished } from "vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { AddressInfo } from "node:net";
+import { PassThrough } from "node:stream";
 import { WebSocket } from "ws";
 import { bootBoardServer, type BoardServer } from "../testkit/boardServer.fixture.js";
 
@@ -55,18 +56,20 @@ async function guestOfNewLink(world: GuestWorld, payload: Record<string, unknown
   return { cookie: await openGuestSession(world, created.token as string), linkId: created.link.id as string, token: created.token as string };
 }
 
-async function openChatSocket(world: GuestWorld, cookie: string): Promise<{ socket: WebSocket; closed: Promise<void> }> {
+async function openCardSocket(world: GuestWorld, cookie: string, path = "chat"): Promise<{ socket: WebSocket; closed: Promise<void>; received: string[] }> {
   const { app } = world.server;
   if (!app.server.listening) await app.listen({ port: 0, host: "127.0.0.1" });
   const { port } = app.server.address() as AddressInfo;
-  const socket = new WebSocket(`ws://127.0.0.1:${port}/api/cards/${world.cardId}/chat`, { headers: { cookie } });
+  const socket = new WebSocket(`ws://127.0.0.1:${port}/api/cards/${world.cardId}/${path}`, { headers: { cookie } });
   onTestFinished(() => socket.terminate());
   const closed = new Promise<void>((resolve) => socket.on("close", () => resolve()));
+  const received: string[] = [];
+  socket.on("message", (frame) => received.push(frame.toString()));
   await new Promise<void>((resolve, reject) => {
     socket.on("open", () => resolve());
     socket.on("error", reject);
   });
-  return { socket, closed };
+  return { socket, closed, received };
 }
 
 describe("link de convidado: quem cria e quem gerencia", () => {
@@ -230,6 +233,34 @@ describe("link de convidado: o que o convidado alcança", () => {
     expect(answered.statusCode).toBe(status);
   });
 
+  it("o shell do runner não abre pelo link, nem no card do convidado", async () => {
+    const world = await guestWorld();
+    const { cookie } = await guestOfNewLink(world);
+    const shell = await openCardSocket(world, cookie, "terminal?shell=1");
+    await shell.closed;
+    expect(shell.received.join("")).toContain("not available through a guest link");
+  });
+
+  it.each([
+    ["GET", "people"],
+    ["POST", "review"],
+    ["POST", "analysis/rounds"],
+    ["POST", "analysis/merge"],
+    ["POST", "analysis/merge-gate"],
+  ])("%s /api/cards/:id/%s, que chega a outras pessoas ou ao merge, recusa o convidado com 403", async (method, path) => {
+    const world = await guestWorld();
+    const { cookie } = await guestOfNewLink(world);
+    const answered = await world.server.app.inject({ method: method as "GET" | "POST", url: `/api/cards/${world.cardId}/${path}`, headers: { cookie }, payload: method === "POST" ? {} : undefined });
+    expect(answered.statusCode).toBe(403);
+  });
+
+  it("a lista de pessoas do card continua para quem tem conta", async () => {
+    const world = await guestWorld();
+    await guestOfNewLink(world);
+    const answered = await world.server.app.inject({ method: "GET", url: `/api/cards/${world.cardId}/people`, headers: { cookie: world.server.ownerCookie } });
+    expect(answered.statusCode).toBe(200);
+  });
+
   it("o terminal de outro card recusa o convidado", async () => {
     const world = await guestWorld();
     const { cookie } = await guestOfNewLink(world);
@@ -274,8 +305,8 @@ describe("link de convidado: desativar", () => {
   it("desativar corta na hora as requisições e as conexões abertas do convidado, e não as do dono", async () => {
     const world = await guestWorld();
     const { cookie, linkId } = await guestOfNewLink(world);
-    const guestSocket = await openChatSocket(world, cookie);
-    const ownerSocket = await openChatSocket(world, world.server.ownerCookie);
+    const guestSocket = await openCardSocket(world, cookie);
+    const ownerSocket = await openCardSocket(world, world.server.ownerCookie);
 
     const revoked = await world.server.app.inject({ method: "DELETE", url: `/api/cards/${world.cardId}/guest-links/${linkId}`, headers: { cookie: world.server.ownerCookie } });
     expect(revoked.json()).toEqual({ ok: true, removed: true });
@@ -283,6 +314,28 @@ describe("link de convidado: desativar", () => {
     await guestSocket.closed;
     expect(ownerSocket.socket.readyState).toBe(WebSocket.OPEN);
     expect((await world.server.app.inject({ method: "GET", url: `/api/cards/${world.cardId}`, headers: { cookie } })).statusCode).toBe(401);
+  });
+
+  it("desativar fecha também o terminal aberto pelo convidado", async () => {
+    const world = await guestWorld();
+    const { cookie, linkId } = await guestOfNewLink(world);
+    const terminal = await openCardSocket(world, cookie, "terminal");
+
+    await world.server.app.inject({ method: "DELETE", url: `/api/cards/${world.cardId}/guest-links/${linkId}`, headers: { cookie: world.server.ownerCookie } });
+    await terminal.closed;
+  });
+
+  it("uma conexão do convidado que termina de abrir depois da desativação é fechada", async () => {
+    const world = await guestWorld();
+    const { cookie, linkId } = await guestOfNewLink(world);
+    const me = (await world.server.app.inject({ method: "GET", url: "/api/guest/me", headers: { cookie } })).json().guest;
+    await world.server.app.inject({ method: "DELETE", url: `/api/cards/${world.cardId}/guest-links/${linkId}`, headers: { cookie: world.server.ownerCookie } });
+
+    const { trackCallerCardSocket } = await import("../auth/access.js");
+    const socket = new PassThrough();
+    const guest = { id: `guest-${linkId}`, username: "Diego", role: "member" as const, guestLink: { id: linkId, cardId: me.cardId, expiresAt: null, withOwnerMcps: true } };
+    trackCallerCardSocket(guest, world.cardId, socket);
+    await vi.waitFor(() => expect(socket.destroyed).toBe(true));
   });
 
   it("desativar de novo não é erro", async () => {
@@ -328,6 +381,32 @@ describe("link de convidado: os MCPs do dono", () => {
     expect(script).toContain("mcp__erp-multiverso__*");
     expect(script).not.toContain("mcp__vibehub__*");
     expect(script).not.toContain("mcp__navegador__*");
+  });
+
+  it("gerar o link sem MCPs reinicia a sessão viva do card, para ela perder os MCPs agora", async () => {
+    const world = await guestWorld();
+    await registerMcp(world);
+    await openScriptOfCard(world);
+    const created = await createLink(world, { withOwnerMcps: false });
+    expect(created.json().session).toBe("restarted");
+  });
+
+  it("com o Claude no meio de um turno, o reinício fica para quando ele terminar", async () => {
+    const world = await guestWorld();
+    await registerMcp(world);
+    await openScriptOfCard(world);
+    const reported = await world.server.app.inject({
+      method: "POST", url: "/api/runner/status", headers: { "x-vibehub-token": "runner-token" }, payload: { card: world.cardId, status: "working" },
+    });
+    expect(reported.statusCode).toBe(200);
+    const created = await createLink(world, { withOwnerMcps: false });
+    expect(created.json().session).toBe("pending");
+  });
+
+  it("card sem sessão aberta não reinicia nada", async () => {
+    const world = await guestWorld();
+    const created = await createLink(world, { withOwnerMcps: false });
+    expect(created.json().session).toBe("none");
   });
 
   it("link com os meus MCPs: a sessão do card segue com eles", async () => {

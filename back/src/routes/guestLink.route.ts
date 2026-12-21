@@ -1,10 +1,10 @@
 import type { FastifyInstance } from "fastify";
 import { requireCardOwner } from "../auth/access.js";
 import { guestLinkService } from "../auth/guestLink.service.js";
-import { GUEST_COOKIE, sessionUserId } from "../auth/session.js";
+import { GUEST_COOKIE, requestUser } from "../auth/session.js";
 import { endCardSockets } from "../auth/sessionSockets.js";
 import * as registry from "../services/board/registry.js";
-import { restartToApplyMcpScope } from "../services/board/workspace.js";
+import { restartOrMarkPending } from "../services/board/workspace.js";
 import { logger } from "../utils/logger.js";
 import { sendError } from "./httpError.js";
 
@@ -25,11 +25,11 @@ export async function guestLinkRoutes(app: FastifyInstance): Promise<void> {
         if (typeof withOwnerMcps !== "boolean") throw new Error("withOwnerMcps must be true or false");
         const duration = guestLinkService.assertDuration(req.body?.duration);
         const label = guestLinkService.readLabel(req.body?.label);
-        const createdBy = (await sessionUserId(req)) ?? "";
-        const created = await guestLinkService.createLink({ cardId: req.params.id, withOwnerMcps, duration, label, createdBy });
-        const session = withOwnerMcps ? "none" : await restartToApplyMcpScope(req.params.id, createdBy);
+        const owner = (await requestUser(req))!;
+        const created = await guestLinkService.createLink({ cardId: req.params.id, withOwnerMcps, duration, label, createdBy: owner.id });
+        const session = withOwnerMcps ? "none" : await restartOrMarkPending(req.params.id, owner.username);
         logger.info(
-          { audit: true, action: "guest_link.create", card: req.params.id, link: created.link.id, withOwnerMcps, duration, by: createdBy },
+          { audit: true, action: "guest_link.create", card: req.params.id, link: created.link.id, withOwnerMcps, duration, by: owner.username },
           "guest link created",
         );
         return await reply.send({ ...created, session });
@@ -46,7 +46,7 @@ export async function guestLinkRoutes(app: FastifyInstance): Promise<void> {
       endCardSockets(guestLinkService.guestUserId(req.params.linkId), req.params.id);
       if (removed) {
         logger.info(
-          { audit: true, action: "guest_link.revoke", card: req.params.id, link: req.params.linkId, by: await sessionUserId(req) },
+          { audit: true, action: "guest_link.revoke", card: req.params.id, link: req.params.linkId, by: (await requestUser(req))!.username },
           "guest link revoked",
         );
       }
@@ -73,7 +73,7 @@ export async function guestLinkRoutes(app: FastifyInstance): Promise<void> {
     return await reply.send({
       guest: {
         cardId: card.id,
-        project,
+        project: { id: project.id, name: project.name, repoFullName: project.repoFullName, baseBranch: project.baseBranch, position: project.position, createdAt: project.createdAt },
         label: guest.guestLink.label ?? null,
         expiresAt: guest.guestLink.expiresAt,
         withOwnerMcps: guest.guestLink.withOwnerMcps,

@@ -2013,25 +2013,23 @@ export async function applySessionChange(before: Card | undefined, after: Card, 
   // is a stale copy once the store reloaded the document (the other back of a blue/green deploy).
   // Restarting on that copy killed the turn that just began. A card deleted during the wait took its
   // session with it: nothing left to restart.
-  const current = await getCard(after.id);
-  if (!current) return "none";
-  if (current.status === "working") {
-    await markRestartPending(after.id, "config");
+  const outcome = await restartOrMarkPending(after.id, by);
+  if (outcome === "pending") {
     logger.info(
       { audit: true, action: "card.config.pending", card: after.worktreeSlug, model: after.model ?? null, effort: after.effort ?? null, account: after.accountSlug ?? null, by },
       "model/account switched while Claude was working — the session restarts onto it once the card goes idle",
     );
-    return "pending";
   }
-  await restartCard(after.id, by);
-  logger.info(
-    { audit: true, action: "card.config.applied", card: after.worktreeSlug, model: after.model ?? null, effort: after.effort ?? null, account: after.accountSlug ?? null, by },
-    "model/account switched — the session was ended so the reattach starts Claude with it (claude -c)",
-  );
-  return "restarted";
+  if (outcome === "restarted") {
+    logger.info(
+      { audit: true, action: "card.config.applied", card: after.worktreeSlug, model: after.model ?? null, effort: after.effort ?? null, account: after.accountSlug ?? null, by },
+      "model/account switched — the session was ended so the reattach starts Claude with it (claude -c)",
+    );
+  }
+  return outcome;
 }
 
-export async function restartToApplyMcpScope(cardId: string, by?: string): Promise<SessionChange> {
+export async function restartOrMarkPending(cardId: string, by?: string): Promise<SessionChange> {
   const card = await getCard(cardId);
   if (!card || !hasLiveSession(card)) return "none";
   if (card.status === "working") {

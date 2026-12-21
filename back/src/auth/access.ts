@@ -1,6 +1,6 @@
 import type { Duplex } from "node:stream";
 import type { FastifyReply, FastifyRequest } from "fastify";
-import { currentUser, stampSessionUser } from "./session.js";
+import { currentUser, requestUser, stampSessionUser } from "./session.js";
 import { endSocketAt, trackCardSocket } from "./sessionSockets.js";
 import { guestLinkService } from "./guestLink.service.js";
 import { findUser, type PublicUser } from "./users.js";
@@ -153,6 +153,13 @@ export async function requireCardWork(req: FastifyRequest, reply: FastifyReply):
   stamp(req, user, level);
 }
 
+export async function refuseCardGuest(req: FastifyRequest, reply: FastifyReply): Promise<void> {
+  const user = await requestUser(req);
+  if (user && guestLinkService.isGuestUser(user)) {
+    await reply.code(403).send({ error: "a guest link cannot do this" });
+  }
+}
+
 export async function requireCardOwner(req: FastifyRequest, reply: FastifyReply): Promise<void> {
   const user = await currentUser(req);
   if (!user) {
@@ -188,7 +195,10 @@ export async function requireSessionOrCardGuest(req: FastifyRequest, reply: Fast
 
 export function trackCallerCardSocket(user: PublicUser, cardId: string, socket: Duplex): void {
   trackCardSocket(user.id, cardId, socket);
-  if (guestLinkService.isGuestUser(user) && user.guestLink.expiresAt !== null) endSocketAt(socket, user.guestLink.expiresAt);
+  if (!guestLinkService.isGuestUser(user)) return;
+  if (user.guestLink.expiresAt !== null) endSocketAt(socket, user.guestLink.expiresAt);
+  const endSocket = () => socket.destroy();
+  void guestLinkService.findActiveLink(user.guestLink.id).then((link) => (link ? undefined : endSocket()), endSocket);
 }
 
 /** Carries who the caller is and what they may do into the handler (the websockets read it). */

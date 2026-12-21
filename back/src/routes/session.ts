@@ -535,6 +535,11 @@ export async function sessionRoutes(app: FastifyInstance): Promise<void> {
       // Who is on this socket — stamped as the card's author when they TYPE (see onInput below),
       // never for attaching: watching a card is not an order.
       const typist = await requestUser(req);
+      if (shell && typist && guestLinkService.isGuestUser(typist)) {
+        socket.send("\r\n[vibehub] the runner shell is not available through a guest link\r\n");
+        socket.close();
+        return;
+      }
       // SNAPSHOT: `getCard` hands back the live cached record, which the provisioning below mutates
       // in place. The attach command has to be built from the card as it is NOW — a card that never
       // had a conversation must be born with a plain `claude`, never with `claude -c` (which prints
