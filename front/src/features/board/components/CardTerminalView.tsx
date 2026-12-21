@@ -45,6 +45,8 @@ import { PreviewChip, PreviewMenu } from "@/features/board/components/PreviewMen
 import { TerminalComposer } from "@/features/board/components/TerminalComposer";
 import { CardOutbox } from "@/features/board/components/CardOutbox";
 import { SdkQueueTray } from "@/features/board/components/SdkQueueTray";
+import { CardDefinitionRequests } from "@/features/central/components/CardDefinitionRequests.component";
+import { cardDefinitionRequestsKey } from "@/features/central/constants/definitionRequestQuery.constant";
 import { PrReviewBlocks } from "@/features/review/components/PrReviewBlock.component";
 import { ReviewColumn } from "@/features/board/components/ReviewColumn";
 import { ReviewPanel } from "@/features/board/components/ReviewPanel";
@@ -1349,7 +1351,13 @@ export function CardTerminalView({
                 onUploadImage={uploadAttachment}
                 onStatus={setConnection}
                 terminalWorking={working}
-                footer={card ? <PrReviewBlocks card={card} onOpenPanel={openReview} askDecisions active={active} /> : null}
+                footer={
+                  <>
+                    <CardDefinitionRequests cardId={cardId} />
+                    {card ? <PrReviewBlocks card={card} onOpenPanel={openReview} askDecisions active={active} /> : null}
+                  </>
+                }
+                onDefinitionRequestsChanged={() => void queryClient.invalidateQueries({ queryKey: cardDefinitionRequestsKey(cardId) })}
                 account={{ slug: inUseSlug, name: accountName }}
                 accountNotice={accountLoan ? (
                   <AccountLoanNotice

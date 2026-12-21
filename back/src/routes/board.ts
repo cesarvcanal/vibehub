@@ -2,7 +2,8 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import { requireSession, requireOwner, requestUser, tokenMatches } from "../auth/session.js";
 import { creatorAccountSlug, usersOnClaudeAccount } from "../auth/userGit.js";
 import { findUser } from "../auth/users.js";
-import { canAccessProject, canWorkOnProject, requireCardAccess, requireCardWork, visibleCards, visibleProjects } from "../auth/access.js";
+import { canAccessProject, canWorkOnProject, cardLevel, requireCardAccess, requireCardWork, visibleCards, visibleProjects } from "../auth/access.js";
+import { definitionRequestService } from "../services/central/definitionRequest.service.js";
 import * as registry from "../services/board/registry.js";
 import {
   applySessionChange, pauseCard, prepareCard, resumeCard,
@@ -50,7 +51,9 @@ type ReviewSummary = Pick<Review, "id" | "prNumber" | "phase" | "round"> & {
  * `review` = the most recent; `reviews` = the most recent of EACH PR (only with more than one PR
  * reviewed), the one line per PR of a card that attached several.
  */
-type BoardCard = registry.Card & { review?: ReviewSummary; reviews?: ReviewSummary[]; analysisMerging?: true; waitTargetTitle?: string };
+type BoardCard = registry.Card & {
+  review?: ReviewSummary; reviews?: ReviewSummary[]; analysisMerging?: true; waitTargetTitle?: string; hasDefinitionDraft?: true;
+};
 
 /**
  * Each card with the summary of its most recent review that was not cancelled (a merged one stays:
@@ -116,7 +119,16 @@ async function withWaitTargetTitles(user: PublicUser | null, cards: BoardCard[])
  */
 async function boardCards(user: PublicUser | null, cards: registry.Card[]): Promise<BoardCard[]> {
   const listedCards = cards.filter((card) => !card.reviewOf && !registry.cardRegistry.isCentralCard(card));
-  return await withWaitTargetTitles(user, await withReviewSummary(listedCards));
+  return await withDefinitionDraftMark(user, await withWaitTargetTitles(user, await withReviewSummary(listedCards)));
+}
+
+async function withDefinitionDraftMark(user: PublicUser | null, cards: BoardCard[]): Promise<BoardCard[]> {
+  const cardIdsWithDraft = new Set(await definitionRequestService.listCardIdsWithDraft());
+  const listedWithDraft = cards.filter((card) => cardIdsWithDraft.has(card.id));
+  if (listedWithDraft.length === 0) return cards;
+  const levels = await Promise.all(listedWithDraft.map((card) => cardLevel(user, card.id)));
+  const markedCardIds = new Set(listedWithDraft.filter((_card, position) => levels[position] === "work").map((card) => card.id));
+  return cards.map((card) => (markedCardIds.has(card.id) ? { ...card, hasDefinitionDraft: true } : card));
 }
 
 /**

@@ -1,29 +1,28 @@
 import * as React from "react";
 import { Loader2 } from "lucide-react";
-import type { CentralPendency } from "@/api/types";
 import { Button } from "@/components/ui/button";
-import type { CentralPanelReady } from "@/features/central/hooks/useCentralPanel.hook";
+import type { PendencyReplyControls } from "@/features/central/types/pendencyReply.types";
 import { cn } from "@/lib/utils";
 import { useT } from "@/i18n";
 
-export function CentralPendencyOptions({ pendency, options, panel }: { pendency: CentralPendency; options: string[]; panel: CentralPanelReady }) {
+export function CentralPendencyOptions({
+  question, options, recommendedOption, replyId, sendingReply, disabled, onReply,
+}: PendencyReplyControls & { question: string; options: string[]; recommendedOption?: string }) {
   const t = useT();
   const [writtenInstruction, setWrittenInstruction] = React.useState("");
   const instruction = writtenInstruction.trim();
-  const sendingReply = panel.sendingAnswer?.pendencyId === pendency.id ? panel.sendingAnswer : null;
-  const sendingAnyAnswer = panel.sendingAnswer !== null;
-  const instructionFieldId = `central-pendency-instruction-${pendency.id}`;
+  const instructionFieldId = `central-pendency-instruction-${replyId}`;
 
   return (
     <div className="space-y-2">
-      <div role="group" aria-label={pendency.question} className="flex flex-wrap gap-2">
+      <div role="group" aria-label={question} className="flex flex-wrap gap-2">
         {options.map((option, position) => (
           <Button
             key={option}
             size="sm"
             variant={position === 0 ? "default" : "outline"}
-            disabled={sendingAnyAnswer}
-            onClick={() => panel.answerPendency({ pendencyId: pendency.id, answer: option, ...(instruction ? { instruction } : {}) })}
+            disabled={disabled}
+            onClick={() => onReply({ answer: option, ...(instruction ? { instruction } : {}) })}
             className={cn(
               "h-auto min-h-11 max-w-full whitespace-normal break-words py-2 text-left lg:min-h-9",
               position === 0 && "bg-amber-500 text-amber-950 shadow-none hover:bg-amber-400",
@@ -31,7 +30,7 @@ export function CentralPendencyOptions({ pendency, options, panel }: { pendency:
           >
             {sendingReply?.answer === option ? <Loader2 aria-hidden className="animate-spin" /> : null}
             {option}
-            {option === pendency.recommendedOption ? ` ${t("central.pendencies.recommended")}` : null}
+            {option === recommendedOption ? ` ${t("central.pendencies.recommended")}` : null}
           </Button>
         ))}
       </div>
@@ -44,7 +43,7 @@ export function CentralPendencyOptions({ pendency, options, panel }: { pendency:
         value={writtenInstruction}
         onChange={(event) => setWrittenInstruction(event.target.value)}
         placeholder={t("central.pendencies.instructionLabel")}
-        disabled={sendingAnyAnswer}
+        disabled={disabled}
         className="block min-h-9 w-full resize-y rounded-md border border-amber-500/25 bg-transparent px-2.5 py-1.5 text-xs leading-snug text-foreground placeholder:text-muted-foreground focus-visible:border-amber-500/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
       />
       {instruction ? (
@@ -53,8 +52,8 @@ export function CentralPendencyOptions({ pendency, options, panel }: { pendency:
           <Button
             size="sm"
             variant="outline"
-            disabled={sendingAnyAnswer}
-            onClick={() => panel.answerPendency({ pendencyId: pendency.id, instruction })}
+            disabled={disabled}
+            onClick={() => onReply({ instruction })}
             className="h-auto min-h-11 max-w-full whitespace-normal break-words py-2 text-left lg:min-h-8"
           >
             {sendingReply !== null && sendingReply.answer === undefined ? <Loader2 aria-hidden className="animate-spin" /> : null}

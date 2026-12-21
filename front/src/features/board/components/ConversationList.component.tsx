@@ -131,6 +131,7 @@ export function ConversationList({
         doneRetentionDays={featuresQuery.data?.doneRetentionDays}
         canManage={canManage}
         deleting={conversationActions.deletingCardIds.has(card.id)}
+        hasDefinitionDraft={card.hasDefinitionDraft === true}
         actions={rowActions}
       />
     );

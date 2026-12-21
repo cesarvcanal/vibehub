@@ -1,4 +1,4 @@
-import { Check, GitPullRequest, Lock, LockOpen, Moon, MoreHorizontal, Pause, Pencil, RotateCw, Share2, Trash2, Users } from "lucide-react";
+import { Check, GitPullRequest, Lock, LockOpen, MessageCircleQuestion, Moon, MoreHorizontal, Pause, Pencil, RotateCw, Share2, Trash2, Users } from "lucide-react";
 import { cn, isNewTabClick } from "@/lib/utils";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { cardRunnerHint, type BoardCard } from "@/features/board/api";
@@ -48,6 +48,7 @@ export function ConversationRow({
   doneRetentionDays,
   canManage,
   deleting,
+  hasDefinitionDraft,
   actions,
 }: {
   card: BoardCard;
@@ -57,6 +58,7 @@ export function ConversationRow({
   doneRetentionDays?: number;
   canManage: boolean;
   deleting: boolean;
+  hasDefinitionDraft: boolean;
   actions: ConversationRowActions;
 }) {
   const t = useT();
@@ -155,6 +157,13 @@ export function ConversationRow({
             {purgeDeadline ? purgeDeadline.label : elapsedLabel}
           </time>
           {projectName ? ` · ${projectName}` : null}
+          {hasDefinitionDraft ? (
+            <MessageCircleQuestion
+              role="img"
+              aria-label={t("definitionRequest.card.draftMark")}
+              className="ml-1.5 inline h-3 w-3 align-[-2px] text-amber-500"
+            />
+          ) : null}
         </p>
       </div>
       <DropdownMenu>

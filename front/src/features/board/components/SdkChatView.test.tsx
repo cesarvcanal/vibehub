@@ -216,6 +216,19 @@ describe("SdkChatView", () => {
     expect(screen.queryByTestId("sdk-user")).toBeNull();
   });
 
+  it("o aviso de que os pedidos de definição do card mudaram chama quem cuida deles e não vira linha na conversa", async () => {
+    const onDefinitionRequestsChanged = vi.fn();
+    renderSdkChat({ onDefinitionRequestsChanged });
+    const ws = await socket();
+    ws.accept();
+    ws.deliver({ type: "ready" });
+    ws.deliver({ type: "definition_requests_changed" });
+
+    await waitFor(() => expect(onDefinitionRequestsChanged).toHaveBeenCalledTimes(1));
+    expect(screen.queryByTestId("sdk-assistant")).toBeNull();
+    expect(screen.queryByTestId("sdk-user")).toBeNull();
+  });
+
   it("spins the running tool's icon without a transform utility fighting the animation", async () => {
     // `animate-spin` animates `transform`; a `translate-*` on the same element became the
     // animation's starting point and the spinner just slid 2px and back, without spinning.

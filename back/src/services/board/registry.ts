@@ -289,6 +289,7 @@ export interface Project {
    */
   position: number;
   createdAt: number;
+  deciderUserId?: string;
 }
 
 /**
@@ -2143,6 +2144,16 @@ export const cardRegistry = {
 
   assertNotCentralCard(card: Pick<Card, "central">, refusedAction: CentralRefusedAction): void {
     if (cardRegistry.isCentralCard(card)) throw new Error(`the project central cannot be ${refusedAction}`);
+  },
+
+  async setProjectDecider(projectId: string, deciderUserId: string | null): Promise<Project> {
+    return store.mutate((doc) => {
+      const project = doc.projects.find((candidate) => candidate.id === projectId);
+      if (!project) throw new Error("project not found");
+      if (deciderUserId === null) delete project.deciderUserId;
+      else project.deciderUserId = deciderUserId;
+      return project;
+    });
   },
 
   async listCentralsOf(userId: string): Promise<Card[]> {

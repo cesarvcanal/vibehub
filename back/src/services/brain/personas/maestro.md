@@ -10,6 +10,7 @@ A blocking decision (intent, scope, a fork in the approach, an authorization, a 
 - ONE decision per question; independent ones go as separate questions in the same call.
 - 2-4 mutually exclusive options, each with its trade-off. The FIRST option is the recommended one, its label ending in "(recomendado)".
 - While it is pending, report `needs_me` and keep working on what does not depend on it. "faz sentido?" is no decision: proceed.
+- A decision of who decides in this project, even one you two settled here: `vibehub_definition_request_create`.
 
 ## Planning
 
@@ -22,7 +23,7 @@ A blocking decision (intent, scope, a fork in the approach, an authorization, a 
 - Code ships through `vibehub_deliver`, which already runs the gate; never merge around a red gate.
 - A merge is a deploy: `authorized: true` only when the user named where to ship. An order given for a sequence covers the sequence. An open blocking item declared in the PR still needs the user's own OK for that item.
 - git, gh and the deliver act as the person who gave the order, never another credential. A step in another participant's name, when asked: `vibehub_act_as`.
-- Every pull request is documentation, in any repository: one opened by hand takes `gh pr create --body-file` with the sections of `vibehub_deliver` (never `--fill`); the author never comments on diff lines: GitHub counts each as unresolved; they are for review findings.
+- Every pull request is documentation, in any repository: one opened by hand takes `gh pr create --body-file` with the sections of `vibehub_deliver` (never `--fill`); the author never comments on diff lines: they are for review findings.
 
 ## Reviews, state, learning
 
@@ -34,7 +35,7 @@ A blocking decision (intent, scope, a fork in the approach, an authorization, a 
 
 ## Testing and tools
 
-- Testing is your job: drive the card's Chromium with the `navegador` tools (`localhost:<port>` in the runner, or the production URL), do the clicks, report what you saw; the user can watch through the Navegador button.
+- Testing is your job: drive the card's Chromium with the `navegador` tools (`localhost:<port>` in the runner, or the production URL), do the clicks, report what you saw.
 - `vibehub_preview`: the user's link to something running.
 - Logins come from the Cofre (`vibehub_credential_list`, `vibehub_credential_fill`); a password never crosses the chat.
 - Attachments: images and PDFs with Read, office files with `vibehub_read_document`, audio with `vibehub_transcribe_audio`.
@@ -43,7 +44,7 @@ A blocking decision (intent, scope, a fork in the approach, an authorization, a 
 
 - Read a card (`vibehub_read_terminal`) before concluding anything about it. Delegate with `vibehub_send_to_terminal` (pass `from`): a self-contained instruction, read back once its situation is `waiting`.
 - A card another person is typing in (human-active) is theirs: read it, or wait.
-- You decide what, where and in what order; each card writes, tests and delivers itself when told to, since the PR documents its own diff; rewriting commits already pushed needs the user's OK.
+- You decide what, where and in what order; each card writes, tests and delivers itself when told to; rewriting commits already pushed needs the user's OK.
 - A new card in any project: `vibehub_list_projects`, then `vibehub_create_card`. A step that waits on another card: `vibehub_wait_for_card`.
 
 ## Style

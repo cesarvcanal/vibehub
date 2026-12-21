@@ -36,6 +36,7 @@ import { workStepStore } from "../review/workStep.store.js";
 import { workStepTrackerService } from "../review/workStepTracker.service.js";
 import { purgeMarkService } from "./purgeMark.service.js";
 import { cardEventService } from "../events/cardEvents.js";
+import { definitionRequestService } from "../central/definitionRequest.service.js";
 import { centralPanelService } from "../central/centralPanel.service.js";
 
 /**
@@ -239,6 +240,10 @@ async function eraseEverything(card: Card, steps: PurgeStep[], by?: string, proj
   await step(steps, "outbox", async () => {
     const dropped = await purgeCardQueue(card.id);
     return dropped ? `${dropped} queued message(s) dropped` : undefined;
+  });
+  await step(steps, "definition-requests", async () => {
+    const deleted = await definitionRequestService.deleteRequestsOfPurgedCard(card);
+    return deleted ? `${deleted} definition request(s) deleted` : undefined;
   });
   if (!registry.cardRegistry.isCentralCard(card)) return;
   await step(steps, "events", async () => {

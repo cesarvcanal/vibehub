@@ -6,6 +6,7 @@ import { cardRegistry, getCard, type Card } from "../services/board/registry.js"
 import { centralService } from "../services/central/central.service.js";
 import { centralPanelService } from "../services/central/centralPanel.service.js";
 import type { PendencyReplyInput } from "../services/central/centralPanel.types.js";
+import { definitionRequestService } from "../services/central/definitionRequest.service.js";
 import { sendToCardAs } from "../services/maestro/asUser.js";
 import { NOT_FOUND, sendError, type ErrorStatusRule } from "./httpError.js";
 
@@ -39,7 +40,8 @@ export async function centralRoutes(app: FastifyInstance): Promise<void> {
     const person = (await requestUser(req))!;
     const ownCentral = (await cardRegistry.listCentralsOf(person.id)).find((central) => central.projectId === req.params.id);
     const openPendencies = ownCentral ? await centralPanelService.countOpenPendencies(ownCentral.id) : 0;
-    return await reply.send({ openPendencies });
+    const definitionRequests = await definitionRequestService.countAwaitingAnswerOf(req.params.id, person.id);
+    return await reply.send({ openPendencies: openPendencies + definitionRequests });
   });
 
   app.get<{ Params: { id: string } }>("/api/cards/:id/central/panel", { preHandler: requireCardAccess }, async (req, reply) => {

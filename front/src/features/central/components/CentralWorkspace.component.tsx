@@ -3,6 +3,7 @@ import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import type { BoardProject } from "@/features/board/api";
 import { SdkChatView } from "@/features/board/components/SdkChatView";
 import { CentralPanel } from "@/features/central/components/CentralPanel.component";
+import { DefinitionRequestSection } from "@/features/central/components/DefinitionRequestSection.component";
 import { useCentralPanel } from "@/features/central/hooks/useCentralPanel.hook";
 import { useT } from "@/i18n";
 
@@ -14,7 +15,7 @@ export interface CentralPanelDrawer {
 export function CentralWorkspace({ project, central, drawer }: { project: BoardProject; central: Card; drawer: CentralPanelDrawer | null }) {
   const t = useT();
   const { panelState, refreshPanel } = useCentralPanel(central);
-  const panel = <CentralPanel panelState={panelState} projectId={project.id} />;
+  const panel = <CentralPanel panelState={panelState} projectId={project.id} lead={<DefinitionRequestSection central={central} />} />;
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1">
