@@ -183,7 +183,7 @@ export function BoardPage() {
   const limit = deckLimit(isMobile);
   const projectExists = Boolean(selected);
 
-  const cardAddress = useCardAddress(selected?.id ?? null, cardId);
+  const cardAddress = useCardAddress(selected?.id ?? null, cardId, user?.id ?? null);
 
   React.useEffect(() => {
     if (!cardId || !projectId || !projectExists || cardAddress !== "workCard") return;
@@ -223,7 +223,7 @@ export function BoardPage() {
     [],
   );
 
-  const cardOpen = Boolean(selected && cardId) && cardAddress !== "central";
+  const cardOpen = Boolean(selected && cardId) && cardAddress !== "central" && cardAddress !== "centralOfSomeoneElse";
   useDocumentTitle(boardTitle(selected?.name), !cardOpen);
   React.useEffect(() => {
     if (!cardOpen) return;
@@ -390,7 +390,12 @@ export function BoardPage() {
   const fillsViewport = cardOpen || centralOpen;
   const showInlineMenu = isMobile && !fillsViewport && projects.length > 0;
   const centralMiddle = centralOpen && selected ? <CentralView project={selected} onOpenMenu={() => setMenuOpen(true)} /> : null;
-  const middle = showInlineMenu ? sidebar(true) : centralMiddle ?? boardMiddle;
+  const conversationNotFoundMiddle = cardAddress === "centralOfSomeoneElse" ? (
+    <p role="alert" className="panel break-words px-4 py-6 text-sm leading-relaxed text-muted-foreground">
+      {t("central.notFound")}
+    </p>
+  ) : null;
+  const middle = showInlineMenu ? sidebar(true) : centralMiddle ?? conversationNotFoundMiddle ?? boardMiddle;
 
   return (
     <div className={fillsViewport ? "h-full" : "space-y-5"}>

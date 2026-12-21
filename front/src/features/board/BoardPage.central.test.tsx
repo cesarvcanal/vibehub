@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { RouterSearch } from "@/test/RouterSearch";
 import { BoardPage } from "@/features/board/BoardPage";
 import { renderApp, setupState } from "@/test/render";
+import { createQueryClient } from "@/providers/query";
 import { get, post } from "@/lib/api";
 import { MOBILE_QUERY } from "@/lib/useIsMobile";
 import type { BoardCard, BoardProject } from "@/features/board/api";
@@ -35,9 +36,10 @@ const WORK_CARD: BoardCard = {
   tmuxSession: "card-c1", worktreeSlug: "fix-the-totals-c1", openedAt: 5, createdAt: 1,
 };
 const CENTRAL: BoardCard = {
-  id: "central-1", projectId: "p1", title: "Central", column: "backlog", central: true,
+  id: "central-1", projectId: "p1", title: "Central", column: "backlog", central: true, ownerUserId: "1",
   tmuxSession: "card-central-1", worktreeSlug: "central-1", createdAt: 1,
 };
+const CENTRAL_OF_SOMEONE_ELSE: BoardCard = { ...CENTRAL, id: "central-9", ownerUserId: "2" };
 
 function serveInstall(role: "owner" | "member" = "member"): void {
   vi.mocked(get).mockImplementation((url: string) => {
@@ -49,6 +51,7 @@ function serveInstall(role: "owner" | "member" = "member"): void {
     if (url === "/accounts") return Promise.resolve({ accounts: [], defaultLabel: "Main" });
     if (url === "/platform-failures") return Promise.resolve({ failures: [] });
     if (url === "/cards/central-1") return Promise.resolve({ card: CENTRAL });
+    if (url === "/cards/central-9") return Promise.resolve({ card: CENTRAL_OF_SOMEONE_ELSE });
     return Promise.reject(new Error(`unexpected GET ${url}`));
   });
   vi.mocked(post).mockImplementation((url: string) =>
@@ -128,6 +131,29 @@ describe("BoardPage — a central do projeto", () => {
     expect(screen.getByTestId("url")).toHaveTextContent("?project=p1&central=1");
     expect(screen.queryByTestId("terminal")).not.toBeInTheDocument();
     expect(screen.queryByTestId("card-layout")).not.toBeInTheDocument();
+  });
+
+  it("o dono da instalação que abre o endereço da central de outra pessoa vê que ela não foi encontrada, sem criar a própria", async () => {
+    serveInstall("owner");
+    renderBoard("/?project=p1&card=central-9");
+    expect(await screen.findByRole("alert")).toHaveTextContent("This conversation was not found.");
+    expect(vi.mocked(post)).not.toHaveBeenCalled();
+    expect(screen.getByTestId("url")).toHaveTextContent("?project=p1&card=central-9");
+    expect(screen.queryByRole("log")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("terminal")).not.toBeInTheDocument();
+  });
+
+  it("abrir a central de novo pede a central outra vez e mostra a que o servidor devolve agora", async () => {
+    renderApp(<><RouterSearch /><BoardPage /></>, { route: "/?project=p1&central=1", queryClient: createQueryClient() });
+    expect((await findCentralChat()).getAttribute("data-card")).toBe("central-1");
+    await userEvent.click(await screen.findByRole("link", { name: "fix the totals" }));
+    await waitFor(() => expect(screen.queryByRole("log")).not.toBeInTheDocument());
+    vi.mocked(post).mockResolvedValue({ card: { ...CENTRAL, id: "central-2" } });
+
+    await userEvent.click(screen.getByRole("link", { name: "Project central" }));
+
+    await waitFor(async () => expect((await findCentralChat()).getAttribute("data-card")).toBe("central-2"));
+    expect(vi.mocked(post).mock.calls).toEqual([["/projects/p1/central"], ["/projects/p1/central"]]);
   });
 
   it("a central pedida num projeto que não existe ou que a pessoa não alcança cai no board geral, sem criar nada", async () => {

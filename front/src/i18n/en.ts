@@ -369,6 +369,7 @@ export const en: Record<string, string> = {
   "central.chatAria": "Conversation with the coordinator of {project}",
   "central.loading": "Opening the project central",
   "central.loadError": "The project central could not be opened.",
+  "central.notFound": "This conversation was not found.",
   "central.chatUnavailable": "The project central needs the native chat, which is turned off on this install. The owner turns it on in Settings.",
   "sidebar.projects": "Projects",
   "sidebar.newProject": "New project",

@@ -368,15 +368,15 @@ export interface Transcription {
   proofread: boolean;
 }
 
+export interface CentralResponse {
+  card: Card;
+}
+
 /**
  * `GET /api/features` — install-wide flags every signed-in user can read (settings stay
  * owner-only). `sdkChat` true = the Chat tab of EVERY card is the native (SDK) chat; false = the
  * classic transcript chat. It replaced the per-card `sdkChat` opt-in (2026-08-31).
  */
-export interface CentralResponse {
-  card: Card;
-}
-
 export interface InstallFeatures {
   sdkChat: boolean;
   /**
@@ -497,6 +497,7 @@ export interface Card {
    */
   locked?: boolean;
   central?: true;
+  ownerUserId?: string | null;
   /** tmux session name inside the runner. Derived by the server — never user input. */
   tmuxSession: string;
   /** Worktree directory slug inside the runner. Derived by the server. */

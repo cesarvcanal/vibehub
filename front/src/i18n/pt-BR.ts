@@ -370,6 +370,7 @@ export const ptBR: Record<string, string> = {
   "central.chatAria": "Conversa com o coordenador do {project}",
   "central.loading": "Abrindo a central do projeto",
   "central.loadError": "Não foi possível abrir a central do projeto.",
+  "central.notFound": "Esta conversa não foi encontrada.",
   "central.chatUnavailable": "A central do projeto precisa do chat nativo, que está desligado nesta instalação. O dono liga em Configurações.",
   "sidebar.projects": "Projetos",
   "sidebar.newProject": "Novo projeto",
