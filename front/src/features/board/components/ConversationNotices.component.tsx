@@ -3,8 +3,7 @@ import { cn, isNewTabClick } from "@/lib/utils";
 import { BADGE_TEXT } from "@/components/ui/badge";
 import type { BoardCard } from "@/features/board/api";
 import { cardHref, cardState } from "@/features/board/lib/board";
-import { donePurgeAt } from "@/features/board/lib/doneRetention";
-import { reviewPill, visiblePrs } from "@/features/board/lib/review";
+import { reviewPill } from "@/features/board/lib/review";
 import { conversationRule } from "@/features/board/rules/conversation.rule";
 import { useT } from "@/i18n";
 import { useNow } from "@/lib/useNow";
@@ -22,13 +21,11 @@ export function ConversationNotices({
   const state = cardState(card);
   const agentSummary = state ? state.summary : undefined;
   const pausePending = conversationRule.isPausePending(card);
-  const followedReview = card.review && card.review.phase !== "cancelled" ? card.review : null;
-  const hasPrBlock = followedReview !== null && visiblePrs(card).some((pr) => pr.number === followedReview.prNumber);
-  const review = hasPrBlock ? null : followedReview;
-  const pill = reviewPill(review ?? undefined, { authorWorking: review?.authorWorking === true, gate: review?.mergeGateState });
+  const review = conversationRule.readReviewWithoutPrBlock(card);
+  const pill = reviewPill(review ?? undefined, { authorWorking: review?.authorWorking, gate: review?.mergeGateState });
   const reviewHintKey = review?.side ? `review.side.hint.${review.side}` : "review.sidebar.hint";
   const reviewSidePrefix = review?.side ? `${t(`review.side.${review.side}`)} · ` : "";
-  const now = useNow(donePurgeAt(card, doneRetentionDays) !== null);
+  const now = useNow(card.column === "done" && Boolean(doneRetentionDays));
   const purgeLabel = conversationRule.readPurgeDeadline(card, doneRetentionDays, now, t)?.label;
 
   if (!agentSummary && !pausePending && !card.analysisMerging && !review && !purgeLabel) return null;

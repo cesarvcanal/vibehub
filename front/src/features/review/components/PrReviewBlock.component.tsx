@@ -224,8 +224,7 @@ function LivePrLine({ card, pr, row, onOpenPanel, askDecisions }: {
   const summary = summaryForPr(card, pr.number);
   const reviewed = summary !== undefined && summary.phase !== "cancelled";
   const live = useLiveReview(card.id, { enabled: reviewed, summaryId: summary?.id, pr: pr.number });
-  const liveReview = live.review && live.review.phase !== "cancelled" && !live.outdated ? live.review : undefined;
-  const current = liveReview ?? summary;
+  const { current, mergeGate } = readReviewOnScreen(live, summary);
   if (current?.phase === "merged") return null;
   const authorWorking = live.query.data && !live.outdated ? live.working.author : summary?.authorWorking === true;
   return (
@@ -241,11 +240,19 @@ function LivePrLine({ card, pr, row, onOpenPanel, askDecisions }: {
         analysis={card.pushBranch !== undefined}
         cardWorking={card.status === "working"}
         side={summary?.side}
-        mergeGate={liveReview ? mergeGateStatus(liveReview) : summary?.mergeGateState}
+        mergeGate={mergeGate}
       />
       {askDecisions ? <AuthorReviewDecisions cardId={card.id} live={live} /> : null}
     </>
   );
+}
+
+function readReviewOnScreen(live: ReturnType<typeof useLiveReview>, summary: ReviewSummary | undefined) {
+  const liveReview = live.review && live.review.phase !== "cancelled" && !live.outdated ? live.review : undefined;
+  return {
+    current: liveReview ?? summary,
+    mergeGate: liveReview ? mergeGateStatus(liveReview) : summary?.mergeGateState,
+  };
 }
 
 function AuthorReviewDecisions({ cardId, live }: { cardId: string; live: ReturnType<typeof useLiveReview> }) {
@@ -312,8 +319,7 @@ function CardReviewBlocks({ card, onOpenPanel, askDecisions }: {
   // The live read speaks, except: a cancelled review is no review (the board's summary — the latest
   // that was not cancelled — speaks then), and a closed one the board already moved past (`outdated`:
   // a newer review started; the live read is being taken again) gives way to the newer summary.
-  const liveReview = live.review && live.review.phase !== "cancelled" && !live.outdated ? live.review : undefined;
-  const current = liveReview ?? card.review;
+  const { current, mergeGate } = readReviewOnScreen(live, card.review);
   // By the live review: a merge the server just saw takes the block away before the board polls.
   const prs = visiblePrs({ prs: card.prs, review: current });
   if (prs.length === 0) return null;
@@ -337,7 +343,7 @@ function CardReviewBlocks({ card, onOpenPanel, askDecisions }: {
           analysis={card.pushBranch !== undefined}
           cardWorking={card.status === "working"}
           side={card.review?.side}
-          mergeGate={liveReview ? mergeGateStatus(liveReview) : card.review?.mergeGateState}
+          mergeGate={mergeGate}
         />
       ))}
       </PrList>

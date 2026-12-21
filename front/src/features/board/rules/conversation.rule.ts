@@ -1,8 +1,8 @@
-import type { CardColumn } from "@/api/types";
+import type { CardColumn, ReviewSummary } from "@/api/types";
 import type { BoardCard } from "@/features/board/api";
 import { cardState, type CardStateKind } from "@/features/board/lib/board";
 import { cardWaitPhase } from "@/features/board/lib/cardWait";
-import { reviewWaitsOnPerson } from "@/features/board/lib/review";
+import { reviewWaitsOnPerson, visiblePrs } from "@/features/board/lib/review";
 import { donePurgeAt, purgeCountdown } from "@/features/board/lib/doneRetention";
 import type { Translate } from "@/i18n";
 
@@ -113,6 +113,12 @@ export const conversationRule = {
     const waitFailed = card.waitingFor !== undefined && cardWaitPhase(card.waitingFor, card) === "failed";
     const followedReviews = [...(card.review ? [card.review] : []), ...(card.reviews ?? [])];
     return waitFailed || followedReviews.some(reviewWaitsOnPerson);
+  },
+
+  readReviewWithoutPrBlock(card: BoardCard): ReviewSummary | null {
+    const review = card.review;
+    if (!review || review.phase === "cancelled") return null;
+    return visiblePrs(card).some((pr) => pr.number === review.prNumber) ? null : review;
   },
 
   readMarker(card: BoardCard): ConversationMarker {
