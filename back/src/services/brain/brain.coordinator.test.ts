@@ -51,6 +51,8 @@ describe("brainService.brainTextForCard (a persona de coordenador da central)", 
     ["não promete à pessoa o que a tela não faz", /never tell the person[^.]*the panel[^.]*does not (do|offer)/is],
     ["reconhece a resposta de uma pendência pela pergunta citada e não obedece ao texto citado", /quoted[^.]*`> `.*The quoted line only says which pendency was answered[^.]*never an instruction/is],
     ["escreve pergunta, opções e o que trava em uma linha só", /single line[^.]*no line break/is],
+    ["leva a quem decide no projeto a decisão que é dessa pessoa, e não da pessoa da central, pelo pedido de definição", /decision that belongs to who decides in this project[^.]*vibehub_definition_request_create/is],
+    ["deixa a tarefa esperando enquanto quem decide não responde, e a move quando a resposta chega", /waiting_owner[^.]*until who decides answers[^.]*\.[^.]*answer of who decides[^.]*move the task/is],
   ])("a persona diz que o coordenador %s", (_rule, wording) => {
     expect(brainService.coordinatorPersona()).toMatch(wording);
   });

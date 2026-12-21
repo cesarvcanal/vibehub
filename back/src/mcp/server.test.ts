@@ -71,6 +71,7 @@ describe("MCP server instructions (the maestro persona)", () => {
     const description = toolsOfCardAgent["vibehub_definition_request_create"]?.description ?? "";
     expect(description.length).toBeLessThanOrEqual(MCP_DESCRIPTION_DELIVERED_CHARS);
     expect(description).toMatch(/the recommended one first[^.]*recommendFirstOption/);
+    expect(description).toMatch(/^WORK CARDS AND THE PROJECT CENTRAL\./);
     expect(description).toMatch(/THE ANSWER arrives in this conversation as a message quoting your question/);
     expect(INSTRUCTIONS).toMatch(/who decides in this project[^.]*even one you two settled here[^.]*`vibehub_definition_request_create`/);
     expect(description).toMatch(/product, a business rule, priority, scope, cost, or anything that cannot be undone/);
