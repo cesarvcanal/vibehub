@@ -107,10 +107,3 @@ export async function mutateReview(id: string, fn: (r: Review) => void): Promise
     return copy(found);
   });
 }
-
-export const reviewStore = {
-  async findNewestReviewRef(matches: (review: Readonly<Review>) => boolean): Promise<Pick<Review, "id" | "round"> | undefined> {
-    const found = newest((await store.load()).reviews.filter(matches));
-    return found && { id: found.id, round: found.round };
-  },
-};

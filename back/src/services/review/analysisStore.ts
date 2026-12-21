@@ -145,9 +145,3 @@ export async function saveAnalysisMergeGate(gate: AnalysisMergeGate): Promise<bo
     return true;
   });
 }
-
-export const analysisStore = {
-  async readAnalysisWith<T>(cardId: string, read: (saved: Readonly<AnalysisReport> | undefined) => T): Promise<T> {
-    return read((await store.load()).analyses.find((analysis) => analysis.cardId === cardId));
-  },
-};

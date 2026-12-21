@@ -208,16 +208,14 @@ describe("workStepTracker", () => {
     expect(await world.workStepStore.listForReview("rev-fixing")).toEqual([expect.objectContaining({ kind: "fixes", round: 2 })]);
   });
 
-  it("o card só lê as revisões uma vez por processo, e a ação comum de card de análise sem etapa aberta não lê nada", async () => {
+  it("ação comum do autor e da análise sem etapa aberta não relê de qual revisão ou análise o card é", async () => {
     const world = await loadWorld();
     const author = await world.createAuthorCard();
     const analysis = await world.createAnalysisCard();
-    const reviewReads = vi.spyOn(world.reviews.reviewStore, "findNewestReviewRef");
-    const analysisReads = vi.spyOn(world.analyses.analysisStore, "readAnalysisWith");
+    const flowReads = vi.spyOn(world.workStepTracker, "readCardFlow");
     await world.observeAll(author.id, [toolUse("t1", "Read"), toolUse("t2", "Edit"), cleanupSubagent("t3")]);
     await world.observeAll(analysis.id, [toolUse("t4", "Read"), toolUse("t5", "Edit"), cleanupSubagent("t6")]);
-    expect(reviewReads).toHaveBeenCalledTimes(1);
-    expect(analysisReads).not.toHaveBeenCalled();
+    expect(flowReads).not.toHaveBeenCalled();
   });
 
   it("turno novo do autor na mesma rodada sem resposta continua a mesma linha de correções", async () => {

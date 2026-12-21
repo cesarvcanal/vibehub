@@ -3,9 +3,9 @@ import { PROGRESS_INPUT_FIELDS_MAX, PROGRESS_INPUT_TEXT_MAX } from "../sdk/detai
 import type { CommandAgentEvent, CommandAgentTool, DriverEvent, ToolUseEvent } from "../sdk/protocol.js";
 import type { AgentTaskEvent } from "../sdk/toolResult.js";
 import { reportRound, type AnalysisReport } from "./analysisModel.js";
-import { analysisStore } from "./analysisStore.js";
+import { getAnalysis } from "./analysisStore.js";
 import { reviewModel, type Review } from "./model.js";
-import { reviewStore } from "./store.js";
+import { listReviewsForCards, newest, reviewByReviewerCard } from "./store.js";
 import { workStepStore } from "./workStep.store.js";
 import { RECHECK_SUBAGENT_DESCRIPTION } from "./workStep.constant.js";
 import type { WorkStep, WorkStepEndingToolUse, WorkStepFlow, WorkStepKind } from "./workStep.types.js";
@@ -87,8 +87,8 @@ export const workStepTracker = {
     recoveredCards.add(cardId);
     if (liveSteps.has(cardId) || authorFixingRounds.has(cardId)) return;
     const card = await registry.getCard(cardId);
-    if (!card || card.reviewOf !== undefined || card.pushBranch !== undefined) return;
-    const fixing = await reviewStore.findNewestReviewRef((review) => review.cardId === cardId && reviewModel.isInFixingRound(review));
+    if (!card || registry.cardRegistry.isAnalysisOrReviewerCard(card)) return;
+    const fixing = newest((await listReviewsForCards([cardId])).filter((review) => reviewModel.isInFixingRound(review)));
     if (!fixing) return;
     const cardFlow: CardFlow = { flow: { kind: "review", reviewId: fixing.id, side: "author" }, round: fixing.round };
     authorFixingRounds.set(cardId, cardFlow);
@@ -239,10 +239,10 @@ export const workStepTracker = {
     const card = await registry.getCard(cardId);
     if (!card) return undefined;
     if (card.reviewOf !== undefined) {
-      const reviewed = await reviewStore.findNewestReviewRef((review) => review.reviewerCardId === cardId);
+      const reviewed = await reviewByReviewerCard(cardId);
       return reviewed && { flow: { kind: "review", reviewId: reviewed.id, side: "reviewer" }, round: reviewed.round };
     }
-    if (card.pushBranch !== undefined) return { flow: { kind: "analysis" }, round: await analysisStore.readAnalysisWith(cardId, workStepTracker.analysisStepRound) };
+    if (card.pushBranch !== undefined) return { flow: { kind: "analysis" }, round: workStepTracker.analysisStepRound(await getAnalysis(cardId)) };
     return authorFixingRounds.get(cardId);
   },
 
