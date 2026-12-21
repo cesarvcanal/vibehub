@@ -1,41 +1,46 @@
-import { Loader2, Menu, Pin } from "lucide-react";
+import * as React from "react";
+import { Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { useMediaQuery } from "@/hooks/useMediaQuery.hook";
 import { apiErrorMessage } from "@/lib/apiError";
 import type { BoardProject } from "@/features/board/api";
-import { SdkChatView } from "@/features/board/components/SdkChatView";
+import { CentralFrame } from "@/features/central/components/CentralFrame.component";
+import { CentralPanelButton } from "@/features/central/components/CentralPanelButton.component";
+import { CentralWorkspace } from "@/features/central/components/CentralWorkspace.component";
+import { THREE_COLUMNS_QUERY } from "@/features/central/constants/centralQuery.constant";
 import { useCentral, type CentralState } from "@/features/central/hooks/useCentral.hook";
 import { useT } from "@/i18n";
 
 export function CentralView({ project, onOpenMenu }: { project: BoardProject; onOpenMenu: () => void }) {
-  const t = useT();
   const centralState = useCentral(project.id);
+  const fitsThreeColumns = useMediaQuery(THREE_COLUMNS_QUERY);
+  const [drawerOpen, setDrawerOpen] = React.useState(false);
+  const panelInDrawer = !fitsThreeColumns;
 
   return (
-    <section aria-labelledby="central-title" className="panel flex h-full min-h-0 min-w-0 flex-col overflow-hidden">
-      <header className="flex shrink-0 items-center gap-2 border-b border-border/60 px-3 py-2">
-        <button
-          type="button"
-          onClick={onOpenMenu}
-          aria-label={t("board.openMenu")}
-          title={t("board.projectsButton")}
-          className="-ml-1 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-foreground lg:hidden"
-        >
-          <Menu className="h-4 w-4" />
-        </button>
-        <Pin className="hidden h-4 w-4 shrink-0 text-primary lg:block" aria-hidden="true" />
-        <div className="min-w-0 flex-1">
-          <h1 id="central-title" className="break-words text-sm font-semibold">
-            {t("central.title", { project: project.name })}
-          </h1>
-          <p className="break-words text-xs leading-relaxed text-muted-foreground">{t("central.subtitle")}</p>
-        </div>
-      </header>
-      <CentralBody centralState={centralState} projectName={project.name} />
-    </section>
+    <CentralFrame
+      project={project}
+      onOpenMenu={onOpenMenu}
+      headerAction={
+        centralState.status === "ready" && panelInDrawer ? (
+          <CentralPanelButton centralId={centralState.central.id} onOpen={() => setDrawerOpen(true)} />
+        ) : null
+      }
+    >
+      {centralState.status === "ready" ? (
+        <CentralWorkspace
+          project={project}
+          central={centralState.central}
+          drawer={panelInDrawer ? { open: drawerOpen, onOpenChange: setDrawerOpen } : null}
+        />
+      ) : (
+        <CentralUnavailable centralState={centralState} />
+      )}
+    </CentralFrame>
   );
 }
 
-function CentralBody({ centralState, projectName }: { centralState: CentralState; projectName: string }) {
+function CentralUnavailable({ centralState }: { centralState: Exclude<CentralState, { status: "ready" }> }) {
   const t = useT();
 
   if (centralState.status === "loading") {
@@ -56,16 +61,9 @@ function CentralBody({ centralState, projectName }: { centralState: CentralState
       </div>
     );
   }
-  if (centralState.status === "chatUnavailable") {
-    return (
-      <p role="alert" className="break-words px-4 py-6 text-sm leading-relaxed text-muted-foreground">
-        {t("central.chatUnavailable")}
-      </p>
-    );
-  }
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col p-2">
-      <SdkChatView cardId={centralState.central.id} ariaLabel={t("central.chatAria", { project: projectName })} />
-    </div>
+    <p role="alert" className="break-words px-4 py-6 text-sm leading-relaxed text-muted-foreground">
+      {t("central.chatUnavailable")}
+    </p>
   );
 }

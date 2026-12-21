@@ -202,6 +202,20 @@ describe("SdkChatView", () => {
     expect(onStatus).toHaveBeenCalledWith("open");
   });
 
+  it("o aviso de que o painel da central mudou chama quem cuida do painel e não vira linha na conversa", async () => {
+    const onCentralPanelChanged = vi.fn();
+    renderSdkChat({ onCentralPanelChanged });
+    const ws = await socket();
+    ws.accept();
+    ws.deliver({ type: "ready" });
+    ws.deliver({ type: "central_panel_changed" });
+    ws.deliver({ type: "central_panel_changed" });
+
+    await waitFor(() => expect(onCentralPanelChanged).toHaveBeenCalledTimes(2));
+    expect(screen.queryByTestId("sdk-assistant")).toBeNull();
+    expect(screen.queryByTestId("sdk-user")).toBeNull();
+  });
+
   it("spins the running tool's icon without a transform utility fighting the animation", async () => {
     // `animate-spin` animates `transform`; a `translate-*` on the same element became the
     // animation's starting point and the spinner just slid 2px and back, without spinning.
