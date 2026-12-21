@@ -1,8 +1,8 @@
-import type { CardColumn, ReviewSummary } from "@/api/types";
+import type { CardColumn } from "@/api/types";
 import type { BoardCard } from "@/features/board/api";
 import { cardState, type CardStateKind } from "@/features/board/lib/board";
 import { cardWaitPhase } from "@/features/board/lib/cardWait";
-import { awaitingDecision } from "@/features/board/lib/review";
+import { reviewWaitsOnPerson } from "@/features/board/lib/review";
 import { donePurgeAt, purgeCountdown } from "@/features/board/lib/doneRetention";
 import type { Translate } from "@/i18n";
 
@@ -20,8 +20,6 @@ export interface ConversationMarker {
   tone: ConversationTone;
   labelKey: string;
 }
-
-const MERGE_GATE_STATES_WAITING_ON_PERSON: ReadonlySet<string> = new Set(["failed", "conflictFailed", "noVerifyScript"]);
 
 export interface ConversationPurgeDeadline {
   purgeAt: number;
@@ -109,16 +107,10 @@ export const conversationRule = {
     return text.normalize("NFD").replace(COMBINING_MARKS, "").trim().toLocaleLowerCase();
   },
 
-  isReviewWaitingOnPerson(review: ReviewSummary): boolean {
-    if (review.phase === "impasse" || awaitingDecision(review)) return true;
-    if (review.phase !== "ready" || review.authorWorking) return false;
-    return review.mergeGateState !== undefined && MERGE_GATE_STATES_WAITING_ON_PERSON.has(review.mergeGateState);
-  },
-
   requiresPersonAction(card: BoardCard): boolean {
     const waitFailed = card.waitingFor !== undefined && cardWaitPhase(card.waitingFor, card) === "failed";
     const followedReviews = [...(card.review ? [card.review] : []), ...(card.reviews ?? [])];
-    return waitFailed || followedReviews.some(conversationRule.isReviewWaitingOnPerson);
+    return waitFailed || followedReviews.some(reviewWaitsOnPerson);
   },
 
   readMarker(card: BoardCard): ConversationMarker {

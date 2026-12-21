@@ -522,6 +522,17 @@ describe("PrReviewBlocks", () => {
       });
     });
 
+    it("o cabeçalho não conta como pronto o PR aprovado com a verificação do merge reprovada, igual ao selo da linha dele", () => {
+      get.mockImplementation(() => new Promise(() => {}));
+      const failedGate = reviewOf({ id: "r7", prNumber: 7, phase: "ready", mergeGateState: "failed" });
+      renderApp(<PrReviewBlocks card={{ id: "c1", prs: [attached(7), attached(8)], reviews: [failedGate] }} onOpenPanel={() => {}} />);
+      const header = within(screen.getByTestId("pr-list")).getAllByRole("button")[0];
+      expect(header).toHaveTextContent("2 PRs");
+      expect(header).toHaveTextContent("1 aguardando decisão");
+      expect(header).not.toHaveTextContent("pronto");
+      expect(screen.getByText("testes do merge falharam")).toBeInTheDocument();
+    });
+
     it("um PR só: o bloco de sempre, sem cabeçalho", () => {
       renderApp(<PrReviewBlocks card={{ id: "c1", prs: [PR] }} onOpenPanel={() => {}} />);
       expect(screen.queryByTestId("pr-list")).toBeNull();
