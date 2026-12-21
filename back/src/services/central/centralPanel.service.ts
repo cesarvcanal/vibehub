@@ -14,7 +14,12 @@ export const MAX_CLOSED_RECORDS_PER_CENTRAL = 200;
 export const PANEL_CHANGED_FRAME = { type: "central_panel_changed" } as const;
 
 interface StoredPendency extends CentralPendency {
-  answering?: { claim: string; at: number };
+  answering?: { at: number };
+}
+
+interface AnswerOnItsWay {
+  answer: string;
+  deliveredAt?: number;
 }
 
 interface CentralPanelDoc {
@@ -31,9 +36,49 @@ const store = new JsonStore<CentralPanelDoc>(
   },
 );
 
+const answersOnTheirWay = new Map<string, AnswerOnItsWay>();
+
 export const centralPanelService = {
   toPendency({ answering: _answering, ...pendency }: StoredPendency): CentralPendency {
-    return pendency;
+    const delivered = centralPanelService.readDeliveredAnswer(pendency);
+    if (!delivered) return pendency;
+    return { ...pendency, state: "answered", answer: delivered.answer, answeredAt: delivered.deliveredAt };
+  },
+
+  readDeliveredAnswer(pendency: Pick<CentralPendency, "id" | "state">): Required<AnswerOnItsWay> | undefined {
+    const onItsWay = answersOnTheirWay.get(pendency.id);
+    if (pendency.state !== "open" || onItsWay?.deliveredAt === undefined) return undefined;
+    return { answer: onItsWay.answer, deliveredAt: onItsWay.deliveredAt };
+  },
+
+  isBeingAnswered(pendency: StoredPendency, now: number): boolean {
+    if (answersOnTheirWay.has(pendency.id)) return true;
+    return pendency.answering !== undefined && now - pendency.answering.at < ANSWER_CLAIM_TTL_MS;
+  },
+
+  async saveDeliveredAnswers(): Promise<void> {
+    const deliveredIds = [...answersOnTheirWay].filter(([, onItsWay]) => onItsWay.deliveredAt !== undefined).map(([pendencyId]) => pendencyId);
+    if (deliveredIds.length === 0) return;
+    const answeredCentralIds = await store.mutate((doc) => {
+      const answeredPendencies = doc.pendencies.filter((pendency) => deliveredIds.includes(pendency.id) && pendency.state === "open");
+      for (const pendency of answeredPendencies) {
+        const delivered = centralPanelService.readDeliveredAnswer(pendency)!;
+        pendency.state = "answered";
+        pendency.answer = delivered.answer;
+        pendency.answeredAt = delivered.deliveredAt;
+        pendency.answering = undefined;
+      }
+      const centralIds = new Set(answeredPendencies.map((pendency) => pendency.centralId));
+      for (const centralId of centralIds) centralPanelService.dropOldestClosedRecords(doc, centralId);
+      return centralIds;
+    });
+    for (const pendencyId of deliveredIds) answersOnTheirWay.delete(pendencyId);
+    for (const centralId of answeredCentralIds) sdkManager.notifyCardSockets(centralId, PANEL_CHANGED_FRAME);
+  },
+
+  async mutatePanel<Outcome>(change: (doc: CentralPanelDoc) => Outcome): Promise<Outcome> {
+    await centralPanelService.saveDeliveredAnswers();
+    return await store.mutate(change);
   },
 
   isClosedTask(task: Pick<CentralTask, "state">): boolean {
@@ -89,13 +134,17 @@ export const centralPanelService = {
     };
   },
 
+  async readOpenPanel(centralId: string): Promise<CentralPanel> {
+    const panel = await centralPanelService.readPanel(centralId);
+    return { pendencies: panel.pendencies.filter((pendency) => pendency.state === "open"), tasks: panel.tasks };
+  },
+
   async countOpenPendencies(centralId: string): Promise<number> {
-    const doc = await store.load();
-    return doc.pendencies.filter((pendency) => pendency.centralId === centralId && pendency.state === "open").length;
+    return (await centralPanelService.readOpenPanel(centralId)).pendencies.length;
   },
 
   async createPendency(central: Card, input: PendencyInput): Promise<CentralPendency> {
-    const created = await store.mutate((doc) => {
+    const created = await centralPanelService.mutatePanel((doc) => {
       centralPanelService.assertLiveCentral(central);
       const pendency: StoredPendency = {
         id: randomUUID(), centralId: central.id, question: input.question,
@@ -110,7 +159,7 @@ export const centralPanelService = {
   },
 
   async cancelPendency(central: Card, pendencyId: string): Promise<CentralPendency> {
-    const cancelled = await store.mutate((doc) => {
+    const cancelled = await centralPanelService.mutatePanel((doc) => {
       const pendency = centralPanelService.findOwnPendency(doc, central.id, pendencyId);
       if (pendency.state !== "open") throw new Error(`this pendency is no longer open (${pendency.state})`);
       pendency.state = "cancelled";
@@ -136,46 +185,44 @@ export const centralPanelService = {
   async answerPendency(
     central: Card, pendencyId: string, answer: unknown, deliverToConversation: (message: string) => Promise<unknown>,
   ): Promise<CentralPendency> {
-    const claim = randomUUID();
-    const claimed = await store.mutate((doc) => {
+    const claimed = await centralPanelService.mutatePanel((doc) => {
       const pendency = centralPanelService.findOwnPendency(doc, central.id, pendencyId);
       const text = centralPanelService.normalizeAnswer(pendency, answer);
       if (pendency.state === "answered" && pendency.answer === text) return { answered: centralPanelService.toPendency(pendency) };
       if (pendency.state !== "open") throw new Error(`this pendency is no longer open (${pendency.state})`);
       const now = Date.now();
-      if (pendency.answering && now - pendency.answering.at < ANSWER_CLAIM_TTL_MS) {
-        throw new Error("this pendency is being answered right now");
-      }
-      pendency.answering = { claim, at: now };
+      if (centralPanelService.isBeingAnswered(pendency, now)) throw new Error("this pendency is being answered right now");
+      pendency.answering = { at: now };
       return { answered: null, text, question: pendency.question };
     });
     if (claimed.answered) return claimed.answered;
-    const settleClaim = (delivered: boolean): Promise<CentralPendency | null> => store.mutate((doc) => {
-      const pendency = doc.pendencies.find((candidate) => candidate.id === pendencyId);
-      if (pendency?.answering?.claim !== claim) return null;
-      pendency.answering = undefined;
-      if (!delivered) return null;
-      pendency.state = "answered";
-      pendency.answer = claimed.text;
-      pendency.answeredAt = Date.now();
-      centralPanelService.dropOldestClosedRecords(doc, central.id);
-      return centralPanelService.toPendency(pendency);
-    });
+    answersOnTheirWay.set(pendencyId, { answer: claimed.text });
     try {
       await deliverToConversation(`[answer to the pendency "${claimed.question}"]\n${claimed.text}`);
     } catch (error) {
-      await settleClaim(false);
+      answersOnTheirWay.delete(pendencyId);
+      await store.mutate((doc) => {
+        const pendency = doc.pendencies.find((candidate) => candidate.id === pendencyId);
+        if (pendency) pendency.answering = undefined;
+      });
       throw error;
     }
-    const answered = await settleClaim(true);
-    if (!answered) throw new Error("this pendency is no longer open (the answer was delivered, but its record changed meanwhile)");
-    sdkManager.notifyCardSockets(central.id, PANEL_CHANGED_FRAME);
-    return answered;
+    answersOnTheirWay.set(pendencyId, { answer: claimed.text, deliveredAt: Date.now() });
+    try {
+      await centralPanelService.saveDeliveredAnswers();
+    } catch (error) {
+      throw new Error(`the answer reached the conversation, but could not be recorded yet: ${(error as Error).message}`, { cause: error });
+    }
+    const recorded = (await centralPanelService.readPanel(central.id)).pendencies.find((pendency) => pendency.id === pendencyId);
+    if (recorded?.state !== "answered" || recorded.answer !== claimed.text) {
+      throw new Error("this pendency is no longer open (the answer reached the conversation, but its record changed meanwhile)");
+    }
+    return recorded;
   },
 
   async createTask(central: Card, input: TaskInput): Promise<CentralTask> {
     if (input.cardId !== undefined) await centralPanelService.assertWorkCardOfProject(input.cardId, central.projectId);
-    const created = await store.mutate((doc) => {
+    const created = await centralPanelService.mutatePanel((doc) => {
       centralPanelService.assertLiveCentral(central);
       const now = Date.now();
       const task: CentralTask = {
@@ -196,7 +243,7 @@ export const centralPanelService = {
     const changedFields = Object.values(change).filter((value) => value !== undefined);
     if (changedFields.length === 0) throw new Error("nothing to change: pass the title, the state, the note or the work card");
     if (change.cardId !== undefined) await centralPanelService.assertWorkCardOfProject(change.cardId, central.projectId);
-    const updated = await store.mutate((doc) => {
+    const updated = await centralPanelService.mutatePanel((doc) => {
       const task = centralPanelService.findOwnTask(doc, central.id, taskId);
       if (centralPanelService.isClosedTask(task)) {
         throw new Error(`task "${task.title}" is closed (${task.state}) and no longer changes: register a new task instead`);
@@ -214,7 +261,7 @@ export const centralPanelService = {
   },
 
   async deletePanelOfCentral(centralId: string): Promise<number> {
-    return await store.mutate((doc) => {
+    return await centralPanelService.mutatePanel((doc) => {
       const recordsBefore = doc.pendencies.length + doc.tasks.length;
       doc.pendencies = doc.pendencies.filter((pendency) => pendency.centralId !== centralId);
       doc.tasks = doc.tasks.filter((task) => task.centralId !== centralId);
