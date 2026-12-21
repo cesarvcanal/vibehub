@@ -5,7 +5,8 @@ import { EXEC_TIMEOUT_MS, hostExecutor, shQuote, assertSafeRemotePath } from "..
 import { config } from "../../config/env.js";
 import { cardGitEnv } from "../github/runnerIdentity.js";
 import { CREATE_CARD_TMPDIR, cardTmpEnv } from "../board/cardTmp.js";
-import { cardWorkPaths } from "../board/workspace.js";
+import { assertMcpDenyRules, cardWorkPaths } from "../board/workspace.js";
+import { guestLinkService } from "../../auth/guestLink.service.js";
 import { accountConfigDir } from "../accounts/profiles.js";
 import { oauthTokenGuard, DEFAULT_CLAUDE_DIR } from "../accounts/profiles.js";
 import { carryTranscriptsCommand } from "../accounts/carryTranscripts.js";
@@ -132,6 +133,7 @@ export interface SdkDriverCommandOpts {
   model?: string;
   /** The card's reasoning level (validated against the whitelist; invalid = account default). */
   effort?: string;
+  mcpDenyRules?: readonly string[];
   /**
    * CDP endpoint of the CARD's live Chromium (the one on the noVNC canvas). Exported as
    * PW_CDP_ENDPOINT so the injected `navegador` MCP — whose stored config carries the literal
@@ -171,6 +173,8 @@ export function buildSdkDriverCommandLine(opts: SdkDriverCommandOpts): string {
   const resume = opts.resumeSessionId ? ` --resume ${shQuote(assertSessionId(opts.resumeSessionId))}` : "";
   const builtinCodeReview = opts.allowBuiltinCodeReview ? " --allow-builtin-code-review" : "";
   const gate = opts.permissionGate ? ` --permission-gate ${shQuote(opts.permissionGate)}` : "";
+  const denyRules = assertMcpDenyRules(opts.mcpDenyRules);
+  const disallowedTools = denyRules.length > 0 ? ` --disallowed-tools ${shQuote(denyRules.join(","))}` : "";
   // Environment the TUI session also carries, so the driver's Claude behaves like the terminal's:
   // PW_CDP_ENDPOINT points the `navegador` MCP at the card's own Chromium; VIBEHUB_CARD_ID +
   // VIBEHUB_STATUS_URL feed the status hooks in the runner's settings.json (loaded via
@@ -203,7 +207,7 @@ export function buildSdkDriverCommandLine(opts: SdkDriverCommandOpts): string {
     // the previous one ("No conversation found with session ID") — carry it over first.
     `${carryTranscriptsCommand(opts.profileDir, shQuote(opts.cwd))}; ` +
     cardEnv +
-    `exec node ${shQuote(SDK_DRIVER_PATH)} --cwd ${shQuote(opts.cwd)}${resume}${model}${effort}${gate}${builtinCodeReview}`;
+    `exec node ${shQuote(SDK_DRIVER_PATH)} --cwd ${shQuote(opts.cwd)}${resume}${model}${effort}${gate}${builtinCodeReview}${disallowedTools}`;
   const argv = ["docker", "exec", "-i", opts.containerName, "bash", "-c", script];
   return argv.map(shQuote).join(" ");
 }
@@ -232,6 +236,7 @@ export async function sdkDriverCommand(project: Project, card: Card): Promise<{ 
     statusUrl: statusUrl(),
     permissionGate: settings.sdkPermissionMode,
     allowBuiltinCodeReview: cardRegistry.isAnalysisOrReviewerCard(card),
+    mcpDenyRules: await guestLinkService.ownerMcpDenyRules(card.id),
   });
   // PIPE transport, not the pty one: over ssh `ptyCommand` adds `-tt`, and a tty between the
   // manager and the driver echoes every control line back onto the event stream, rewrites line

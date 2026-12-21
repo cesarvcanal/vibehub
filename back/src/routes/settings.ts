@@ -1,6 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { config } from "../config/env.js";
-import { requireOwner, requireSession } from "../auth/session.js";
+import { requireOwner } from "../auth/session.js";
+import { requireSessionOrCardGuest } from "../auth/access.js";
 import { getSettings, updateSettings, markSetupCompleted, type SettingsPatch } from "../services/settings/settings.js";
 import { assertDefaultAccountLabelFree, getProject, setDefaultAccountLabel } from "../services/board/registry.js";
 import { hostExecutor } from "../runtime/host.js";
@@ -55,7 +56,7 @@ export async function settingsRoutes(app: FastifyInstance): Promise<void> {
    * (services/board/retention.ts) — the countdown on a done card reads it, so the number lives in
    * one place.
    */
-  app.get("/api/features", { preHandler: requireSession }, async (_req, reply) => {
+  app.get("/api/features", { preHandler: requireSessionOrCardGuest }, async (_req, reply) => {
     const settings = await getSettings();
     return await reply.send({ sdkChat: settings.sdkDriver, doneRetentionDays: DONE_RETENTION_DAYS });
   });

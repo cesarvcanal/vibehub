@@ -10,6 +10,7 @@ import { gitAuthHeaderFor, tokenFor } from "../github/client.js";
 import { resolveIdentity, type EffectiveIdentity } from "../github/identity.js";
 import { assertGitName, assertGitEmail } from "../../auth/userGit.js";
 import type { PublicUser } from "../../auth/users.js";
+import { guestLinkService } from "../../auth/guestLink.service.js";
 import { identityPersonService } from "../github/identityPerson.service.js";
 import {
   getCard, getCardWithProject, getProject, applyOpenTerminal, markPrepared, pauseCard as registryPauseCard,
@@ -98,6 +99,15 @@ export interface SessionCommandOpts {
   model?: string;
   /** The card's reasoning level (one of CLAUDE_EFFORTS): `--effort <level>`. Same whitelist rule. */
   effort?: string;
+  mcpDenyRules?: readonly string[];
+}
+
+const MCP_DENY_RULE_RE = /^mcp__[A-Za-z0-9_-]{2,40}__\*$/;
+
+export function assertMcpDenyRules(rules: readonly string[] | undefined): readonly string[] {
+  const invalid = (rules ?? []).filter((rule) => !MCP_DENY_RULE_RE.test(rule));
+  if (invalid.length > 0) throw new Error(`invalid MCP deny rule: '${invalid[0]}'`);
+  return rules ?? [];
 }
 
 /**
@@ -152,7 +162,10 @@ export function sessionCommand(opts: SessionCommandOpts | boolean): string {
   // is VALID (CLAUDE_MODELS whitelist): safe charset, never raw input. `--effort` rides along under
   // the same rule.
   const pin = modelPin(o.model);
-  const pinFlags = (pin ? ` --model ${pin}` : "") + (isValidEffort(o.effort) ? ` --effort ${o.effort}` : "");
+  const denyRules = assertMcpDenyRules(o.mcpDenyRules);
+  // external: `--disallowedTools` takes space-separated rules and `mcp__<server>__*` denies every tool of that server, bypass mode included (code.claude.com/docs/en/cli-reference, /docs/en/permissions)
+  const denyFlag = denyRules.length > 0 ? ` --disallowedTools ${denyRules.map(shQuote).join(" ")}` : "";
+  const pinFlags = (pin ? ` --model ${pin}` : "") + (isValidEffort(o.effort) ? ` --effort ${o.effort}` : "") + denyFlag;
   let claude: string;
   if (o.resumeSessionId) {
     claude = `claude${pinFlags} --resume ${assertSessionId(o.resumeSessionId)} || claude${pinFlags} -c || claude${pinFlags}`;
@@ -299,6 +312,7 @@ export interface OpenScriptOpts {
   model?: string;
   /** The card's reasoning level: Claude starts with `--effort <level>`. Absent = account default. */
   effort?: string;
+  mcpDenyRules?: readonly string[];
   /**
    * The effective account's long-lived token (from the vault): SEEDED into the profile
    * (<profile>/.oauth-token, mode 600) inside the script — over STDIN, never argv. Absent = nothing
@@ -533,7 +547,7 @@ export function buildOpenScript(opts: OpenScriptOpts): string {
       ` ${testWorkerTmuxArgs().join(" ")}` +
       // Non-default account: the session's Claude uses the account profile (isolated credentials/state).
       (opts.accountConfigDir ? ` -e CLAUDE_CONFIG_DIR=${shQuote(opts.accountConfigDir)}` : "") +
-      ` ${shQuote(sessionCommand({ resume: !!opts.resume, resumeSessionId: opts.resumeSessionId, profileDir, model: opts.model, effort: opts.effort }))}`,
+      ` ${shQuote(sessionCommand({ resume: !!opts.resume, resumeSessionId: opts.resumeSessionId, profileDir, model: opts.model, effort: opts.effort, mcpDenyRules: opts.mcpDenyRules }))}`,
   );
   return [
     "set -e",
@@ -556,6 +570,7 @@ export interface CardAttachOpts {
   model?: string;
   /** The card's reasoning level: Claude starts with `--effort <level>`. Absent = account default. */
   effort?: string;
+  mcpDenyRules?: readonly string[];
   /**
    * true = the EXTRA plain-shell terminal (the "Shell" button): a SEPARATE tmux session
    * `<tmuxSession>-sh`, same cwd, `exec bash` with no claude. The suffix is derived HERE — never
@@ -598,6 +613,7 @@ export function terminalRemoteArgs(containerName: string, tmuxSession: string, c
           profileDir: opts.accountConfigDir ?? DEFAULT_CLAUDE_DIR,
           model: opts.model,
           effort: opts.effort,
+          mcpDenyRules: opts.mcpDenyRules,
         }),
   ];
 }
@@ -610,7 +626,7 @@ export function cardAttachArgs(
   containerName: string,
   project: Project,
   card: Card,
-  opts: { shell?: boolean } = {},
+  opts: { shell?: boolean; mcpDenyRules?: readonly string[] } = {},
 ): string[] {
   const { cwd } = cardWorkPaths(project, card);
   const slug = effectiveAccountSlug(card, project);
@@ -628,6 +644,7 @@ export function cardAttachArgs(
     model: card.model,
     effort: card.effort,
     shell: opts.shell,
+    mcpDenyRules: opts.mcpDenyRules,
   });
 }
 
@@ -640,7 +657,7 @@ export function cardTerminalCommandLine(
   containerName: string,
   project: Project,
   card: Card,
-  opts: { shell?: boolean } = {},
+  opts: { shell?: boolean; mcpDenyRules?: readonly string[] } = {},
 ): string {
   return cardAttachArgs(containerName, project, card, opts).map(shQuote).join(" ");
 }
@@ -652,7 +669,7 @@ export function cardTerminalCommandLine(
 export function cardTerminalCommand(
   project: Project,
   card: Card,
-  opts: { shell?: boolean } = {},
+  opts: { shell?: boolean; mcpDenyRules?: readonly string[] } = {},
 ): { file: string; args: string[] } {
   return hostExecutor().ptyCommand(cardTerminalCommandLine(config.runner.container, project, card, opts));
 }
@@ -790,7 +807,7 @@ async function provisionWorkspace(cardId: string, actingUser?: PublicUser | null
     }
     // The reads below are independent and each one BEST-EFFORT on open: they run together, and a
     // failure is logged and leaves its value absent instead of stopping the card from opening.
-    const [mcps, brain, plugins, resolvedProjectBrain] = await Promise.all([
+    const [mcps, brain, plugins, resolvedProjectBrain, mcpDenyRules] = await Promise.all([
       // Managed MCPs: PER MCP (a missing secret must not take the built-ins and the other MCPs down
       // with it — the "apply" button in the UI is the path that fails loudly and names what is missing).
       resolveMcpInjections((name, e) => {
@@ -815,6 +832,7 @@ async function provisionWorkspace(cardId: string, actingUser?: PublicUser | null
         logger.warn({ card: card.worktreeSlug, detail: e.message }, "project brain not seeded on open (continuing)");
         return undefined;
       }),
+      guestLinkService.ownerMcpDenyRules(card.id),
     ]);
     // A LOCKED card carries its rule INTO the session: the notice goes above the project's own text,
     // so the agent reads "this card only opens a PR against <base>" as project memory instead of
@@ -833,6 +851,7 @@ async function provisionWorkspace(cardId: string, actingUser?: PublicUser | null
       resumeSessionId: card.resumeSessionId,
       model: card.model,
       effort: card.effort,
+      mcpDenyRules,
       oauthToken,
       ghToken,
       mcps,
@@ -2009,6 +2028,17 @@ export async function applySessionChange(before: Card | undefined, after: Card, 
     { audit: true, action: "card.config.applied", card: after.worktreeSlug, model: after.model ?? null, effort: after.effort ?? null, account: after.accountSlug ?? null, by },
     "model/account switched — the session was ended so the reattach starts Claude with it (claude -c)",
   );
+  return "restarted";
+}
+
+export async function restartToApplyMcpScope(cardId: string, by?: string): Promise<SessionChange> {
+  const card = await getCard(cardId);
+  if (!card || !hasLiveSession(card)) return "none";
+  if (card.status === "working") {
+    await markRestartPending(cardId, "config");
+    return "pending";
+  }
+  await restartCard(cardId, by);
   return "restarted";
 }
 

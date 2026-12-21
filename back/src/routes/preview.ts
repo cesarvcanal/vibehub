@@ -2,9 +2,10 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import type { Server, IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { currentUser, requestUser, requireSession, verifySessionUser, sessionTokenFromCookieHeader } from "../auth/session.js";
+import { requestUser, requireSession, verifySessionUser, sessionTokenFromCookieHeader } from "../auth/session.js";
 import type { PublicUser } from "../auth/users.js";
-import { requireCardWork, visibleCards } from "../auth/access.js";
+import { cardCaller, requireCardWork, trackCallerCardSocket, visibleCards } from "../auth/access.js";
+import { guestLinkService } from "../auth/guestLink.service.js";
 import { hostExecutor } from "../runtime/host.js";
 import { isBrowserSlotPort } from "../services/browser/ports.js";
 import { config } from "../config/env.js";
@@ -87,7 +88,7 @@ async function canOpenPreviewPort(user: PublicUser | null, port: number): Promis
  * by requireSession and again by the handler.
  */
 async function requirePreviewAccess(req: FastifyRequest, reply: FastifyReply): Promise<void> {
-  const user = await currentUser(req);
+  const user = await cardCaller(req);
   if (!user) {
     await reply.code(401).send({ error: "not authenticated" });
     return;
@@ -267,7 +268,7 @@ export function installPreviewUpgrade(server: Server): void {
       const token = sessionTokenFromCookieHeader(req.headers.cookie);
       // currentUser's rule, from a raw cookie: a signed cookie of a deleted account, or one revoked by
       // a password change, is no session — the HTTP proxy already refuses both.
-      const user = token ? await verifySessionUser(token) : null;
+      const user = (token ? await verifySessionUser(token) : null) ?? (await guestLinkService.guestFromCookieHeader(req.headers.cookie));
       if (!user) {
         socket.end("HTTP/1.1 401 Unauthorized\r\nconnection: close\r\ncontent-length: 0\r\n\r\n");
         return;
@@ -284,6 +285,8 @@ export function installPreviewUpgrade(server: Server): void {
         headers: req.headers,
         clientIp: req.socket.remoteAddress ?? undefined,
       });
+      const previewCard = guestLinkService.isGuestUser(user) ? await findCardPreviewByPort(target.port) : undefined;
+      if (previewCard) trackCallerCardSocket(user, previewCard.card.id, socket);
       relayUpgrade(socket, target.port, head, early);
     })().catch((err: unknown) => {
       logger.warn({ err: (err as Error).message }, "preview upgrade failed");

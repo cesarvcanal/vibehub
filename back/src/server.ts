@@ -11,6 +11,7 @@ import { logger } from "./utils/logger.js";
 import { authRoutes } from "./routes/auth.js";
 import { usersRoutes } from "./routes/users.js";
 import { sharesRoutes } from "./routes/shares.js";
+import { guestLinkRoutes } from "./routes/guestLink.route.js";
 import { reviewRoutes } from "./routes/reviews.js";
 import { prAnalysisRoutes } from "./routes/prAnalysis.js";
 import { settingsRoutes } from "./routes/settings.js";
@@ -71,6 +72,7 @@ export async function buildServer() {
   await app.register(authRoutes);
   await app.register(usersRoutes);
   await app.register(sharesRoutes);
+  await app.register(guestLinkRoutes);
   await app.register(settingsRoutes);
   await app.register(platformFailureRoutes);
   await app.register(githubRoutes);

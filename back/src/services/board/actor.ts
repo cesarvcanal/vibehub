@@ -1,5 +1,6 @@
 import { findUser, listUsers, type PublicUser } from "../../auth/users.js";
 import { cardLevel } from "../../auth/access.js";
+import { guestLinkService } from "../../auth/guestLink.service.js";
 import { stampCardActor, getCard } from "./registry.js";
 import { cardOwnerService } from "./cardOwner.service.js";
 import { reapplyCardIdentity } from "./workspace.js";
@@ -57,7 +58,7 @@ export function forgetCardActor(cardId: string): void {
 export async function recordCardActor(
   user: PublicUser | null, cardId: string, opts: { waitMs?: number } = {},
 ): Promise<void> {
-  if (!user || !cardId) return;
+  if (!user || !cardId || guestLinkService.isGuestUser(user)) return;
   try {
     // Already the author AND seen landing: nothing to decide, write, ask or apply.
     if (isCardActor(user, cardId)) return;
