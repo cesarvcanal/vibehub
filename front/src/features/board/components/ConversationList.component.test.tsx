@@ -183,6 +183,32 @@ describe("ConversationList — a lista de conversas do projeto", () => {
     expect(within(findRow("entregue ontem")).getByTestId("conversation-meta").textContent).toBe("1 h");
   });
 
+  it.each<[string, Partial<BoardCard>, string]>([
+    ["voltou a trabalhar", { status: "working" }, "working"],
+    ["parou o turno numa pergunta para a pessoa", { status: "working", awaitingDecisionAt: 1 }, "awaiting_user"],
+  ])("a conversa concluída que %s mostra o tempo da última fala, não o prazo de exclusão", async (_label, liveState, tone) => {
+    const now = Date.now();
+    const reopened = createCard({ id: "reopened", title: "entregue e reaberta", column: "done", doneAt: now - 30 * MINUTE_MS, openedAt: 1, lastMessageAt: now - 60 * MINUTE_MS, ...liveState });
+    renderProjectSidebarWithMockedApi([reopened], { doneRetentionDays: 1 });
+    await screen.findByRole("link", { name: "entregue e reaberta" });
+    await waitFor(() => expect(vi.mocked(get)).toHaveBeenCalledWith("/features"));
+    expect(findRow("entregue e reaberta")).toHaveAttribute("data-tone", tone);
+    await waitFor(() => expect(within(findRow("entregue e reaberta")).getByTestId("conversation-meta").textContent).toBe("1 h"));
+    expect(within(findRow("entregue e reaberta")).getByTestId("conversation-meta").textContent).not.toContain("Deleted");
+  });
+
+  it("a conversa concluída parada que pede ação fica entre as ativas e ainda mostra o prazo de exclusão", async () => {
+    const now = Date.now();
+    const stuck = createCard({
+      id: "stuck", title: "entregue com aviso", column: "done", doneAt: now - 30 * MINUTE_MS, openedAt: 1, lastMessageAt: now - 60 * MINUTE_MS,
+      review: { id: "r1", prNumber: 227, phase: "ready", round: 1, mergeGateState: "failed" },
+    });
+    renderProjectSidebarWithMockedApi([stuck], { doneRetentionDays: 1 });
+    await screen.findByRole("link", { name: "entregue com aviso" });
+    expect(findRow("entregue com aviso")).toHaveAttribute("data-tone", "awaiting_user");
+    await waitFor(() => expect(within(findRow("entregue com aviso")).getByTestId("conversation-meta").textContent).toBe("Deleted in 23 h"));
+  });
+
   it("a conversa em andamento não mostra prazo de exclusão, mesmo na instalação que apaga concluídas", async () => {
     const now = Date.now();
     renderProjectSidebarWithMockedApi([createCard({ id: "busy", title: "rodando os testes", column: "working", status: "working", lastMessageAt: now - 60 * MINUTE_MS })], { doneRetentionDays: 1 });

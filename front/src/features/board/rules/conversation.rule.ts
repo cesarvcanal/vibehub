@@ -93,7 +93,9 @@ export const conversationRule = {
     now: number,
     translate: Translate,
   ): ConversationPurgeDeadline | null {
-    const purgeAt = donePurgeAt(card, doneRetentionDays);
+    const state = cardState(card);
+    const isAtRest = conversationRule.reduceStateToTone(state ? state.kind : null, card.column) === "finished";
+    const purgeAt = isAtRest ? donePurgeAt(card, doneRetentionDays) : null;
     if (purgeAt === null) return null;
     const timeUntilPurge = purgeCountdown(purgeAt, now);
     const label =

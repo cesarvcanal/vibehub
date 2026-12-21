@@ -73,6 +73,7 @@ describe("ConversationNotices — os avisos da conversa aberta, que saíram da l
 
   it.each<[string, BoardCard, number | undefined]>([
     ["em andamento", createCard(), 1],
+    ["concluída que voltou a trabalhar", createCard({ column: "done", doneAt: 5, openedAt: 1, status: "working" }), 1],
     ["concluída numa instalação que não apaga cards", createCard({ column: "done", doneAt: 5, openedAt: 1 }), 0],
     ["concluída sem o prazo ter chegado do servidor", createCard({ column: "done", doneAt: 5, openedAt: 1 }), undefined],
   ])("a conversa %s não mostra prazo de exclusão", (_label, card, doneRetentionDays) => {
