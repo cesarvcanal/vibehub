@@ -8,8 +8,8 @@ export const dispatchingSkillRule = {
       if (opensTurn(row)) lastSkillByCaller.clear();
       if (row.kind !== "tool") continue;
       if (row.id === agentRowId) return lastSkillByCaller.get(row.parent);
-      const isUnrefusedSkillCall = row.name === "Skill" && row.result?.isError !== true;
-      if (isUnrefusedSkillCall) lastSkillByCaller.set(row.parent, readSkillName(row.input));
+      const isSkillCallWithoutError = row.name === "Skill" && !row.result?.isError;
+      if (isSkillCallWithoutError) lastSkillByCaller.set(row.parent, readSkillName(row.input));
     }
     return undefined;
   },
