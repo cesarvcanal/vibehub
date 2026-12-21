@@ -15,7 +15,7 @@ import { purgeCard } from "../services/board/purge.js";
 import { readCardAttachment } from "../services/attachments/document.js";
 import { observeCardStatus } from "../services/events/cardEvents.js";
 import { logger } from "../utils/logger.js";
-import { NOT_FOUND, sendError, type ErrorStatusRule } from "./httpError.js";
+import { CENTRAL_REFUSED, NOT_FOUND, sendError, type ErrorStatusRule } from "./httpError.js";
 import { setTimeout as delay } from "node:timers/promises";
 
 /**
@@ -303,9 +303,13 @@ export async function sessionRoutes(app: FastifyInstance): Promise<void> {
    */
   app.delete<{ Params: { id: string } }>("/api/cards/:id", { preHandler: requireCardOwner }, async (req, reply) => {
     const by = (await sessionUserId(req)) ?? undefined;
-    const report = await purgeCard(req.params.id, by);
-    if (!report) return await reply.code(404).send({ error: "card not found" });
-    return await reply.send({ ok: true, incomplete: report.incomplete, steps: report.steps });
+    try {
+      const report = await purgeCard(req.params.id, by);
+      if (!report) return await reply.code(404).send({ error: "card not found" });
+      return await reply.send({ ok: true, incomplete: report.incomplete, steps: report.steps });
+    } catch (error) {
+      return await sendError(reply, error, { rules: [CENTRAL_REFUSED], fallback: 500 });
+    }
   });
 
   app.addContentTypeParser("application/octet-stream", (_req, payload, done) => {

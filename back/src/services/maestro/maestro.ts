@@ -1,7 +1,7 @@
 import { hostExecutor, shQuote, assertSafeRemotePath } from "../../runtime/host.js";
 import { config } from "../../config/env.js";
 import {
-  listProjects, listAllCards, getCard, getCardWithProject, getProject, hasLiveSession, effectiveAccountSlug, markCardActivity,
+  cardRegistry, listProjects, listAllCards, getCard, getCardWithProject, getProject, hasLiveSession, effectiveAccountSlug, markCardActivity,
   listAccounts, getConfig, isHumanActive, reportCardState, CLAUDE_MODELS, isValidEffort,
   type Card, type Project, type BoardColumn, type CardStatus, type DeclaredState,
 } from "../board/registry.js";
@@ -225,6 +225,7 @@ export async function listTerminals(project?: string): Promise<TerminalSummary[]
     const owner = byId.get(card.projectId);
     if (!owner) continue; // orphan card (project deleted) — not a terminal anyone can reach
     if (card.reviewOf) continue; // a PR reviewer session — the review drives it
+    if (cardRegistry.isCentralCard(card)) continue;
     if (filter && !matchesProject(owner, filter)) continue;
     out.push(terminalSummary(card, owner, now));
   }

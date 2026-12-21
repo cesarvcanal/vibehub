@@ -1,5 +1,5 @@
 import {
-  cardMoveEffect, getCard, getProject, updateCard,
+  cardMoveEffect, cardRegistry, getCard, getProject, updateCard,
   type BoardColumn, type Card,
 } from "../services/board/registry.js";
 import { logger } from "../utils/logger.js";
@@ -176,6 +176,7 @@ export async function moveCards(
         results.push({ cardId, ok: false, title: before.title, was: before.column, error: refusal });
         continue;
       }
+      cardRegistry.assertNotCentralCard(before, "moved");
 
       if (!projectNames.has(before.projectId)) {
         projectNames.set(before.projectId, (await getProject(before.projectId))?.name ?? "");

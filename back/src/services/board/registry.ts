@@ -472,6 +472,7 @@ export interface Card {
    * purpose, so nobody can turn a card into one (or out of one) with a PATCH. Absent = a normal card.
    */
   reviewOf?: string;
+  central?: true;
   /**
    * ANALYSIS CARD — the remote branch its deliveries push to, when it is not the card's own: the branch
    * of the PR it analyses. The card works on its own derived branch (`card/<slug>`, cut from the
@@ -1198,7 +1199,7 @@ export function shouldRestartOnStatus(
 function normalizeColumns(cards: Card[], projectId: string, columns: BoardColumn[]): void {
   for (const col of columns) {
     cards
-      .filter((c) => c.projectId === projectId && c.column === col)
+      .filter((c) => c.projectId === projectId && c.column === col && !cardRegistry.isCentralCard(c))
       .sort((a, b) => a.position - b.position)
       .forEach((c, i) => {
         c.position = i;
@@ -1263,10 +1264,10 @@ function placeCard(cards: Card[], card: Card, column: BoardColumn, now: number, 
   card.column = column;
   if (from === "paused") announceWaitReleasedFromPause(card);
   const dest = cards
-    .filter((c) => c.projectId === card.projectId && c.column === column && c.id !== card.id)
+    .filter((c) => c.projectId === card.projectId && c.column === column && c.id !== card.id && !cardRegistry.isCentralCard(c))
     .sort((a, b) => a.position - b.position);
   const at = position === undefined ? dest.length : Math.max(0, Math.min(Math.trunc(position), dest.length));
-  dest.splice(at, 0, card);
+  if (!cardRegistry.isCentralCard(card)) dest.splice(at, 0, card);
   dest.forEach((c, i) => {
     c.position = i;
   });
@@ -1564,7 +1565,7 @@ export async function setAccountBackup(
 }
 
 /**
- * Removes an account. REFUSES ("in use") while ANY card or project still references the slug —
+ * Removes an account. REFUSES ("in use") while a work card or project still references the slug (a project central is detached instead) —
  * removing it blindly would leave a dangling reference and break the next open of those cards.
  */
 export async function removeAccount(slug: string): Promise<Account> {
@@ -1572,7 +1573,8 @@ export async function removeAccount(slug: string): Promise<Account> {
   return store.mutate((doc) => {
     const found = doc.accounts.find((a) => a.slug === v);
     if (!found) throw new Error("account not found");
-    const cards = doc.cards.filter((c) => c.accountSlug === v).length;
+    const workCards = doc.cards.filter((card) => !cardRegistry.isCentralCard(card));
+    const cards = workCards.filter((c) => c.accountSlug === v).length;
     const projects = doc.projects.filter((p) => p.defaultAccountSlug === v).length;
     if (cards > 0 || projects > 0) {
       throw new Error(
@@ -1583,10 +1585,11 @@ export async function removeAccount(slug: string): Promise<Account> {
     if (backedUp.length > 0) {
       throw new Error(`account '${v}' is the backup of ${backedUp.join(", ")} — pick another backup first`);
     }
-    const lentCards = doc.cards.filter((card) => card.accountLoan?.originalEffectiveAccount === v).length;
+    const lentCards = workCards.filter((card) => card.accountLoan?.originalEffectiveAccount === v).length;
     if (lentCards > 0) {
       throw new Error(`${lentCards} card(s) are borrowed from account '${v}' — return them first`);
     }
+    cardRegistry.detachCentralsFromAccount(doc, v, Date.now());
     doc.accounts = doc.accounts.filter((a) => a.slug !== v);
     return found;
   });
@@ -1798,6 +1801,7 @@ interface ServerCardInit {
   pushBranch?: string;
   actorUserId?: string;
   ownerUserId?: string | null;
+  central?: true;
 }
 
 /**
@@ -1808,57 +1812,7 @@ interface ServerCardInit {
 export async function createCard(input: CreateCardInput, fields: UpdateCardInput = {}, server: ServerCardInit = {}): Promise<Card> {
   const title = String(input.title ?? "").trim();
   if (!title) throw new Error("title is required");
-  return store.mutate((doc) => {
-    const project = doc.projects.find((p) => p.id === input.projectId);
-    if (!project) throw new Error("project not found");
-
-    const id = randomUUID();
-    const now = Date.now();
-    // Allocated inside the mutation, against the document as it is: two concurrent creations
-    // are serialized by the store, so they can never be handed the same slot.
-    const browserSlot = allocateBrowserSlot(id, takenBrowserSlots(doc));
-    const card: Card = {
-      id,
-      projectId: project.id,
-      title,
-      column: "backlog",
-      position: 0,
-      base: assertBranchName(project.baseBranch),
-      tmuxSession: tmuxSessionFor(id),
-      worktreeSlug: worktreeSlugFor(title, id),
-      status: null,
-      browserSlot,
-      createdAt: now,
-      updatedAt: now,
-    };
-    // Optional fields (account, model, branch, imported session) go through the edit's validation,
-    // in THIS mutation: one that is refused leaves no bare card behind. No model named = Opus.
-    let withModel = fields.model === undefined ? { ...fields, model: DEFAULT_CARD_MODEL } : fields;
-    if (server.branchFor) withModel = { ...withModel, branch: server.branchFor(card.worktreeSlug) };
-    if (server.reviewOf !== undefined) {
-      // Checked against the document, not against the card the caller holds: it may be gone by now
-      // (or be a reviewer itself, which would start a chain nobody asked for).
-      const author = doc.cards.find((c) => c.id === server.reviewOf);
-      if (!author) throw new Error("author card not found");
-      if (author.reviewOf) throw new Error("a reviewer card cannot be reviewed");
-      card.reviewOf = author.id;
-    }
-    if (server.pushBranch !== undefined) card.pushBranch = assertBranchName(server.pushBranch);
-    card.ownerUserId = server.ownerUserId ?? null;
-    if (server.actorUserId !== undefined) {
-      card.actorUserId = server.actorUserId;
-      card.actorAt = now;
-      card.participantUserIds = [server.actorUserId];
-    }
-    const { next, move } = validateCardPatch(doc, card, withModel);
-    Object.assign(card, next);
-    doc.cards.push(card);
-    rememberBrowserSlot(id, browserSlot);
-    // Renumbers the backlog with the new card spliced in at 0, so positions stay 0..n-1.
-    placeCard(doc.cards, card, "backlog", now, 0);
-    if (move) placeCard(doc.cards, card, move.column, now, move.position);
-    return card;
-  });
+  return store.mutate((doc) => cardRegistry.insertCard(doc, { projectId: input.projectId, title }, fields, server));
 }
 
 /**
@@ -2051,6 +2005,12 @@ export function openAnalysisCards(cards: Card[], prUrl: string): Card[] {
   return cards.filter((card) => card.pushBranch !== undefined && card.column !== "done" && (card.prs ?? []).some((pr) => pr.url === prUrl));
 }
 
+const CENTRAL_CARD_TITLE = "Central";
+
+export type CentralRefusedAction =
+  | "moved" | "paused" | "hibernated" | "deleted" | "shared" | "delivered" | "reviewed" | "awaited by another card" | "reached from another card"
+  | "put on a Claude account by hand";
+
 export const cardRegistry = {
   async readOwnerMigrationMark(): Promise<OwnerMigrationMark> {
     return await ownerMigrationStore.load().catch((error: Error) => {
@@ -2129,6 +2089,107 @@ export const cardRegistry = {
     if (!turnEnded) return;
     card.lastMessageAt = at;
     card.lastMessageFrom = "agent";
+  },
+
+  insertCard(doc: BoardDoc, input: CreateCardInput, fields: UpdateCardInput, server: ServerCardInit): Card {
+    const project = doc.projects.find((candidate) => candidate.id === input.projectId);
+    if (!project) throw new Error("project not found");
+
+    const cardId = randomUUID();
+    const createdAt = Date.now();
+    const browserSlot = allocateBrowserSlot(cardId, takenBrowserSlots(doc));
+    const card: Card = {
+      id: cardId,
+      projectId: project.id,
+      title: input.title,
+      column: "backlog",
+      position: 0,
+      base: assertBranchName(project.baseBranch),
+      tmuxSession: tmuxSessionFor(cardId),
+      worktreeSlug: worktreeSlugFor(input.title, cardId),
+      status: null,
+      browserSlot,
+      createdAt,
+      updatedAt: createdAt,
+    };
+    const fieldsWithModel = fields.model === undefined ? { ...fields, model: DEFAULT_CARD_MODEL } : fields;
+    const initialFields = server.branchFor ? { ...fieldsWithModel, branch: server.branchFor(card.worktreeSlug) } : fieldsWithModel;
+    if (server.reviewOf !== undefined) {
+      const authorCard = doc.cards.find((candidate) => candidate.id === server.reviewOf);
+      if (!authorCard) throw new Error("author card not found");
+      if (authorCard.reviewOf) throw new Error("a reviewer card cannot be reviewed");
+      card.reviewOf = authorCard.id;
+    }
+    if (server.pushBranch !== undefined) card.pushBranch = assertBranchName(server.pushBranch);
+    if (server.central === true) card.central = true;
+    card.ownerUserId = server.ownerUserId ?? null;
+    if (server.actorUserId !== undefined) {
+      card.actorUserId = server.actorUserId;
+      card.actorAt = createdAt;
+      card.participantUserIds = [server.actorUserId];
+    }
+    const { next, move } = validateCardPatch(doc, card, initialFields);
+    Object.assign(card, next);
+    doc.cards.push(card);
+    rememberBrowserSlot(cardId, browserSlot);
+    placeCard(doc.cards, card, "backlog", createdAt, 0);
+    if (move) placeCard(doc.cards, card, move.column, createdAt, move.position);
+    return card;
+  },
+
+  isCentralCard(card: Pick<Card, "central">): boolean {
+    return card.central === true;
+  },
+
+  assertNotCentralCard(card: Pick<Card, "central">, refusedAction: CentralRefusedAction): void {
+    if (cardRegistry.isCentralCard(card)) throw new Error(`the project central cannot be ${refusedAction}`);
+  },
+
+  async listCentralsOf(userId: string): Promise<Card[]> {
+    return (await store.load()).cards.filter((card) => cardRegistry.isCentralCard(card) && card.ownerUserId === userId);
+  },
+
+  centralOwnAccountSlug(central: Pick<Card, "accountSlug" | "accountLoan">): string | undefined {
+    return central.accountLoan ? central.accountLoan.originalCardAccountSlug : central.accountSlug;
+  },
+
+  detachCentralsFromAccount(doc: BoardDoc, removedAccountSlug: string, now: number): void {
+    const centralsOnAccount = doc.cards.filter(
+      (card) =>
+        cardRegistry.isCentralCard(card) &&
+        (card.accountSlug === removedAccountSlug || card.accountLoan?.originalEffectiveAccount === removedAccountSlug),
+    );
+    for (const central of centralsOnAccount) {
+      const ownAccountSlug = cardRegistry.centralOwnAccountSlug(central);
+      central.accountSlug = ownAccountSlug === removedAccountSlug ? undefined : ownAccountSlug;
+      central.accountLoan = undefined;
+      central.updatedAt = now;
+    }
+  },
+
+  async ensureCentralCard(
+    input: { projectId: string; userId: string; accountSlug?: string },
+  ): Promise<{ card: Card; created: boolean; accountBefore?: Card }> {
+    const userId = String(input.userId ?? "").trim();
+    if (!userId) throw new Error("user is required: a project central belongs to one person");
+    return store.mutate((doc) => {
+      const existingCentral = doc.cards.find(
+        (card) => cardRegistry.isCentralCard(card) && card.projectId === input.projectId && card.ownerUserId === userId,
+      );
+      if (existingCentral) {
+        if (cardRegistry.centralOwnAccountSlug(existingCentral) === input.accountSlug) return { card: existingCentral, created: false };
+        const accountBefore = { ...existingCentral };
+        existingCentral.accountSlug = input.accountSlug === undefined ? undefined : requireAccountSlug(doc, input.accountSlug);
+        existingCentral.accountLoan = undefined;
+        existingCentral.updatedAt = Date.now();
+        return { card: existingCentral, created: false, accountBefore };
+      }
+      const fields = input.accountSlug === undefined ? {} : { accountSlug: input.accountSlug };
+      const card = cardRegistry.insertCard(
+        doc, { projectId: input.projectId, title: CENTRAL_CARD_TITLE }, fields, { central: true, ownerUserId: userId, actorUserId: userId },
+      );
+      return { card, created: true };
+    });
   },
 
   isAnalysisOrReviewerCard(card: Pick<Card, "pushBranch" | "reviewOf">): boolean {
@@ -2242,6 +2303,7 @@ function validateCardPatch(
     if (patch.position !== undefined && (!Number.isInteger(patch.position) || patch.position < 0)) {
       throw new Error("invalid position (expected an integer >= 0)");
     }
+    cardRegistry.assertNotCentralCard(card, "moved");
     move = { column, position: patch.position };
   }
   // accountSlug: null = CLEAR (inherit from the project); a string must be an account that EXISTS.
@@ -2299,6 +2361,7 @@ export async function updateCard(id: string, patch: UpdateCardInput): Promise<Ca
   return store.mutate((doc) => {
     const card = doc.cards.find((c) => c.id === id);
     if (!card) throw new Error("card not found");
+    if (patch.accountSlug !== undefined) cardRegistry.assertNotCentralCard(card, "put on a Claude account by hand");
 
     // VALIDATE EVERYTHING FIRST, then apply. A patch is all-or-nothing: the document lives in a
     // cache shared with the next mutation, so a half-applied patch whose last field throws would
@@ -2887,6 +2950,7 @@ export async function pauseCard(cardId: string, opts: PauseOpts = {}): Promise<C
   return store.mutate((doc) => {
     const card = doc.cards.find((c) => c.id === cardId);
     if (!card) throw new Error("card not found");
+    cardRegistry.assertNotCentralCard(card, "paused");
     if (!card.openedAt) throw new Error("card was never opened — there is no session to pause");
     if (card.pausedAt) return card;
     // `done` is the user's own sticky column: pausing does NOT take the card out of it. And a card
@@ -2920,6 +2984,7 @@ export async function hibernateCard(cardId: string): Promise<Card | undefined> {
   return store.mutate((doc) => {
     const card = doc.cards.find((c) => c.id === cardId);
     if (!card) return undefined;
+    cardRegistry.assertNotCentralCard(card, "hibernated");
     if (!hasLiveSession(card)) return undefined;
     if (card.status === "working") return undefined;
     card.hibernatedAt = Date.now();
@@ -3088,10 +3153,10 @@ export async function shareWith(input: ShareInput): Promise<Share> {
   if (!targetId) throw new Error(`${kind} not found`);
   if (!userId) throw new Error("user not found");
   return store.mutate((doc) => {
-    const exists = kind === "card"
-      ? doc.cards.some((c) => c.id === targetId)
-      : doc.projects.some((p) => p.id === targetId);
+    const sharedCard = kind === "card" ? doc.cards.find((candidate) => candidate.id === targetId) : undefined;
+    const exists = kind === "card" ? sharedCard !== undefined : doc.projects.some((candidate) => candidate.id === targetId);
     if (!exists) throw new Error(`${kind} not found`);
+    if (sharedCard) cardRegistry.assertNotCentralCard(sharedCard, "shared");
     const found = doc.shares.find((s) => s.kind === kind && s.targetId === targetId && s.userId === userId);
     if (found) {
       found.level = level;

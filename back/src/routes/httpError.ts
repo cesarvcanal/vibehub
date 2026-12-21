@@ -10,6 +10,7 @@ import type { FastifyReply } from "fastify";
 export type ErrorStatusRule = readonly [pattern: RegExp, status: number];
 
 export const NOT_FOUND: ErrorStatusRule = [/(?<!command )not found/i, 404];
+export const CENTRAL_REFUSED: ErrorStatusRule = [/^the project central cannot be /, 409];
 
 interface ErrorStatusOptions {
   rules?: readonly ErrorStatusRule[];
@@ -19,7 +20,7 @@ interface ErrorStatusOptions {
 export async function sendError(
   reply: FastifyReply,
   err: unknown,
-  { rules = [NOT_FOUND], fallback = 400 }: ErrorStatusOptions = {},
+  { rules = [NOT_FOUND, CENTRAL_REFUSED], fallback = 400 }: ErrorStatusOptions = {},
 ): Promise<FastifyReply> {
   const message = (err as Error).message ?? "invalid request";
   const status = rules.find(([pattern]) => pattern.test(message))?.[1] ?? fallback;

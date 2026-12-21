@@ -32,6 +32,7 @@ import { CARD_ID_RE } from "./cardId.js";
 import { CARD_TMP_ROOT } from "./cardTmp.js";
 import { closeReviewsOfRemovedCard } from "../review/orchestrator.js";
 import { purgeMarkService } from "./purgeMark.service.js";
+import { cardEventService } from "../events/cardEvents.js";
 
 /**
  * CARD PURGE — deleting a card ERASES the card, not the tile that showed it.
@@ -92,20 +93,33 @@ async function step(steps: PurgeStep[], name: string, work: () => Promise<string
 /**
  * PURGES a card and everything that belonged to it. Unknown id -> null (the caller decides the 404).
  *
- * Never throws: the card comes off the board even when the runner is unreachable, and what could
+ * A runner failure never throws: the card comes off the board even when the runner is unreachable, and what could
  * not be erased is named in the report (and swept later). The caller is expected to surface
  * `incomplete` rather than claim a clean deletion.
  */
 export async function purgeCard(cardId: string, by?: string): Promise<PurgeReport | null> {
-  const card = await registry.getCard(cardId);
-  if (!card) return null;
-  const unmarkBeingPurged = purgeMarkService.markBeingPurged(card.id);
-  try {
-    return await purgeMarkedCard(card, by);
-  } finally {
-    unmarkBeingPurged();
-  }
+  return await cardPurgeService.purgeCardAfter(cardId, (card) => registry.cardRegistry.assertNotCentralCard(card, "deleted"), by);
 }
+
+export const cardPurgeService = {
+  async purgeCentral(centralId: string, by?: string): Promise<PurgeReport | null> {
+    return await cardPurgeService.purgeCardAfter(centralId, (card) => {
+      if (!registry.cardRegistry.isCentralCard(card)) throw new Error("not a project central");
+    }, by);
+  },
+
+  async purgeCardAfter(cardId: string, assertMayBePurged: (card: Card) => void, by?: string): Promise<PurgeReport | null> {
+    const card = await registry.getCard(cardId);
+    if (!card) return null;
+    assertMayBePurged(card);
+    const unmarkBeingPurged = purgeMarkService.markBeingPurged(card.id);
+    try {
+      return await purgeMarkedCard(card, by);
+    } finally {
+      unmarkBeingPurged();
+    }
+  },
+};
 
 async function purgeMarkedCard(card: Card, by?: string): Promise<PurgeReport> {
   const steps: PurgeStep[] = [];
@@ -215,6 +229,11 @@ async function eraseEverything(card: Card, steps: PurgeStep[], by?: string, proj
   await step(steps, "outbox", async () => {
     const dropped = await purgeCardQueue(card.id);
     return dropped ? `${dropped} queued message(s) dropped` : undefined;
+  });
+  if (!registry.cardRegistry.isCentralCard(card)) return;
+  await step(steps, "events", async () => {
+    const deleted = await cardEventService.deleteEventsOfCard(card.id);
+    return deleted ? `${deleted} event(s) deleted` : undefined;
   });
 }
 

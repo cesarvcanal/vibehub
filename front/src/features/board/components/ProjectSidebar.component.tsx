@@ -14,6 +14,7 @@ import { locationHref, projectHref } from "@/features/board/lib/board";
 import { ConversationList } from "@/features/board/components/ConversationList.component";
 import { ShareDialog } from "@/features/board/components/ShareDialog";
 import { ProjectPrsDialog } from "@/features/board/components/ProjectPrsDialog";
+import { CentralEntry } from "@/features/central/components/CentralEntry.component";
 import type { BoardProject } from "@/features/board/api";
 import { useT } from "@/i18n";
 
@@ -21,10 +22,12 @@ export function ProjectSidebar({
   projects,
   selectedProjectId,
   selectedCardId,
+  centralOpen,
   mobileOpen,
   onCloseMobile,
   onSelectProject,
   onOpenCard,
+  onOpenCentral,
   onOpenReview,
   onReorder,
   onNewProject,
@@ -39,10 +42,12 @@ export function ProjectSidebar({
   projects: BoardProject[];
   selectedProjectId: string | null;
   selectedCardId: string | null;
+  centralOpen: boolean;
   mobileOpen: boolean;
   onCloseMobile: () => void;
   onSelectProject: (projectId: string) => void;
   onOpenCard: (projectId: string, cardId: string) => void;
+  onOpenCentral: (projectId: string) => void;
   onOpenReview: (projectId: string, cardId: string) => void;
   onReorder: (projectId: string, position: number) => void;
   onNewProject: () => void;
@@ -108,6 +113,10 @@ export function ProjectSidebar({
           onOpenCard={onOpenCard}
           canManage={canManage}
         />
+
+        {selectedProject ? (
+          <CentralEntry projectId={selectedProject.id} active={centralOpen} onOpen={() => onOpenCentral(selectedProject.id)} />
+        ) : null}
 
         <ConversationList
           projects={projects}

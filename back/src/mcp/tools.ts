@@ -1,7 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { listTerminals, sendToTerminal, readTerminal, reportState, agentOriginFor, SEND_READY_WAIT_MS } from "../services/maestro/maestro.js";
-import { DECLARED_STATES, getCard, getProject, listAllCards, listProjects, type Project } from "../services/board/registry.js";
+import { DECLARED_STATES, cardRegistry, getCard, getProject, listAllCards, listProjects, type Project } from "../services/board/registry.js";
 import { readRunnerSnapshot } from "../services/diagnostics/runnerSnapshot.js";
 import { diagnoseSlowness } from "../services/diagnostics/slowness.js";
 import { createCardAs, repoPushRefusals } from "../services/maestro/createCard.js";
@@ -443,12 +443,14 @@ export function registerMaestroTools(server: McpServer, actor: string): void {
         // A PR reviewer card answers only to the review: an author AI "helping" there would tell the
         // reviewer AI what to mark fixed, and the next `gh pr review` would go out as the author (the
         // send makes the sender's person the card's actor). The orchestrator calls the send directly.
-        if ((await getCard(a.cardId))?.reviewOf) {
+        const destinationCard = await getCard(a.cardId);
+        if (destinationCard?.reviewOf) {
           throw new Error(
             "this is a PR reviewer session; it is driven by the review, not by other cards — " +
               "answer the review with vibehub_review_respond from your own card",
           );
         }
+        if (destinationCard) cardRegistry.assertNotCentralCard(destinationCard, "reached from another card");
         return ok(await sendAnswer(a.cardId, a.inReplyTo, a.text, async (text, answered) => sendToTerminal(a.cardId, text, {
           by: actor,
           // The order came from the PERSON behind the sending card: the destination works as them —
@@ -578,6 +580,8 @@ export function registerMaestroTools(server: McpServer, actor: string): void {
     },
     async (a) => {
       try {
+        const cardToRead = await getCard(a.cardId);
+        if (cardToRead) cardRegistry.assertNotCentralCard(cardToRead, "reached from another card");
         return ok(await readTerminal(a.cardId, a.last ?? 3));
       } catch (e) {
         return fail(e);
@@ -1121,7 +1125,8 @@ export function registerMaestroTools(server: McpServer, actor: string): void {
       try {
         const person = await personBehind(input.from);
         const cards = await listAllCards();
-        const visibleCardIds = new Set((await visibleCards(person, cards)).map((card) => card.id));
+        const namedCards = (await visibleCards(person, cards)).filter((card) => !cardRegistry.isCentralCard(card));
+        const visibleCardIds = new Set(namedCards.map((card) => card.id));
         const snapshot = await readRunnerSnapshot();
         return ok(diagnoseSlowness(snapshot, cards, visibleCardIds, person.role === "owner"));
       } catch (e) {

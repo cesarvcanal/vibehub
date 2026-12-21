@@ -1,0 +1,42 @@
+import { describe, it, expect } from "vitest";
+import { brainService, baseBranchNotice, projectBrainWriteLines } from "./brain.js";
+
+const central = { base: "main", central: true } as const;
+
+describe("brainService.brainTextForCard (a persona de coordenador da central)", () => {
+  it("a central recebe a persona de coordenador primeiro e as instruções do projeto depois", () => {
+    const text = brainService.brainTextForCard("project rules", central);
+    expect(text).toBe(`${brainService.coordinatorPersona()}\n\nproject rules`);
+    expect(text.startsWith("# You are the coordinator of this project")).toBe(true);
+  });
+
+  it("a central não recebe o aviso da branch de origem, que só serve a quem escreve código", () => {
+    expect(brainService.brainTextForCard("project rules", central)).not.toContain(baseBranchNotice("main"));
+  });
+
+  it("projeto sem instruções próprias entrega a persona sozinha", () => {
+    expect(brainService.brainTextForCard("  ", central)).toBe(brainService.coordinatorPersona());
+  });
+
+  it("card de trabalho não recebe a persona de coordenador", () => {
+    expect(brainService.brainTextForCard("project rules", { base: "main" })).toBe(`${baseBranchNotice("main")}\n\nproject rules`);
+  });
+
+  it("a persona passa pela escrita do cérebro do projeto no runner", () => {
+    expect(() => projectBrainWriteLines("/work/shop-worktrees/central", brainService.brainTextForCard("", central))).not.toThrow();
+  });
+
+  it.each([
+    ["não edita o repositório", /never edit, commit or push/i],
+    ["responde na própria conversa antes de delegar", /answer in this conversation/i],
+    ["usa agente em segundo plano só para leitura, levantamento e conferência", /background agent[^.]*read[^.]*never changes the repository/is],
+    ["abre card de trabalho só para mudança de código que vira PR ou trabalho longo", /work card[^.]*only[^.]*pull request[^.]*long/is],
+    ["confere se já há um card aberto sobre o assunto antes de abrir outro", /vibehub_list_terminals[^.]*before[^.]*new card/is],
+    ["confere a entrega contra o pedido", /check[^.]*against what was asked/is],
+    ["só manda entregar ou publicar com ordem clara do usuário, e sem ela pede o aval", /clear order[^.]*\.[^.]*without[^.]*ask/is],
+    ["acompanha o deploy e relata depois de mandar publicar", /follow the deploy[^.]*report/is],
+    ["contraria a persona geral onde ela manda o card escrever e entregar", /overrides?[^.]*maestro/is],
+  ])("a persona diz que o coordenador %s", (_rule, wording) => {
+    expect(brainService.coordinatorPersona()).toMatch(wording);
+  });
+});

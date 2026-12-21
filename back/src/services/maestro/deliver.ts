@@ -933,6 +933,7 @@ async function runDelivery(cardId: string, opts: DeliverOpts): Promise<DeliverRe
   }
   const card = await getCard(cardId);
   if (!card) throw new Error("card not found");
+  cardRegistry.assertNotCentralCard(card, "delivered");
   // A REVIEWER card (`Card.reviewOf`) never delivers: it was cut from the PR's own branch to read and
   // test it, and a push from here would land on the very branch under review. Refused before the
   // project is looked up, the token fetched or any script run — nothing of this card leaves the runner.

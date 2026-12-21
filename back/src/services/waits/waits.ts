@@ -71,6 +71,7 @@ export async function createCardWait(input: CreateCardWaitInput): Promise<{ wait
   const cards = await registry.listAllCards();
   const target = cards.find((card) => card.id === input.targetCardId);
   if (!target) throw new Error("card not found");
+  registry.cardRegistry.assertNotCentralCard(target, "awaited by another card");
   const waitingCard = cards.find((card) => card.id === input.waitingCardId);
   if (!waitingCard) throw new Error("card not found");
   if (waitingCard.column === "done") throw new Error(`this card already finished (it is in done): a concluded card does not wait for another one`);

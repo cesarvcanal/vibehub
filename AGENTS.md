@@ -601,7 +601,7 @@ Quem revisa (pessoa ou agente) é o **portão do merge**. Recebe o diff, este ar
 | `.claude/settings.json` | Configuração do Claude Code: plugins, permissões, profundidade de subagente e os hooks que o `.claude/CLAUDE.md` descreve |
 | `eslint.config.js`, `scripts/lint/` | A parte deste arquivo que a máquina checa (`npm run lint:changed`, §12 passo 7); os sufixos de arquivo e os emojis dos commits ela lê das tabelas da §2 e da §14, sem cópia |
 | `README.md`, `SECURITY.md` | Páginas públicas do repositório, sem regra de desenvolvimento |
-| `back/src/services/brain/personas/*.md` | Instruções que o servidor MCP do vibehub entrega a todo card (código do produto) |
+| `back/src/services/brain/personas/*.md` | Instruções que o vibehub entrega aos agentes (código do produto): as que valem para todo card saem pelo servidor MCP; a de um papel só (o coordenador da central do projeto) entra no arquivo de instruções daquele card (`CLAUDE.local.md`) |
 | `docs/` | Documentação do projeto (arquitetura, API, processos do runner), não canônica para regra. Spec e plano das skills (brainstorming, writing-plans) ficam fora do repositório, em `/tmp/<card>/` |
 | `CLAUDE.local.md` (raiz da worktree, não versionado) | Instruções do projeto que o vibehub escreve em cada card; `## Aprendizados` recebe o que o `vibehub_brain_learn` descobre (porta, runner, flakiness, fato de ambiente) |
 | Cérebro (`CLAUDE.md` do perfil, não versionado) | Instruções globais do runner, editadas na aba Dev → Cérebro |

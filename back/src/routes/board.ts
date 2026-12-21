@@ -115,7 +115,8 @@ async function withWaitTargetTitles(user: PublicUser | null, cards: BoardCard[])
  * as a line under the author's card, not as a card of its own.
  */
 async function boardCards(user: PublicUser | null, cards: registry.Card[]): Promise<BoardCard[]> {
-  return await withWaitTargetTitles(user, await withReviewSummary(cards.filter((c) => !c.reviewOf)));
+  const listedCards = cards.filter((card) => !card.reviewOf && !registry.cardRegistry.isCentralCard(card));
+  return await withWaitTargetTitles(user, await withReviewSummary(listedCards));
 }
 
 /**

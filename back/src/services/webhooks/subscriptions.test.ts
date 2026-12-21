@@ -399,6 +399,32 @@ describe("delivery — one signed event per POST", () => {
     expect(await env.webhooks.listSubscriptionsForTesting()).toHaveLength(0);
   });
 
+  it("o que a central de um projeto diz só chega ao webhook da própria pessoa, nunca ao do board nem ao de outra pessoa", async () => {
+    await env.registry.shareWith({ kind: "project", targetId: project.id, userId: member.id, level: "work" });
+    const { card: central } = await env.registry.cardRegistry.ensureCentralCard({ projectId: project.id, userId: member.id });
+    await env.webhooks.subscribeWebhook(asBoard(), params({}, { url: receiver.url("receiver.test", "/board") }));
+    await env.webhooks.subscribeWebhook(asOwner(), params({}, { url: receiver.url("receiver.test", "/owner") }));
+    await env.webhooks.subscribeWebhook(asMember(), params({}, { url: receiver.url("receiver.test", "/member") }));
+    await env.events.recordMessage({ cardId: central.id, type: "info", text: "said inside the central" });
+    await env.webhooks.pumpWebhooks();
+    expect(deliveries().map((r) => r.path)).toEqual(["/member"]);
+  });
+
+  it("o que a central disse antes de ser apagada não chega ao webhook do board", async () => {
+    const { card: central } = await env.registry.cardRegistry.ensureCentralCard({ projectId: project.id, userId: member.id });
+    await env.webhooks.subscribeWebhook(asBoard(), params());
+    await env.events.recordMessage({ cardId: central.id, type: "info", text: "said before the central was deleted" });
+    await env.registry.removeCard(central.id);
+    await env.webhooks.pumpWebhooks();
+    expect(deliveries()).toEqual([]);
+  });
+
+  it("o board não consegue assinar os eventos de uma central pelo id dela", async () => {
+    const { card: central } = await env.registry.cardRegistry.ensureCentralCard({ projectId: project.id, userId: member.id });
+    const refusal = await code(env.webhooks.subscribeWebhook(asBoard(), params({ arguments: { cardId: central.id } })));
+    expect(refusal.code).toBe(env.webhooks.ERR.FORBIDDEN);
+  });
+
   it("the board principal is re-checked against the runner token", async () => {
     await env.webhooks.subscribeWebhook(asBoard(), params());
     await env.events.recordMessage({ cardId: hidden.id, type: "info", text: "board hears all" });
