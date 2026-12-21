@@ -16,6 +16,7 @@ import { useT } from "@/i18n";
 const LIST_REFRESH_MS = 2_000;
 const FEATURES_STALE_MS = 60_000;
 const FOLDER_ORDER: readonly ConversationFolderKind[] = ["dormant", "finished"];
+const NO_FOLDERS: ReadonlySet<ConversationFolderKind> = new Set();
 
 export function ConversationList({
   projects,
@@ -46,7 +47,11 @@ export function ConversationList({
   const featuresQuery = useQuery({ queryKey: FEATURES_KEY, queryFn: boardApi.features, staleTime: FEATURES_STALE_MS });
 
   const [search, setSearch] = React.useState("");
-  const [openFolders, setOpenFolders] = React.useState<ReadonlySet<ConversationFolderKind>>(new Set());
+  const [handOpenedFolders, setHandOpenedFolders] = React.useState<{
+    projectId: string | null;
+    folders: ReadonlySet<ConversationFolderKind>;
+  }>({ projectId: selectedProjectId, folders: NO_FOLDERS });
+  const [cardIdOfCollapsedFolder, setCardIdOfCollapsedFolder] = React.useState<string | null>(null);
   const [renamingCardId, setRenamingCardId] = React.useState<string | null>(null);
   const [titleDraft, setTitleDraft] = React.useState("");
   const [sharedCard, setSharedCard] = React.useState<BoardCard | null>(null);
@@ -72,16 +77,19 @@ export function ConversationList({
   const activeCard = cardsOfKnownProjects.find((card) => card.id === activeCardId);
   const activeFolder = activeCard ? conversationRule.readFolder(activeCard) : null;
 
-  React.useEffect(() => {
-    if (activeFolder) setOpenFolders((currentlyOpen) => new Set(currentlyOpen).add(activeFolder));
-  }, [activeCardId, activeFolder]);
+  const foldersOpenedByHand = handOpenedFolders.projectId === selectedProjectId ? handOpenedFolders.folders : NO_FOLDERS;
+  const isFolderOpen = (folder: ConversationFolderKind) =>
+    foldersOpenedByHand.has(folder) || (folder === activeFolder && cardIdOfCollapsedFolder !== activeCardId);
 
-  const toggleFolder = (folder: ConversationFolderKind) =>
-    setOpenFolders((currentlyOpen) => {
-      const nextOpen = new Set(currentlyOpen);
-      if (!nextOpen.delete(folder)) nextOpen.add(folder);
-      return nextOpen;
-    });
+  const toggleFolder = (folder: ConversationFolderKind) => {
+    const wasOpen = isFolderOpen(folder);
+    const holdsActiveCard = folder === activeFolder;
+    const foldersLeftOpen = new Set(foldersOpenedByHand);
+    if (wasOpen) foldersLeftOpen.delete(folder);
+    else if (!holdsActiveCard) foldersLeftOpen.add(folder);
+    setHandOpenedFolders({ projectId: selectedProjectId, folders: foldersLeftOpen });
+    if (holdsActiveCard) setCardIdOfCollapsedFolder(wasOpen ? activeCardId : null);
+  };
 
   const conversationActions = useConversationActions({
     listKey,
@@ -199,7 +207,7 @@ export function ConversationList({
                   key={folder}
                   folder={folder}
                   conversationCount={conversationGroups[folder].length}
-                  open={openFolders.has(folder)}
+                  open={isFolderOpen(folder)}
                   onToggle={() => toggleFolder(folder)}
                 >
                   {conversationGroups[folder].map(renderConversation)}

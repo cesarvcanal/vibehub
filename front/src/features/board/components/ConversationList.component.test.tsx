@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { BoardCard, BoardProject } from "@/features/board/api";
+import { ProjectSidebar } from "@/features/board/components/ProjectSidebar.component";
 import { del, get, patch, post } from "@/lib/api";
 import type { CardPatch } from "@/api/types";
 import { LANGUAGE_KEY, setLanguage } from "@/i18n";
@@ -709,6 +710,59 @@ describe("ConversationList — as pastas de hibernadas e de concluídas", () => 
     await user.click(findFolderButton("Finished"));
     expect(findFolderButton("Finished")).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByRole("link", { name: "entregue ontem" })).not.toBeInTheDocument();
+  });
+
+  it("a pasta aberta num projeto não aparece aberta no outro projeto", async () => {
+    const now = Date.now();
+    const user = userEvent.setup();
+    const cards = [
+      ...createConversations(now),
+      createCard({ id: "other-asleep", title: "dormindo no gateway", projectId: OTHER_PROJECT.id, hibernatedAt: now - 60 * MINUTE_MS }),
+    ];
+    const { props, rerender } = renderProjectSidebarWithMockedApi(cards, { projects: [SIDEBAR_PROJECT, OTHER_PROJECT] });
+    await screen.findByRole("link", { name: "rodando os testes" });
+    await user.click(findFolderButton("Hibernated"));
+    expect(screen.getByRole("link", { name: "card antigo pausado" })).toBeInTheDocument();
+    rerender(<ProjectSidebar {...props} selectedProjectId={OTHER_PROJECT.id} />);
+    expect(await screen.findByRole("button", { name: "Hibernated 1" })).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("link", { name: "dormindo no gateway" })).not.toBeInTheDocument();
+  });
+
+  it("a pasta que abriu sozinha recolhe quando a conversa aberta acorda e sobe para as ativas", async () => {
+    const now = Date.now();
+    const asleep = createCard({ id: "asleep", title: "dormindo", hibernatedAt: now - 60 * MINUTE_MS, lastMessageAt: now - 90 * MINUTE_MS });
+    const conversations = createConversations(now);
+    renderProjectSidebarWithMockedApi([...conversations, asleep], { selectedCardId: "asleep" });
+    await screen.findByRole("link", { name: "dormindo" });
+    expect(findFolderButton("Hibernated")).toHaveAttribute("aria-expanded", "true");
+    mockSidebarApi([...conversations, { ...asleep, hibernatedAt: null, column: "working", status: "working" }]);
+    await waitFor(() => expect(findFolderButton("Hibernated")).toHaveAccessibleName("Hibernated 1"), { timeout: 5_000 });
+    expect(findFolderButton("Hibernated")).toHaveAttribute("aria-expanded", "false");
+    expect(findRow("dormindo")).toHaveAttribute("data-tone", "working");
+    expect(screen.queryByRole("link", { name: "card antigo pausado" })).not.toBeInTheDocument();
+  });
+
+  it("a pasta aberta à mão continua aberta quando a conversa aberta muda", async () => {
+    const user = userEvent.setup();
+    const { props, rerender } = renderProjectSidebarWithMockedApi(createConversations(Date.now()));
+    await screen.findByRole("link", { name: "rodando os testes" });
+    await user.click(findFolderButton("Hibernated"));
+    rerender(<ProjectSidebar {...props} selectedCardId="busy" />);
+    expect(findFolderButton("Hibernated")).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("link", { name: "card antigo pausado" })).toBeInTheDocument();
+  });
+
+  it("a pasta recolhida à mão volta a abrir sozinha quando outra conversa dela é aberta", async () => {
+    const now = Date.now();
+    const user = userEvent.setup();
+    const cards = [...createConversations(now), createCard({ id: "asleep", title: "dormindo", hibernatedAt: now - 60 * MINUTE_MS })];
+    const { props, rerender } = renderProjectSidebarWithMockedApi(cards, { selectedCardId: "asleep" });
+    await screen.findByRole("link", { name: "dormindo" });
+    await user.click(findFolderButton("Hibernated"));
+    expect(findFolderButton("Hibernated")).toHaveAttribute("aria-expanded", "false");
+    rerender(<ProjectSidebar {...props} selectedCardId="legacy" />);
+    expect(findFolderButton("Hibernated")).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("link", { name: "card antigo pausado" })).toHaveAttribute("aria-current", "true");
   });
 
   it("renomear uma conversa dentro da pasta mantém a pasta aberta e devolve o foco à linha", async () => {
