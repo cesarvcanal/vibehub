@@ -279,24 +279,31 @@ export const definitionRequestService = {
   },
 
   async answerRequest(
-    projectId: string, requestId: string, replyInput: PendencyReplyInput, answerer: PublicUser, deliver: AnswerDelivery,
+    origin: { projectId: string } | { card: Pick<Card, "id" | "ownerUserId"> },
+    requestId: string, replyInput: PendencyReplyInput, answerer: PublicUser, deliver: AnswerDelivery,
   ): Promise<DefinitionRequest> {
     const answered = await store.mutate((doc) => {
-      const request = definitionRequestService.findRequest(doc, { projectId }, requestId);
-      if (request.state === "draft") throw new Error("definition request not found");
+      const request = definitionRequestService.findRequest(doc, "card" in origin ? { cardId: origin.card.id } : origin, requestId);
+      const draftAnsweredOnCard = request.state === "draft" && "card" in origin ? origin.card : null;
+      if (request.state === "draft" && !draftAnsweredOnCard) throw new Error("definition request not found");
       const reply = centralPanelService.normalizeReply(request, replyInput);
       if (request.state === "answered" && centralPanelService.isSameReply(request, reply)) {
         return { request: definitionRequestService.toRequest(request), changed: false };
       }
-      if (request.state !== "sent") throw new Error(`this definition request is no longer open (${request.state})`);
+      if (request.state === "answered") throw new Error(`this definition request is no longer open (${request.state})`);
+      const now = Date.now();
+      if (draftAnsweredOnCard) {
+        request.sentAt = now;
+        if (typeof draftAnsweredOnCard.ownerUserId === "string") request.sentByUserId = draftAnsweredOnCard.ownerUserId;
+      }
       request.state = "answered";
       Object.assign(request, reply);
       request.answeredByUserId = answerer.id;
-      request.answeredAt = Date.now();
+      request.answeredAt = now;
       return { request: definitionRequestService.toRequest(request), changed: true };
     });
     if (!answered.changed) return answered.request;
-    await definitionRequestService.notifyDeciderPanel(projectId);
+    await definitionRequestService.notifyDeciderPanel(answered.request.projectId);
     definitionRequestService.startAnswerDelivery(answered.request.cardId, requestId, deliver);
     if (config.answeredNotice !== null) definitionRequestService.startAnsweredNotice(config.answeredNotice, answered.request, answerer);
     return answered.request;

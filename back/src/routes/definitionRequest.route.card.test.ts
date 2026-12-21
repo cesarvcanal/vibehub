@@ -106,7 +106,7 @@ describe("o rascunho do pedido na conversa do card", () => {
     const world = await createDefinitionWorld();
     const draft = await world.draftRequest();
 
-    expect((await listRequests(world, world.casey.cookie)).json()).toEqual({ requests: [] });
+    expect((await listRequests(world, world.casey.cookie)).json()).toEqual({ canAnswer: false, requests: [] });
     expect((await sendDraft(world, world.casey.cookie, draft.id)).statusCode).toBe(403);
     expect((await discardDraft(world, world.casey.cookie, draft.id)).statusCode).toBe(403);
     expect((await world.requestsOfCard(world.alex.cookie))[0]).toMatchObject({ id: draft.id, state: "draft" });

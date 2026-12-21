@@ -13,6 +13,7 @@ const REQUEST_CLOSED: ErrorStatusRule = [/^this definition request is no longer 
 const NO_DECIDER: ErrorStatusRule = [/^(nobody decides in this project|you are who decides in this project)/, 409];
 const ANSWER_NOT_DELIVERED_STATUS = 502;
 const REQUEST_RULES = [NOT_FOUND, REQUEST_CLOSED, NO_DECIDER] as const;
+const ONLY_DECIDER_ANSWERS = "only who decides in this project answers its definition requests";
 
 function deliverAnswerAs(person: PublicUser): AnswerDelivery {
   return (cardId, message, origin) => sendToTerminal(cardId, message, {
@@ -24,6 +25,11 @@ async function readCardOfRoute(cardId: string): Promise<Card> {
   const card = await getCard(cardId);
   if (!card) throw new Error("card not found");
   return card;
+}
+
+async function decidesInProject(person: PublicUser, projectId: string): Promise<boolean> {
+  const decider = await definitionRequestService.readDecider(await definitionRequestService.requireProject(projectId));
+  return decider?.id === person.id;
 }
 
 async function hideUnreachableCards(person: PublicUser, requests: readonly DefinitionRequestView[]): Promise<DeciderRequestView[]> {
@@ -51,9 +57,36 @@ export async function definitionRequestRoutes(app: FastifyInstance): Promise<voi
   });
 
   app.get<{ Params: { id: string } }>("/api/cards/:id/definition-requests", { preHandler: requireCardAccess }, async (req, reply) => {
-    if (requestCardLevel(req) !== "work") return await reply.send({ requests: [] });
-    return await reply.send({ requests: await definitionRequestService.listRequestsOfCard(req.params.id) });
+    if (requestCardLevel(req) !== "work") return await reply.send({ canAnswer: false, requests: [] });
+    try {
+      const person = (await requestUser(req))!;
+      const card = await readCardOfRoute(req.params.id);
+      return await reply.send({
+        canAnswer: await decidesInProject(person, card.projectId),
+        requests: await definitionRequestService.listRequestsOfCard(card.id),
+      });
+    } catch (error) {
+      return await sendError(reply, error);
+    }
   });
+
+  app.post<{ Params: { id: string; requestId: string }; Body: PendencyReplyInput }>(
+    "/api/cards/:id/definition-requests/:requestId/answer",
+    { preHandler: requireCardWork },
+    async (req, reply) => {
+      const person = (await requestUser(req))!;
+      try {
+        const card = await readCardOfRoute(req.params.id);
+        if (!(await decidesInProject(person, card.projectId))) return await reply.code(403).send({ error: ONLY_DECIDER_ANSWERS });
+        const request = await definitionRequestService.answerRequest(
+          { card }, req.params.requestId, { answer: req.body?.answer, instruction: req.body?.instruction }, person, deliverAnswerAs(person),
+        );
+        return await reply.send({ request });
+      } catch (error) {
+        return await sendError(reply, error, { rules: REQUEST_RULES });
+      }
+    },
+  );
 
   app.post<{ Params: { id: string; requestId: string } }>(
     "/api/cards/:id/definition-requests/:requestId/send",
@@ -125,10 +158,10 @@ export async function definitionRequestRoutes(app: FastifyInstance): Promise<voi
         const decider = await definitionRequestService.readDecider(await definitionRequestService.requireProject(req.params.id));
         if (decider?.id !== person.id) {
           if (person.role !== "owner") return await reply.code(404).send({ error: "definition request not found" });
-          return await reply.code(403).send({ error: "only who decides in this project answers its definition requests" });
+          return await reply.code(403).send({ error: ONLY_DECIDER_ANSWERS });
         }
         const request = await definitionRequestService.answerRequest(
-          req.params.id, req.params.requestId, { answer: req.body?.answer, instruction: req.body?.instruction }, person, deliverAnswerAs(person),
+          { projectId: req.params.id }, req.params.requestId, { answer: req.body?.answer, instruction: req.body?.instruction }, person, deliverAnswerAs(person),
         );
         return await reply.send({ request });
       } catch (error) {

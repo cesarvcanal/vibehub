@@ -81,6 +81,17 @@ describe("MCP server instructions (the maestro persona)", () => {
     expect(description).toMatch(/act on it and do not ask again/);
   });
 
+  it("ensina que o pedido de definição não trava o trabalho: procurar a resposta antes, decidir o que já se sabe, seguir no resto e perguntar ali mesmo a quem decide", () => {
+    const toolsOfCardAgent = (createMcpServer("card") as unknown as { _registeredTools: Record<string, { description?: string }> })._registeredTools;
+    const description = toolsOfCardAgent["vibehub_definition_request_create"]?.description ?? "";
+    expect(description.length).toBeLessThanOrEqual(MCP_DESCRIPTION_DELIVERED_CHARS);
+    expect(description).toMatch(/BEFORE ASKING: look for the answer in what was already decided[^.]*and in the code/);
+    expect(description).toMatch(/known, or follows from a decision already taken[^.]*decide it yourself[^.]*say what you decided[^.]*no request/);
+    expect(description).toMatch(/WHEN: only a doubt that nobody but who decides can answer/);
+    expect(description).toMatch(/a request never stops the work[^.]*stop only when nothing else can move/);
+    expect(description).toMatch(/the person talking to you here is who decides[^.]*ask them right here/);
+  });
+
   it("ensina o agente a diagnosticar a demora de uma ordem numa leitura só, sem matar nada sem OK", () => {
     expect(INSTRUCTIONS).toContain("An order taking too long: `vibehub_diagnose_slowness`");
     expect(cardToolDescription("vibehub_diagnose_slowness")).toMatch(/NEVER kill anything without the user's OK/);
