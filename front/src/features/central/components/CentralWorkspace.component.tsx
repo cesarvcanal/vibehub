@@ -8,9 +8,9 @@ import { SdkChatView } from "@/features/board/components/SdkChatView";
 import { AllProjectsAwaiting } from "@/features/central/components/AllProjectsAwaiting.component";
 import { CardDefinitionRequests } from "@/features/central/components/CardDefinitionRequests.component";
 import { CentralPanel } from "@/features/central/components/CentralPanel.component";
-import { cardDefinitionRequestsKey } from "@/features/central/constants/definitionRequestQuery.constant";
 import { DefinitionRequestSection } from "@/features/central/components/DefinitionRequestSection.component";
 import { SentDefinitionRequestSection } from "@/features/central/components/SentDefinitionRequestSection.component";
+import { cardDefinitionRequestsKey } from "@/features/central/constants/definitionRequestQuery.constant";
 import { useCentralPanel } from "@/features/central/hooks/useCentralPanel.hook";
 import { useT } from "@/i18n";
 
