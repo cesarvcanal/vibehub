@@ -159,9 +159,6 @@ export const definitionRequestService = {
   },
 
   async createDraft(card: Card, input: DefinitionRequestInput): Promise<DefinitionRequest> {
-    if (cardRegistry.isCentralCard(card)) {
-      throw new Error("the project central asks its own person through vibehub_central_pendency_create, not through a definition request");
-    }
     if (input.kind === "validation" && input.options === undefined) {
       throw new Error("a validation needs options: the decision reached first, the alternative after it");
     }
@@ -196,10 +193,13 @@ export const definitionRequestService = {
     return drafted.request;
   },
 
-  async listRequestsOfCard(cardId: string): Promise<DefinitionRequestView[]> {
+  async listRequestsOfCard(card: Card): Promise<DefinitionRequestView[]> {
     const doc = await store.load();
+    const keepsAnswered = cardRegistry.isCentralCard(card);
     const shownOnCard = doc.requests.filter(
-      (request) => request.cardId === cardId && (definitionRequestService.isOpen(request) || definitionRequestService.isAwaitingDelivery(request)),
+      (request) =>
+        request.cardId === card.id &&
+        (keepsAnswered || definitionRequestService.isOpen(request) || definitionRequestService.isAwaitingDelivery(request)),
     );
     return await definitionRequestService.describeRequests(shownOnCard.map(definitionRequestService.toRequest));
   },

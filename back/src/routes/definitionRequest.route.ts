@@ -44,7 +44,7 @@ export async function definitionRequestRoutes(app: FastifyInstance): Promise<voi
 
   app.get<{ Params: { id: string } }>("/api/cards/:id/definition-requests", { preHandler: requireCardAccess }, async (req, reply) => {
     if (requestCardLevel(req) !== "work") return await reply.send({ requests: [] });
-    return await reply.send({ requests: await definitionRequestService.listRequestsOfCard(req.params.id) });
+    return await reply.send({ requests: await definitionRequestService.listRequestsOfCard(await readCardOfRoute(req.params.id)) });
   });
 
   app.post<{ Params: { id: string; requestId: string } }>(
