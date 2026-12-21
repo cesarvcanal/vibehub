@@ -37,7 +37,7 @@ import {
   type ToolDetailData,
   type ToolStatus,
 } from "@/features/board/lib/sdkDetail";
-import { findDispatchingSkill } from "@/features/sdk/lib/dispatchingSkill";
+import { dispatchingSkillRule } from "@/features/sdk/rules/dispatchingSkill.rule";
 
 /**
  * SEEING WHAT CLAUDE IS DOING — the click the terminal has and the chat did not.
@@ -679,7 +679,7 @@ function AgentView({
   const report = !running ? (task?.summary || (lastText && lastText.kind === "text" ? lastText.text : "")) : "";
   const toolUses = task?.toolUses ?? timeline?.toolCount;
   const agentType = timeline?.agentType || task?.subagentType;
-  const dispatchingSkill = findDispatchingSkill(rows, id);
+  const dispatchingSkill = dispatchingSkillRule.findDispatchingSkill(rows, id);
   const scroller = React.useRef<HTMLDivElement | null>(null);
   const count = timeline?.items.length ?? 0;
   React.useEffect(() => {
