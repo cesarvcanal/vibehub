@@ -189,6 +189,35 @@ describe("conversationRule.readMarker", () => {
     expect(conversationRule.readFolder(card)).toBe("dormant");
   });
 
+  it.each<[string, Partial<BoardCard>]>([
+    ["com a revisão de PR na vez do revisor", { review: createReview({ phase: "reviewing" }) }],
+    ["com a revisão de PR na vez da correção", { review: createReview({ phase: "fixing", round: 2 }) }],
+    ["com a verificação do merge rodando", { review: createReview({ mergeGateState: "running" }) }],
+    ["com a verificação reprovada que a IA do autor está corrigindo", { review: createReview({ mergeGateState: "fixing" }) }],
+    ["com o conflito do merge que a IA do autor está resolvendo", { review: createReview({ mergeGateState: "conflict" }) }],
+    ["com um dos vários PRs em revisão", { review: createReview(), reviews: [createReview(), createReview({ id: "r2", prNumber: 228, phase: "reviewing" })] }],
+  ])("a conversa que devolveu a vez %s ganha o marcador de trabalhando", (_label, signals) => {
+    const card = createCard({ openedAt: 2_000, status: "waiting", ...signals });
+    expect(conversationRule.readMarker(card)).toEqual({ tone: "working", labelKey: "conversations.state.working" });
+  });
+
+  it("a conversa aberta e parada com a revisão de PR rodando ganha o marcador de trabalhando", () => {
+    const card = createCard({ openedAt: 2_000, review: createReview({ phase: "reviewing" }) });
+    expect(conversationRule.readMarker(card)).toEqual({ tone: "working", labelKey: "conversations.state.working" });
+  });
+
+  it.each<[string, Partial<BoardCard>]>([
+    ["a revisão de PR esperando a decisão de uma pessoa", { review: createReview({ phase: "reviewing", pendingQuestions: 1 }) }],
+    ["a revisão de PR em impasse", { review: createReview({ phase: "impasse" }) }],
+    ["o PR pronto para merge", { review: createReview() }],
+    ["a revisão de PR rodando e uma pergunta aberta ao usuário", { pendingQuestionAt: 2_500, review: createReview({ phase: "reviewing" }) }],
+    ["a revisão de PR rodando e o agente declarando que precisa do usuário", { declaredState: "needs_me", review: createReview({ phase: "reviewing" }) }],
+    ["a revisão de PR rodando e o agente declarando que está bloqueado", { declaredState: "blocked", review: createReview({ phase: "fixing" }) }],
+  ])("a conversa que devolveu a vez com %s continua aguardando você", (_label, signals) => {
+    const card = createCard({ openedAt: 2_000, status: "waiting", ...signals });
+    expect(conversationRule.readMarker(card).tone).toBe("awaiting_user");
+  });
+
   it("a conversa que está trabalhando mantém o marcador de trabalhando mesmo com aviso que pede ação", () => {
     const card = createCard({ column: "working", openedAt: 2_000, status: "working", review: createReview({ mergeGateState: "failed" }) });
     expect(conversationRule.readMarker(card)).toEqual({ tone: "working", labelKey: "conversations.state.working" });
