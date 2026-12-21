@@ -1,8 +1,9 @@
 import type { FastifyInstance } from "fastify";
-import { cardLevel, requestCardLevel, requireCardAccess, requireCardWork, requireProjectAccess } from "../auth/access.js";
-import { requestUser, requireOwner } from "../auth/session.js";
+import { cardLevel, isCentralOutOfReach, requestCardLevel, requireCardAccess, requireCardWork, requireProjectAccess } from "../auth/access.js";
+import { requestUser, requireOwner, requireSession } from "../auth/session.js";
 import type { PublicUser } from "../auth/users.js";
-import { getCard, type Card } from "../services/board/registry.js";
+import { cardRegistry, getCard, listProjects, type Card } from "../services/board/registry.js";
+import { centralPanelService } from "../services/central/centralPanel.service.js";
 import type { PendencyReplyInput } from "../services/central/centralPanel.types.js";
 import { definitionRequestService, type AnswerDelivery } from "../services/central/definitionRequest.service.js";
 import type { DeciderRequestView, DefinitionRequestView } from "../services/central/definitionRequest.types.js";
@@ -40,6 +41,33 @@ async function hideUnreachableCards(person: PublicUser, requests: readonly Defin
 }
 
 export async function definitionRequestRoutes(app: FastifyInstance): Promise<void> {
+  app.get("/api/me/awaiting-answers", { preHandler: requireSession }, async (req, reply) => {
+    const person = (await requestUser(req))!;
+    const projects = await listProjects();
+    const deciders = await Promise.all(projects.map((project) => definitionRequestService.readDecider(project)));
+    const decidedProjectIds = projects.filter((_project, position) => deciders[position]?.id === person.id).map((project) => project.id);
+    const ownCentrals = await cardRegistry.listCentralsOf(person.id);
+    const centralsOutOfReach = await Promise.all(ownCentrals.map((central) => isCentralOutOfReach(central)));
+    const reachableCentrals = ownCentrals.filter((_central, position) => !centralsOutOfReach[position]);
+    const pendencies = await centralPanelService.listOpenPendenciesOfCentrals(reachableCentrals.map((central) => central.id));
+    const requests = await definitionRequestService.listAwaitingAnswerOfProjects(decidedProjectIds);
+    const requestsSeenByDecider = await hideUnreachableCards(person, requests);
+    const awaitingByProject = projects.map((project) => {
+      const central = reachableCentrals.find((candidate) => candidate.projectId === project.id);
+      return {
+        projectId: project.id,
+        projectName: project.name,
+        ...(central ? { centralId: central.id } : {}),
+        pendencies: central ? pendencies.filter((pendency) => pendency.centralId === central.id) : [],
+        requests: requestsSeenByDecider.filter((request) => request.projectId === project.id),
+      };
+    });
+    const projectsAwaitingAnswer = awaitingByProject
+      .filter((project) => project.pendencies.length + project.requests.length > 0)
+      .sort((first, second) => first.projectName.localeCompare(second.projectName));
+    return await reply.send({ projects: projectsAwaitingAnswer });
+  });
+
   app.get<{ Params: { id: string } }>("/api/projects/:id/decider", { preHandler: requireOwner }, async (req, reply) => {
     try {
       return await reply.send(await definitionRequestService.readProjectDecider(req.params.id));

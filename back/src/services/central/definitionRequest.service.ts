@@ -244,6 +244,12 @@ export const definitionRequestService = {
     return await definitionRequestService.describeRequests(seenByDecider.map(definitionRequestService.toRequest));
   },
 
+  async listAwaitingAnswerOfProjects(projectIds: readonly string[]): Promise<DefinitionRequestView[]> {
+    const doc = await store.load();
+    const awaitingAnswer = doc.requests.filter((request) => request.state === "sent" && projectIds.includes(request.projectId));
+    return await definitionRequestService.describeRequests(awaitingAnswer.map(definitionRequestService.toRequest));
+  },
+
   async listRequestsSentBy(projectId: string, senderUserId: string): Promise<DefinitionRequestView[]> {
     const doc = await store.load();
     const sentBySender = doc.requests.filter(
