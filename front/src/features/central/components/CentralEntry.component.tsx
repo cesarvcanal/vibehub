@@ -1,10 +1,12 @@
 import { Pin } from "lucide-react";
 import { cn, isNewTabClick } from "@/lib/utils";
+import { useCentralSummary } from "@/features/central/hooks/useCentralSummary.hook";
 import { centralLocationRule } from "@/features/central/rules/centralLocation.rule";
 import { useT } from "@/i18n";
 
 export function CentralEntry({ projectId, active, onOpen }: { projectId: string; active: boolean; onOpen: () => void }) {
   const t = useT();
+  const { openPendencies } = useCentralSummary(projectId);
   return (
     <div className="shrink-0 border-b border-border/60 p-1.5">
       <a
@@ -22,7 +24,12 @@ export function CentralEntry({ projectId, active, onOpen }: { projectId: string;
         )}
       >
         <Pin className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
-        <span className="min-w-0 flex-1 truncate">{t("central.entry")}</span>
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span className="truncate">{t("central.entry")}</span>
+          {openPendencies > 0 ? (
+            <span className="truncate text-[11px] font-normal leading-snug text-amber-500">{t("central.entry.pendencies", { n: openPendencies })}</span>
+          ) : null}
+        </span>
       </a>
     </div>
   );
