@@ -44,6 +44,17 @@ describe("definitionRequestRule", () => {
     expect(groups.awaitingDelivery.map((answered) => answered.id)).toEqual(["answered"]);
   });
 
+  it("na central, a resposta que já entrou na conversa fica entre as respondidas, a mais nova primeiro, e não espera entrega", () => {
+    const groups = definitionRequestRule.groupRequestsOfCard([
+      request("older", { state: "answered", answer: "Round down", answeredAt: 10, deliveredAt: 11 }),
+      request("undelivered", { state: "answered", answer: "Round up", answeredAt: 30 }),
+      request("newer", { state: "answered", answer: "Round up", answeredAt: 20, cardGoneAt: 21 }),
+    ]);
+
+    expect(groups.answered.map((answered) => answered.id)).toEqual(["newer", "older"]);
+    expect(groups.awaitingDelivery.map((answered) => answered.id)).toEqual(["undelivered"]);
+  });
+
   it.each([
     ["entregue à conversa", { deliveredAt: 5 }, "delivered"],
     ["a conversa foi apagada", { cardGoneAt: 5 }, "cardGone"],

@@ -4,6 +4,7 @@ export interface CardDefinitionRequestGroups<Request extends DefinitionRequest> 
   drafts: Request[];
   awaitingAnswer: Request[];
   awaitingDelivery: Request[];
+  answered: Request[];
 }
 
 export type DefinitionAnswerDelivery = "delivered" | "cardGone" | "failed" | "waiting";
@@ -24,10 +25,13 @@ export const definitionRequestRule = {
   },
 
   groupRequestsOfCard<Request extends DefinitionRequest>(requests: readonly Request[]): CardDefinitionRequestGroups<Request> {
+    const answered = definitionRequestRule.listAnswered(requests);
+    const isClosed = (request: Request): boolean => request.deliveredAt !== undefined || request.cardGoneAt !== undefined;
     return {
       drafts: requests.filter((request) => request.state === "draft"),
       awaitingAnswer: requests.filter((request) => request.state === "sent"),
-      awaitingDelivery: requests.filter((request) => request.state === "answered"),
+      awaitingDelivery: answered.filter((request) => !isClosed(request)),
+      answered: answered.filter(isClosed),
     };
   },
 
