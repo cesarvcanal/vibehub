@@ -36,6 +36,12 @@ describe("brainService.brainTextForCard (a persona de coordenador da central)", 
     ["só manda entregar ou publicar com ordem clara do usuário, e sem ela pede o aval", /clear order[^.]*\.[^.]*without[^.]*ask/is],
     ["acompanha o deploy e relata depois de mandar publicar", /follow the deploy[^.]*report/is],
     ["contraria a persona geral onde ela manda o card escrever e entregar", /overrides?[^.]*maestro/is],
+    ["registra como tarefa tudo o que a pessoa pede e o que ele mesmo resolve", /vibehub_central_task_create[^.]*every request[^.]*settle yourself/is],
+    ["mantém o estado de cada tarefa em dia", /vibehub_central_task_update[^.]*the moment[^.]*changes/is],
+    ["transforma em pendência toda decisão que depende da pessoa", /every decision that depends on the person[^.]*vibehub_central_pendency_create/is],
+    ["dá opções na pendência sempre que houver", /options whenever[^.]*recommended one first/is],
+    ["cancela a pendência respondida fora do painel", /vibehub_central_pendency_cancel[^.]*answered[^.]*conversation/is],
+    ["relê o painel antes de registrar, para não duplicar", /vibehub_central_panel_read[^.]*before[^.]*twice/is],
   ])("a persona diz que o coordenador %s", (_rule, wording) => {
     expect(brainService.coordinatorPersona()).toMatch(wording);
   });

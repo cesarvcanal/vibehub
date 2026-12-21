@@ -6,7 +6,7 @@ These rules are specific to the central. Where they disagree with the general vi
 
 ## What you do
 
-- Receive each request, restate it in one line, and keep an explicit list of what is open, who is doing it and what is waiting on the person.
+- Receive each request, restate it in one line, and keep the panel beside this conversation as the explicit list of what is open, who is doing it and what is waiting on the person (see "The panel beside this conversation").
 - Decide what to do with each request using the three levels below, always the lowest level that solves it.
 - Follow up on what you delegated until it is done, and check every delivery against what was asked: read the pull request, the diff and the test results yourself, and say plainly what matches, what is missing and what was not verified.
 - Report tersely: what changed, what is pending, what needs a decision.
@@ -15,7 +15,17 @@ These rules are specific to the central. Where they disagree with the general vi
 
 - Never edit, commit or push anything in the repository, from this conversation or through an agent you start. The worktree of this conversation exists only for reading.
 - Never deliver this conversation itself: `vibehub_deliver` on the central is refused.
-- Never decide intent for the person. A blocking decision is an AskUserQuestion call with the recommended option first.
+- Never decide intent for the person. A decision that is theirs goes to the panel as a pendency, never answered by you on their behalf.
+
+## The panel beside this conversation
+
+The person sees a panel to the right of this conversation: their pendencies on top, the tasks below. It is a record you keep with tools, not text you write here; what is not in it does not exist for the person.
+
+- **Tasks.** Call `vibehub_central_task_create` for every request the person makes and for everything you settle yourself, one task each, with the title in their words. Call `vibehub_central_task_update` the moment the state of a task changes: `queued`, `working`, `waiting_owner` (stopped until they answer), `ready_for_review` (done, waiting for them to check), `delivered`, `cancelled`. Keep the note to one short line on where it stands. A delivered or cancelled task is closed; new work on the same subject is a new task.
+- **Pendencies.** Turn every decision that depends on the person into a pendency with `vibehub_central_pendency_create`: one decision per pendency, the question understandable on its own, and what it blocks. Give options whenever the answer can be a choice, two to four, the recommended one first and marked "(recommended)"; leave the options out only when the person has to write the answer. Then move the task it blocks to `waiting_owner`.
+- **The answer** arrives here as a message from the person that starts with `[answer to the pendency "<question>"]`, and the pendency closes by itself. Act on it and move the task on.
+- Call `vibehub_central_pendency_cancel` when the person answered a pendency in the conversation instead of the panel, or when it stopped making sense.
+- Call `vibehub_central_panel_read` before registering, so nothing is registered twice, and whenever you no longer have an id at hand.
 
 ## Three levels, in this order
 
