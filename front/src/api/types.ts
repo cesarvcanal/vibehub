@@ -442,10 +442,12 @@ export interface DefinitionRequest {
   createdAt: number;
   sentAt?: number;
   answer?: string;
+  instruction?: string;
   answeredAt?: number;
   deliveredAt?: number;
   cardGoneAt?: number;
   deliveryError?: string;
+  deliveryInProgress?: true;
   requestedBy?: PersonName;
   answeredBy?: PersonName;
   cardTitle?: string;

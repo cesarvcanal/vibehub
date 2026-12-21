@@ -31,6 +31,10 @@ export const definitionRequestRule = {
     };
   },
 
+  readReplyText(request: Pick<DefinitionRequest, "answer" | "instruction">): string {
+    return [request.answer, request.instruction].filter((part) => part !== undefined).join("\n");
+  },
+
   readDelivery(request: Pick<ProjectDefinitionRequest, "deliveredAt" | "cardGoneAt" | "deliveryFailed">): DefinitionAnswerDelivery {
     if (request.deliveredAt !== undefined) return "delivered";
     if (request.cardGoneAt !== undefined) return "cardGone";

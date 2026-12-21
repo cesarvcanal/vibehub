@@ -69,6 +69,32 @@ describe("a entrega da resposta à conversa do card que pediu", () => {
     expect(messagesDelivered).toHaveLength(1);
   });
 
+  it("enquanto a resposta entra na conversa, a tela do card é avisada e lê que a entrega está em curso", async () => {
+    const world = await createDefinitionWorld();
+    const { definitionRequestService } = await import("../services/central/definitionRequest.service.js");
+    const sdkManager = await import("../services/sdk/manager.js");
+    const { FakeSocket } = await import("../testkit/fakeSocket.js");
+    const requestId = await answerWhilePaused(world);
+    await world.startWorkChat();
+    const workScreen = new FakeSocket();
+    sdkManager.attachSocket(sdkManager.liveDriverSession(world.workCardId)!, workScreen as never);
+    const finishDelivery: Array<() => void> = [];
+    const slowDelivery = (): Promise<void> => new Promise((finish) => finishDelivery.push(finish));
+    const noticesToCardScreen = (): number => workScreen.sent.filter((frame) => frame === JSON.stringify({ type: "definition_requests_changed" })).length;
+
+    const delivery = definitionRequestService.deliverAnswer(world.workCardId, requestId, slowDelivery);
+    await vi.waitFor(() => expect(finishDelivery).toHaveLength(1));
+
+    expect(noticesToCardScreen()).toBe(1);
+    expect((await world.requestsOfCard(world.alex.cookie))[0]).toMatchObject({ id: requestId, deliveryInProgress: true });
+    finishDelivery[0]!();
+    await delivery;
+    expect(noticesToCardScreen()).toBe(2);
+    const delivered = (await world.requestsOfProject(world.ownerCookie)).requests.find((request) => request.id === requestId)!;
+    expect(delivered).toMatchObject({ deliveredAt: expect.any(Number) });
+    expect(delivered).not.toHaveProperty("deliveryInProgress");
+  });
+
   it("a resposta escrita em várias linhas entra citada linha a linha, sem imitar a fala de outra pessoa nem uma pergunta nova", async () => {
     const world = await createDefinitionWorld();
     const sent = await world.sendRequest({ options: undefined });
@@ -94,6 +120,33 @@ describe("a entrega da resposta à conversa do card que pediu", () => {
     await world.answerRequest(world.blake.cookie, sent.id, CHOSEN);
 
     expect(workDriver.stdin.written.filter((line) => line.includes(asWrittenToDriver(`> ${DEFINITION_QUESTION}\nblake: ${CHOSEN}`)))).toHaveLength(1);
+  });
+
+  it("a opção escolhida com uma instrução junto grava as duas e as entrega citadas abaixo de quem respondeu", async () => {
+    const world = await createDefinitionWorld();
+    const sent = await world.sendRequest();
+    const workDriver = await world.startWorkChat();
+
+    const answered = await world.answerRequest(world.blake.cookie, sent.id, { answer: CHOSEN, instruction: "Only for orders above 100." });
+
+    expect(answered.json().request).toMatchObject({ state: "answered", answer: CHOSEN, instruction: "Only for orders above 100." });
+    expect(workDriver.stdin.written.filter((line) => line.includes(asWrittenToDriver(
+      `> ${DEFINITION_QUESTION}\nblake:\n> ${CHOSEN}\n> Only for orders above 100.`,
+    )))).toHaveLength(1);
+  });
+
+  it("a instrução sozinha responde o pedido com opções, sem escolher nenhuma delas", async () => {
+    const world = await createDefinitionWorld();
+    const sent = await world.sendRequest();
+    const workDriver = await world.startWorkChat();
+
+    const answered = await world.answerRequest(world.blake.cookie, sent.id, { instruction: "Neither: keep the totals as they are." });
+
+    expect(answered.json().request).toMatchObject({ state: "answered", instruction: "Neither: keep the totals as they are." });
+    expect(answered.json().request).not.toHaveProperty("answer");
+    expect(workDriver.stdin.written.filter((line) => line.includes(asWrittenToDriver(
+      `> ${DEFINITION_QUESTION}\nblake: Neither: keep the totals as they are.`,
+    )))).toHaveLength(1);
   });
 
   it("quem decide não lê o motivo cru da entrega que falhou, só que ela falhou; quem trabalha no card lê o motivo", async () => {

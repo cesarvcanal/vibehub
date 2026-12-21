@@ -176,6 +176,7 @@ describe("POST /api/cards/:id/central/pendencies/:pendencyId/answer", () => {
     ["fora das opções oferecidas", { options: OPTIONS }, "Uptown"],
     ["vazia numa pergunta aberta", {}, "   "],
     ["que não é texto", {}, { picked: 1 }],
+    ["com caractere de controle", {}, "Use the downtown store\u0007"],
   ])("resposta %s é recusada com 400, a pendência continua aberta e nada chega à conversa", async (_case, fields, answer) => {
     const world = await createCentralWorld();
     const pendencyId = await createPendency(world, fields);

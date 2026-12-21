@@ -8,7 +8,9 @@ import { cn } from "@/lib/utils";
 import { cardHref } from "@/features/board/lib/board";
 import type { CentralPanelReady, CentralPanelState } from "@/features/central/hooks/useCentralPanel.hook";
 import { centralPanelRule, type CentralTaskTone } from "@/features/central/rules/centralPanel.rule";
+import { CentralPendencyAnswerForm } from "@/features/central/components/CentralPendencyAnswerForm.component";
 import { CentralPendencyOptions } from "@/features/central/components/CentralPendencyOptions.component";
+import type { PendencyReplyControls } from "@/features/central/types/pendencyReply.types";
 import { useT } from "@/i18n";
 
 const TASK_DOT_CLASS: Record<Exclude<CentralTaskTone, "closed">, string> = {
@@ -97,43 +99,24 @@ function PendencySection({ panel }: { panel: CentralPanelReady }) {
 
 function ExpandedPendency({ pendency, panel }: { pendency: CentralPendency; panel: CentralPanelReady }) {
   const t = useT();
-  const [writtenAnswer, setWrittenAnswer] = React.useState("");
-  const sendingThisAnswer = panel.sendingAnswer?.pendencyId === pendency.id;
-  const sendingAnyAnswer = panel.sendingAnswer !== null;
   const failedAnswer = panel.failedAnswer?.pendencyId === pendency.id ? panel.failedAnswer : null;
-  const answerFieldId = `central-pendency-answer-${pendency.id}`;
+  const replyControls: PendencyReplyControls = {
+    replyId: pendency.id,
+    sendingReply: panel.sendingAnswer?.pendencyId === pendency.id ? panel.sendingAnswer : null,
+    disabled: panel.sendingAnswer !== null,
+    onReply: (reply) => panel.answerPendency({ pendencyId: pendency.id, ...reply }),
+  };
 
   return (
     <div data-pendency={pendency.id} className="space-y-2.5 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3">
       <p className="break-words text-[11px] font-medium leading-snug text-amber-500">{t("central.pendencies.blocks", { blocks: pendency.blocks })}</p>
       <p className="break-words text-sm leading-snug text-foreground">{pendency.question}</p>
       {pendency.options ? (
-        <CentralPendencyOptions pendency={pendency} options={pendency.options} panel={panel} />
+        <CentralPendencyOptions
+          question={pendency.question} options={pendency.options} recommendedOption={pendency.recommendedOption} {...replyControls}
+        />
       ) : (
-        <form
-          className="space-y-2"
-          onSubmit={(event) => {
-            event.preventDefault();
-            panel.answerPendency({ pendencyId: pendency.id, answer: writtenAnswer });
-          }}
-        >
-          <label htmlFor={answerFieldId} className="sr-only">
-            {t("central.pendencies.answerLabel")}
-          </label>
-          <textarea
-            id={answerFieldId}
-            rows={3}
-            value={writtenAnswer}
-            onChange={(event) => setWrittenAnswer(event.target.value)}
-            placeholder={t("central.pendencies.answerLabel")}
-            disabled={sendingAnyAnswer}
-            className="w-full resize-y rounded-md border border-input bg-background px-2.5 py-2 text-sm leading-snug text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
-          />
-          <Button type="submit" size="sm" disabled={sendingAnyAnswer || writtenAnswer.trim() === ""} className="min-h-11 lg:min-h-9">
-            {sendingThisAnswer ? <Loader2 aria-hidden className="animate-spin" /> : null}
-            {t("central.pendencies.answerSend")}
-          </Button>
-        </form>
+        <CentralPendencyAnswerForm {...replyControls} />
       )}
       {failedAnswer ? (
         <p role="alert" className="break-words text-xs leading-snug text-destructive">

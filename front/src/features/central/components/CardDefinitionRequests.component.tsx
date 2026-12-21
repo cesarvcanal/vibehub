@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { apiErrorMessage } from "@/lib/apiError";
 import { DefinitionBlockingMark } from "@/features/central/components/DefinitionBlockingMark.component";
 import { DefinitionRequestOptions } from "@/features/central/components/DefinitionRequestOptions.component";
+import { definitionRequestRule } from "@/features/central/rules/definitionRequest.rule";
 import { useCardDefinitionRequests, type CardDefinitionRequestsState } from "@/features/central/hooks/useCardDefinitionRequests.hook";
 import { useT } from "@/i18n";
 
@@ -92,22 +93,31 @@ function AnsweredRequest({ request, requests }: { request: DefinitionRequest; re
     <div role="group" aria-label={request.question} className={BLOCK_CLASS}>
       <p className="break-words text-[13px] leading-snug text-muted-foreground">{request.question}</p>
       <p className="whitespace-pre-wrap break-words text-sm leading-snug text-foreground">
-        {t("definitionRequest.answeredBy", { name: request.answeredBy?.username ?? t("definitionRequest.someone"), answer: request.answer ?? "" })}
+        {t("definitionRequest.answeredBy", {
+          name: request.answeredBy?.username ?? t("definitionRequest.someone"), answer: definitionRequestRule.readReplyText(request),
+        })}
       </p>
       {request.deliveryError ? (
         <p className="break-words text-xs leading-snug text-muted-foreground">
           {t("definitionRequest.card.notDelivered", { reason: request.deliveryError })}
         </p>
       ) : null}
-      <Button
-        size="sm"
-        disabled={requests.runningAction !== null}
-        onClick={() => requests.runAction({ requestId: request.id, kind: "deliver" })}
-        className={ACTION_BUTTON_CLASS}
-      >
-        {delivering ? <Loader2 aria-hidden className="animate-spin" /> : null}
-        {t("definitionRequest.card.deliver")}
-      </Button>
+      {request.deliveryInProgress ? (
+        <p className="flex items-center gap-1.5 break-words text-xs leading-snug text-muted-foreground">
+          <Loader2 aria-hidden className="h-3.5 w-3.5 shrink-0 animate-spin" />
+          {t("definitionRequest.card.delivering")}
+        </p>
+      ) : (
+        <Button
+          size="sm"
+          disabled={requests.runningAction !== null}
+          onClick={() => requests.runAction({ requestId: request.id, kind: "deliver" })}
+          className={ACTION_BUTTON_CLASS}
+        >
+          {delivering ? <Loader2 aria-hidden className="animate-spin" /> : null}
+          {t("definitionRequest.card.deliver")}
+        </Button>
+      )}
       <ActionError request={request} requests={requests} />
     </div>
   );

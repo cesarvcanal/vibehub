@@ -1,13 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { Card, ProjectDefinitionRequest } from "@/api/types";
+import type { Card, CentralPendencyReply, ProjectDefinitionRequest } from "@/api/types";
 import { centralSummaryKey } from "@/features/central/constants/centralQuery.constant";
 import { projectDefinitionRequestsKey } from "@/features/central/constants/definitionRequestQuery.constant";
 import { definitionRequestRule } from "@/features/central/rules/definitionRequest.rule";
 import { definitionRequestService } from "@/features/central/services/definitionRequest.service";
 
-export interface DefinitionAnswer {
+export interface DefinitionAnswer extends CentralPendencyReply {
   requestId: string;
-  answer: string;
 }
 
 export interface ProjectDefinitionRequestsReady {
@@ -32,8 +31,7 @@ export function useProjectDefinitionRequests(central: Pick<Card, "id" | "project
     queryFn: () => definitionRequestService.listRequestsOfProject(central.projectId),
   });
   const answer = useMutation({
-    mutationFn: ({ requestId, answer: chosenAnswer }: DefinitionAnswer) =>
-      definitionRequestService.answerRequest(central.projectId, requestId, chosenAnswer),
+    mutationFn: ({ requestId, ...reply }: DefinitionAnswer) => definitionRequestService.answerRequest(central.projectId, requestId, reply),
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: projectDefinitionRequestsKey(central.id) });
       void queryClient.invalidateQueries({ queryKey: centralSummaryKey(central.projectId) });

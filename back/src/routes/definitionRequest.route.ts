@@ -3,6 +3,7 @@ import { cardLevel, requestCardLevel, requireCardAccess, requireCardWork, requir
 import { requestUser, requireOwner } from "../auth/session.js";
 import type { PublicUser } from "../auth/users.js";
 import { getCard, type Card } from "../services/board/registry.js";
+import type { PendencyReplyInput } from "../services/central/centralPanel.types.js";
 import { definitionRequestService, type AnswerDelivery } from "../services/central/definitionRequest.service.js";
 import { SEND_READY_WAIT_MS, sendToTerminal } from "../services/maestro/maestro.js";
 import { NOT_FOUND, sendError, type ErrorStatusRule } from "./httpError.js";
@@ -107,7 +108,7 @@ export async function definitionRequestRoutes(app: FastifyInstance): Promise<voi
     }
   });
 
-  app.post<{ Params: { id: string; requestId: string }; Body: { answer?: unknown } }>(
+  app.post<{ Params: { id: string; requestId: string }; Body: PendencyReplyInput }>(
     "/api/projects/:id/definition-requests/:requestId/answer",
     { preHandler: requireProjectAccess },
     async (req, reply) => {
@@ -119,7 +120,7 @@ export async function definitionRequestRoutes(app: FastifyInstance): Promise<voi
           return await reply.code(403).send({ error: "only who decides in this project answers its definition requests" });
         }
         const request = await definitionRequestService.answerRequest(
-          req.params.id, req.params.requestId, req.body?.answer, person, deliverAnswerAs(person),
+          req.params.id, req.params.requestId, { answer: req.body?.answer, instruction: req.body?.instruction }, person, deliverAnswerAs(person),
         );
         return await reply.send({ request });
       } catch (error) {

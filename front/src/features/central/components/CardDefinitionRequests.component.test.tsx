@@ -124,6 +124,17 @@ describe("CardDefinitionRequests", () => {
     expect(vi.mocked(post).mock.calls).toEqual([[`${REQUESTS_URL}/r1/deliver`]]);
   });
 
+  it("enquanto a resposta entra na conversa mostra isso, sem o botão de levá-la", async () => {
+    serveRequests([
+      request("r1", { state: "answered", answer: "Round down", answeredBy: { id: "u2", username: "robin" }, deliveryInProgress: true }),
+    ]);
+    renderRequests();
+
+    const answered = await screen.findByRole("group", { name: "Round the total up or down?" });
+    expect(within(answered).getByText("The answer is entering this conversation…")).toBeInTheDocument();
+    expect(within(answered).queryByRole("button")).not.toBeInTheDocument();
+  });
+
   it("não ocupa a conversa quando o card não tem pedido", async () => {
     serveRequests([]);
     const { container } = renderRequests();

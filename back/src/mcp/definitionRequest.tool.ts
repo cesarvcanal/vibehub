@@ -36,7 +36,8 @@ export function registerDefinitionRequestTools(server: McpServer): void {
         "words of who decides (screens, buttons, what happens to the work), never a function, file or field name; options that " +
         "exclude each other, the recommended one first with recommendFirstOption set, never with a mark written in its text. " +
         "THE ANSWER arrives in this conversation as a message quoting your question (`> <question>`) and then `<who decides>: " +
-        "<answer>`, sent by who decides: act on it and do not ask again. Refused when nobody decides " +
+        "<answer>`, sent by who decides; an answer of several lines, or an option with an instruction, comes under `<who decides>:` " +
+        "with each line quoted (`> `), all of it theirs: act on it and do not ask again. Refused when nobody decides " +
         "in this project yet, or when the person of this card is who decides: then ask the person here.",
       inputSchema: {
         card: z.string().describe("your own card id — the $VIBEHUB_CARD_ID of this conversation; never another card, never the project central"),

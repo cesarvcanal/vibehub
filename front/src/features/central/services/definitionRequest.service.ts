@@ -1,6 +1,6 @@
 import { del, get, post, put } from "@/lib/api";
 import type {
-  CardDefinitionRequests, DefinitionRequest, DefinitionRequestResponse, ProjectDecider, ProjectDefinitionRequests,
+  CardDefinitionRequests, CentralPendencyReply, DefinitionRequest, DefinitionRequestResponse, ProjectDecider, ProjectDefinitionRequests,
 } from "@/api/types";
 
 export const definitionRequestService = {
@@ -29,9 +29,9 @@ export const definitionRequestService = {
   listRequestsOfProject: (projectId: string): Promise<ProjectDefinitionRequests> =>
     get<ProjectDefinitionRequests>(definitionRequestService.projectRequestsPath(projectId)),
 
-  answerRequest: (projectId: string, requestId: string, answer: string): Promise<DefinitionRequest> =>
+  answerRequest: (projectId: string, requestId: string, reply: CentralPendencyReply): Promise<DefinitionRequest> =>
     post<DefinitionRequestResponse>(
-      `${definitionRequestService.projectRequestsPath(projectId)}/${encodeURIComponent(requestId)}/answer`, { answer },
+      `${definitionRequestService.projectRequestsPath(projectId)}/${encodeURIComponent(requestId)}/answer`, reply,
     ).then((response) => response.request),
 
   readDecider: (projectId: string): Promise<ProjectDecider> => get<ProjectDecider>(definitionRequestService.deciderPath(projectId)),

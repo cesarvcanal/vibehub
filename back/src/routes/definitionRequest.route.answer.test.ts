@@ -363,7 +363,7 @@ describe("a resposta de quem decide", () => {
 
     expect(noticesOn(centralScreen, "central_panel_changed")).toBe(3);
     expect(noticesOn(centralOfAlexScreen, "central_panel_changed")).toBe(0);
-    expect(noticesOn(workScreen, "definition_requests_changed")).toBe(3);
+    expect(noticesOn(workScreen, "definition_requests_changed")).toBe(4);
     expect(centralScreen.sent.join("")).not.toContain(DEFINITION_QUESTION);
     expect(centralOfAlexScreen.sent.join("")).not.toContain(DEFINITION_QUESTION);
   });

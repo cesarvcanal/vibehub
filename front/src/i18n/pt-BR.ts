@@ -416,6 +416,7 @@ export const ptBR: Record<string, string> = {
   "definitionRequest.card.actionError": "Não deu certo: {reason}",
   "definitionRequest.card.notDelivered": "A resposta ainda não entrou nesta conversa: {reason}",
   "definitionRequest.card.deliver": "Levar a resposta à conversa",
+  "definitionRequest.card.delivering": "A resposta está entrando nesta conversa…",
   "definitionRequest.card.loadError": "Não foi possível carregar os pedidos de definição desta conversa.",
   "definitionRequest.card.draftMark": "Pedido de definição esperando você enviar",
   "definitionRequest.panel.title": "Pedidos de definição",

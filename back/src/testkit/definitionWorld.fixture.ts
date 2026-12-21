@@ -72,7 +72,7 @@ export async function createDefinitionWorld(): Promise<DefinitionWorld> {
   const postAnswer: DefinitionWorld["postAnswer"] = (cookie, requestId, answer) =>
     world.app.inject({
       method: "POST", url: `/api/projects/${world.projectId}/definition-requests/${requestId}/answer`,
-      headers: cookie ? { cookie } : {}, payload: { answer },
+      headers: cookie ? { cookie } : {}, payload: typeof answer === "object" && answer !== null ? answer : { answer },
     });
   return {
     ...world,

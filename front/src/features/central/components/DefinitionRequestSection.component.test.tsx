@@ -55,7 +55,7 @@ describe("DefinitionRequestSection", () => {
     renderSection();
 
     const section = await screen.findByRole("region", { name: "Definition requests 2" });
-    const groups = within(section).getAllByRole("group");
+    const groups = within(section).getAllByRole("article");
     expect(groups.map((group) => group.getAttribute("aria-label"))).toEqual(["Question urgent?", "Question calm?"]);
     expect(within(groups[0]!).getByText("Blocking work now")).toBeInTheDocument();
     expect(within(groups[1]!).queryByText("Blocking work now")).not.toBeInTheDocument();
@@ -71,11 +71,11 @@ describe("DefinitionRequestSection", () => {
     });
     renderSection();
 
-    const reachable = await screen.findByRole("group", { name: "Question reachable?" });
+    const reachable = await screen.findByRole("article", { name: "Question reachable?" });
     expect(within(reachable).getByText("robin asked, from")).toBeInTheDocument();
     expect(within(reachable).getByRole("link", { name: "Checkout rounding" })).toHaveAttribute("href", "/?project=p1&card=work-1");
 
-    const unreachable = screen.getByRole("group", { name: "Question unreachable?" });
+    const unreachable = screen.getByRole("article", { name: "Question unreachable?" });
     expect(within(unreachable).getByText("From a conversation of this project you do not have access to")).toBeInTheDocument();
     expect(within(unreachable).queryByRole("link")).not.toBeInTheDocument();
   });
@@ -84,7 +84,7 @@ describe("DefinitionRequestSection", () => {
     serveRequests({ canAnswer: true, requests: [request("r1", { kind: "validation" })] });
     renderSection();
 
-    const group = await screen.findByRole("group", { name: "Question r1?" });
+    const group = await screen.findByRole("article", { name: "Question r1?" });
     expect(within(group).getByText("Decision already taken in the conversation, for you to validate")).toBeInTheDocument();
   });
 
@@ -118,12 +118,36 @@ describe("DefinitionRequestSection", () => {
     );
   });
 
+  it("a opção clicada leva junto a instrução que quem decide escreveu", async () => {
+    serveRequests({ canAnswer: true, requests: [request("r1")] });
+    vi.mocked(post).mockReturnValue(new Promise(() => undefined));
+    renderSection();
+
+    const group = await screen.findByRole("article", { name: "Question r1?" });
+    await userEvent.type(within(group).getByRole("textbox", { name: "Instruction or another answer (optional)" }), "Only above 100");
+    await userEvent.click(within(group).getByRole("button", { name: "No" }));
+
+    expect(vi.mocked(post).mock.calls).toEqual([[`${REQUESTS_URL}/r1/answer`, { answer: "No", instruction: "Only above 100" }]]);
+  });
+
+  it("o texto escrito responde sozinho, sem escolher nenhuma opção", async () => {
+    serveRequests({ canAnswer: true, requests: [request("r1")] });
+    vi.mocked(post).mockReturnValue(new Promise(() => undefined));
+    renderSection();
+
+    const group = await screen.findByRole("article", { name: "Question r1?" });
+    await userEvent.type(within(group).getByRole("textbox", { name: "Instruction or another answer (optional)" }), "Neither of them");
+    await userEvent.click(within(group).getByRole("button", { name: "Answer with this text only" }));
+
+    expect(vi.mocked(post).mock.calls).toEqual([[`${REQUESTS_URL}/r1/answer`, { instruction: "Neither of them" }]]);
+  });
+
   it("responde a pergunta aberta com o texto escrito", async () => {
     serveRequests({ canAnswer: true, requests: [request("r1", { options: undefined })] });
     vi.mocked(post).mockReturnValue(new Promise(() => undefined));
     renderSection();
 
-    const group = await screen.findByRole("group", { name: "Question r1?" });
+    const group = await screen.findByRole("article", { name: "Question r1?" });
     expect(within(group).getByRole("button", { name: "Answer" })).toBeDisabled();
     await userEvent.type(within(group).getByRole("textbox", { name: "Your answer" }), "Keep the current rule");
     await userEvent.click(within(group).getByRole("button", { name: "Answer" }));
@@ -172,7 +196,9 @@ describe("DefinitionRequestSection", () => {
     serveRequests({
       canAnswer: true,
       requests: [
-        request("delivered", { state: "answered", answer: "Yes", answeredAt: 30, answeredBy: { id: "u1", username: "sam" }, deliveredAt: 31 }),
+        request("delivered", {
+          state: "answered", answer: "Yes", instruction: "Only above 100", answeredAt: 30, answeredBy: { id: "u1", username: "sam" }, deliveredAt: 31,
+        }),
         request("waiting", { state: "answered", answer: "No", answeredAt: 20, answeredBy: { id: "u1", username: "sam" } }),
         request("gone", { state: "answered", answer: "No", answeredAt: 10, answeredBy: { id: "u1", username: "sam" }, cardGoneAt: 11 }),
         request("failed", { state: "answered", answer: "No", answeredAt: 5, answeredBy: { id: "u1", username: "sam" }, deliveryFailed: true }),
@@ -186,7 +212,7 @@ describe("DefinitionRequestSection", () => {
 
     const answered = screen.getAllByRole("listitem").map((item) => item.textContent);
     expect(answered).toEqual([
-      "Question delivered?sam answered: YesDelivered to the conversation",
+      "Question delivered?sam answered: Yes\nOnly above 100Delivered to the conversation",
       "Question waiting?sam answered: NoWaiting to enter the conversation",
       "Question gone?sam answered: NoThe conversation was deleted: the answer stays only here",
       "Question failed?sam answered: NoIt did not enter the conversation yet: someone working there has to bring it in",
@@ -203,6 +229,6 @@ describe("DefinitionRequestSection", () => {
     serveRequests({ canAnswer: true, requests: [request("r1")] });
     await userEvent.click(within(alert).getByRole("button", { name: "Try again" }));
 
-    expect(await screen.findByRole("group", { name: "Question r1?" })).toBeInTheDocument();
+    expect(await screen.findByRole("article", { name: "Question r1?" })).toBeInTheDocument();
   });
 });

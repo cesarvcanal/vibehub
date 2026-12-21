@@ -9,7 +9,7 @@ import { purgeMarkService } from "../board/purgeMark.service.js";
 import { originOfUser, type MessageOrigin } from "../chat/provenance.js";
 import { sdkManager } from "../sdk/manager.js";
 import { PANEL_CHANGED_FRAME, centralPanelService } from "./centralPanel.service.js";
-import { PENDENCY_ANSWER_MAX } from "./centralPanel.types.js";
+import type { PendencyReplyInput } from "./centralPanel.types.js";
 import {
   ANSWER_DELIVERY_CLAIM_TTL_MS, DEFINITION_REQUESTS_CHANGED_FRAME, MAX_ANSWERED_DEFINITION_REQUESTS_PER_PROJECT,
   MAX_OPEN_DEFINITION_REQUESTS_PER_CARD,
@@ -26,7 +26,6 @@ interface DefinitionRequestDoc {
 
 export type AnswerDelivery = (cardId: string, message: string, origin: MessageOrigin) => Promise<unknown>;
 
-const UNSAFE_ANSWER_CHARACTER = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u2028\u2029]/;
 const NOBODY_DECIDES = "nobody decides in this project yet: the installation owner chooses who does in the project menu (\"Who decides\")";
 
 const deliveriesRunningHere = new Set<string>();
@@ -41,8 +40,14 @@ const store = new JsonStore<DefinitionRequestDoc>(
 );
 
 export const definitionRequestService = {
-  toRequest({ delivering: _delivering, ...request }: StoredDefinitionRequest): DefinitionRequest {
-    return request;
+  isBeingDelivered(request: Pick<StoredDefinitionRequest, "id" | "delivering">, now: number): boolean {
+    if (request.delivering === undefined) return false;
+    return deliveriesRunningHere.has(request.id) || now - request.delivering.at < ANSWER_DELIVERY_CLAIM_TTL_MS;
+  },
+
+  toRequest({ delivering, ...request }: StoredDefinitionRequest): DefinitionRequest {
+    const beingDelivered = definitionRequestService.isBeingDelivered({ id: request.id, delivering }, Date.now());
+    return beingDelivered ? { ...request, deliveryInProgress: true } : request;
   },
 
   toPersonName(person: PublicUser): PersonName {
@@ -252,17 +257,6 @@ export const definitionRequestService = {
     return doc.requests.filter((request) => request.projectId === projectId && request.state === "sent").length;
   },
 
-  normalizeAnswer(request: Pick<DefinitionRequest, "options">, answer: unknown): string {
-    const text = typeof answer === "string" ? answer.trim() : "";
-    if (!text) throw new Error("answer is required: one of the options, or the text of an open question");
-    if (text.length > PENDENCY_ANSWER_MAX) throw new Error(`answer is too long (at most ${PENDENCY_ANSWER_MAX} characters)`);
-    if (UNSAFE_ANSWER_CHARACTER.test(text)) throw new Error("answer is not plain text: remove the control characters");
-    if (request.options && !request.options.includes(text)) {
-      throw new Error(`answer is not one of the options (${request.options.join(", ")})`);
-    }
-    return text;
-  },
-
   keepNewestAnswered(requests: StoredDefinitionRequest[], projectId: string): StoredDefinitionRequest[] {
     const closedOfProject = requests.filter(
       (request) => request.projectId === projectId && request.state === "answered" && !definitionRequestService.isAwaitingDelivery(request),
@@ -274,15 +268,19 @@ export const definitionRequestService = {
     return requests.filter((request) => !droppedIds.has(request.id));
   },
 
-  async answerRequest(projectId: string, requestId: string, answer: unknown, answerer: PublicUser, deliver: AnswerDelivery): Promise<DefinitionRequest> {
+  async answerRequest(
+    projectId: string, requestId: string, replyInput: PendencyReplyInput, answerer: PublicUser, deliver: AnswerDelivery,
+  ): Promise<DefinitionRequest> {
     const answered = await store.mutate((doc) => {
       const request = definitionRequestService.findRequest(doc, { projectId }, requestId);
       if (request.state === "draft") throw new Error("definition request not found");
-      const text = definitionRequestService.normalizeAnswer(request, answer);
-      if (request.state === "answered" && request.answer === text) return { request: definitionRequestService.toRequest(request), changed: false };
+      const reply = centralPanelService.normalizeReply(request, replyInput);
+      if (request.state === "answered" && centralPanelService.isSameReply(request, reply)) {
+        return { request: definitionRequestService.toRequest(request), changed: false };
+      }
       if (request.state !== "sent") throw new Error(`this definition request is no longer open (${request.state})`);
       request.state = "answered";
-      request.answer = text;
+      Object.assign(request, reply);
       request.answeredByUserId = answerer.id;
       request.answeredAt = Date.now();
       return { request: definitionRequestService.toRequest(request), changed: true };
@@ -300,13 +298,13 @@ export const definitionRequestService = {
     });
   },
 
-  composeAnswerMessage(question: string, answer: string, answerer: PublicUser | null): string {
-    const quotedQuestion = centralPanelService.toQuotedLine(question);
-    const speaker = answerer ? `${answerer.username}:` : "";
-    const answerLines = answer.split("\n");
-    if (answerLines.length === 1) return `${quotedQuestion}\n${speaker} ${answer}`.trimEnd();
-    const quotedAnswer = answerLines.map((line) => `> ${line}`.trimEnd());
-    return [quotedQuestion, speaker, ...quotedAnswer].join("\n");
+  composeAnswerMessage(request: Pick<DefinitionRequest, "question" | "answer" | "instruction">, answerer: PublicUser | null): string {
+    const quotedQuestion = centralPanelService.toQuotedLine(request.question);
+    const replyLines = [request.answer, request.instruction].flatMap((part) => (part === undefined ? [] : part.split("\n")));
+    if (replyLines.length === 0) throw new Error("this definition request has no answer to deliver");
+    const speaker = answerer ? [`${answerer.username}:`] : [];
+    if (replyLines.length === 1) return [quotedQuestion, [...speaker, replyLines[0]].join(" ")].join("\n");
+    return [quotedQuestion, ...speaker, ...replyLines.map((line) => `> ${line}`.trimEnd())].join("\n");
   },
 
   async deliverAnswer(cardId: string, requestId: string, deliver: AnswerDelivery): Promise<{ request: DefinitionRequest; failure?: string }> {
@@ -327,12 +325,13 @@ export const definitionRequestService = {
     const claimed = await store.mutate((doc) => {
       const request = definitionRequestService.findRequest(doc, { cardId }, requestId);
       const now = Date.now();
-      const beingDelivered = request.delivering !== undefined && now - request.delivering.at < ANSWER_DELIVERY_CLAIM_TTL_MS;
-      if (!definitionRequestService.isAwaitingDelivery(request) || beingDelivered) return { request: definitionRequestService.toRequest(request), mine: false };
+      const claimedElsewhere = request.delivering !== undefined && now - request.delivering.at < ANSWER_DELIVERY_CLAIM_TTL_MS;
+      if (!definitionRequestService.isAwaitingDelivery(request) || claimedElsewhere) return { request: definitionRequestService.toRequest(request), mine: false };
       request.delivering = { claim, at: now };
       return { request: definitionRequestService.toRequest(request), mine: true };
     });
     if (!claimed.mine) return { request: claimed.request };
+    sdkManager.notifyCardSockets(cardId, DEFINITION_REQUESTS_CHANGED_FRAME);
     const settleClaim = (outcome: { deliveredAt: number } | { cardGoneAt: number } | { deliveryError: string }): Promise<DefinitionRequest> =>
       store.mutate((doc) => {
         const request = definitionRequestService.findRequest(doc, { cardId }, requestId);
@@ -348,11 +347,10 @@ export const definitionRequestService = {
       await definitionRequestService.notifyDeciderPanel(closed.projectId);
       return { request: closed };
     }
-    if (claimed.request.answer === undefined) throw new Error("this definition request has no answer to deliver");
     const answerer = claimed.request.answeredByUserId === undefined ? null : await findUser(claimed.request.answeredByUserId);
     const origin: MessageOrigin = answerer ? originOfUser(answerer) : { kind: "system", name: "" };
     try {
-      await deliver(cardId, definitionRequestService.composeAnswerMessage(claimed.request.question, claimed.request.answer, answerer), origin);
+      await deliver(cardId, definitionRequestService.composeAnswerMessage(claimed.request, answerer), origin);
     } catch (error) {
       const failure = (error as Error).message;
       const undelivered = await settleClaim({ deliveryError: failure });

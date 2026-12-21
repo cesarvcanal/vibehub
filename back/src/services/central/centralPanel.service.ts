@@ -14,6 +14,7 @@ export const MAX_CLOSED_RECORDS_PER_CENTRAL = 200;
 export const MAX_OPEN_PENDENCIES_PER_CENTRAL = 20;
 export const MAX_OPEN_TASKS_PER_CENTRAL = 100;
 export const PANEL_CHANGED_FRAME = { type: "central_panel_changed" } as const;
+const CONTROL_CHARACTER_IN_REPLY = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u2028\u2029]/;
 
 interface StoredPendency extends CentralPendency {
   answering?: { at: number };
@@ -192,6 +193,7 @@ export const centralPanelService = {
     if (typeof text !== "string") throw new Error(`answer is invalid: ${field} must be text`);
     const trimmed = text.trim();
     if (trimmed.length > PENDENCY_ANSWER_MAX) throw new Error(`answer is too long (${field}: at most ${PENDENCY_ANSWER_MAX} characters)`);
+    if (CONTROL_CHARACTER_IN_REPLY.test(trimmed)) throw new Error(`answer is invalid: ${field} must be plain text, without control characters`);
     return trimmed || undefined;
   },
 

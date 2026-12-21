@@ -24,6 +24,8 @@ export interface DefinitionRequest {
   sentByUserId?: string;
   sentAt?: number;
   answer?: string;
+  instruction?: string;
+  deliveryInProgress?: true;
   answeredByUserId?: string;
   answeredAt?: number;
   deliveredAt?: number;

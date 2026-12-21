@@ -415,6 +415,7 @@ export const en: Record<string, string> = {
   "definitionRequest.card.actionError": "It did not work: {reason}",
   "definitionRequest.card.notDelivered": "The answer has not entered this conversation yet: {reason}",
   "definitionRequest.card.deliver": "Bring the answer into the conversation",
+  "definitionRequest.card.delivering": "The answer is entering this conversation…",
   "definitionRequest.card.loadError": "The definition requests of this conversation could not be loaded.",
   "definitionRequest.card.draftMark": "Definition request waiting for you to send",
   "definitionRequest.panel.title": "Definition requests",
