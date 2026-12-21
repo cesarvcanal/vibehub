@@ -21,6 +21,7 @@ interface ChatCallbacks {
   onCentralPanelChanged?: () => void;
   onDefinitionRequestsChanged?: () => void;
   onStatus?: (connection: string) => void;
+  onUploadImage?: (file: File) => Promise<string | null>;
 }
 
 const chatCallbacks: ChatCallbacks = {};
@@ -30,6 +31,7 @@ vi.mock("@/features/board/components/SdkChatView", () => ({
     chatCallbacks.onCentralPanelChanged = props.onCentralPanelChanged;
     chatCallbacks.onDefinitionRequestsChanged = props.onDefinitionRequestsChanged;
     chatCallbacks.onStatus = props.onStatus;
+    chatCallbacks.onUploadImage = props.onUploadImage;
     return <div role="log" data-card={props.cardId} />;
   },
 }));
@@ -162,6 +164,23 @@ describe("CentralView com a central aberta, em tela larga", () => {
     const readsBefore = readsOfOwn();
     act(() => chatCallbacks.onDefinitionRequestsChanged?.());
     await waitFor(() => expect(readsOfOwn()).toBe(readsBefore + 1));
+  });
+
+  it("a imagem colada na conversa da central sobe para a central, e o caminho vai na mensagem", async () => {
+    servePanel({ pendencies: [], tasks: [] });
+    vi.mocked(post).mockImplementation((url: string) => {
+      if (url === "/projects/p1/central") return Promise.resolve({ card: CENTRAL });
+      if (url === "/cards/central-1/upload") return Promise.resolve({ path: "/work/.uploads/central-1/1-print.png" });
+      return Promise.reject(new Error(`unexpected POST ${url}`));
+    });
+    renderWorkspace();
+    await screen.findByRole("log");
+
+    const print = new File(["png"], "print.png", { type: "image/png" });
+    const path = await chatCallbacks.onUploadImage?.(print);
+
+    expect(path).toBe("/work/.uploads/central-1/1-print.png");
+    expect(vi.mocked(post).mock.calls.filter(([url]) => url === "/cards/central-1/upload").map(([, body]) => body)).toEqual([print]);
   });
 
   it("clicar na pendência recolhida expande as opções dela", async () => {
