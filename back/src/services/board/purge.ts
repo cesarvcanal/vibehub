@@ -31,6 +31,7 @@ import { forgetCardActor } from "./actor.js";
 import { CARD_ID_RE } from "./cardId.js";
 import { CARD_TMP_ROOT } from "./cardTmp.js";
 import { closeReviewsOfRemovedCard } from "../review/orchestrator.js";
+import { listReviewsForCards } from "../review/store.js";
 import { workStepStore } from "../review/workStep.store.js";
 import { workStepTrackerService } from "../review/workStepTracker.service.js";
 import { purgeMarkService } from "./purgeMark.service.js";
@@ -231,7 +232,8 @@ async function eraseEverything(card: Card, steps: PurgeStep[], by?: string, proj
   });
   await step(steps, "work-steps", async () => {
     workStepTrackerService.forgetCard(card.id);
-    const deleted = await workStepStore.deleteForCard(card.id);
+    const ownReviewIds = (await listReviewsForCards([card.id])).map((review) => review.id);
+    const deleted = await workStepStore.deleteForCard(card.id, ownReviewIds);
     return deleted ? `${deleted} work step(s)` : undefined;
   });
   await step(steps, "outbox", async () => {

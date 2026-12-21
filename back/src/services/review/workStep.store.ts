@@ -72,9 +72,12 @@ export const workStepStore = {
     return structuredClone(steps.sort((first, second) => first.startedAt - second.startedAt));
   },
 
-  async deleteForCard(cardId: string): Promise<number> {
+  async deleteForCard(cardId: string, ownReviewIds: string[]): Promise<number> {
+    const ownReviews = new Set(ownReviewIds);
+    const belongsToCard = (saved: WorkStep) =>
+      saved.flow.kind === "review" ? ownReviews.has(saved.flow.reviewId) || (saved.cardId === cardId && saved.flow.side === "author") : saved.cardId === cardId;
     return await store.mutate((doc) => {
-      const kept = doc.steps.filter((saved) => saved.cardId !== cardId);
+      const kept = doc.steps.filter((saved) => !belongsToCard(saved));
       const deleted = doc.steps.length - kept.length;
       doc.steps = kept;
       return deleted;
