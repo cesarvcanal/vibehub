@@ -2,7 +2,7 @@ import type { CardColumn, ReviewSummary } from "@/api/types";
 import type { BoardCard } from "@/features/board/api";
 import { cardState, type CardStateKind } from "@/features/board/lib/board";
 import { cardWaitPhase } from "@/features/board/lib/cardWait";
-import { reviewWaitsOnPerson, visiblePrs } from "@/features/board/lib/review";
+import { awaitingDecision, reviewIsOpen, reviewIsWorking, reviewWaitsOnPerson, visiblePrs } from "@/features/board/lib/review";
 import { donePurgeAt, purgeCountdown } from "@/features/board/lib/doneRetention";
 import type { Translate } from "@/i18n";
 
@@ -111,8 +111,22 @@ export const conversationRule = {
 
   requiresPersonAction(card: BoardCard): boolean {
     const waitFailed = card.waitingFor !== undefined && cardWaitPhase(card.waitingFor, card) === "failed";
-    const followedReviews = [...(card.review ? [card.review] : []), ...(card.reviews ?? [])];
-    return waitFailed || followedReviews.some(reviewWaitsOnPerson);
+    return waitFailed || conversationRule.listFollowedReviews(card).some(reviewWaitsOnPerson);
+  },
+
+  listFollowedReviews(card: BoardCard): ReviewSummary[] {
+    return [...(card.review ? [card.review] : []), ...(card.reviews ?? [])];
+  },
+
+  isReviewRunning(review: ReviewSummary): boolean {
+    const isAiRound = reviewIsWorking(review.phase) && !awaitingDecision(review);
+    const isMergeGateMoving = review.phase === "ready" && review.mergeGateState !== undefined && !reviewWaitsOnPerson(review);
+    return isAiRound || isMergeGateMoving;
+  },
+
+  areOpenReviewsRunning(card: BoardCard): boolean {
+    const openReviews = conversationRule.listFollowedReviews(card).filter((review) => reviewIsOpen(review.phase));
+    return openReviews.length > 0 && openReviews.every(conversationRule.isReviewRunning);
   },
 
   readReviewWithoutPrBlock(card: BoardCard): ReviewSummary | null {
@@ -128,6 +142,10 @@ export const conversationRule = {
     const isFiled = tone === "dormant" || tone === "finished";
     if (isFiled && conversationRule.requiresPersonAction(card)) {
       return { tone: "awaiting_user", labelKey: "conversations.state.awaitingUser" };
+    }
+    const isTurnHandedBack = stateKind === "your_turn" || stateKind === "idle";
+    if (isTurnHandedBack && conversationRule.areOpenReviewsRunning(card) && !conversationRule.requiresPersonAction(card)) {
+      return { tone: "working", labelKey: "conversations.state.working" };
     }
     return { tone, labelKey: conversationRule.readStateLabelKey(stateKind, card.column) };
   },
