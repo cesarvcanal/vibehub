@@ -66,16 +66,19 @@ export function useLiveReview(
     refetchInterval: (q) => {
       const data = q.state.data;
       if (!reviewIsOpen(data?.review?.phase)) return false;
-      const gateRunning = data?.review ? mergeGateOf(data.review)?.state === "running" : false;
-      const moving = opts.fast || reviewIsWorking(data?.review?.phase) || data?.working?.author || data?.working?.reviewer || gateRunning;
+      const openRead = data?.review ? data : undefined;
+      const gateRunning = openRead ? mergeGateOf(openRead.review)?.state === "running" : false;
+      const moving = opts.fast || reviewIsWorking(data?.review?.phase) || openRead?.working?.author || openRead?.working?.reviewer || gateRunning;
       return moving ? REVIEW_POLL_MS : REVIEW_IDLE_POLL_MS;
     },
   });
-  const review = query.data?.review ?? null;
-  const working = query.data?.working ?? NOBODY_WORKING;
-  const fleet = query.data?.fleet ?? NO_FLEET;
+  const openRead = query.data?.review ? query.data : undefined;
+  const review = openRead?.review ?? null;
+  const working = openRead?.working ?? NOBODY_WORKING;
+  const fleet = openRead?.fleet ?? NO_FLEET;
+  const steps = openRead?.steps;
   /** A merge of it running on the server now; undefined = not said (a server that predates it). */
-  const merging = query.data?.merging;
+  const merging = openRead?.merging;
   /** Which server read the data on screen came from (see {@link reviewReadsStarted}); 0 = none yet. */
   const readSeq = query.data?.readSeq ?? 0;
   const outdated = review !== null && opts.summaryId !== undefined && opts.summaryId !== review.id && !reviewIsOpen(review.phase);
@@ -98,11 +101,11 @@ export function useLiveReview(
   /** Puts the review an action answered with on screen, keeping who is working as last read. */
   const apply = React.useCallback(
     (next: Review) => {
-      queryClient.setQueryData<ReviewResponse>(cardReviewKey(cardId, opts.pr), (prev) => ({ ...prev, review: next }));
+      queryClient.setQueryData<ReviewResponse>(cardReviewKey(cardId, opts.pr), (prev) => (prev?.review ? { ...prev, review: next } : { ...prev, review: next, steps: [] }));
       void queryClient.invalidateQueries({ queryKey: CARDS_PREFIX_KEY });
     },
     [queryClient, cardId, opts.pr],
   );
 
-  return { query, review, working, fleet, merging, readSeq, apply, outdated };
+  return { query, review, working, fleet, steps, merging, readSeq, apply, outdated };
 }

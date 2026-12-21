@@ -14,6 +14,7 @@ import type { LogLine } from "../../utils/logger.js";
 import { writeInflightOwnerHeartbeat } from "../../testkit/inflightOwner.js";
 import { fakeDriverChild } from "../../testkit/fakeDriverChild.js";
 import { mockHostExecutor } from "../../testkit/fakeHost.js";
+import { installStrictlyIncreasingClock } from "../../testkit/clock.fixture.js";
 
 /**
  * PR REVIEW ORCHESTRATOR — the reviewer <-> author relay. The board, the reviews store and the event log
@@ -220,20 +221,6 @@ const BLOCKER: SubmittedFinding = {
 };
 const SUGGESTION: SubmittedFinding = { severity: "suggestion", title: "nome de variável confuso" };
 const QUESTION: SubmittedFinding = { severity: "question", title: "a sessão expira no meio do checkout?" };
-
-function installStrictlyIncreasingClock() {
-  const realDateNow = Date.now.bind(Date);
-  const clock = { lastReading: 0 };
-  beforeEach(() => {
-    vi.spyOn(Date, "now").mockImplementation(() => {
-      clock.lastReading = Math.max(realDateNow(), clock.lastReading + 1);
-      return clock.lastReading;
-    });
-  });
-  afterEach(() => {
-    vi.mocked(Date.now).mockRestore();
-  });
-}
 
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "vibehub-review-orch-"));
@@ -734,6 +721,41 @@ describe("rodada do revisor", () => {
     expect(text).not.toMatch(/SEM authorized|vibehub_deliver com branch/);
     // a conversa das IAs ganhou a fala do revisor
     expect(after.log.some((e) => e.who === "reviewer" && e.text.includes("o token vaza no log"))).toBe(true);
+  });
+
+  it("a lista entregue ao autor põe o card dele na rodada em correção, e a ação seguinte vira a linha de correções dela", async () => {
+    const o = await load();
+    const { author, review } = await started(o);
+    await o.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [BLOCKER], headSha: SHA1, summary: "r1" });
+    const { workStepTrackerService } = await import("./workStepTracker.service.js");
+    const { workStepStore } = await import("./workStep.store.js");
+    await workStepTrackerService.observeEvent(author.id, { type: "tool_use", id: "t-edit", name: "Edit", input: {} }, Date.now());
+    expect(await workStepStore.listForReview(review.id)).toEqual([
+      expect.objectContaining({ kind: "fixes", round: 1, cardId: author.id, flow: { kind: "review", reviewId: review.id, side: "author" } }),
+    ]);
+  });
+
+  it.each([
+    ["resposta aceita fecha a linha de correções como terminada", "done"],
+    ["cancelar no meio da rodada fecha a linha de correções como interrompida", undefined],
+  ] as const)("%s, e a ação seguinte do card do autor não conta nela", async (_case, outcome) => {
+    const o = await load();
+    const { author, review } = await started(o);
+    await o.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [BLOCKER], headSha: SHA1, summary: "r1" });
+    const { workStepTrackerService } = await import("./workStepTracker.service.js");
+    const { workStepStore } = await import("./workStep.store.js");
+    await workStepTrackerService.observeEvent(author.id, { type: "tool_use", id: "t-edit", name: "Edit", input: {} }, Date.now());
+    if (outcome === "done") {
+      await o.orch.submitAuthorResponse(author.id, { round: 1, items: [{ id: "f1", status: "fixed", commit: "c1", reply: "feito" }], headSha: SHA2 });
+    } else {
+      await o.orch.cancelReview(review.id, "u-autor");
+    }
+    await workStepTrackerService.observeEvent(author.id, { type: "tool_use", id: "t-depois", name: "Bash", input: {} }, Date.now());
+    const [fixes, ...others] = await workStepStore.listForReview(review.id);
+    expect(others).toEqual([]);
+    expect(fixes).toMatchObject({ kind: "fixes", endedAt: expect.any(Number) });
+    expect([fixes!.outcome, fixes!.actions]).toEqual([outcome, 1]);
+    expect(workStepTrackerService.liveStep(author.id)).toBeUndefined();
   });
 
   it("achado novo guarda o commit revisado em que nasceu; o que já existia mantém o seu", async () => {
@@ -2725,6 +2747,27 @@ describe("falha de entrega e fim de turno sem ferramenta", () => {
     expect(r).toMatchObject({ phase: "fixing", nudges: 1 });
     expect(lastText()).toMatch(/sem chamar/);
   }
+
+  it("rodada do autor que vira impasse por falta de resposta fecha a linha de correções como interrompida", async () => {
+    const o = await load();
+    const { author, review, off } = await fixing(o);
+    try {
+      const { workStepTrackerService } = await import("./workStepTracker.service.js");
+      const { workStepStore } = await import("./workStep.store.js");
+      await workStepTrackerService.observeEvent(author.id, { type: "tool_use", id: "t-edit", name: "Edit", input: {} }, Date.now());
+      await endTurn(o, author.id);
+      await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+      await endTurn(o, author.id);
+      await vi.waitFor(async () => expect((await o.store.getReview(review.id))?.phase).toBe("impasse"));
+      await vi.waitFor(() => expect(workStepTrackerService.liveStep(author.id)).toBeUndefined());
+      await workStepTrackerService.observeEvent(author.id, { type: "tool_use", id: "t-depois", name: "Bash", input: {} }, Date.now());
+      const steps = await workStepStore.listForReview(review.id);
+      expect(steps).toEqual([expect.objectContaining({ kind: "fixes", endedAt: expect.any(Number) })]);
+      expect(steps[0]!.outcome).toBeUndefined();
+    } finally {
+      off();
+    }
+  });
 
   it("turno com pessoa usando o card não conta", async () => {
     const o = await load();

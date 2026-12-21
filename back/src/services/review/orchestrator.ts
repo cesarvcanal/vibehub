@@ -21,9 +21,10 @@ import {
   isOpen, isReviewClosed, phaseAfterReviewerRound, reopensOnNewHead, IMPASSE_ROUNDS, type HeadMovedCause, type HeadMovedFrom,
   type AuthorAnswerStatus, type Finding, type FindingStatus, type IgnoredAnswer, type IgnoredAnswerReason, type Review, type ReviewEvent, type ReviewEventItem,
   type SubmittedFinding, readDistinctHubCardId, readReviewNewsSince, type ReviewNews,
-  type MergeGate, type MergeGateRetry,
+  type MergeGate, type MergeGateRetry, reviewModel,
 } from "./model.js";
 import { findActiveAnalysisCard } from "./analysisReport.js";
+import { workStepTrackerService } from "./workStepTracker.service.js";
 import { INFLIGHT_OWNER, isInflightOwnerAlive } from "../sdk/inflight.js";
 import {
   activeReviewForPr, getReview, insertReview, listOpenReviews, listReviewsForCards, listReviewsWaitingUsageLimit, mutateReview, reviewByReviewerCard,
@@ -129,7 +130,7 @@ const blockingNow = (r: Review): Finding[] => r.findings.filter(actionableForAut
 function awaitingTool(r: Review, side: Side): boolean {
   return side === "reviewer"
     ? r.phase === "reviewing" && r.lastSubmitRound !== r.round
-    : r.phase === "fixing" && r.lastRespondRound !== r.round;
+    : reviewModel.isInFixingRound(r);
 }
 
 /**
@@ -209,9 +210,16 @@ async function notifyBoth(r: Review, key: string, text: string, severity: Severi
  * and the impasse the extra check reaches is a new one that has to be announced.
  */
 export async function announcePhase(r: Review): Promise<void> {
+  if (!reviewModel.isInFixingRound(r)) await closeAuthorWorkSteps(r, "interrupted");
   if (r.phase !== "ready" && r.phase !== "impasse" && r.phase !== "merged") return;
   const commit = r.phase === "impasse" && r.reviewedSha ? `:${r.reviewedSha.slice(0, 12)}` : "";
   await notifyBoth(r, `review:${r.id}:${r.phase}:${r.round}${commit}`, phaseNoticeText(r), r.phase === "impasse" ? "warning" : "info");
+}
+
+async function closeAuthorWorkSteps(r: Review, outcome: "done" | "interrupted"): Promise<void> {
+  await workStepTrackerService.closeAuthorFixingRound(r.cardId, r.id, outcome).catch((err: unknown) => {
+    logger.warn({ review: r.id, card: r.cardId, detail: (err as Error).message }, "could not close the author's work step");
+  });
 }
 
 /**
@@ -343,6 +351,7 @@ async function relayReview(
   }
   try {
     if (side === "author" && opts.unpause) await unpauseAuthor(r);
+    if (side === "author" && reviewModel.isInFixingRound(r)) await workStepTrackerService.setAuthorFixingRound(r.cardId, r);
     await sendToTerminal(cardId, text, {
       by: `review:${r.id}`,
       origin: REVIEW_ORIGIN,
@@ -1078,12 +1087,10 @@ const answerableQuestion = (f: Finding): boolean => pendingQuestions([f]).length
 const acceptsAuthorAnswer = (finding: Finding, inFixingRound: boolean): boolean =>
   answerableSuggestion(finding) || answerableQuestion(finding) || (inFixingRound && actionableForAuthor(finding));
 
-const isInFixingRound = (review: Review): boolean => review.phase === "fixing" && review.lastRespondRound !== review.round;
-
 function readIgnoredReason(review: Review, finding: Finding | undefined, inFixingRound: boolean): IgnoredAnswerReason {
   if (!finding) return "unknown";
   if (inFixingRound || !actionableForAuthor(finding)) return "not_awaiting_author";
-  return isInFixingRound(review) ? "stale_round" : "outside_fixing_round";
+  return reviewModel.isInFixingRound(review) ? "stale_round" : "outside_fixing_round";
 }
 
 function readAwaitingReviewerIds(review: Review): Set<string> {
@@ -1097,7 +1104,7 @@ function readAwaitingReviewerIds(review: Review): Set<string> {
 
 export async function listStandingFindingsForAuthor(authorCardId: string, reviewId?: string) {
   const review = await authorReview(authorCardId, reviewId);
-  const inFixingRound = isInFixingRound(review);
+  const inFixingRound = reviewModel.isInFixingRound(review);
   const awaitingReviewerIds = readAwaitingReviewerIds(review);
   const standing = review.findings.filter((finding) => finding.severity !== "refuted" && isOpen(finding));
   return {
@@ -1156,7 +1163,7 @@ export async function submitAuthorResponse(
         "precisa de resposta nesta mesma chamada (fixed com o commit, ou wontfix com o motivo de não dar para fazer exatamente o que ela mostra)",
     );
   }
-  const fresh = (r: Review) => isInFixingRound(r) && payload.round === r.round;
+  const fresh = (r: Review) => reviewModel.isInFixingRound(r) && payload.round === r.round;
   // The improvement is the author's turn: a round that closed without answering it would leave it pending,
   // and the next phase would give the turn to the author again for the same improvement. Whoever answers the round answers them all.
   const skipped = fresh(review) ? pendingImprovements(review.findings).filter((f) => !answeredIds.has(f.id)).map((f) => f.id) : [];
@@ -1231,6 +1238,7 @@ export async function submitAuthorResponse(
   });
   if (!opened) return after;
   cancelUsageResume(after.id);
+  await closeAuthorWorkSteps(after, "done");
   await relayReview(after, "reviewer", reviewerDeltaPrompt(after));
   return (await getReview(after.id)) ?? after;
 }
@@ -1505,6 +1513,7 @@ export async function cancelReview(reviewId: string, by: string): Promise<Review
   });
   lastGithubSync.delete(reviewId);
   logger.info({ audit: true, action: "review.cancel", review: reviewId, by }, "PR review cancelled");
+  await closeAuthorWorkSteps(after, "interrupted");
   await retireReviewerCard(after);
   return after;
 }
@@ -1524,7 +1533,10 @@ async function cancelBySystem(
     note(x, "system", text);
     cancelled = true;
   });
-  if (cancelled) logger.info({ audit: true, action: "review.cancel", review: reviewId, ...audit }, "PR review cancelled");
+  if (cancelled) {
+    logger.info({ audit: true, action: "review.cancel", review: reviewId, ...audit }, "PR review cancelled");
+    await closeAuthorWorkSteps(review, "interrupted");
+  }
   lastGithubSync.delete(reviewId);
   return { review, cancelled };
 }

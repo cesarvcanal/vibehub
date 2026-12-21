@@ -29,13 +29,14 @@ export function useCentralPanel(central: Pick<Card, "id" | "projectId">): { pane
   const queryClient = useQueryClient();
   const panel = useQuery({ queryKey: centralPanelKey(central.id), queryFn: () => centralService.readPanel(central.id) });
   const projectCards = useQuery({ queryKey: cardsKey(central.projectId), queryFn: () => boardApi.listCards(central.projectId) });
-  const refreshPanel = () => {
-    void queryClient.invalidateQueries({ queryKey: centralPanelKey(central.id) });
+  const reloadPanel = () => {
     void queryClient.invalidateQueries({ queryKey: centralSummaryKey(central.projectId) });
+    return queryClient.invalidateQueries({ queryKey: centralPanelKey(central.id) });
   };
+  const refreshPanel = () => void reloadPanel();
   const answer = useMutation({
     mutationFn: ({ pendencyId, answer: chosenAnswer }: PendencyAnswer) => centralService.answerPendency(central.id, pendencyId, chosenAnswer),
-    onSettled: refreshPanel,
+    onSettled: reloadPanel,
   });
 
   if (panel.isError) return { panelState: { status: "failed", error: panel.error, retry: () => void panel.refetch() }, refreshPanel };

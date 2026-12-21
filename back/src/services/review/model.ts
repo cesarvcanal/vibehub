@@ -270,6 +270,10 @@ function hasProof(p: FindingProof | undefined): boolean {
 }
 
 export const reviewModel = {
+  isInFixingRound(review: Pick<Review, "phase" | "lastRespondRound" | "round">): boolean {
+    return review.phase === "fixing" && review.lastRespondRound !== review.round;
+  },
+
   isOutsideActedOnByAi(item: { scope?: FindingScope; severity: string }): boolean {
     return item.scope === "outside" && (item.severity === "blocking" || item.severity === "improvement");
   },

@@ -72,7 +72,7 @@ export function toolResultLine(name: string, r: ToolResultSummary | undefined): 
 }
 
 /** Where an action stands, for the icon. PURE. */
-export type ToolStatus = "running" | "ok" | "error" | "unknown";
+export type ToolStatus = "running" | "ok" | "error" | "stopped" | "unknown";
 
 export function toolStatus(row: Extract<SdkRow, { kind: "tool" }>): ToolStatus {
   if (row.pending) return "running";

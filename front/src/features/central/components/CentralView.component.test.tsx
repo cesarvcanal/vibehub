@@ -65,6 +65,14 @@ describe("CentralView", () => {
     await screen.findByRole("log");
   });
 
+  it("o cabeçalho traz o mesmo marcador de conversa da linha do menu", async () => {
+    vi.mocked(post).mockResolvedValue({ card: CENTRAL });
+    renderCentral();
+    const title = screen.getByRole("heading", { name: "storefront central" });
+    expect(title.closest("header")!.querySelector("[data-testid='central-avatar']")).not.toBeNull();
+    await screen.findByRole("log");
+  });
+
   it("enquanto o servidor não responde mostra que está abrindo, sem montar o chat", () => {
     vi.mocked(post).mockReturnValue(new Promise(() => undefined));
     renderCentral();

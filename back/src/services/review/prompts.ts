@@ -1,3 +1,5 @@
+import type { WorkStepKind } from "./workStep.types.js";
+import { RECHECK_SUBAGENT_DESCRIPTION } from "./workStep.constant.js";
 import { verifyCommandLine } from "../maestro/verify.service.js";
 import { clipLine } from "../../utils/clipLine.js";
 import { defuseUltraWords } from "../../utils/ultraWords.js";
@@ -256,6 +258,11 @@ const CODE_REVIEW_OUTPUT =
 const UNDO_SNIPPET =
   "com a ferramenta Edit, devolvendo o texto original de git show HEAD:<arquivo>, e confira com git diff <arquivo> que o pedaço sumiu";
 
+function stepSummaryLine(cardId: string, step: WorkStepKind, when: string, example: string): string {
+  return `   ${when}, chame vibehub_step_summary com card: "${cardId}", step "${step}" e summary: o que a etapa fez, ` +
+    `numa frase de quem usa o sistema (ex.: "${example}"). Se a ferramenta recusar, siga.`;
+}
+
 const ROUND_START_STEP = "Antes de corrigir, guarde o commit de partida desta rodada: git rev-parse HEAD.";
 
 const ROUND_SIMPLIFY_STEP =
@@ -287,6 +294,7 @@ function codeReviewStep(review: Review): string[] {
     "   Se a skill parar sem resultado (o processo do Claude Code caiu, como num reinício do painel), rode-a de novo, uma vez.",
     "   Se a ferramenta Skill não tiver o code-review, ou a skill falhar de novo, revise o diff você mesmo e diga no " +
       "summary que o /code-review falhou e por quê.",
+    stepSummaryLine(review.reviewerCardId, "codeReview", "Ao fim desta etapa", "3 achados: 2 bloqueiam, 1 sugestão"),
   ];
 }
 
@@ -494,7 +502,9 @@ export function authorFixPrompt(
     ...(opts.coauthorTrailer
       ? [`Em cada commit desta correção, termine a mensagem com esta linha (o crédito do co-autor no Git): ${opts.coauthorTrailer}`]
       : []),
+    stepSummaryLine(r.cardId, "fixes", "Ao terminar de corrigir os achados, antes do passo 1", "Corrigi 2 bloqueios e contestei 1 achado"),
     ROUND_SIMPLIFY_STEP,
+    stepSummaryLine(r.cardId, "simplify", "Ao fim do passo 1", "Simplifiquei 2 trechos, sem mudar o comportamento"),
     "2. Rode os testes do que você mexeu.",
     `3. Faça push na branch do PR: git push origin HEAD:${r.prBranch}`,
     "   O push desta correção é o git push acima, não o vibehub_deliver: o PR já existe. Se o push for recusado, " +
@@ -818,6 +828,7 @@ export function analysisPrompt(a: AnalysisInput): string {
       `outside, desfaça só esse trecho antes de qualquer commit, ${UNDO_SNIPPET}, e leve-o como question com recommendation ` +
       "(leave por padrão): fora do PR, a IA só mexe se a pessoa mandar. Nada aplicado fica open.",
     `   Item que não se confirma e não vira finding: desfaça tudo o que o --fix mexeu por ele, ${UNDO_SNIPPET}.`,
+    stepSummaryLine(a.cardId, "codeReview", "Ao fim do passo 2", "3 achados: 2 bloqueiam, 1 sugestão"),
     "   Se a skill parar sem resultado (o processo do Claude Code caiu, como num reinício do painel), descarte o que ela " +
       "deixou sem commit (git checkout -- .) e rode-a de novo, uma vez; se parar de novo, siga a linha do fleet_unavailable, abaixo.",
     "   Se a ferramenta Skill não tiver o code-review, for recusada ou a skill falhar com erro: chame vibehub_analysis_report com " +
@@ -842,6 +853,7 @@ export function analysisPrompt(a: AnalysisInput): string {
       "até a pessoa responder e os bloqueantes ficariam parados esperando. suggestion: só no resumo.",
     `   O painel mostra a correção ao vivo: antes de mexer em cada achado, chame vibehub_analysis_step com ${reportTarget}, ` +
       'kind: "fixing" e findingId; logo depois do commit dele, a mesma ferramenta com kind: "fixed", findingId e commit (o sha).',
+    stepSummaryLine(a.cardId, "fixes", "Ao fim do passo 5, só se o /code-review terminou", "Corrigi 2 achados em 2 commits"),
     "   Achado que se corrige só na descrição do PR (uma afirmação falsa ou uma seção que falta no texto): corrija só o " +
       "trecho errado, lendo o corpo com gh pr view --json body e gravando com gh pr edit --body-file (arquivo fora do " +
       "repositório), sem commit nem vibehub_analysis_step; no done ele vai como fixed com prDescriptionChange.",
@@ -856,15 +868,19 @@ export function analysisPrompt(a: AnalysisInput): string {
       `Só vale o que mexe no código que o PR mudou: desfaça o resto ${UNDO_SNIPPET}. O que ficar vai num commit próprio, ` +
       "com os testes do recorte verdes, e numa linha do summary do done (\"simplificação aplicada: …\"). Se ela não tiver " +
       "nada a mudar no código do PR, a simplificação vai como skipped no done, com o motivo no summary.",
-    "   Reconferência: dispare UM subagente novo, sem o seu contexto, pelo agente ou pela skill de revisão independente que " +
+    stepSummaryLine(a.cardId, "simplify", "Ao fim do passo 6", "Simplifiquei 2 trechos, sem mudar o comportamento"),
+    `   Reconferência: dispare UM subagente novo pela ferramenta Agent com description: "${RECHECK_SUBAGENT_DESCRIPTION}" ` +
+      "(é por ela que o painel mostra a etapa), sem o seu contexto, pelo agente ou pela skill de revisão independente que " +
       "o repositório indica, para revisar só git diff <sha analisado>..HEAD, " +
       "procurando bug que a própria correção criou. Achado com prova: corrija do mesmo jeito (uma volta a mais, só uma). " +
       `Ao fim, chame vibehub_analysis_step com ${reportTarget}, kind: "recheck" e outcome: "clean", ou "found" com a note do que achou.`,
+    stepSummaryLine(a.cardId, "recheck", "Depois da reconferência", "Reconferi as correções e não achei nada novo"),
     `7. Entregue as correções: chame vibehub_deliver com card = "${a.cardId}" e branch = "${a.base}", sem title nem body ` +
       "(o deliver reescreveria a descrição inteira do autor; o achado da descrição se corrige como no passo 5) e sem authorized (você não mergeia por conta própria). Os commits vão para a branch da PR. " +
       // Never the step-1 reset here: it would drop the fix commits that have not gone up yet.
       `Se o push for recusado porque a PR andou, traga o código novo sem perder as correções: git fetch origin && git rebase origin/${a.branch}, ` +
       "resolva os conflitos, rode de novo os testes do que mudou e entregue outra vez.",
+    stepSummaryLine(a.cardId, "delivery", "Ao fim do passo 7", "Entreguei 2 commits no PR"),
     `   Se a pessoa mandar mergear, neste chat, chame vibehub_deliver com card = "${a.cardId}", from = "${a.cardId}", ` +
       `branch = "${a.base}" e authorized: true: o merge sai com o gate verde, em merge commit preso ao commit conferido, e a ` +
       "resposta diz o motivo quando recusa (PR em revisão, gate vermelho, PR que andou). Nunca mergeie pelo gh nem pela API.",

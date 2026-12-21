@@ -170,6 +170,49 @@ describe("purgeCard — the card and everything that belonged to it", () => {
     expect(await dataFiles(lastContext.SDK_CONTEXT_DIR)).toEqual([]);
   });
 
+  it("apaga as etapas da aba Agentes do card e esquece a etapa viva dele; as de outro card ficam", async () => {
+    const { project, card } = await seed();
+    const other = await reg.createCard({ projectId: project.id, title: "Outro card" });
+    const { workStepStore } = await import("../review/workStep.store.js");
+    const { workStepTrackerService } = await import("../review/workStepTracker.service.js");
+    await workStepTrackerService.setAuthorFixingRound(card.id, { id: "rev-1", round: 1 });
+    await workStepTrackerService.observeEvent(card.id, { type: "tool_use", id: "t-edit", name: "Edit", input: {} }, 10);
+    await workStepStore.startStep({ cardId: other.id, flow: { kind: "review", reviewId: "rev-1", side: "reviewer" }, round: 1, kind: "codeReview", startedAt: 5 });
+
+    const report = await purge.purgeCard(card.id, "cesar");
+
+    expect(report?.steps).toContainEqual(expect.objectContaining({ name: "work-steps", ok: true }));
+    expect((await workStepStore.listForReview("rev-1")).map((step) => step.cardId)).toEqual([other.id]);
+    expect(workStepTrackerService.liveStep(card.id)).toBeUndefined();
+    await workStepTrackerService.observeEvent(card.id, { type: "tool_use", id: "t-late", name: "Edit", input: {} }, 20);
+    expect((await workStepStore.listForReview("rev-1")).map((step) => step.cardId)).toEqual([other.id]);
+  });
+
+  it("apagar o card do revisor mantém as linhas dele na aba Agentes da revisão, como a frota antiga", async () => {
+    const { project, card } = await seed();
+    const reviewer = await reg.createCard({ projectId: project.id, title: "Revisão: Login" }, {}, { reviewOf: card.id });
+    const { workStepStore } = await import("../review/workStep.store.js");
+    await workStepStore.startStep({ cardId: reviewer.id, flow: { kind: "review", reviewId: "rev-1", side: "reviewer" }, round: 1, kind: "codeReview", startedAt: 5 });
+
+    await purge.purgeCard(reviewer.id, "cesar");
+
+    expect((await workStepStore.listForReview("rev-1")).map((step) => step.cardId)).toEqual([reviewer.id]);
+  });
+
+  it("apagar o card do autor leva junto as linhas do revisor das revisões dele", async () => {
+    const { project, card } = await seed();
+    const reviewer = await reg.createCard({ projectId: project.id, title: "Revisão: Login" }, {}, { reviewOf: card.id });
+    const { insertReview } = await import("../review/store.js");
+    const { buildReview } = await import("../../testkit/review.fixture.js");
+    await insertReview(buildReview({ id: "rev-author", cardId: card.id, reviewerCardId: reviewer.id }));
+    const { workStepStore } = await import("../review/workStep.store.js");
+    await workStepStore.startStep({ cardId: reviewer.id, flow: { kind: "review", reviewId: "rev-author", side: "reviewer" }, round: 1, kind: "codeReview", startedAt: 5 });
+
+    await purge.purgeCard(card.id, "cesar");
+
+    expect(await workStepStore.listForReview("rev-author")).toEqual([]);
+  });
+
   it("kills every process of the card and erases its files in the runner", async () => {
     const { card, project } = await seed();
     const cwd = ws.cardWorkPaths(project, card).cwd;

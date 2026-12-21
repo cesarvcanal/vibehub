@@ -1,3 +1,4 @@
+import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { describe, it, expect, vi } from "vitest";
 import { createCentralWorld, type CentralWorld } from "../testkit/centralWorld.fixture.js";
 import { FakeSocket } from "../testkit/fakeSocket.js";
@@ -5,7 +6,7 @@ import { FakeSocket } from "../testkit/fakeSocket.js";
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 60_000 });
 
 const QUESTION = "Which store do I use for the test with real data?";
-const OPTIONS = ["Warehouse (recommended)", "Downtown"];
+const OPTIONS = ["Warehouse", "Downtown"];
 
 interface PanelBody {
   pendencies: Array<{ id: string; question: string; state: string; answer?: string; answeredAt?: number; options?: string[] }>;
@@ -30,7 +31,7 @@ function answerPendency(world: CentralWorld, cookie: string | undefined, pendenc
 }
 
 async function pendencyOf(world: CentralWorld, pendencyId: string) {
-  const panel = (await readPanel(world, world.alex.cookie)).json() as PanelBody;
+  const panel = (await world.callTool("vibehub_central_panel_read", { card: world.centralId })) as unknown as PanelBody;
   return panel.pendencies.find((pendency) => pendency.id === pendencyId)!;
 }
 
@@ -228,28 +229,40 @@ describe("POST /api/cards/:id/central/pendencies/:pendencyId/answer", () => {
     expect(turnsCarrying(driver, OPTIONS[0]!)).toBe(1);
   });
 
-  it("a resposta interrompida no meio da entrega (o servidor caiu) deixa de travar a pendência depois do prazo", async () => {
+  it("a reserva deixada por um servidor que caiu no meio da entrega trava a pendência só até o prazo", async () => {
     const world = await createCentralWorld();
     const pendencyId = await createPendency(world);
-    const panel = await import("../services/central/centralPanel.service.js");
-    const registry = await import("../services/board/registry.js");
-    const central = (await registry.getCard(world.centralId))!;
-    await new Promise<void>((deliveryStarted) => {
-      void panel.centralPanelService.answerPendency(central, pendencyId, OPTIONS[0]!, () => {
-        deliveryStarted();
-        return new Promise(() => undefined);
-      });
-    });
-    expect((await answerPendency(world, world.alex.cookie, pendencyId, OPTIONS[0])).statusCode).toBe(409);
-    const driver = await world.startCentralChat();
+    const { dataPath } = await import("../config/env.js");
+    const panelFile = dataPath("central-panel.json");
+    const stored = JSON.parse(readFileSync(panelFile, "utf8")) as { pendencies: Array<{ id: string; answering?: { at: number } }> };
     const interruptedAt = Date.now();
-    const clock = vi.spyOn(Date, "now").mockReturnValue(interruptedAt + panel.ANSWER_CLAIM_TTL_MS + 1);
+    stored.pendencies.find((pendency) => pendency.id === pendencyId)!.answering = { at: interruptedAt };
+    writeFileSync(`${panelFile}.other-backend`, JSON.stringify(stored, null, 2));
+    renameSync(`${panelFile}.other-backend`, panelFile);
+    const driver = await world.startCentralChat();
+    expect((await answerPendency(world, world.alex.cookie, pendencyId, OPTIONS[0])).statusCode).toBe(409);
+    const { ANSWER_CLAIM_TTL_MS } = await import("../services/central/centralPanel.service.js");
+    const clock = vi.spyOn(Date, "now").mockReturnValue(interruptedAt + ANSWER_CLAIM_TTL_MS + 1);
 
     const retried = await answerPendency(world, world.alex.cookie, pendencyId, OPTIONS[0]);
 
     clock.mockRestore();
     expect(retried.statusCode).toBe(200);
     expect(turnsCarrying(driver, OPTIONS[0]!)).toBe(1);
+  });
+
+  it("o painel que a tela lê traz só as pendências abertas; as respondidas e as canceladas ficam fora", async () => {
+    const world = await createCentralWorld();
+    const answeredId = await createPendency(world);
+    const cancelledId = await createPendency(world);
+    const openId = await createPendency(world);
+    await world.startCentralChat();
+    await answerPendency(world, world.alex.cookie, answeredId, OPTIONS[0]);
+    await world.callTool("vibehub_central_pendency_cancel", { card: world.centralId, pendency: cancelledId });
+
+    const panel = (await readPanel(world, world.alex.cookie)).json() as PanelBody;
+
+    expect(panel.pendencies.map((pendency) => pendency.id)).toEqual([openId]);
   });
 });
 

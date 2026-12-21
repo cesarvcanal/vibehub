@@ -53,10 +53,12 @@ function panelTitle(analysis: AnalysisReport, t: Translate): string {
 export function AnalysisPanel({ cardId, cardState, onClose }: { cardId: string; cardState?: CardState; onClose: () => void }) {
   const t = useT();
   const analysisQuery = useCardAnalysis(cardId, { enabled: true });
-  const conversationQuery = useAnalysisConversation(cardId, { followTalk: false });
   const [chosenTab, setTab] = React.useState<"report" | "conversation">();
-  const tab = chosenTab ?? (conversationQuery.data ? "conversation" : "report");
   const read = analysisQuery.data;
+  const steps = read?.steps;
+  const stepsRecorded = steps !== undefined && steps.length > 0;
+  const conversationQuery = useAnalysisConversation(cardId, { followTalk: false, enabled: read !== undefined && !stepsRecorded });
+  const tab = chosenTab ?? (conversationQuery.data || stepsRecorded ? "conversation" : "report");
   const progress = read?.analysis && cardState ? analysisProgress(read.verdict, cardState.kind) : null;
   const header = (
     <div className="flex shrink-0 items-start gap-2">
@@ -94,7 +96,7 @@ export function AnalysisPanel({ cardId, cardState, onClose }: { cardId: string; 
       </div>
       {tab === "conversation" ? (
         <div role="tabpanel" className="flex min-h-0 flex-1 flex-col">
-          <AnalysisConversation cardId={cardId} read={read?.analysis ? read : undefined} cardState={cardState?.kind} />
+          <AnalysisConversation cardId={cardId} read={read?.analysis ? read : undefined} steps={steps} cardState={cardState?.kind} />
         </div>
       ) : null}
     </PanelFrame>
