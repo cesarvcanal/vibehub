@@ -105,12 +105,14 @@ describe("GET /api/cards/:id/branch-pr", () => {
     expect(findPullByHead).toHaveBeenCalledWith(expect.anything(), "acme", "erp", { head: "fix-issue-46", base: "dev" });
   });
 
-  it("card comum, da branch padrão do projeto, não consulta o GitHub", async () => {
+  it("card comum mostra o PR aberto à mão pela própria branch card/<slug>, sem esperar o deliver", async () => {
     const world = await createWorld();
     const cardId = await world.createCard();
+    const { getCard } = await import("../services/board/registry.js");
+    const worktreeSlug = (await getCard(cardId))?.worktreeSlug;
     const res = await readBranchPr(world.owner, cardId);
-    expect(res.json()).toEqual({ kind: null });
-    expect(findPullByHead).not.toHaveBeenCalled();
+    expect(res.json()).toEqual({ kind: "workBranch", pr: OPEN_PR });
+    expect(findPullByHead).toHaveBeenCalledWith(expect.anything(), "acme", "erp", { head: `card/${worktreeSlug}`, base: "dev" });
   });
 
   it("branch sem PR responde pr nulo", async () => {

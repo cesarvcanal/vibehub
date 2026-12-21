@@ -1,4 +1,5 @@
 import { getCard, getProject, type Card, type Project } from "../board/registry.js";
+import { cardBranch } from "../board/workspace.js";
 import { cardConnectionId } from "../maestro/deliver.js";
 import { githubClient, splitRepo } from "./client.js";
 import type { CardBranchPr } from "./branchPr.types.js";
@@ -15,13 +16,13 @@ export const branchPrService = {
     return { kind: lookup.kind, pr };
   },
 
-  planLookup(card: Pick<Card, "branch" | "base" | "pushBranch">, project: Pick<Project, "baseBranch">) {
+  planLookup(card: Pick<Card, "branch" | "base" | "pushBranch" | "worktreeSlug">, project: Pick<Project, "baseBranch">) {
     const isAnalysisCard = card.pushBranch !== undefined;
     if (isAnalysisCard) return null;
-    if (card.branch) return { kind: "workBranch" as const, pullFilter: { head: card.branch, base: card.base } };
-    if (card.base !== project.baseBranch) {
+    const isCutFromSourceBranch = !card.branch && card.base !== project.baseBranch;
+    if (isCutFromSourceBranch) {
       return { kind: "sourceBranch" as const, pullFilter: { head: card.base, openOnly: true as const } };
     }
-    return null;
+    return { kind: "workBranch" as const, pullFilter: { head: cardBranch(card), base: card.base } };
   },
 };
