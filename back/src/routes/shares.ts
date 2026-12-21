@@ -1,6 +1,7 @@
 import type { FastifyInstance } from "fastify";
-import { requireOwner } from "../auth/session.js";
-import { requireCardOwner } from "../auth/access.js";
+import { requireOwner, sessionUserId } from "../auth/session.js";
+import { centralsOutOfReach, requireCardOwner } from "../auth/access.js";
+import { centralService } from "../services/central/central.service.js";
 import { endCardSockets } from "../auth/sessionSockets.js";
 import { findUser, listUsers } from "../auth/users.js";
 import * as registry from "../services/board/registry.js";
@@ -57,6 +58,9 @@ export async function sharesRoutes(app: FastifyInstance): Promise<void> {
           });
           const lostWork = previousLevel === "work" && share.level === "view";
           if (kind === "card" && lostWork) endCardSockets(userId, req.params.id);
+          if (kind === "project" && lostWork) {
+            await centralService.purgeCentrals(await centralsOutOfReach(user), (await sessionUserId(req)) ?? undefined);
+          }
           logger.info(
             { audit: true, action: "share.add", kind, target: req.params.id, user: user.username, level: share.level },
             "shared",
@@ -73,6 +77,10 @@ export async function sharesRoutes(app: FastifyInstance): Promise<void> {
       async (req, reply) => {
         const removed = await registry.unshare(kind, req.params.id, req.params.userId);
         if (kind === "card" && removed) endCardSockets(req.params.userId, req.params.id);
+        const personWithoutShare = kind === "project" && removed ? await findUser(req.params.userId) : null;
+        if (personWithoutShare) {
+          await centralService.purgeCentrals(await centralsOutOfReach(personWithoutShare), (await sessionUserId(req)) ?? undefined);
+        }
         if (removed) {
           logger.info({ audit: true, action: "share.remove", kind, target: req.params.id, user: req.params.userId },
             "unshared");

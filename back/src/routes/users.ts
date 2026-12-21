@@ -6,7 +6,9 @@ import { endRevokedSessionSockets } from "../auth/sessionSockets.js";
 import {
   getUserGit, setUserGit, removeUserGit, assertGitName, assertGitEmail, type UserGitIdentity,
 } from "../auth/userGit.js";
-import { listGithubConnections, listAccounts, removeSharesForUser } from "../services/board/registry.js";
+import { centralsOutOfReach } from "../auth/access.js";
+import { cardRegistry, listGithubConnections, listAccounts, removeSharesForUser } from "../services/board/registry.js";
+import { centralService } from "../services/central/central.service.js";
 import { DEFAULT_ACCOUNT_SLUG } from "../services/accounts/profiles.js";
 import { reapplyIdentityForUser } from "../services/board/workspace.js";
 import {
@@ -146,6 +148,7 @@ export async function usersRoutes(app: FastifyInstance): Promise<void> {
         const git = await applyGitPatch(req.params.id, body, body.claudeAccountSlug);
         const user = await findUser(req.params.id);
         if (!user) return await reply.code(404).send({ error: "user not found" });
+        if (nextRole === "member") await centralService.purgeCentrals(await centralsOutOfReach(user), me ?? undefined);
         logger.info(
           {
             audit: true, action: "user.update", user: user.username, role: user.role,
@@ -198,6 +201,7 @@ export async function usersRoutes(app: FastifyInstance): Promise<void> {
       // Their shares go with them: a share pointing at a user that no longer exists is access
       // nobody can see and nobody can revoke, and a recycled id would inherit it.
       await removeSharesForUser(removed.id);
+      await centralService.purgeCentrals(await cardRegistry.listCentralsOf(removed.id), me ?? undefined);
       // And their git identity: a record keyed by an id nobody holds is dead weight, and a recycled
       // id would inherit somebody else's GitHub connection.
       await removeUserGit(removed.id);

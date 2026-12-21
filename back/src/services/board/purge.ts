@@ -108,6 +108,20 @@ export async function purgeCard(cardId: string, by?: string): Promise<PurgeRepor
   }
 }
 
+export const cardPurgeService = {
+  async purgeCentral(centralId: string, by?: string): Promise<PurgeReport | null> {
+    const central = await registry.getCard(centralId);
+    if (!central) return null;
+    if (!registry.cardRegistry.isCentralCard(central)) throw new Error("not a project central");
+    const unmarkBeingPurged = purgeMarkService.markBeingPurged(central.id);
+    try {
+      return await purgeMarkedCard(central, by);
+    } finally {
+      unmarkBeingPurged();
+    }
+  },
+};
+
 async function purgeMarkedCard(card: Card, by?: string): Promise<PurgeReport> {
   const steps: PurgeStep[] = [];
 

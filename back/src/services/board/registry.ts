@@ -2150,6 +2150,10 @@ export const cardRegistry = {
     if (cardRegistry.isCentralCard(card)) throw new Error(`the project central cannot be ${refusedAction}`);
   },
 
+  async listCentralsOf(userId: string): Promise<Card[]> {
+    return (await store.load()).cards.filter((card) => cardRegistry.isCentralCard(card) && card.ownerUserId === userId);
+  },
+
   centralOwnAccountSlug(central: Pick<Card, "accountSlug" | "accountLoan">): string | undefined {
     return central.accountLoan ? central.accountLoan.originalCardAccountSlug : central.accountSlug;
   },

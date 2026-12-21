@@ -1,8 +1,21 @@
 import { cardRegistry, type Card } from "../board/registry.js";
+import { cardPurgeService } from "../board/purge.js";
 import { applySessionChange, prepareCard } from "../board/workspace.js";
 import { logger } from "../../utils/logger.js";
 
 export const centralService = {
+  async purgeCentrals(centrals: readonly Card[], by?: string): Promise<void> {
+    for (const central of centrals) {
+      const report = await cardPurgeService.purgeCentral(central.id, by);
+      if (report) {
+        logger.info(
+          { audit: true, action: "central.remove", card: report.card, project: central.projectId, person: central.ownerUserId, by },
+          "project central removed: its person is gone or no longer works on the project",
+        );
+      }
+    }
+  },
+
   async ensureCentral(input: { projectId: string; userId: string; accountSlug?: string }): Promise<Card> {
     const { card, created, accountBefore } = await cardRegistry.ensureCentralCard(input);
     if (accountBefore) {

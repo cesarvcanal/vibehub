@@ -39,6 +39,11 @@ function centralLevel(user: PublicUser, central: Card, shares: Share[]): ShareLe
   return worksOnProject ? "work" : null;
 }
 
+export async function centralsOutOfReach(person: PublicUser): Promise<Card[]> {
+  const [ownCentrals, shares] = await Promise.all([registry.cardRegistry.listCentralsOf(person.id), registry.sharesForUser(person.id)]);
+  return ownCentrals.filter((central) => centralLevel(person, central, shares) === null);
+}
+
 export async function canAccessProject(user: PublicUser | null, projectId: string): Promise<boolean> {
   if (user?.role === "owner") return true;
   const project = await registry.getProject(projectId);
