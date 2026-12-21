@@ -503,6 +503,10 @@ export interface ProjectDefinitionRequests {
   requests: ProjectDefinitionRequest[];
 }
 
+export interface SentDefinitionRequests {
+  requests: ProjectDefinitionRequest[];
+}
+
 export interface DefinitionRequestResponse {
   request: DefinitionRequest;
 }

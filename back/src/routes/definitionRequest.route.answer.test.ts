@@ -177,7 +177,7 @@ describe("a resposta de quem decide", () => {
     const delivered = workDriver.stdin.written.filter((line) => line.includes(CHOSEN));
     expect(delivered).toHaveLength(1);
     expect(delivered[0]).toContain(JSON.stringify(`> ${DEFINITION_QUESTION}\nblake: ${CHOSEN}`).slice(1, -1));
-    expect(await world.requestsOfCard(world.alex.cookie)).toEqual([]);
+    expect(await world.requestsOfCard(world.alex.cookie)).toEqual([expect.objectContaining({ id: sent.id, deliveredAt: expect.any(Number) })]);
   });
 
   it("não entra na conversa da central de quem decide", async () => {
@@ -326,7 +326,7 @@ describe("a resposta de quem decide", () => {
     expect(stillPaused.json().error).toMatch(/paused/);
     expect(deliveries.map((delivery) => delivery.statusCode)).toEqual([200, 200]);
     expect(turnsCarrying(workDriver, CHOSEN)).toBe(1);
-    expect(await world.requestsOfCard(world.alex.cookie)).toEqual([]);
+    expect(await world.requestsOfCard(world.alex.cookie)).toEqual([expect.objectContaining({ id: sent.id, deliveredAt: expect.any(Number) })]);
     expect(await storedRequest(world, sent.id)).not.toHaveProperty("deliveryFailed");
   });
 
@@ -361,8 +361,8 @@ describe("a resposta de quem decide", () => {
     const sent = await world.sendRequest();
     await world.answerRequest(world.blake.cookie, sent.id, CHOSEN);
 
+    await vi.waitFor(() => expect(noticesOn(centralOfAlexScreen, "central_panel_changed")).toBe(2));
     expect(noticesOn(centralScreen, "central_panel_changed")).toBe(3);
-    expect(noticesOn(centralOfAlexScreen, "central_panel_changed")).toBe(0);
     expect(noticesOn(workScreen, "definition_requests_changed")).toBe(4);
     expect(centralScreen.sent.join("")).not.toContain(DEFINITION_QUESTION);
     expect(centralOfAlexScreen.sent.join("")).not.toContain(DEFINITION_QUESTION);

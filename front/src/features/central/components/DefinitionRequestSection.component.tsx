@@ -46,8 +46,10 @@ export function DefinitionRequestSection({ central }: { central: Pick<Card, "id"
         {awaitingAnswer.length > 0 ? <span className="tabular-nums text-amber-500">{awaitingAnswer.length}</span> : null}
       </h2>
       {canAnswer ? null : <p className="break-words text-xs leading-relaxed text-muted-foreground">{t("definitionRequest.panel.readOnly")}</p>}
-      {canAnswer && awaitingAnswer.length === 0 ? (
-        <p className="break-words text-xs leading-relaxed text-muted-foreground">{t("definitionRequest.panel.empty")}</p>
+      {canAnswer ? (
+        <p className="break-words text-xs leading-relaxed text-muted-foreground">
+          {awaitingAnswer.length === 0 ? t("definitionRequest.panel.empty") : t("definitionRequest.panel.hint")}
+        </p>
       ) : null}
       {awaitingAnswer.map((request) => (
         <AwaitingRequest key={request.id} request={request} requests={requests} projectId={central.projectId} />
@@ -109,7 +111,7 @@ function AwaitingRequest({
       <p className="break-words text-[11px] leading-snug text-muted-foreground">
         {request.cardReachable && request.cardId !== undefined ? (
           <>
-            <span>{t("definitionRequest.panel.origin", { name: requesterName })}</span>{" "}
+            <span className="font-medium text-foreground">{requesterName}</span> <span>{t("definitionRequest.panel.origin")}</span>{" "}
             <Link
               to={cardHref(projectId, request.cardId)}
               className="font-medium text-foreground underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"

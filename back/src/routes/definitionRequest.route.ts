@@ -5,6 +5,7 @@ import type { PublicUser } from "../auth/users.js";
 import { getCard, type Card } from "../services/board/registry.js";
 import type { PendencyReplyInput } from "../services/central/centralPanel.types.js";
 import { definitionRequestService, type AnswerDelivery } from "../services/central/definitionRequest.service.js";
+import type { DeciderRequestView, DefinitionRequestView } from "../services/central/definitionRequest.types.js";
 import { SEND_READY_WAIT_MS, sendToTerminal } from "../services/maestro/maestro.js";
 import { NOT_FOUND, sendError, type ErrorStatusRule } from "./httpError.js";
 
@@ -23,6 +24,13 @@ async function readCardOfRoute(cardId: string): Promise<Card> {
   const card = await getCard(cardId);
   if (!card) throw new Error("card not found");
   return card;
+}
+
+async function hideUnreachableCards(person: PublicUser, requests: readonly DefinitionRequestView[]): Promise<DeciderRequestView[]> {
+  const levels = await Promise.all(requests.map((request) => cardLevel(person, request.cardId)));
+  return requests.map((request, position) =>
+    definitionRequestService.toDeciderView(request, request.cardTitle !== undefined && levels[position] !== null),
+  );
 }
 
 export async function definitionRequestRoutes(app: FastifyInstance): Promise<void> {
@@ -96,16 +104,16 @@ export async function definitionRequestRoutes(app: FastifyInstance): Promise<voi
       const canAnswer = decider?.id === person.id;
       if (!canAnswer && person.role !== "owner") return await reply.send({ canAnswer, requests: [] });
       const requests = await definitionRequestService.listRequestsOfProject(req.params.id);
-      const levels = await Promise.all(requests.map((request) => cardLevel(person, request.cardId)));
-      return await reply.send({
-        canAnswer,
-        requests: requests.map((request, position) =>
-          definitionRequestService.toDeciderView(request, request.cardTitle !== undefined && levels[position] !== null),
-        ),
-      });
+      return await reply.send({ canAnswer, requests: await hideUnreachableCards(person, requests) });
     } catch (error) {
       return await sendError(reply, error);
     }
+  });
+
+  app.get<{ Params: { id: string } }>("/api/projects/:id/definition-requests/sent", { preHandler: requireProjectAccess }, async (req, reply) => {
+    const person = (await requestUser(req))!;
+    const requests = await definitionRequestService.listRequestsSentBy(req.params.id, person.id);
+    return await reply.send({ requests: await hideUnreachableCards(person, requests) });
   });
 
   app.post<{ Params: { id: string; requestId: string }; Body: PendencyReplyInput }>(

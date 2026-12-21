@@ -32,16 +32,26 @@ describe("definitionRequestRule", () => {
     expect(answered.map((answeredRequest) => answeredRequest.id)).toEqual(["last", "first"]);
   });
 
-  it("separa, na conversa do card, o rascunho, o pedido que espera resposta e a resposta que ainda não entrou na conversa", () => {
+  it("separa, na conversa do card, o rascunho, o pedido que espera resposta, a resposta que ainda não entrou na conversa e as já entregues", () => {
     const groups = definitionRequestRule.groupRequestsOfCard([
       request("waiting"),
       request("draft", { state: "draft" }),
       request("answered", { state: "answered", answer: "Round down" }),
+      request("delivered-first", { state: "answered", answer: "Round up", answeredAt: 10, deliveredAt: 11 }),
+      request("delivered-last", { state: "answered", answer: "Round up", answeredAt: 20, deliveredAt: 21 }),
     ]);
 
     expect(groups.drafts.map((draft) => draft.id)).toEqual(["draft"]);
     expect(groups.awaitingAnswer.map((sent) => sent.id)).toEqual(["waiting"]);
     expect(groups.awaitingDelivery.map((answered) => answered.id)).toEqual(["answered"]);
+    expect(groups.delivered.map((delivered) => delivered.id)).toEqual(["delivered-last", "delivered-first"]);
+  });
+
+  it("deixa à vista só as respostas mais recentes e separa as mais antigas", () => {
+    const answered = ["a", "b", "c", "d"].map((id) => request(id, { state: "answered" }));
+
+    expect(definitionRequestRule.splitRecentAnswers(answered)).toEqual({ recent: answered.slice(0, 3), older: answered.slice(3) });
+    expect(definitionRequestRule.splitRecentAnswers(answered.slice(0, 2))).toEqual({ recent: answered.slice(0, 2), older: [] });
   });
 
   it.each([

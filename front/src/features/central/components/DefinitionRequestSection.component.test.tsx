@@ -54,7 +54,7 @@ describe("DefinitionRequestSection", () => {
     });
     renderSection();
 
-    const section = await screen.findByRole("region", { name: "Definition requests 2" });
+    const section = await screen.findByRole("region", { name: "Requests from people 2" });
     const groups = within(section).getAllByRole("article");
     expect(groups.map((group) => group.getAttribute("aria-label"))).toEqual(["Question urgent?", "Question calm?"]);
     expect(within(groups[0]!).getByText("Blocking work now")).toBeInTheDocument();
@@ -72,7 +72,7 @@ describe("DefinitionRequestSection", () => {
     renderSection();
 
     const reachable = await screen.findByRole("article", { name: "Question reachable?" });
-    expect(within(reachable).getByText("robin asked, from")).toBeInTheDocument();
+    expect(reachable).toHaveTextContent("robin asked, from Checkout rounding");
     expect(within(reachable).getByRole("link", { name: "Checkout rounding" })).toHaveAttribute("href", "/?project=p1&card=work-1");
 
     const unreachable = screen.getByRole("article", { name: "Question unreachable?" });
@@ -169,7 +169,7 @@ describe("DefinitionRequestSection", () => {
     serveRequests({ canAnswer: false, requests: [request("r1"), request("open", { options: undefined })] });
     renderSection();
 
-    const section = await screen.findByRole("region", { name: "Definition requests 2" });
+    const section = await screen.findByRole("region", { name: "Requests from people 2" });
     expect(within(section).getByText("Only who decides in this project answers. You read these as the owner of the installation.")).toBeInTheDocument();
     expect(within(section).queryByRole("button", { name: "Yes (recommended)" })).not.toBeInTheDocument();
     expect(within(section).queryByRole("textbox")).not.toBeInTheDocument();
@@ -188,7 +188,7 @@ describe("DefinitionRequestSection", () => {
     serveRequests({ canAnswer: true, requests: [] });
     renderSection();
 
-    const section = await screen.findByRole("region", { name: "Definition requests" });
+    const section = await screen.findByRole("region", { name: "Requests from people" });
     expect(within(section).getByText("No request is waiting on you. When someone working on this project needs a decision of yours, it shows up here.")).toBeInTheDocument();
   });
 

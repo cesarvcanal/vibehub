@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { CentralPanel, CentralPendency, CentralTask, CentralTaskState, ProjectDefinitionRequests } from "@/api/types";
+import type { CentralPanel, CentralPendency, CentralTask, CentralTaskState, ProjectDefinitionRequests, SentDefinitionRequests } from "@/api/types";
 import type { BoardCard, BoardProject } from "@/features/board/api";
 import { CentralView } from "@/features/central/components/CentralView.component";
 import { THREE_COLUMNS_QUERY } from "@/features/central/constants/centralQuery.constant";
@@ -48,8 +48,12 @@ const STORE_PENDENCY = pendency("store", { question: "Which store for the test?"
 const PUBLISH_PENDENCY = pendency("publish", { question: "Publish with the caveat?", options: ["Publish", "Hold"], createdAt: 20 });
 
 const NO_DEFINITION_REQUESTS: ProjectDefinitionRequests = { canAnswer: false, requests: [] };
+const SENT_REQUESTS_URL = "/projects/p1/definition-requests/sent";
+const NO_SENT_REQUESTS: SentDefinitionRequests = { requests: [] };
 
-function servePanel(panel: CentralPanel | Error, definitionRequests: ProjectDefinitionRequests = NO_DEFINITION_REQUESTS): void {
+function servePanel(
+  panel: CentralPanel | Error, definitionRequests: ProjectDefinitionRequests = NO_DEFINITION_REQUESTS, sentRequests: SentDefinitionRequests = NO_SENT_REQUESTS,
+): void {
   vi.mocked(get).mockImplementation((url: string) => {
     if (url === "/setup/state") return Promise.resolve(setupState());
     if (url === "/auth/me") return Promise.resolve({ user: { id: "u1", username: "sam", role: "member" } });
@@ -57,6 +61,7 @@ function servePanel(panel: CentralPanel | Error, definitionRequests: ProjectDefi
     if (url === "/projects/p1/cards") return Promise.resolve({ cards: [WORK_CARD] });
     if (url === "/cards/central-1/central/panel") return panel instanceof Error ? Promise.reject(panel) : Promise.resolve(panel);
     if (url === "/projects/p1/definition-requests") return Promise.resolve(definitionRequests);
+    if (url === SENT_REQUESTS_URL) return Promise.resolve(sentRequests);
     return Promise.reject(new Error(`unexpected GET ${url}`));
   });
 }
@@ -104,7 +109,7 @@ describe("CentralView com a central aberta, em tela larga", () => {
     expect(within(panel).getByText("Blocks: Task of store")).toBeTruthy();
     expect(within(panel).getByRole("button", { name: /Publish with the caveat\?/, expanded: false })).toBeTruthy();
     expect(within(panel).queryByText("Question answered?")).toBeNull();
-    expect(within(panel).getByRole("heading", { name: "Waiting on you 2" })).toBeTruthy();
+    expect(within(panel).getByRole("heading", { name: "Questions from the coordinator 2" })).toBeTruthy();
     expect(screen.getByRole("log").getAttribute("data-card")).toBe("central-1");
     expect(screen.queryByRole("button", { name: /Open decisions and tasks/ })).toBeNull();
   });
@@ -133,6 +138,36 @@ describe("CentralView com a central aberta, em tela larga", () => {
     await waitFor(() =>
       expect(vi.mocked(get).mock.calls.filter(([url]) => url === "/projects/p1/definition-requests").length).toBe(readsBefore + 1),
     );
+  });
+
+  it("separa os pedidos de pessoas, as pendências do coordenador e os pedidos que a pessoa enviou, nesta ordem, e o aviso do painel relê os enviados", async () => {
+    const requestFields = {
+      projectId: "p1", cardId: "work-1", kind: "definition" as const, blocks: "The checkout total", blocksWorkNow: false, createdAt: 1, sentAt: 2,
+      cardTitle: "Checkout rounding", cardReachable: true,
+    };
+    servePanel(
+      { pendencies: [STORE_PENDENCY], tasks: [task("queued", "queued")] },
+      { canAnswer: true, requests: [{ ...requestFields, id: "received", question: "Round up or down?", state: "sent", requestedBy: { id: "u2", username: "robin" } }] },
+      {
+        requests: [{
+          ...requestFields, id: "sent", question: "Which currency?", state: "answered", answer: "The customer's", answeredAt: 5, deliveredAt: 6,
+          requestedBy: { id: "u1", username: "sam" }, answeredBy: { id: "u2", username: "robin" },
+        }],
+      },
+    );
+    renderWorkspace();
+
+    const panel = await screen.findByRole("complementary", { name: "Decisions and tasks" });
+    await within(panel).findByRole("article", { name: "Which currency?" });
+    expect(within(panel).getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent)).toEqual([
+      "Requests from people1", "Questions from the coordinator1", "Requests you sent", "Tasks1",
+    ]);
+    expect(within(panel).getByText("Sent by people working on this project, from their conversations, for you to decide.")).toBeTruthy();
+    expect(within(panel).getByText("Raised by the agent of this Central about the work you asked for here.")).toBeTruthy();
+
+    const readsBefore = vi.mocked(get).mock.calls.filter(([url]) => url === SENT_REQUESTS_URL).length;
+    act(() => chatCallbacks.onCentralPanelChanged?.());
+    await waitFor(() => expect(vi.mocked(get).mock.calls.filter(([url]) => url === SENT_REQUESTS_URL).length).toBe(readsBefore + 1));
   });
 
   it("clicar na pendência recolhida expande as opções dela", async () => {
@@ -180,6 +215,7 @@ describe("CentralView com a central aberta, em tela larga", () => {
     serveAnswer(() => {
       vi.mocked(get).mockImplementation((url: string) => {
         if (url === "/cards/central-1/central/panel") return reloadedPanel;
+        if (url === SENT_REQUESTS_URL) return Promise.resolve(NO_SENT_REQUESTS);
         return Promise.resolve(url === "/projects/p1/definition-requests" ? NO_DEFINITION_REQUESTS : { openPendencies: 0 });
       });
       return Promise.resolve({ pendency: { ...STORE_PENDENCY, state: "answered", answer: "Downtown" } });
