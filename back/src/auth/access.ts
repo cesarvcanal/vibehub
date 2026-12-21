@@ -3,7 +3,7 @@ import { currentUser, stampSessionUser } from "./session.js";
 import { trackCardSocket } from "./sessionSockets.js";
 import type { PublicUser } from "./users.js";
 import * as registry from "../services/board/registry.js";
-import type { Card, Project, ShareLevel } from "../services/board/registry.js";
+import type { Card, Project, Share, ShareLevel } from "../services/board/registry.js";
 
 /**
  * ACCESS — who may see and touch a given piece of WORK (a project, a card), as opposed to
@@ -18,15 +18,25 @@ import type { Card, Project, ShareLevel } from "../services/board/registry.js";
 /** What this user may do on this card: "work", "view", or null when the card is not theirs at all. */
 export async function cardLevel(user: PublicUser | null, cardId: string): Promise<ShareLevel | null> {
   if (!user) return null;
-  if (user.role === "owner") return "work";
   const id = String(cardId ?? "");
-  if (!id) return null;
-  const card = await registry.getCard(id);
+  const card = id ? await registry.getCard(id) : undefined;
+  if (card && registry.cardRegistry.isCentralCard(card)) return centralLevel(user, card, await registry.sharesForUser(user.id));
+  if (user.role === "owner") return "work";
   if (!card) return null;
   if (card.ownerUserId === user.id) return "work";
   const shares = await registry.sharesForUser(user.id);
   const cardShare = shares.find((share) => share.kind === "card" && share.targetId === id);
   return cardShare ? cardShare.level : null;
+}
+
+function hasProjectWorkShare(shares: Share[], projectId: string): boolean {
+  return shares.some((share) => share.kind === "project" && share.targetId === projectId && share.level === "work");
+}
+
+function centralLevel(user: PublicUser, central: Card, shares: Share[]): ShareLevel | null {
+  if (central.ownerUserId !== user.id) return user.role === "owner" ? "view" : null;
+  const worksOnProject = user.role === "owner" || hasProjectWorkShare(shares, central.projectId);
+  return worksOnProject ? "work" : null;
 }
 
 export async function canAccessProject(user: PublicUser | null, projectId: string): Promise<boolean> {
@@ -43,8 +53,7 @@ export async function canAccessProject(user: PublicUser | null, projectId: strin
 export async function canWorkOnProject(user: PublicUser | null, projectId: string): Promise<boolean> {
   if (!user) return false;
   if (user.role === "owner") return true;
-  const shares = await registry.sharesForUser(user.id);
-  return shares.some((s) => s.kind === "project" && s.targetId === projectId && s.level === "work");
+  return hasProjectWorkShare(await registry.sharesForUser(user.id), projectId);
 }
 
 export async function visibleProjects(user: PublicUser | null, projects: Project[]): Promise<Project[]> {
@@ -62,7 +71,11 @@ export async function visibleCards(user: PublicUser | null, cards: Card[]): Prom
   if (user.role === "owner") return cards;
   const shares = await registry.sharesForUser(user.id);
   const sharedCardIds = new Set(shares.filter((share) => share.kind === "card").map((share) => share.targetId));
-  return cards.filter((card) => card.ownerUserId === user.id || sharedCardIds.has(card.id));
+  return cards.filter((card) =>
+    registry.cardRegistry.isCentralCard(card)
+      ? centralLevel(user, card, shares) !== null
+      : card.ownerUserId === user.id || sharedCardIds.has(card.id),
+  );
 }
 
 /**

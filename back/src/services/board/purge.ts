@@ -92,13 +92,14 @@ async function step(steps: PurgeStep[], name: string, work: () => Promise<string
 /**
  * PURGES a card and everything that belonged to it. Unknown id -> null (the caller decides the 404).
  *
- * Never throws: the card comes off the board even when the runner is unreachable, and what could
+ * A runner failure never throws: the card comes off the board even when the runner is unreachable, and what could
  * not be erased is named in the report (and swept later). The caller is expected to surface
  * `incomplete` rather than claim a clean deletion.
  */
 export async function purgeCard(cardId: string, by?: string): Promise<PurgeReport | null> {
   const card = await registry.getCard(cardId);
   if (!card) return null;
+  registry.cardRegistry.assertNotCentralCard(card, "deleted");
   const unmarkBeingPurged = purgeMarkService.markBeingPurged(card.id);
   try {
     return await purgeMarkedCard(card, by);
