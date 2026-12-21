@@ -4,7 +4,9 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import type { Card, CardPr, Finding, ReviewSummary } from "@/api/types";
 import { RequestReviewDialog } from "@/features/board/components/RequestReviewDialog";
-import { prStripCounts, readsPerPr, reviewPill, summaryForPr, visiblePrs } from "@/features/board/lib/review";
+import {
+  mergeGateStatus, prStripCounts, readsPerPr, reviewPill, summaryForPr, visiblePrs, type MergeGateStatus,
+} from "@/features/board/lib/review";
 import { useLiveReview } from "@/features/board/lib/useLiveReview";
 import { ReviewDecisionsCard } from "@/features/review/components/ReviewDecisionsCard.component";
 import { BranchPrLine } from "@/features/github/components/BranchPrLine.component";
@@ -45,11 +47,12 @@ export interface PrReviewBlockProps {
   analysis?: boolean;
   cardWorking?: boolean;
   side?: ReviewSummary["side"];
+  mergeGate?: MergeGateStatus;
 }
 
 export function PrReviewBlock({
   cardId, pr, review: summary, authorWorking = false, actorUserId, onOpenPanel, variant = "block", analysis = false,
-  cardWorking = false, side,
+  cardWorking = false, side, mergeGate,
 }: PrReviewBlockProps) {
   const t = useT();
   const [asking, setAsking] = React.useState(false);
@@ -57,7 +60,7 @@ export function PrReviewBlock({
   const review = summary?.phase === "cancelled" ? undefined : summary;
   const showsAnalysis = analysis && !review;
   const analysisQuery = useCardAnalysis(cardId, { enabled: showsAnalysis, cardWorking });
-  const pill = showsAnalysis ? analysisPill(analysisQuery, { cardWorking }) : reviewPill(review, { authorWorking });
+  const pill = showsAnalysis ? analysisPill(analysisQuery, { cardWorking }) : reviewPill(review, { authorWorking, gate: mergeGate });
   const opensPanel = review !== undefined || showsAnalysis;
   const reviewSide = review ? side : undefined;
 
@@ -221,7 +224,7 @@ function LivePrLine({ card, pr, row, onOpenPanel, askDecisions }: {
   const summary = summaryForPr(card, pr.number);
   const reviewed = summary !== undefined && summary.phase !== "cancelled";
   const live = useLiveReview(card.id, { enabled: reviewed, summaryId: summary?.id, pr: pr.number });
-  const current = live.review && live.review.phase !== "cancelled" && !live.outdated ? live.review : summary;
+  const { current, mergeGate } = readReviewOnScreen(live, summary);
   if (current?.phase === "merged") return null;
   const authorWorking = live.query.data && !live.outdated ? live.working.author : summary?.authorWorking === true;
   return (
@@ -237,10 +240,19 @@ function LivePrLine({ card, pr, row, onOpenPanel, askDecisions }: {
         analysis={card.pushBranch !== undefined}
         cardWorking={card.status === "working"}
         side={summary?.side}
+        mergeGate={mergeGate}
       />
       {askDecisions ? <AuthorReviewDecisions cardId={card.id} live={live} /> : null}
     </>
   );
+}
+
+function readReviewOnScreen(live: ReturnType<typeof useLiveReview>, summary: ReviewSummary | undefined) {
+  const liveReview = live.review && live.review.phase !== "cancelled" && !live.outdated ? live.review : undefined;
+  return {
+    current: liveReview ?? summary,
+    mergeGate: liveReview ? mergeGateStatus(liveReview) : summary?.mergeGateState,
+  };
 }
 
 function AuthorReviewDecisions({ cardId, live }: { cardId: string; live: ReturnType<typeof useLiveReview> }) {
@@ -307,7 +319,7 @@ function CardReviewBlocks({ card, onOpenPanel, askDecisions }: {
   // The live read speaks, except: a cancelled review is no review (the board's summary — the latest
   // that was not cancelled — speaks then), and a closed one the board already moved past (`outdated`:
   // a newer review started; the live read is being taken again) gives way to the newer summary.
-  const current = live.review && live.review.phase !== "cancelled" && !live.outdated ? live.review : card.review;
+  const { current, mergeGate } = readReviewOnScreen(live, card.review);
   // By the live review: a merge the server just saw takes the block away before the board polls.
   const prs = visiblePrs({ prs: card.prs, review: current });
   if (prs.length === 0) return null;
@@ -331,6 +343,7 @@ function CardReviewBlocks({ card, onOpenPanel, askDecisions }: {
           analysis={card.pushBranch !== undefined}
           cardWorking={card.status === "working"}
           side={card.review?.side}
+          mergeGate={mergeGate}
         />
       ))}
       </PrList>

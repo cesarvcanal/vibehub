@@ -4,19 +4,18 @@ import { Loader2, Plus, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Switch } from "@/components/ui/switch";
 import { ALL_CARDS_KEY, FEATURES_KEY, boardApi, cardsKey, type BoardCard, type BoardProject } from "@/features/board/api";
 import { CardAccountDialog } from "@/features/board/components/CardAccountDialog.component";
+import { ConversationFolders } from "@/features/board/components/ConversationFolders.component";
 import { ConversationRow, type ConversationRowActions } from "@/features/board/components/ConversationRow.component";
 import { ShareDialog } from "@/features/board/components/ShareDialog";
 import { useConversationActions } from "@/features/board/hooks/useConversationActions.hook";
-import { useHideDoneConversations } from "@/features/board/hooks/useHideDoneConversations.hook";
 import { conversationRule } from "@/features/board/rules/conversation.rule";
 import { useT } from "@/i18n";
 
 const LIST_REFRESH_MS = 2_000;
 const FEATURES_STALE_MS = 60_000;
+const ALL_PROJECTS_FOLDERS_KEY = "all-projects";
 
 export function ConversationList({
   projects,
@@ -47,14 +46,13 @@ export function ConversationList({
   const featuresQuery = useQuery({ queryKey: FEATURES_KEY, queryFn: boardApi.features, staleTime: FEATURES_STALE_MS });
 
   const [search, setSearch] = React.useState("");
-  const [hideDone, setHideDone] = useHideDoneConversations();
   const [renamingCardId, setRenamingCardId] = React.useState<string | null>(null);
   const [titleDraft, setTitleDraft] = React.useState("");
   const [sharedCard, setSharedCard] = React.useState<BoardCard | null>(null);
   const [cardToDelete, setCardToDelete] = React.useState<BoardCard | null>(null);
   const [cardToSwitchAccount, setCardToSwitchAccount] = React.useState<BoardCard | null>(null);
   const [renamedCardId, setRenamedCardId] = React.useState<string | null>(null);
-  const listRef = React.useRef<HTMLUListElement | null>(null);
+  const listRef = React.useRef<HTMLDivElement | null>(null);
 
   React.useEffect(() => {
     if (!renamedCardId) return;
@@ -67,7 +65,11 @@ export function ConversationList({
 
   const projectNameById = new Map(projects.map((project) => [project.id, project.name]));
   const cardsOfKnownProjects = (cardsQuery.data ?? []).filter((card) => projectNameById.has(card.projectId));
-  const conversations = conversationRule.listConversations(cardsOfKnownProjects, { search, hideDone });
+  const conversations = conversationRule.listConversations(cardsOfKnownProjects, search);
+  const conversationGroups = conversationRule.groupConversations(conversations);
+  const isSearching = conversationRule.normalizeSearchText(search) !== "";
+  const activeCard = cardsOfKnownProjects.find((card) => card.id === activeCardId);
+  const activeFolder = activeCard ? conversationRule.readFolder(activeCard) : null;
 
   const conversationActions = useConversationActions({
     listKey,
@@ -100,6 +102,39 @@ export function ConversationList({
     onDelete: setCardToDelete,
   };
 
+  const renderConversation = (card: BoardCard) =>
+    renamingCardId === card.id ? (
+      <li key={card.id} className="px-2.5 py-2">
+        <Input
+          aria-label={t("sidebar.renameCard")}
+          autoFocus
+          onFocus={(event) => event.currentTarget.select()}
+          value={titleDraft}
+          onChange={(event) => setTitleDraft(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key !== "Enter" && event.key !== "Escape") return;
+            if (event.key === "Enter") saveTitleDraft(card);
+            else setRenamingCardId(null);
+            setRenamedCardId(card.id);
+          }}
+          onBlur={() => saveTitleDraft(card)}
+          className="h-8 text-sm"
+        />
+      </li>
+    ) : (
+      <ConversationRow
+        key={card.id}
+        card={card}
+        projectName={selectedProjectId ? undefined : projectNameById.get(card.projectId)}
+        active={card.id === activeCardId}
+        now={cardsQuery.dataUpdatedAt}
+        doneRetentionDays={featuresQuery.data?.doneRetentionDays}
+        canManage={canManage}
+        deleting={conversationActions.deletingCardIds.has(card.id)}
+        actions={rowActions}
+      />
+    );
+
   return (
     <section aria-label={t("conversations.list")} className="flex min-h-0 flex-1 flex-col">
       <div className="shrink-0 space-y-2 border-b border-border/60 p-2.5">
@@ -119,15 +154,9 @@ export function ConversationList({
             className="h-8 pl-8 text-sm"
           />
         </div>
-        <div className="flex items-center justify-between gap-2">
-          <Label htmlFor="conversations-hide-done" className="text-xs font-normal text-muted-foreground">
-            {t("conversations.hideDone")}
-          </Label>
-          <Switch id="conversations-hide-done" checked={hideDone} onCheckedChange={setHideDone} />
-        </div>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+      <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
         {cardsQuery.isPending ? (
           <div role="status" aria-label={t("common.loading")} className="flex justify-center py-6">
             <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
@@ -145,42 +174,21 @@ export function ConversationList({
               ? t(selectedProjectId ? "conversations.empty" : "conversations.emptyAll")
               : t("conversations.noMatch")}
           </p>
+        ) : isSearching ? (
+          <ul className="divide-y divide-border/40">{conversations.map(renderConversation)}</ul>
         ) : (
-          <ul ref={listRef} className="divide-y divide-border/40">
-            {conversations.map((card) =>
-              renamingCardId === card.id ? (
-                <li key={card.id} className="px-2.5 py-2">
-                  <Input
-                    aria-label={t("sidebar.renameCard")}
-                    autoFocus
-                    onFocus={(event) => event.currentTarget.select()}
-                    value={titleDraft}
-                    onChange={(event) => setTitleDraft(event.target.value)}
-                    onKeyDown={(event) => {
-                      if (event.key !== "Enter" && event.key !== "Escape") return;
-                      if (event.key === "Enter") saveTitleDraft(card);
-                      else setRenamingCardId(null);
-                      setRenamedCardId(card.id);
-                    }}
-                    onBlur={() => saveTitleDraft(card)}
-                    className="h-8 text-sm"
-                  />
-                </li>
-              ) : (
-                <ConversationRow
-                  key={card.id}
-                  card={card}
-                  projectName={selectedProjectId ? undefined : projectNameById.get(card.projectId)}
-                  active={card.id === activeCardId}
-                  now={cardsQuery.dataUpdatedAt}
-                  doneRetentionDays={featuresQuery.data?.doneRetentionDays}
-                  canManage={canManage}
-                  deleting={conversationActions.deletingCardIds.has(card.id)}
-                  actions={rowActions}
-                />
-              ),
-            )}
-          </ul>
+          <>
+            {conversationGroups.active.length > 0 ? (
+              <ul className="divide-y divide-border/40">{conversationGroups.active.map(renderConversation)}</ul>
+            ) : null}
+            <ConversationFolders
+              key={selectedProjectId ?? ALL_PROJECTS_FOLDERS_KEY}
+              groups={conversationGroups}
+              activeCardId={activeCardId}
+              activeFolder={activeFolder}
+              renderConversation={renderConversation}
+            />
+          </>
         )}
       </div>
 
