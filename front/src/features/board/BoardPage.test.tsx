@@ -128,6 +128,10 @@ function listConversationTitles(): string[] {
   );
 }
 
+async function findConversationPicker(): Promise<HTMLElement> {
+  return screen.findByRole("region", { name: "Pick a conversation" });
+}
+
 async function findConversation(title: string | RegExp): Promise<HTMLElement> {
   return await within(await screen.findByRole("navigation", { name: "Projects" })).findByRole("link", { name: title });
 }
@@ -340,9 +344,20 @@ describe("BoardPage — nova conversa", () => {
   it("o painel de escolha também oferece começar uma conversa nova", async () => {
     const user = userEvent.setup();
     renderApp(<BoardPage />, { route: "/?project=p1" });
-    const pickPanel = (await screen.findByRole("heading", { name: "Pick a conversation" })).closest("section");
-    await user.click(within(pickPanel as HTMLElement).getByRole("button", { name: "New conversation" }));
+    await user.click(within(await findConversationPicker()).getByRole("button", { name: "New conversation" }));
     expect(await screen.findByRole("dialog")).toHaveTextContent(/New card/);
+  });
+
+  it("a escolha de conversa fica direto sobre o fundo da página, sem moldura de painel", async () => {
+    renderApp(<BoardPage />, { route: "/?project=p1" });
+    expect(await findConversationPicker()).not.toHaveClass("panel");
+  });
+
+  it("a nova conversa da escolha é uma ação secundária em contorno, não o botão principal preenchido", async () => {
+    renderApp(<BoardPage />, { route: "/?project=p1" });
+    const newConversationButton = within(await findConversationPicker()).getByRole("button", { name: "New conversation" });
+    expect(newConversationButton).toHaveClass("border-border");
+    expect(newConversationButton).not.toHaveClass("bg-primary");
   });
 });
 
