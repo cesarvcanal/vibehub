@@ -54,3 +54,12 @@ describe("centralPanelRule.readTaskTone", () => {
     expect(centralPanelRule.readTaskTone(state)).toBe(tone);
   });
 });
+
+describe("centralPanelRule.countAwaitingAnswers", () => {
+  it("soma os pedidos e as pendências de todos os projetos", () => {
+    const items = (count: number) => Array.from({ length: count }, () => ({}) as never);
+
+    expect(centralPanelRule.countAwaitingAnswers([{ pendencies: items(2), requests: items(1) }, { pendencies: [], requests: items(3) }])).toBe(6);
+    expect(centralPanelRule.countAwaitingAnswers([])).toBe(0);
+  });
+});

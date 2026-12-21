@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { CentralPanel, CentralPendency, CentralTask, CentralTaskState, ProjectDefinitionRequests, SentDefinitionRequests } from "@/api/types";
+import type { AwaitingAnswersProject, CentralPanel, CentralPendency, CentralTask, CentralTaskState, ProjectDefinitionRequests, SentDefinitionRequests } from "@/api/types";
 import type { BoardCard, BoardProject } from "@/features/board/api";
 import { CentralView } from "@/features/central/components/CentralView.component";
 import { THREE_COLUMNS_QUERY } from "@/features/central/constants/centralQuery.constant";
@@ -47,6 +47,11 @@ function task(id: string, state: CentralTaskState, fields: Partial<CentralTask> 
 const STORE_PENDENCY = pendency("store", { question: "Which store for the test?", options: ["Warehouse (recommended)", "Downtown"], createdAt: 10 });
 const PUBLISH_PENDENCY = pendency("publish", { question: "Publish with the caveat?", options: ["Publish", "Hold"], createdAt: 20 });
 
+const OTHER_PROJECT_AWAITING: AwaitingAnswersProject = {
+  projectId: "p2", projectName: "deliveries", centralId: "central-2",
+  pendencies: [{ id: "route", centralId: "central-2", question: "Which route first?", options: ["North", "South"], blocks: "The route plan", state: "open", createdAt: 1 }],
+  requests: [],
+};
 const NO_DEFINITION_REQUESTS: ProjectDefinitionRequests = { canAnswer: false, requests: [] };
 const SENT_REQUESTS_URL = "/projects/p1/definition-requests/sent";
 const NO_SENT_REQUESTS: SentDefinitionRequests = { requests: [] };
@@ -62,6 +67,7 @@ function servePanel(
     if (url === "/cards/central-1/central/panel") return panel instanceof Error ? Promise.reject(panel) : Promise.resolve(panel);
     if (url === "/projects/p1/definition-requests") return Promise.resolve(definitionRequests);
     if (url === SENT_REQUESTS_URL) return Promise.resolve(sentRequests);
+    if (url === "/me/awaiting-answers") return Promise.resolve({ projects: [OTHER_PROJECT_AWAITING] });
     return Promise.reject(new Error(`unexpected GET ${url}`));
   });
 }
@@ -112,6 +118,19 @@ describe("CentralView com a central aberta, em tela larga", () => {
     expect(within(panel).getByRole("heading", { name: "Questions from the coordinator 2" })).toBeTruthy();
     expect(screen.getByRole("log").getAttribute("data-card")).toBe("central-1");
     expect(screen.queryByRole("button", { name: /Open decisions and tasks/ })).toBeNull();
+  });
+
+  it("Todos os projetos, no topo do painel ao lado da conversa, mostra o que espera resposta nos outros projetos, e voltar devolve o painel", async () => {
+    servePanel({ pendencies: [STORE_PENDENCY], tasks: [] });
+    renderWorkspace();
+    const panel = await screen.findByRole("complementary", { name: "Decisions and tasks" });
+
+    await userEvent.click(await within(panel).findByRole("button", { name: "All projects" }));
+
+    expect(await within(panel).findByRole("link", { name: "deliveries" })).toHaveAttribute("href", "/?project=p2&central=1");
+    expect(within(panel).queryByText("Which store for the test?")).toBeNull();
+    await userEvent.click(within(panel).getByRole("button", { name: "Back to this project" }));
+    expect(await within(panel).findByText("Which store for the test?")).toBeTruthy();
   });
 
   it("os pedidos de definição dos cards do projeto vêm antes das pendências da própria central, e o aviso do painel os relê", async () => {
@@ -439,5 +458,21 @@ describe("CentralView com a central aberta, em tela estreita", () => {
     expect(answerCalls()).toEqual([["/cards/central-1/central/pendencies/store/answer", { answer: "Downtown" }]]);
     await userEvent.click(within(drawer).getByRole("button", { name: "Close" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("na gaveta, Todos os projetos troca o painel pela visão de todos os projetos, responde ali e volta ao painel deste projeto", async () => {
+    servePanel({ pendencies: [STORE_PENDENCY], tasks: [task("only", "working")] });
+    renderWorkspace();
+    await userEvent.click(await screen.findByRole("button", { name: /Open decisions and tasks: 1 decision/ }));
+    const drawer = await screen.findByRole("dialog", { name: "Decisions and tasks" });
+
+    await userEvent.click(within(drawer).getByRole("button", { name: "All projects" }));
+
+    const deliveries = await within(drawer).findByRole("region", { name: "deliveries" });
+    expect(within(drawer).queryByText("Task only")).toBeNull();
+    await userEvent.click(within(deliveries).getByRole("button", { name: "South" }));
+    expect(answerCalls()).toEqual([["/cards/central-2/central/pendencies/route/answer", { answer: "South" }]]);
+    await userEvent.click(within(drawer).getByRole("button", { name: "Back to this project" }));
+    expect(await within(drawer).findByText("Task only")).toBeTruthy();
   });
 });

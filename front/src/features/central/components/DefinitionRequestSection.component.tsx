@@ -1,17 +1,12 @@
 import * as React from "react";
-import { Link } from "react-router-dom";
 import { ChevronDown, ChevronRight } from "lucide-react";
-import type { Card, ProjectDefinitionRequest } from "@/api/types";
+import type { Card } from "@/api/types";
 import { Button } from "@/components/ui/button";
 import { apiErrorMessage } from "@/lib/apiError";
 import { cn } from "@/lib/utils";
-import { cardHref } from "@/features/board/lib/board";
-import { DefinitionBlockingMark } from "@/features/central/components/DefinitionBlockingMark.component";
-import { DefinitionRequestOptions } from "@/features/central/components/DefinitionRequestOptions.component";
-import { DefinitionRequestReply } from "@/features/central/components/DefinitionRequestReply.component";
+import { AwaitingDefinitionRequest } from "@/features/central/components/AwaitingDefinitionRequest.component";
 import { definitionRequestRule } from "@/features/central/rules/definitionRequest.rule";
-import { useProjectDefinitionRequests, type ProjectDefinitionRequestsReady } from "@/features/central/hooks/useProjectDefinitionRequests.hook";
-import type { PendencyReplyControls } from "@/features/central/types/pendencyReply.types";
+import { useProjectDefinitionRequests } from "@/features/central/hooks/useProjectDefinitionRequests.hook";
 import { useT } from "@/i18n";
 
 const SECTION_CLASS = "space-y-2 border-b border-border/60 pb-4";
@@ -51,7 +46,21 @@ export function DefinitionRequestSection({ central }: { central: Pick<Card, "id"
         </p>
       ) : null}
       {awaitingAnswer.map((request) => (
-        <AwaitingRequest key={request.id} request={request} requests={requests} projectId={central.projectId} />
+        <AwaitingDefinitionRequest
+          key={request.id}
+          request={request}
+          replyControls={
+            canAnswer
+              ? {
+                  replyId: request.id,
+                  sendingReply: requests.sendingAnswer?.requestId === request.id ? requests.sendingAnswer : null,
+                  disabled: requests.sendingAnswer !== null,
+                  onReply: (reply) => requests.answerRequest({ requestId: request.id, ...reply }),
+                }
+              : null
+          }
+          failedAnswer={requests.failedAnswer?.requestId === request.id ? requests.failedAnswer : null}
+        />
       ))}
       {answered.length > 0 ? (
         <div>
@@ -86,54 +95,3 @@ export function DefinitionRequestSection({ central }: { central: Pick<Card, "id"
     </section>
   );
 }
-
-function AwaitingRequest({
-  request, requests, projectId,
-}: { request: ProjectDefinitionRequest; requests: ProjectDefinitionRequestsReady; projectId: string }) {
-  const t = useT();
-  const failedAnswer = requests.failedAnswer?.requestId === request.id ? requests.failedAnswer : null;
-  const requesterName = request.requestedBy?.username ?? t("definitionRequest.someone");
-  const replyControls: PendencyReplyControls = {
-    replyId: request.id,
-    sendingReply: requests.sendingAnswer?.requestId === request.id ? requests.sendingAnswer : null,
-    disabled: requests.sendingAnswer !== null,
-    onReply: (reply) => requests.answerRequest({ requestId: request.id, ...reply }),
-  };
-
-  return (
-    <article aria-label={request.question} className="space-y-2.5 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3">
-      {request.blocksWorkNow ? (
-        <p>
-          <DefinitionBlockingMark />
-        </p>
-      ) : null}
-      <p className="break-words text-[11px] leading-snug text-muted-foreground">
-        {request.cardReachable && request.cardId !== undefined ? (
-          <>
-            <span className="font-medium text-foreground">{requesterName}</span> <span>{t("definitionRequest.panel.origin")}</span>{" "}
-            <Link
-              to={cardHref(projectId, request.cardId)}
-              className="font-medium text-foreground underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              {request.cardTitle}
-            </Link>
-          </>
-        ) : (
-          t("definitionRequest.panel.originUnreachable")
-        )}
-      </p>
-      {request.kind === "validation" ? (
-        <p className="break-words text-[11px] font-medium leading-snug text-amber-500">{t("definitionRequest.panel.validation")}</p>
-      ) : null}
-      <p className="break-words text-sm leading-snug text-foreground">{request.question}</p>
-      <p className="break-words text-[11px] font-medium leading-snug text-amber-500">{t("central.pendencies.blocks", { blocks: request.blocks })}</p>
-      {requests.canAnswer ? <DefinitionRequestReply request={request} replyControls={replyControls} /> : <DefinitionRequestOptions request={request} />}
-      {failedAnswer ? (
-        <p role="alert" className="break-words text-xs leading-snug text-destructive">
-          {t("definitionRequest.panel.answerError", { reason: apiErrorMessage(failedAnswer.error) })}
-        </p>
-      ) : null}
-    </article>
-  );
-}
-

@@ -1,16 +1,14 @@
 import * as React from "react";
 import { Link } from "react-router-dom";
 import { Check, ChevronDown, ChevronRight, Loader2 } from "lucide-react";
-import type { CentralPendency, CentralTask } from "@/api/types";
+import type { CentralTask } from "@/api/types";
 import { Button } from "@/components/ui/button";
 import { apiErrorMessage } from "@/lib/apiError";
 import { cn } from "@/lib/utils";
 import { cardHref } from "@/features/board/lib/board";
 import type { CentralPanelReady, CentralPanelState } from "@/features/central/hooks/useCentralPanel.hook";
 import { centralPanelRule, type CentralTaskTone } from "@/features/central/rules/centralPanel.rule";
-import { CentralPendencyAnswerForm } from "@/features/central/components/CentralPendencyAnswerForm.component";
-import { CentralPendencyOptions } from "@/features/central/components/CentralPendencyOptions.component";
-import type { PendencyReplyControls } from "@/features/central/types/pendencyReply.types";
+import { CentralPendencyCard } from "@/features/central/components/CentralPendencyCard.component";
 import { useT } from "@/i18n";
 
 const TASK_DOT_CLASS: Record<Exclude<CentralTaskTone, "closed">, string> = {
@@ -29,8 +27,10 @@ const TASK_STATE_CLASS: Record<CentralTaskTone, string> = {
 const SECTION_TITLE_CLASS = "flex items-baseline gap-1.5 text-[13px] font-semibold text-foreground";
 
 export function CentralPanel({
-  panelState, projectId, requestsFromPeople, sentRequests,
-}: { panelState: CentralPanelState; projectId: string; requestsFromPeople: React.ReactNode; sentRequests: React.ReactNode }) {
+  panelState, projectId, requestsFromPeople, sentRequests, onShowAllProjects,
+}: {
+  panelState: CentralPanelState; projectId: string; requestsFromPeople: React.ReactNode; sentRequests: React.ReactNode; onShowAllProjects: () => void;
+}) {
   const t = useT();
 
   if (panelState.status === "loading") {
@@ -53,6 +53,17 @@ export function CentralPanel({
   }
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto overflow-x-hidden p-3">
+      <div className="-mb-3 flex items-center justify-between gap-2">
+        <p className="break-words text-[11px] font-medium uppercase tracking-wide text-muted-foreground">{t("central.allProjects.thisProject")}</p>
+        <button
+          type="button"
+          onClick={onShowAllProjects}
+          className="flex min-h-11 shrink-0 items-center gap-1 rounded px-1 text-xs font-medium text-primary underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring lg:min-h-8"
+        >
+          {t("central.allProjects.open")}
+          <ChevronRight aria-hidden className="h-3.5 w-3.5" />
+        </button>
+      </div>
       {requestsFromPeople}
       <PendencySection panel={panelState} />
       {sentRequests}
@@ -81,7 +92,17 @@ function PendencySection({ panel }: { panel: CentralPanelReady }) {
           {panel.openPendencies.map((pendency) => (
             <li key={pendency.id}>
               {pendency.id === expandedPendency.id ? (
-                <ExpandedPendency key={pendency.id} pendency={pendency} panel={panel} />
+                <CentralPendencyCard
+                  key={pendency.id}
+                  pendency={pendency}
+                  replyControls={{
+                    replyId: pendency.id,
+                    sendingReply: panel.sendingAnswer?.pendencyId === pendency.id ? panel.sendingAnswer : null,
+                    disabled: panel.sendingAnswer !== null,
+                    onReply: (reply) => panel.answerPendency({ pendencyId: pendency.id, ...reply }),
+                  }}
+                  failedAnswer={panel.failedAnswer?.pendencyId === pendency.id ? panel.failedAnswer : null}
+                />
               ) : (
                 <button
                   type="button"
@@ -98,36 +119,6 @@ function PendencySection({ panel }: { panel: CentralPanelReady }) {
         </ul>
       )}
     </section>
-  );
-}
-
-function ExpandedPendency({ pendency, panel }: { pendency: CentralPendency; panel: CentralPanelReady }) {
-  const t = useT();
-  const failedAnswer = panel.failedAnswer?.pendencyId === pendency.id ? panel.failedAnswer : null;
-  const replyControls: PendencyReplyControls = {
-    replyId: pendency.id,
-    sendingReply: panel.sendingAnswer?.pendencyId === pendency.id ? panel.sendingAnswer : null,
-    disabled: panel.sendingAnswer !== null,
-    onReply: (reply) => panel.answerPendency({ pendencyId: pendency.id, ...reply }),
-  };
-
-  return (
-    <div data-pendency={pendency.id} className="space-y-2.5 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3">
-      <p className="break-words text-[11px] font-medium leading-snug text-amber-500">{t("central.pendencies.blocks", { blocks: pendency.blocks })}</p>
-      <p className="break-words text-sm leading-snug text-foreground">{pendency.question}</p>
-      {pendency.options ? (
-        <CentralPendencyOptions
-          question={pendency.question} options={pendency.options} recommendedOption={pendency.recommendedOption} {...replyControls}
-        />
-      ) : (
-        <CentralPendencyAnswerForm {...replyControls} />
-      )}
-      {failedAnswer ? (
-        <p role="alert" className="break-words text-xs leading-snug text-destructive">
-          {t("central.pendencies.answerError", { reason: apiErrorMessage(failedAnswer.error) })}
-        </p>
-      ) : null}
-    </div>
   );
 }
 

@@ -1,7 +1,9 @@
+import * as React from "react";
 import type { Card } from "@/api/types";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import type { BoardProject } from "@/features/board/api";
 import { SdkChatView } from "@/features/board/components/SdkChatView";
+import { AllProjectsAwaiting } from "@/features/central/components/AllProjectsAwaiting.component";
 import { CentralPanel } from "@/features/central/components/CentralPanel.component";
 import { DefinitionRequestSection } from "@/features/central/components/DefinitionRequestSection.component";
 import { SentDefinitionRequestSection } from "@/features/central/components/SentDefinitionRequestSection.component";
@@ -16,12 +18,16 @@ export interface CentralPanelDrawer {
 export function CentralWorkspace({ project, central, drawer }: { project: BoardProject; central: Card; drawer: CentralPanelDrawer | null }) {
   const t = useT();
   const { panelState, refreshPanel } = useCentralPanel(central);
-  const panel = (
+  const [allProjectsShown, setAllProjectsShown] = React.useState(false);
+  const panel = allProjectsShown ? (
+    <AllProjectsAwaiting onBack={() => setAllProjectsShown(false)} />
+  ) : (
     <CentralPanel
       panelState={panelState}
       projectId={project.id}
       requestsFromPeople={<DefinitionRequestSection central={central} />}
       sentRequests={<SentDefinitionRequestSection central={central} />}
+      onShowAllProjects={() => setAllProjectsShown(true)}
     />
   );
 

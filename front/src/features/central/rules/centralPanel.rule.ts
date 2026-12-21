@@ -1,4 +1,4 @@
-import type { CentralPendency, CentralTask, CentralTaskState } from "@/api/types";
+import type { AwaitingAnswersProject, CentralPendency, CentralTask, CentralTaskState } from "@/api/types";
 
 export type CentralTaskTone = "awaiting_owner" | "working" | "queued" | "closed";
 
@@ -22,6 +22,10 @@ export const centralPanelRule = {
   listOpenPendencies(pendencies: readonly CentralPendency[]): CentralPendency[] {
     const openPendencies = pendencies.filter((pendency) => pendency.state === "open");
     return openPendencies.sort((older, newer) => older.createdAt - newer.createdAt);
+  },
+
+  countAwaitingAnswers(projects: readonly Pick<AwaitingAnswersProject, "pendencies" | "requests">[]): number {
+    return projects.reduce((total, project) => total + project.pendencies.length + project.requests.length, 0);
   },
 
   readTaskTone(state: CentralTaskState): CentralTaskTone {
