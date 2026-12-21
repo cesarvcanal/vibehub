@@ -8,7 +8,7 @@ import {
   useLongPress,
   type ContextMenuItem,
 } from "@/features/board/components/ContextMenu";
-import { SELECTED_ROW, cardHref, cardState } from "@/features/board/lib/board";
+import { SELECTED_ROW, cardHref } from "@/features/board/lib/board";
 import { conversationRule, type ConversationTone } from "@/features/board/rules/conversation.rule";
 import { useT } from "@/i18n";
 import { dateUtils } from "@/utils/date.util";
@@ -60,10 +60,8 @@ export function ConversationRow({
   actions: ConversationRowActions;
 }) {
   const t = useT();
-  const state = cardState(card);
-  const stateKind = state ? state.kind : null;
-  const tone = conversationRule.reduceStateToTone(stateKind, card.column);
-  const stateLabel = t(conversationRule.readStateLabelKey(stateKind, card.column));
+  const { tone, labelKey } = conversationRule.readMarker(card);
+  const stateLabel = t(labelKey);
   const lastMessageAt = conversationRule.readLastMessageAt(card);
   const elapsedTime = dateUtils.readElapsedTime(lastMessageAt, now);
   const elapsedLabel = t(`conversations.elapsed.${elapsedTime.unit}`, elapsedTime.unit === "now" ? undefined : { n: elapsedTime.value });

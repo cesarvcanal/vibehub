@@ -649,6 +649,22 @@ describe("ConversationList — as pastas de hibernadas e de concluídas", () => 
     expect(screen.queryByRole("link", { name: "entregue ontem" })).not.toBeInTheDocument();
   });
 
+  it.each<[string, Partial<BoardCard>]>([
+    ["hibernada cuja espera por outra conversa falhou", { hibernatedAt: 5, waitingFor: { cardId: "target", instruction: "abrir o PR", createdAt: 1, createdBy: "u1", readyAt: 2, failure: { at: 3, reason: "runner fora do ar" } } }],
+    ["pausada com revisão de PR esperando decisão", { column: "paused", pausedAt: 5, review: { id: "r1", prNumber: 227, phase: "reviewing", round: 1, pendingQuestions: 2 } }],
+    ["concluída com a verificação do merge reprovada", { column: "done", review: { id: "r1", prNumber: 227, phase: "ready", round: 1, mergeGateState: "failed" } }],
+  ])("a conversa %s fica entre as ativas, com o marcador amarelo de aguardando você e sem texto de aviso", async (_label, signals) => {
+    const now = Date.now();
+    const [, asks, busy] = createConversations(now);
+    renderProjectSidebarWithMockedApi([asks, busy, createCard({ id: "stuck", title: "parada com aviso", lastMessageAt: now - 3 * 24 * 60 * MINUTE_MS, ...signals })]);
+    await screen.findByRole("link", { name: "rodando os testes" });
+    expect(listRowTitles()).toEqual(["rodando os testes", "precisa de resposta", "parada com aviso"]);
+    expect(document.querySelector("[data-conversation-folder]")).toBeNull();
+    expect(findRow("parada com aviso")).toHaveAttribute("data-tone", "awaiting_user");
+    expect(within(findRow("parada com aviso")).getByRole("img", { name: "Waiting for you" })).toBeInTheDocument();
+    expect(findRow("parada com aviso").textContent).toBe("parada com aviso3 d");
+  });
+
   it("a pasta sem conversa não aparece", async () => {
     const [, asks, busy] = createConversations(Date.now());
     renderProjectSidebarWithMockedApi([asks, busy]);

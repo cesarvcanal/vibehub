@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { CardColumn } from "@/api/types";
+import type { CardColumn, ReviewSummary } from "@/api/types";
 import type { BoardCard } from "@/features/board/api";
 import type { CardStateKind } from "@/features/board/lib/board";
 import { conversationRule } from "@/features/board/rules/conversation.rule";
@@ -132,6 +132,66 @@ describe("conversationRule.readFolder", () => {
     ["concluída que voltou a trabalhar", { column: "done", openedAt: 2_000, status: "working" }, null],
   ])("a conversa %s fica na pasta %s", (_label, stamps, folder) => {
     expect(conversationRule.readFolder(createCard(stamps))).toBe(folder);
+  });
+});
+
+const FAILED_WAIT = { cardId: "target", instruction: "abrir o PR", createdAt: 1, createdBy: "u1", readyAt: 2, failure: { at: 3, reason: "runner fora do ar" } };
+const RUNNING_WAIT = { cardId: "target", instruction: "abrir o PR", createdAt: 1, createdBy: "u1" };
+const HIBERNATED = { openedAt: 2_000, hibernatedAt: 3_000 } as const;
+
+function createReview(overrides: Partial<ReviewSummary> = {}): ReviewSummary {
+  return { id: "r1", prNumber: 227, phase: "ready", round: 1, ...overrides };
+}
+
+describe("conversationRule.requiresPersonAction", () => {
+  it.each<[string, Partial<BoardCard>]>([
+    ["com a espera por outra conversa que falhou", { waitingFor: FAILED_WAIT }],
+    ["com revisão de PR esperando a decisão de uma pessoa", { review: createReview({ phase: "reviewing", pendingQuestions: 1 }) }],
+    ["com revisão de PR em impasse", { review: createReview({ phase: "impasse" }) }],
+    ["com a verificação do merge reprovada", { review: createReview({ mergeGateState: "failed" }) }],
+    ["com o conflito do merge que a IA não resolveu", { review: createReview({ mergeGateState: "conflictFailed" }) }],
+    ["com o PR pronto num repositório sem verificação do merge", { review: createReview({ mergeGateState: "noVerifyScript" }) }],
+    ["com um dos vários PRs em impasse", { review: createReview(), reviews: [createReview(), createReview({ id: "r2", prNumber: 228, phase: "impasse" })] }],
+  ])("a conversa %s pede a ação de uma pessoa", (_label, signals) => {
+    expect(conversationRule.requiresPersonAction(createCard({ ...HIBERNATED, ...signals }))).toBe(true);
+  });
+
+  it.each<[string, Partial<BoardCard>]>([
+    ["sem aviso nenhum", {}],
+    ["que ainda espera outra conversa", { waitingFor: RUNNING_WAIT }],
+    ["com revisão de PR em rodada das IAs", { review: createReview({ phase: "fixing", round: 2 }) }],
+    ["com o PR pronto para merge", { review: createReview() }],
+    ["com a verificação do merge rodando", { review: createReview({ mergeGateState: "running" }) }],
+    ["com a verificação reprovada que a IA do autor está corrigindo", { review: createReview({ mergeGateState: "fixing" }) }],
+    ["com o conflito do merge que a IA do autor está resolvendo", { review: createReview({ mergeGateState: "conflict" }) }],
+    ["com a verificação reprovada e a IA do autor trabalhando no PR", { review: createReview({ mergeGateState: "failed", authorWorking: true }) }],
+    ["com o PR já mergeado", { review: createReview({ phase: "merged" }) }],
+    ["com a revisão cancelada", { review: createReview({ phase: "cancelled", mergeGateState: "failed" }) }],
+  ])("a conversa %s não pede a ação de ninguém", (_label, signals) => {
+    expect(conversationRule.requiresPersonAction(createCard({ ...HIBERNATED, ...signals }))).toBe(false);
+  });
+});
+
+describe("conversationRule.readMarker", () => {
+  it.each<[string, Partial<BoardCard>]>([
+    ["hibernada", HIBERNATED],
+    ["pausada", { column: "paused", openedAt: 2_000, pausedAt: 3_000 }],
+    ["concluída", { column: "done", openedAt: 2_000 }],
+  ])("a conversa %s com aviso que pede ação sai da pasta e ganha o marcador de aguardando você", (_label, stamps) => {
+    const card = createCard({ ...stamps, waitingFor: FAILED_WAIT });
+    expect(conversationRule.readMarker(card)).toEqual({ tone: "awaiting_user", labelKey: "conversations.state.awaitingUser" });
+    expect(conversationRule.readFolder(card)).toBeNull();
+  });
+
+  it("a conversa hibernada com aviso que não pede ação continua na pasta, com o marcador de hibernada", () => {
+    const card = createCard({ ...HIBERNATED, waitingFor: RUNNING_WAIT, review: createReview({ phase: "fixing" }) });
+    expect(conversationRule.readMarker(card)).toEqual({ tone: "dormant", labelKey: "conversations.state.hibernated" });
+    expect(conversationRule.readFolder(card)).toBe("dormant");
+  });
+
+  it("a conversa que está trabalhando mantém o marcador de trabalhando mesmo com aviso que pede ação", () => {
+    const card = createCard({ column: "working", openedAt: 2_000, status: "working", review: createReview({ mergeGateState: "failed" }) });
+    expect(conversationRule.readMarker(card)).toEqual({ tone: "working", labelKey: "conversations.state.working" });
   });
 });
 

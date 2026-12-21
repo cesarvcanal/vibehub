@@ -1,6 +1,8 @@
-import type { CardColumn } from "@/api/types";
+import type { CardColumn, ReviewSummary } from "@/api/types";
 import type { BoardCard } from "@/features/board/api";
 import { cardState, type CardStateKind } from "@/features/board/lib/board";
+import { cardWaitPhase } from "@/features/board/lib/cardWait";
+import { awaitingDecision } from "@/features/board/lib/review";
 import { donePurgeAt, purgeCountdown } from "@/features/board/lib/doneRetention";
 import type { Translate } from "@/i18n";
 
@@ -13,6 +15,13 @@ export interface ConversationGroups {
   dormant: BoardCard[];
   finished: BoardCard[];
 }
+
+export interface ConversationMarker {
+  tone: ConversationTone;
+  labelKey: string;
+}
+
+const MERGE_GATE_STATES_WAITING_ON_PERSON: ReadonlySet<string> = new Set(["failed", "conflictFailed", "noVerifyScript"]);
 
 export interface ConversationPurgeDeadline {
   purgeAt: number;
@@ -100,9 +109,31 @@ export const conversationRule = {
     return text.normalize("NFD").replace(COMBINING_MARKS, "").trim().toLocaleLowerCase();
   },
 
-  readFolder(card: BoardCard): ConversationFolderKind | null {
+  isReviewWaitingOnPerson(review: ReviewSummary): boolean {
+    if (review.phase === "impasse" || awaitingDecision(review)) return true;
+    if (review.phase !== "ready" || review.authorWorking) return false;
+    return review.mergeGateState !== undefined && MERGE_GATE_STATES_WAITING_ON_PERSON.has(review.mergeGateState);
+  },
+
+  requiresPersonAction(card: BoardCard): boolean {
+    const waitFailed = card.waitingFor !== undefined && cardWaitPhase(card.waitingFor, card) === "failed";
+    const followedReviews = [...(card.review ? [card.review] : []), ...(card.reviews ?? [])];
+    return waitFailed || followedReviews.some(conversationRule.isReviewWaitingOnPerson);
+  },
+
+  readMarker(card: BoardCard): ConversationMarker {
     const state = cardState(card);
-    const tone = conversationRule.reduceStateToTone(state ? state.kind : null, card.column);
+    const stateKind = state ? state.kind : null;
+    const tone = conversationRule.reduceStateToTone(stateKind, card.column);
+    const isFiled = tone === "dormant" || tone === "finished";
+    if (isFiled && conversationRule.requiresPersonAction(card)) {
+      return { tone: "awaiting_user", labelKey: "conversations.state.awaitingUser" };
+    }
+    return { tone, labelKey: conversationRule.readStateLabelKey(stateKind, card.column) };
+  },
+
+  readFolder(card: BoardCard): ConversationFolderKind | null {
+    const { tone } = conversationRule.readMarker(card);
     return tone === "dormant" || tone === "finished" ? tone : null;
   },
 
