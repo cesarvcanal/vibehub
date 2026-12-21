@@ -20,12 +20,18 @@ function discardDraft(world: DefinitionWorld, cookie: string | undefined, reques
 }
 
 async function cardIdsWithDraftFor(world: DefinitionWorld, cookie: string): Promise<string[]> {
-  const listed = await world.app.inject({ method: "GET", url: "/api/me/definition-requests/drafts", headers: { cookie } });
-  return listed.json().cardIds as string[];
+  const listings = await Promise.all(
+    ["/api/cards", `/api/projects/${world.projectId}/cards`].map((url) => world.app.inject({ method: "GET", url, headers: { cookie } })),
+  );
+  const markedIdsPerListing = listings.map((listing) =>
+    (listing.json().cards as Array<{ id: string; hasDefinitionDraft?: true }>).filter((card) => card.hasDefinitionDraft === true).map((card) => card.id),
+  );
+  expect(markedIdsPerListing[0]).toEqual(markedIdsPerListing[1]);
+  return markedIdsPerListing[0]!;
 }
 
 describe("o rascunho do pedido na conversa do card", () => {
-  it("quem trabalha no card envia o rascunho, e só então ele chega a quem decide, com quem pediu", async () => {
+  it("quem trabalha no card envia o rascunho, e só então ele chega a quem decide, guardando quem pediu", async () => {
     const world = await createDefinitionWorld();
     const draft = await world.draftRequest();
     const sentAfter = Date.now();
@@ -35,7 +41,8 @@ describe("o rascunho do pedido na conversa do card", () => {
     expect(sent.statusCode).toBe(200);
     expect(sent.json().request).toMatchObject({ id: draft.id, state: "sent", sentByUserId: world.alex.id });
     expect(sent.json().request.sentAt).toBeGreaterThanOrEqual(sentAfter);
-    expect((await world.requestsOfProject(world.blake.cookie)).requests).toEqual([
+    expect((await world.requestsOfProject(world.blake.cookie)).requests).toEqual([expect.objectContaining({ id: draft.id, state: "sent" })]);
+    expect((await world.requestsOfProject(world.ownerCookie)).requests).toEqual([
       expect.objectContaining({ id: draft.id, state: "sent", requestedBy: { id: world.alex.id, username: "alex" }, cardTitle: "work" }),
     ]);
   });
@@ -49,7 +56,7 @@ describe("o rascunho do pedido na conversa do card", () => {
 
     expect([first.statusCode, second.statusCode]).toEqual([200, 200]);
     expect(byOwner.statusCode).toBe(409);
-    expect((await world.requestsOfProject(world.blake.cookie)).requests).toEqual([expect.objectContaining({ id: draft.id, sentByUserId: world.alex.id })]);
+    expect((await world.requestsOfProject(world.ownerCookie)).requests).toEqual([expect.objectContaining({ id: draft.id, sentByUserId: world.alex.id })]);
   });
 
   it("descartar apaga o rascunho, e ele nunca chega a quem decide", async () => {
@@ -138,9 +145,12 @@ describe("o rascunho do pedido na conversa do card", () => {
     expect((await world.requestsOfCard(world.alex.cookie))[0]).toMatchObject({ state: "draft" });
   });
 
-  it("a marca de rascunho pendente só aparece para quem trabalha no card, e some ao enviar", async () => {
+  it("a marca de rascunho pendente vem na lista de conversas, só para quem trabalha no card, e some ao enviar", async () => {
     const world = await createDefinitionWorld();
     const draft = await world.draftRequest();
+    await world.app.inject({
+      method: "POST", url: `/api/cards/${world.workCardId}/shares`, headers: { cookie: world.ownerCookie }, payload: { userId: world.blake.id, level: "view" },
+    });
 
     expect(await cardIdsWithDraftFor(world, world.alex.cookie)).toEqual([world.workCardId]);
     expect(await cardIdsWithDraftFor(world, world.ownerCookie)).toEqual([world.workCardId]);

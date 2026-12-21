@@ -33,7 +33,7 @@ async function pauseWorkCard(world: DefinitionWorld): Promise<void> {
 }
 
 describe("o pedido de definição no painel de quem decide", () => {
-  it("quem decide lê o pedido enviado com a origem, e alcança a conversa só quando ela é compartilhada com ele", async () => {
+  it("quem decide lê a pergunta sempre, e só lê de qual conversa e de quem ela veio quando a conversa é compartilhada com ele", async () => {
     const world = await createDefinitionWorld();
     const sent = await world.sendRequest();
 
@@ -46,11 +46,16 @@ describe("o pedido de definição no painel de quem decide", () => {
     expect(unreachable.canAnswer).toBe(true);
     expect(unreachable.requests).toEqual([
       expect.objectContaining({
-        id: sent.id, question: DEFINITION_QUESTION, options: DEFINITION_OPTIONS, state: "sent",
-        requestedBy: { id: world.alex.id, username: "alex" }, cardId: world.workCardId, cardTitle: "work", cardReachable: false,
+        id: sent.id, question: DEFINITION_QUESTION, options: DEFINITION_OPTIONS, state: "sent", blocksWorkNow: false, cardReachable: false,
       }),
     ]);
-    expect(reachable.requests[0]).toMatchObject({ cardReachable: true });
+    expect(unreachable.requests[0]).not.toHaveProperty("cardTitle");
+    expect(unreachable.requests[0]).not.toHaveProperty("requestedBy");
+    expect(unreachable.requests[0]).not.toHaveProperty("sentByUserId");
+    expect(unreachable.requests[0]).not.toHaveProperty("cardId");
+    expect(reachable.requests[0]).toMatchObject({
+      cardReachable: true, cardId: world.workCardId, cardTitle: "work", requestedBy: { id: world.alex.id, username: "alex" },
+    });
   });
 
   it("o pedido conta no selo da central de quem decide, mesmo sem ele nunca ter aberto a central do projeto", async () => {
@@ -80,6 +85,18 @@ describe("o pedido de definição no painel de quem decide", () => {
     await world.app.inject({ method: "POST", url: `/api/cards/${cardOfBlake.id}/definition-requests/${draft.id}/send`, headers: { cookie: world.blake.cookie } });
 
     expect(await openPendenciesOnBadge(world, world.alex.cookie)).toBe(2);
+  });
+
+  it("quem perdeu o acesso de trabalho ao projeto deixa de decidir também no selo, mesmo alcançando o projeto por um card", async () => {
+    const world = await createDefinitionWorld();
+    await world.sendRequest();
+    await world.app.inject({ method: "DELETE", url: `/api/projects/${world.projectId}/shares/${world.blake.id}`, headers: { cookie: world.ownerCookie } });
+    await world.app.inject({
+      method: "POST", url: `/api/cards/${world.workCardId}/shares`, headers: { cookie: world.ownerCookie }, payload: { userId: world.blake.id, level: "view" },
+    });
+
+    expect((await world.requestsOfProject(world.blake.cookie)).requests).toEqual([]);
+    expect(await openPendenciesOnBadge(world, world.blake.cookie)).toBe(0);
   });
 
   it("o dono da instalação lê os pedidos sem poder responder: 403, e o pedido continua aberto", async () => {
@@ -153,7 +170,7 @@ describe("a resposta de quem decide", () => {
     expect(answered.statusCode).toBe(200);
     expect(answered.json().request).toMatchObject({ id: sent.id, state: "answered", answer: CHOSEN, answeredByUserId: world.blake.id });
     expect(answered.json().request.answeredAt).toBeGreaterThanOrEqual(answeredAfter);
-    expect(answered.json().request.deliveredAt).toBeGreaterThanOrEqual(answeredAfter);
+    expect((await storedRequest(world, sent.id)).deliveredAt).toBeGreaterThanOrEqual(answeredAfter);
     expect(await storedRequest(world, sent.id)).toMatchObject({
       question: DEFINITION_QUESTION, answer: CHOSEN, answeredBy: { id: world.blake.id, username: "blake" }, requestedBy: { id: world.alex.id, username: "alex" },
     });
@@ -283,9 +300,8 @@ describe("a resposta de quem decide", () => {
 
     expect(answered.statusCode).toBe(200);
     expect(answered.json().request).toMatchObject({ state: "answered", answer: CHOSEN });
-    expect(answered.json().request.cardGoneAt).toEqual(expect.any(Number));
-    expect(answered.json().request).not.toHaveProperty("deliveredAt");
-    expect(await storedRequest(world, sent.id)).toMatchObject({ answer: CHOSEN, cardReachable: false });
+    expect(await storedRequest(world, sent.id)).toMatchObject({ answer: CHOSEN, cardReachable: false, cardGoneAt: expect.any(Number) });
+    expect(await storedRequest(world, sent.id)).not.toHaveProperty("deliveredAt");
     expect(await storedRequest(world, sent.id)).not.toHaveProperty("cardTitle");
   });
 
@@ -311,7 +327,7 @@ describe("a resposta de quem decide", () => {
     expect(deliveries.map((delivery) => delivery.statusCode)).toEqual([200, 200]);
     expect(turnsCarrying(workDriver, CHOSEN)).toBe(1);
     expect(await world.requestsOfCard(world.alex.cookie)).toEqual([]);
-    expect(await storedRequest(world, sent.id)).not.toHaveProperty("deliveryError");
+    expect(await storedRequest(world, sent.id)).not.toHaveProperty("deliveryFailed");
   });
 
   it("levar a resposta à conversa exige acesso de trabalho ao card", async () => {
@@ -345,7 +361,7 @@ describe("a resposta de quem decide", () => {
     const sent = await world.sendRequest();
     await world.answerRequest(world.blake.cookie, sent.id, CHOSEN);
 
-    expect(noticesOn(centralScreen, "central_panel_changed")).toBe(2);
+    expect(noticesOn(centralScreen, "central_panel_changed")).toBe(3);
     expect(noticesOn(centralOfAlexScreen, "central_panel_changed")).toBe(0);
     expect(noticesOn(workScreen, "definition_requests_changed")).toBe(3);
     expect(centralScreen.sent.join("")).not.toContain(DEFINITION_QUESTION);

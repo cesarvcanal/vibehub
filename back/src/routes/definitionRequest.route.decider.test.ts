@@ -83,6 +83,30 @@ describe("quem decide em cada projeto", () => {
     expect((await listedProject(world, world.ownerCookie)).deciderUserId).toBe(world.blake.id);
   });
 
+  it.each([
+    ["trocar quem decide", "alex"],
+    ["tirar quem decide", null],
+  ] as const)("%s avisa o painel de quem decidia antes", async (_case, nextDecider) => {
+    const world = await createCentralWorld();
+    const sdkManager = await import("../services/sdk/manager.js");
+    const registry = await import("../services/board/registry.js");
+    const { fakeDriverChild } = await import("../testkit/fakeDriverChild.js");
+    const { FakeSocket } = await import("../testkit/fakeSocket.js");
+    await setDecider(world, world.ownerCookie, world.blake.id);
+    const centralOfBlakeId = await world.ensureCentralOf(world.blake.cookie);
+    await registry.applyOpenTerminal(centralOfBlakeId);
+    sdkManager.setDriverSpawnerForTesting(() => fakeDriverChild() as never);
+    const centralSession = sdkManager.ensureDriverSession({ cardId: centralOfBlakeId, label: "central", command: { file: "driver", args: [] } });
+    const panelOfPreviousDecider = new FakeSocket();
+    sdkManager.attachSocket(centralSession, panelOfPreviousDecider as never);
+    const panelNotices = () => panelOfPreviousDecider.sent.filter((frame) => frame === JSON.stringify({ type: "central_panel_changed" })).length;
+    const noticesBefore = panelNotices();
+
+    await setDecider(world, world.ownerCookie, nextDecider === null ? null : world[nextDecider].id);
+
+    expect(panelNotices()).toBe(noticesBefore + 1);
+  });
+
   it("um membro não lê os candidatos nem escolhe quem decide: 403", async () => {
     const world = await createCentralWorld();
 

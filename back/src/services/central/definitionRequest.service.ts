@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { JsonStore } from "../../store/jsonStore.js";
 import { dataPath } from "../../config/env.js";
+import { logger } from "../../utils/logger.js";
 import { canWorkOnProject } from "../../auth/access.js";
 import { findUser, listUsers, type PublicUser } from "../../auth/users.js";
 import { cardRegistry, getCard, getProject, type Card, type Project } from "../board/registry.js";
@@ -12,7 +13,7 @@ import { PENDENCY_ANSWER_MAX } from "./centralPanel.types.js";
 import {
   ANSWER_DELIVERY_CLAIM_TTL_MS, DEFINITION_REQUESTS_CHANGED_FRAME, MAX_ANSWERED_DEFINITION_REQUESTS_PER_PROJECT,
   MAX_OPEN_DEFINITION_REQUESTS_PER_CARD,
-  type DefinitionRequest, type DefinitionRequestInput, type DefinitionRequestView, type PersonName, type ProjectDecider,
+  type DeciderRequestView, type DefinitionRequest, type DefinitionRequestInput, type DefinitionRequestView, type PersonName, type ProjectDecider,
 } from "./definitionRequest.types.js";
 
 interface StoredDefinitionRequest extends DefinitionRequest {
@@ -27,6 +28,8 @@ export type AnswerDelivery = (cardId: string, message: string, origin: MessageOr
 
 const UNSAFE_ANSWER_CHARACTER = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u2028\u2029]/;
 const NOBODY_DECIDES = "nobody decides in this project yet: the installation owner chooses who does in the project menu (\"Who decides\")";
+
+const deliveriesRunningHere = new Set<string>();
 
 const store = new JsonStore<DefinitionRequestDoc>(
   dataPath("definition-requests.json"),
@@ -99,7 +102,7 @@ export const definitionRequestService = {
   },
 
   async setProjectDecider(projectId: string, deciderUserId: unknown): Promise<ProjectDecider> {
-    await definitionRequestService.requireProject(projectId);
+    const project = await definitionRequestService.requireProject(projectId);
     if (deciderUserId !== null) {
       if (typeof deciderUserId !== "string") throw new Error("userId is required: the id of who decides, or null for nobody");
       const candidates = await definitionRequestService.listDeciderCandidates(projectId);
@@ -107,17 +110,24 @@ export const definitionRequestService = {
         throw new Error("this person does not work on this project: share the project with them to work on first");
       }
     }
+    const previousDeciderId = project.deciderUserId;
     await cardRegistry.setProjectDecider(projectId, deciderUserId);
+    if (previousDeciderId !== undefined && previousDeciderId !== deciderUserId) {
+      await definitionRequestService.notifyPanelOf(projectId, previousDeciderId);
+    }
     await definitionRequestService.notifyDeciderPanel(projectId);
     return await definitionRequestService.readProjectDecider(projectId);
   },
 
+  async notifyPanelOf(projectId: string, personId: string): Promise<void> {
+    const centralsOfPerson = await cardRegistry.listCentralsOf(personId);
+    const centralOfProject = centralsOfPerson.find((central) => central.projectId === projectId);
+    if (centralOfProject) sdkManager.notifyCardSockets(centralOfProject.id, PANEL_CHANGED_FRAME);
+  },
+
   async notifyDeciderPanel(projectId: string): Promise<void> {
     const project = await getProject(projectId);
-    if (project?.deciderUserId === undefined) return;
-    const centralsOfDecider = await cardRegistry.listCentralsOf(project.deciderUserId);
-    const centralOfProject = centralsOfDecider.find((central) => central.projectId === projectId);
-    if (centralOfProject) sdkManager.notifyCardSockets(centralOfProject.id, PANEL_CHANGED_FRAME);
+    if (project?.deciderUserId !== undefined) await definitionRequestService.notifyPanelOf(projectId, project.deciderUserId);
   },
 
   async notifyRequestChanged(request: Pick<DefinitionRequest, "cardId" | "projectId" | "state">): Promise<void> {
@@ -227,9 +237,17 @@ export const definitionRequestService = {
     return await definitionRequestService.describeRequests(seenByDecider.map(definitionRequestService.toRequest));
   },
 
+  toDeciderView(
+    { deliveryError, cardId, cardTitle, sentByUserId, requestedBy, ...request }: DefinitionRequestView, cardReachable: boolean,
+  ): DeciderRequestView {
+    const origin = cardReachable ? { cardId, cardTitle, sentByUserId, requestedBy } : {};
+    return { ...request, cardReachable, ...origin, ...(deliveryError === undefined ? {} : { deliveryFailed: true }) };
+  },
+
   async countAwaitingAnswerOf(projectId: string, personId: string): Promise<number> {
     const project = await getProject(projectId);
-    if (project?.deciderUserId !== personId) return 0;
+    const decider = project ? await definitionRequestService.readDecider(project) : null;
+    if (decider?.id !== personId) return 0;
     const doc = await store.load();
     return doc.requests.filter((request) => request.projectId === projectId && request.state === "sent").length;
   },
@@ -271,15 +289,40 @@ export const definitionRequestService = {
     });
     if (!answered.changed) return answered.request;
     await definitionRequestService.notifyDeciderPanel(projectId);
-    return (await definitionRequestService.deliverAnswer(answered.request.cardId, requestId, deliver)).request;
+    definitionRequestService.startAnswerDelivery(answered.request.cardId, requestId, deliver);
+    return answered.request;
   },
 
-  composeAnswerMessage(request: DefinitionRequest, answerer: PublicUser | null): string {
-    const quotedQuestion = centralPanelService.toQuotedLine(request.question);
-    return answerer ? `${quotedQuestion}\n${answerer.username}: ${request.answer}` : `${quotedQuestion}\n${request.answer}`;
+  startAnswerDelivery(cardId: string, requestId: string, deliver: AnswerDelivery): void {
+    void definitionRequestService.deliverAnswer(cardId, requestId, deliver).catch((error: unknown) => {
+      logger.error({ card: cardId, definitionRequest: requestId, detail: (error as Error).message }, "definition request answer could not start its delivery");
+      sdkManager.notifyCardSockets(cardId, DEFINITION_REQUESTS_CHANGED_FRAME);
+    });
+  },
+
+  composeAnswerMessage(question: string, answer: string, answerer: PublicUser | null): string {
+    const quotedQuestion = centralPanelService.toQuotedLine(question);
+    const speaker = answerer ? `${answerer.username}:` : "";
+    const answerLines = answer.split("\n");
+    if (answerLines.length === 1) return `${quotedQuestion}\n${speaker} ${answer}`.trimEnd();
+    const quotedAnswer = answerLines.map((line) => `> ${line}`.trimEnd());
+    return [quotedQuestion, speaker, ...quotedAnswer].join("\n");
   },
 
   async deliverAnswer(cardId: string, requestId: string, deliver: AnswerDelivery): Promise<{ request: DefinitionRequest; failure?: string }> {
+    if (deliveriesRunningHere.has(requestId)) {
+      const doc = await store.load();
+      return { request: definitionRequestService.toRequest(definitionRequestService.findRequest(doc, { cardId }, requestId)) };
+    }
+    deliveriesRunningHere.add(requestId);
+    try {
+      return await definitionRequestService.deliverClaimedAnswer(cardId, requestId, deliver);
+    } finally {
+      deliveriesRunningHere.delete(requestId);
+    }
+  },
+
+  async deliverClaimedAnswer(cardId: string, requestId: string, deliver: AnswerDelivery): Promise<{ request: DefinitionRequest; failure?: string }> {
     const claim = randomUUID();
     const claimed = await store.mutate((doc) => {
       const request = definitionRequestService.findRequest(doc, { cardId }, requestId);
@@ -300,30 +343,44 @@ export const definitionRequestService = {
         doc.requests = definitionRequestService.keepNewestAnswered(doc.requests, request.projectId);
         return definitionRequestService.toRequest(request);
       });
-    if (!purgeMarkService.isLiveCard(await getCard(cardId))) return { request: await settleClaim({ cardGoneAt: Date.now() }) };
+    if (!purgeMarkService.isLiveCard(await getCard(cardId))) {
+      const closed = await settleClaim({ cardGoneAt: Date.now() });
+      await definitionRequestService.notifyDeciderPanel(closed.projectId);
+      return { request: closed };
+    }
+    if (claimed.request.answer === undefined) throw new Error("this definition request has no answer to deliver");
     const answerer = claimed.request.answeredByUserId === undefined ? null : await findUser(claimed.request.answeredByUserId);
     const origin: MessageOrigin = answerer ? originOfUser(answerer) : { kind: "system", name: "" };
     try {
-      await deliver(cardId, definitionRequestService.composeAnswerMessage(claimed.request, answerer), origin);
+      await deliver(cardId, definitionRequestService.composeAnswerMessage(claimed.request.question, claimed.request.answer, answerer), origin);
     } catch (error) {
       const failure = (error as Error).message;
       const undelivered = await settleClaim({ deliveryError: failure });
-      sdkManager.notifyCardSockets(cardId, DEFINITION_REQUESTS_CHANGED_FRAME);
+      await definitionRequestService.notifyRequestChanged(undelivered);
       return { request: undelivered, failure };
     }
     const delivered = await settleClaim({ deliveredAt: Date.now() });
-    sdkManager.notifyCardSockets(cardId, DEFINITION_REQUESTS_CHANGED_FRAME);
+    await definitionRequestService.notifyRequestChanged(delivered);
     return { request: delivered };
   },
 
   async deleteRequestsOfPurgedCard(card: Pick<Card, "id" | "projectId">): Promise<number> {
     const projectRemoved = (await getProject(card.projectId)) === undefined;
-    return await store.mutate((doc) => {
+    const purged = await store.mutate((doc) => {
       const requestsBefore = doc.requests.length;
       doc.requests = doc.requests.filter(
         (request) => !(projectRemoved ? request.projectId === card.projectId : request.cardId === card.id && request.state === "draft"),
       );
-      return requestsBefore - doc.requests.length;
+      const answersLeftWaiting = doc.requests.filter((request) => request.cardId === card.id && definitionRequestService.isAwaitingDelivery(request));
+      const closedAt = Date.now();
+      for (const request of answersLeftWaiting) {
+        request.cardGoneAt = closedAt;
+        delete request.deliveryError;
+        delete request.delivering;
+      }
+      return { deleted: requestsBefore - doc.requests.length, closed: answersLeftWaiting.length };
     });
+    if (purged.closed > 0) await definitionRequestService.notifyDeciderPanel(card.projectId);
+    return purged.deleted;
   },
 };

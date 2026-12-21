@@ -1,4 +1,5 @@
-import { createCentralWorld, type CentralWorld } from "./centralWorld.fixture.js";
+import { expect, vi } from "vitest";
+import { createCentralWorld,type CentralWorld } from "./centralWorld.fixture.js";
 import { fakeDriverChild, type FakeDriverChild } from "./fakeDriverChild.js";
 
 export const DEFINITION_QUESTION = "Should the report round totals up or down?";
@@ -19,6 +20,7 @@ export interface StoredRequest {
   deliveredAt?: number;
   cardGoneAt?: number;
   deliveryError?: string;
+  deliveryFailed?: true;
   requestedBy?: { id: string; username: string };
   answeredBy?: { id: string; username: string };
   cardTitle?: string;
@@ -35,6 +37,7 @@ export interface DefinitionWorld extends CentralWorld {
   sendRequest(fields?: Record<string, unknown>): Promise<StoredRequest>;
   requestsOfCard(cookie: string, cardId?: string): Promise<StoredRequest[]>;
   requestsOfProject(cookie: string): Promise<{ canAnswer: boolean; requests: StoredRequest[] }>;
+  postAnswer(cookie: string | undefined, requestId: string, answer: unknown): ReturnType<CentralWorld["app"]["inject"]>;
   answerRequest(cookie: string | undefined, requestId: string, answer: unknown): ReturnType<CentralWorld["app"]["inject"]>;
 }
 
@@ -62,6 +65,15 @@ export async function createDefinitionWorld(): Promise<DefinitionWorld> {
     if (drafted.error) throw new Error(String(drafted.error));
     return drafted.request as StoredRequest;
   };
+  const requestsOfProject = async (cookie: string): Promise<{ canAnswer: boolean; requests: StoredRequest[] }> => {
+    const listed = await world.app.inject({ method: "GET", url: `/api/projects/${world.projectId}/definition-requests`, headers: { cookie } });
+    return listed.json() as { canAnswer: boolean; requests: StoredRequest[] };
+  };
+  const postAnswer: DefinitionWorld["postAnswer"] = (cookie, requestId, answer) =>
+    world.app.inject({
+      method: "POST", url: `/api/projects/${world.projectId}/definition-requests/${requestId}/answer`,
+      headers: cookie ? { cookie } : {}, payload: { answer },
+    });
   return {
     ...world,
     ownerId: ownerSession.json().user.id as string,
@@ -87,15 +99,16 @@ export async function createDefinitionWorld(): Promise<DefinitionWorld> {
       const listed = await world.app.inject({ method: "GET", url: `/api/cards/${cardId}/definition-requests`, headers: { cookie } });
       return listed.json().requests as StoredRequest[];
     },
-    async requestsOfProject(cookie) {
-      const listed = await world.app.inject({ method: "GET", url: `/api/projects/${world.projectId}/definition-requests`, headers: { cookie } });
-      return listed.json() as { canAnswer: boolean; requests: StoredRequest[] };
-    },
-    answerRequest(cookie, requestId, answer) {
-      return world.app.inject({
-        method: "POST", url: `/api/projects/${world.projectId}/definition-requests/${requestId}/answer`,
-        headers: cookie ? { cookie } : {}, payload: { answer },
-      });
+    postAnswer,
+    requestsOfProject,
+    async answerRequest(cookie, requestId, answer) {
+      const answered = await postAnswer(cookie, requestId, answer);
+      if (answered.statusCode !== 200) return answered;
+      await vi.waitFor(async () => {
+        const recorded = (await requestsOfProject(world.ownerCookie)).requests.find((request) => request.id === requestId);
+        expect(recorded?.deliveredAt ?? recorded?.cardGoneAt ?? recorded?.deliveryFailed).toBeDefined();
+      }, { timeout: 10_000 });
+      return answered;
     },
   };
 }

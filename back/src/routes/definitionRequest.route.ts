@@ -1,6 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import { cardLevel, requestCardLevel, requireCardAccess, requireCardWork, requireProjectAccess } from "../auth/access.js";
-import { requestUser, requireOwner, requireSession } from "../auth/session.js";
+import { requestUser, requireOwner } from "../auth/session.js";
 import type { PublicUser } from "../auth/users.js";
 import { getCard, type Card } from "../services/board/registry.js";
 import { definitionRequestService, type AnswerDelivery } from "../services/central/definitionRequest.service.js";
@@ -39,13 +39,6 @@ export async function definitionRequestRoutes(app: FastifyInstance): Promise<voi
     } catch (error) {
       return await sendError(reply, error);
     }
-  });
-
-  app.get("/api/me/definition-requests/drafts", { preHandler: requireSession }, async (req, reply) => {
-    const person = (await requestUser(req))!;
-    const cardIdsWithDraft = await definitionRequestService.listCardIdsWithDraft();
-    const levels = await Promise.all(cardIdsWithDraft.map((cardId) => cardLevel(person, cardId)));
-    return await reply.send({ cardIds: cardIdsWithDraft.filter((_cardId, position) => levels[position] === "work") });
   });
 
   app.get<{ Params: { id: string } }>("/api/cards/:id/definition-requests", { preHandler: requireCardAccess }, async (req, reply) => {
@@ -105,7 +98,9 @@ export async function definitionRequestRoutes(app: FastifyInstance): Promise<voi
       const levels = await Promise.all(requests.map((request) => cardLevel(person, request.cardId)));
       return await reply.send({
         canAnswer,
-        requests: requests.map((request, position) => ({ ...request, cardReachable: request.cardTitle !== undefined && levels[position] !== null })),
+        requests: requests.map((request, position) =>
+          definitionRequestService.toDeciderView(request, request.cardTitle !== undefined && levels[position] !== null),
+        ),
       });
     } catch (error) {
       return await sendError(reply, error);

@@ -51,6 +51,12 @@ export interface DefinitionRequestView extends DefinitionRequest {
   cardTitle?: string;
 }
 
+export interface DeciderRequestView extends Omit<DefinitionRequestView, "deliveryError" | "cardId"> {
+  cardId?: string;
+  cardReachable: boolean;
+  deliveryFailed?: true;
+}
+
 export interface ProjectDecider {
   decider: PersonName | null;
   candidates: PersonName[];
