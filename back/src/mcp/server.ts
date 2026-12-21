@@ -82,7 +82,7 @@ export function createMcpServer(actor = "mcp", user?: PublicUser, principal?: Pr
   registerCredentialTools(server, actor);
   registerPlatformFailureTools(server);
   registerAttachmentTools(server);
-  registerCentralPanelTools(server);
+  registerCentralPanelTools(server, { changesAllowed: actor === "card" });
   registerEvents(server, null, principal);
   return server;
 }
