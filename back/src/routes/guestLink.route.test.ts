@@ -19,7 +19,12 @@ interface GuestWorld {
 
 async function createCard(server: BoardServer, cookie: string, projectId: string, title: string): Promise<string> {
   const created = await server.app.inject({ method: "POST", url: "/api/cards", headers: { cookie }, payload: { projectId, title } });
-  return created.json().card.id as string;
+  const cardId = created.json().card.id as string;
+  await vi.waitFor(async () => {
+    const read = await server.app.inject({ method: "GET", url: `/api/cards/${cardId}`, headers: { cookie: server.ownerCookie } });
+    expect(read.json().card.preparedAt).toBeTypeOf("number");
+  });
+  return cardId;
 }
 
 async function guestWorld(): Promise<GuestWorld> {
