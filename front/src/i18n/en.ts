@@ -341,6 +341,7 @@ export const en: Record<string, string> = {
   "conversations.new": "New conversation",
   "conversations.search": "Search conversations",
   "conversations.hideDone": "Hide finished",
+  "conversations.notice.review": "PR #{num} · {status}",
   "conversations.empty": "No conversations in this project yet.",
   "conversations.emptyAll": "No conversations yet.",
   "conversations.noMatch": "No conversation matches the search and the filter.",

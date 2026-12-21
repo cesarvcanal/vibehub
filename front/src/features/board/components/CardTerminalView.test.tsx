@@ -2004,5 +2004,55 @@ describe("CardTerminalView — avisos de estado no cabeçalho da conversa", () =
     expect(screen.queryByText("Updating when it finishes…")).not.toBeInTheDocument();
     expect(screen.queryByText("Dependencies removed to free disk space")).not.toBeInTheDocument();
     expect(screen.queryByTestId("card-locked-base")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("conversation-notices")).not.toBeInTheDocument();
+  });
+
+  it.each<[string, Partial<BoardCard>, string]>([
+    ["o resumo que o agente deixou", { status: "waiting", declaredState: "blocked", declaredSummary: "falta a chave do gateway" }, "falta a chave do gateway"],
+    ["a pausa que espera o agente ficar livre", { column: "paused", status: "working" }, "Pausing when idle…"],
+    ["o merge da análise rodando", { analysisMerging: true }, "merging the PR…"],
+    [
+      "a revisão parada na verificação do merge",
+      { review: { id: "r1", prNumber: 227, phase: "ready", round: 1, mergeGateState: "noVerifyScript" } },
+      "PR #227 · Repo without verify:changed",
+    ],
+  ])("a conversa aberta mostra, acima do trabalho, %s, que saiu da linha da lista", async (_label, signals, notice) => {
+    renderWithCache([card({ openedAt: 10, ...signals })]);
+    await screen.findByTestId("xterm");
+    expect(screen.getByTestId("card-main-pane")).toContainElement(screen.getByTestId("conversation-notices"));
+    expect(screen.getByTestId("conversation-notices")).toHaveTextContent(notice);
+  });
+
+  it("a conversa aberta que espera outra continua mostrando o aviso da espera, com o motivo quando ela falha", async () => {
+    renderWithCache([
+      card({
+        openedAt: 10,
+        waitTargetTitle: "migração",
+        waitingFor: { cardId: "target", instruction: "abrir o PR", createdAt: 1, createdBy: "u1", readyAt: 2, failure: { at: 3, reason: "runner fora do ar" } },
+      }),
+    ]);
+    expect(await screen.findByTestId("card-wait-notice")).toHaveTextContent(
+      'This conversation could not be woken after the conversation "migração" finished: runner fora do ar',
+    );
+  });
+
+  it("a conversa aberta com merge na fila diz isso no cabeçalho, com a branch de destino na dica", async () => {
+    renderWithCache([
+      card({
+        openedAt: 10,
+        mergeOrder: { sha: "b3ca4b2", target: "main", prUrl: "https://github.com/o/r/pull/411", orderedBy: "u1", connectionId: "gh1", orderedAt: 1 },
+      }),
+    ]);
+    expect(await screen.findByText("merge queued")).toHaveAttribute(
+      "title",
+      "merge into main queued: goes out once the PR's verification passes",
+    );
+  });
+
+  it("o clique na linha da revisão, nos avisos, abre o painel da revisão dentro da conversa", async () => {
+    renderWithCache([card({ openedAt: 10, review: { id: "r1", prNumber: 227, phase: "fixing", round: 2 } })]);
+    await screen.findByTestId("xterm");
+    await userEvent.click(within(screen.getByTestId("conversation-notices")).getByRole("link", { name: "PR #227 · round 2/3" }));
+    expect(await screen.findByTestId("review-panel")).toHaveAttribute("data-card", "c1");
   });
 });

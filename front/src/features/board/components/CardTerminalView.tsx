@@ -39,6 +39,7 @@ import { XTerminal } from "@/features/board/components/XTerminal";
 import { ChatView } from "@/features/board/components/ChatView";
 import { SdkChatView } from "@/features/board/components/SdkChatView";
 import { CardWaitNotice } from "@/features/board/components/CardWaitNotice";
+import { ConversationNotices } from "@/features/board/components/ConversationNotices.component";
 import { VncPanel } from "@/features/board/components/VncPanel";
 import { PreviewChip, PreviewMenu } from "@/features/board/components/PreviewMenu";
 import { TerminalComposer } from "@/features/board/components/TerminalComposer";
@@ -1323,6 +1324,9 @@ export function CardTerminalView({
               mainCovered && "pointer-events-none invisible absolute inset-0",
             )}
           >
+            {card ? (
+              <ConversationNotices card={card} doneRetentionDays={features.data?.doneRetentionDays} onOpenReview={openReview} />
+            ) : null}
             {card?.waitingFor ? <CardWaitNotice card={card} wait={card.waitingFor} /> : null}
             {mode === "chat" && features.data === undefined ? (
               /* The install flag is not here yet (cold cache). WHICH chat this install uses is that

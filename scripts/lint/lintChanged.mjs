@@ -20,6 +20,8 @@ const APPROVED_BOARD_FILES = [
   "front/src/features/board/components/CardAccountDialog.component.tsx",
   "front/src/features/board/components/ConversationList.component.test.tsx",
   "front/src/features/board/components/ConversationList.component.tsx",
+  "front/src/features/board/components/ConversationNotices.component.test.tsx",
+  "front/src/features/board/components/ConversationNotices.component.tsx",
   "front/src/features/board/components/ConversationRow.component.tsx",
   "front/src/features/board/components/ProjectSidebar.component.analysisMerge.test.tsx",
   "front/src/features/board/components/ProjectSidebar.component.reviewLine.test.tsx",

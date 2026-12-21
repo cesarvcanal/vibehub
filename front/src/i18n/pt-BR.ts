@@ -342,6 +342,7 @@ export const ptBR: Record<string, string> = {
   "conversations.new": "Nova conversa",
   "conversations.search": "Buscar conversas",
   "conversations.hideDone": "Ocultar concluídas",
+  "conversations.notice.review": "PR #{num} · {status}",
   "conversations.empty": "Nenhuma conversa neste projeto ainda.",
   "conversations.emptyAll": "Nenhuma conversa ainda.",
   "conversations.noMatch": "Nenhuma conversa bate com a busca e o filtro.",
