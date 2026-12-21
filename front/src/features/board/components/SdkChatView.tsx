@@ -234,6 +234,7 @@ export interface SdkChatViewProps {
   ariaLabel?: string;
   className?: string;
   analysisCard?: boolean;
+  onCentralPanelChanged?: () => void;
 }
 
 /**
@@ -250,6 +251,7 @@ function ownSends(outbox: readonly OutboxMessage[], viewer: string | undefined):
 
 export function SdkChatView({
   cardId, active = true, onUploadImage, onStatus, terminalWorking = false, footer, account, accountNotice, ariaLabel, className, analysisCard = false,
+  onCentralPanelChanged,
 }: SdkChatViewProps) {
   const t = useT();
   // Whose screen this is — the edit affordance belongs only to one's own messages.
@@ -322,6 +324,8 @@ export function SdkChatView({
   const announceQueuedRef = React.useRef<((author: string, text: string) => void) | null>(null);
   const statusRef = React.useRef<SdkChatViewProps["onStatus"]>(onStatus);
   statusRef.current = onStatus;
+  const centralPanelChangedRef = React.useRef<SdkChatViewProps["onCentralPanelChanged"]>(onCentralPanelChanged);
+  centralPanelChangedRef.current = onCentralPanelChanged;
   const [connected, setConnected] = React.useState(false);
   /**
    * The sends this browser has not seen confirmed yet (see lib/sdkOutbox.ts). They live in
@@ -476,6 +480,10 @@ export function SdkChatView({
         }
         if (parsed.type === "peer_queued") {
           if (typeof parsed.name === "string" && typeof parsed.text === "string") announceQueuedRef.current?.(parsed.name, parsed.text);
+          return;
+        }
+        if (parsed.type === "central_panel_changed") {
+          centralPanelChangedRef.current?.();
           return;
         }
         if (parsed.type === "server_clock") {
