@@ -2049,6 +2049,21 @@ describe("CardTerminalView — avisos de estado no cabeçalho da conversa", () =
     );
   });
 
+  it("o PR com a verificação do merge reprovada diz o estado uma vez só, no bloco do PR, sem repetir nos avisos nem dizer pronto pra merge", async () => {
+    renderWithCache([
+      card({
+        openedAt: 10,
+        prs: [{ number: 227, url: "https://github.com/o/r/pull/227", base: "main", branch: "card/c1", openedAt: 5 }],
+        review: { id: "r1", prNumber: 227, phase: "ready", round: 1, mergeGateState: "noVerifyScript" },
+      }),
+    ]);
+    await screen.findByTestId("xterm");
+    expect(within(await screen.findByTestId("pr-review-block")).getByText("Repo without verify:changed")).toBeInTheDocument();
+    expect(screen.getAllByText(/Repo without verify:changed/)).toHaveLength(1);
+    expect(screen.queryByText("ready to merge")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("conversation-notices")).not.toBeInTheDocument();
+  });
+
   it("o clique na linha da revisão, nos avisos, abre o painel da revisão dentro da conversa", async () => {
     renderWithCache([card({ openedAt: 10, review: { id: "r1", prNumber: 227, phase: "fixing", round: 2 } })]);
     await screen.findByTestId("xterm");

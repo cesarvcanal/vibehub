@@ -98,6 +98,18 @@ describe("ConversationNotices — a linha da revisão do PR", () => {
     expect(screen.getByRole("link", { name: line })).toHaveClass(toneClass);
   });
 
+  it("a revisão do PR que já tem o bloco dele acima do campo de mensagem não se repete nos avisos", () => {
+    const openPr = { number: 552, url: "https://github.com/acme/storefront/pull/552", base: "dev", branch: "card/realtime", openedAt: 1 };
+    const { container } = renderNotices(createCard({ prs: [openPr], review: createReview({ phase: "ready", mergeGateState: "noVerifyScript" }) }));
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it("a revisão do PR já mergeado, que saiu dos blocos da conversa, continua nos avisos", () => {
+    const mergedPr = { number: 552, url: "https://github.com/acme/storefront/pull/552", base: "dev", branch: "card/realtime", openedAt: 1, mergedAt: 2 };
+    renderNotices(createCard({ prs: [mergedPr], review: createReview({ phase: "merged" }) }));
+    expect(screen.getByRole("link", { name: "PR #552 · merged" })).toBeInTheDocument();
+  });
+
   it("a revisão cancelada não deixa linha", () => {
     const { container } = renderNotices(createCard({ review: createReview({ phase: "cancelled" }) }));
     expect(container).toBeEmptyDOMElement();
