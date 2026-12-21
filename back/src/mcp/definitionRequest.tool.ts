@@ -16,6 +16,10 @@ const requestOptions = z.array(pendencyOption)
     "Omit only when the answer cannot be a choice: who decides then types it",
   );
 
+const NEXT_STEP_DRAFT = "tell the person in one sentence that this depends on who decides and that the draft waits for them to send it";
+const NEXT_STEP_ALREADY_SENT =
+  "this question was already sent to who decides and waits for their answer: do not ask it again, and keep working on what does not depend on it";
+
 export function registerDefinitionRequestTools(server: McpServer): void {
   server.registerTool(
     "vibehub_definition_request_create",
@@ -56,7 +60,7 @@ export function registerDefinitionRequestTools(server: McpServer): void {
           kind: input.kind, question: input.question, options: input.options, recommendFirstOption: input.recommendFirstOption,
           blocks: input.blocks, blocksWorkNow: input.blocksWorkNow,
         });
-        return ok({ request, next: "tell the person in one sentence that this depends on who decides and that the draft waits for them to send it" });
+        return ok({ request, next: request.state === "sent" ? NEXT_STEP_ALREADY_SENT : NEXT_STEP_DRAFT });
       } catch (error) {
         return fail(error);
       }

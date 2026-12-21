@@ -159,6 +159,19 @@ describe("vibehub_definition_request_create", () => {
     expect(await world.requestsOfCard(world.alex.cookie)).toHaveLength(1);
   });
 
+  it("a pergunta que já foi enviada e é pedida de novo volta dizendo que espera a resposta de quem decide, não que espera o envio", async () => {
+    const world = await createDefinitionWorld();
+    const drafted = await callDraftTool(world);
+    const sent = await world.sendRequest();
+
+    const again = await callDraftTool(world);
+
+    expect(drafted.next).toMatch(/draft waits for them to send/);
+    expect(again.request).toMatchObject({ id: sent.id, state: "sent" });
+    expect(again.next).toMatch(/already sent/);
+    expect(again.next).not.toMatch(/draft waits/);
+  });
+
   it("recusa o sexto pedido aberto do mesmo card, contando rascunhos e enviados", async () => {
     const world = await createDefinitionWorld();
     await world.sendRequest({ question: "Question 1?" });
