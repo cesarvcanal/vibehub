@@ -35,6 +35,7 @@ const ORG_DISABLED_TEXT = "Your organization has disabled Claude subscription ac
 export function query({ prompt, options }) {
   const index = ++created;
   mark("effort:" + (options.effort ?? "none"));
+  mark("disallowed:" + JSON.stringify(options.disallowedTools ?? []));
   // Which sign-in this CLI was born with (the warm catalogue's throwaway CLI says so too).
   mark("auth:" + ((options.env ?? process.env).CLAUDE_CODE_OAUTH_TOKEN ?? "login"));
   let onInterrupt = () => {};
@@ -1176,6 +1177,23 @@ describe("sdk-driver.mjs — compactação", () => {
     expect(failed).toBeLessThan(after.findIndex((e) => e.type === "result"));
     expect(after[failed]!.error).toBe("interrompida");
   });
+});
+
+describe("sdk-driver.mjs — MCPs do dono desligados no card", () => {
+  it("a lista de --disallowed-tools chega ao SDK como disallowedTools", async () => {
+    const driver = startDriver(["--disallowed-tools", "mcp__erp-multiverso__*,mcp__tech-multi__*"]);
+    await driver.waitFor((e) => e.type === "ready");
+    driver.send({ type: "user", text: "oi" });
+    await driver.waitMark('disallowed:["mcp__erp-multiverso__*","mcp__tech-multi__*"]');
+  }, 60_000);
+
+  it("sem a flag, nenhuma ferramenta é tirada", async () => {
+    const driver = startDriver();
+    await driver.waitFor((e) => e.type === "ready");
+    driver.send({ type: "user", text: "oi" });
+    await driver.waitFor((e) => e.type === "result");
+    expect(driver.marks.filter((m) => m.startsWith("disallowed:")).every((m) => m === "disallowed:[]")).toBe(true);
+  }, 60_000);
 });
 
 describe("sdk-driver.mjs — a inteligência do card sobrevive ao ultrathink", () => {

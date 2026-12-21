@@ -1,6 +1,8 @@
+import type { Duplex } from "node:stream";
 import type { FastifyReply, FastifyRequest } from "fastify";
-import { currentUser, stampSessionUser } from "./session.js";
-import { trackCardSocket } from "./sessionSockets.js";
+import { currentUser, requestUser, stampSessionUser } from "./session.js";
+import { endSocketAt, trackCardSocket } from "./sessionSockets.js";
+import { guestLinkService } from "./guestLink.service.js";
 import { findUser, type PublicUser } from "./users.js";
 import * as registry from "../services/board/registry.js";
 import type { Card, Project, Share, ShareLevel } from "../services/board/registry.js";
@@ -20,6 +22,10 @@ export async function cardLevel(user: PublicUser | null, cardId: string): Promis
   if (!user) return null;
   const id = String(cardId ?? "");
   const card = id ? await registry.getCard(id) : undefined;
+  if (guestLinkService.isGuestUser(user)) {
+    const isGuestCard = card !== undefined && card.id === user.guestLink.cardId && !registry.cardRegistry.isCentralCard(card);
+    return isGuestCard ? "work" : null;
+  }
   if (card && registry.cardRegistry.isCentralCard(card)) return centralLevel(user, card, await registry.sharesForUser(user.id));
   if (user.role === "owner") return "work";
   if (!card) return null;
@@ -62,7 +68,7 @@ export async function canWorkOnProject(user: PublicUser | null, projectId: strin
 }
 
 export async function visibleProjects(user: PublicUser | null, projects: Project[]): Promise<Project[]> {
-  if (!user) return [];
+  if (!user || guestLinkService.isGuestUser(user)) return [];
   if (user.role === "owner") return projects;
   const shares = await registry.sharesForUser(user.id);
   const sharedProjectIds = shares.filter((share) => share.kind === "project").map((share) => share.targetId);
@@ -73,6 +79,10 @@ export async function visibleProjects(user: PublicUser | null, projects: Project
 
 export async function visibleCards(user: PublicUser | null, cards: Card[]): Promise<Card[]> {
   if (!user) return [];
+  if (guestLinkService.isGuestUser(user)) {
+    const guestCardId = user.guestLink.cardId;
+    return cards.filter((card) => card.id === guestCardId && !registry.cardRegistry.isCentralCard(card));
+  }
   if (user.role === "owner") return cards;
   const shares = await registry.sharesForUser(user.id);
   const sharedCardIds = new Set(shares.filter((share) => share.kind === "card").map((share) => share.targetId));
@@ -91,7 +101,7 @@ export async function visibleCards(user: PublicUser | null, cards: Card[]): Prom
  * 403 would confirm the id names something real.
  */
 export async function requireCardAccess(req: FastifyRequest, reply: FastifyReply): Promise<void> {
-  const user = await currentUser(req);
+  const user = await cardCaller(req);
   if (!user) {
     await reply.code(401).send({ error: "not authenticated" });
     return;
@@ -125,7 +135,7 @@ export async function requireProjectAccess(req: FastifyRequest, reply: FastifyRe
  * hiding it behind a 404 would only be confusing: the honest answer is "you have this one to read".
  */
 export async function requireCardWork(req: FastifyRequest, reply: FastifyReply): Promise<void> {
-  const user = await currentUser(req);
+  const user = await cardCaller(req);
   if (!user) {
     await reply.code(401).send({ error: "not authenticated" });
     return;
@@ -141,6 +151,13 @@ export async function requireCardWork(req: FastifyRequest, reply: FastifyReply):
     return;
   }
   stamp(req, user, level);
+}
+
+export async function refuseCardGuest(req: FastifyRequest, reply: FastifyReply): Promise<void> {
+  const user = await requestUser(req);
+  if (user && guestLinkService.isGuestUser(user)) {
+    await reply.code(403).send({ error: "a guest link cannot do this" });
+  }
 }
 
 export async function requireCardOwner(req: FastifyRequest, reply: FastifyReply): Promise<void> {
@@ -163,12 +180,33 @@ export async function requireCardOwner(req: FastifyRequest, reply: FastifyReply)
   stampSessionUser(req, user);
 }
 
+export async function cardCaller(req: FastifyRequest): Promise<PublicUser | null> {
+  return (await currentUser(req)) ?? (await guestLinkService.guestFromRequest(req));
+}
+
+export async function requireSessionOrCardGuest(req: FastifyRequest, reply: FastifyReply): Promise<void> {
+  const user = await cardCaller(req);
+  if (!user) {
+    await reply.code(401).send({ error: "not authenticated" });
+    return;
+  }
+  stampSessionUser(req, user);
+}
+
+export function trackCallerCardSocket(user: PublicUser, cardId: string, socket: Duplex): void {
+  trackCardSocket(user.id, cardId, socket);
+  if (!guestLinkService.isGuestUser(user)) return;
+  if (user.guestLink.expiresAt !== null) endSocketAt(socket, user.guestLink.expiresAt);
+  const endSocket = () => socket.destroy();
+  void guestLinkService.findActiveLink(user.guestLink.id).then((link) => (link ? undefined : endSocket()), endSocket);
+}
+
 /** Carries who the caller is and what they may do into the handler (the websockets read it). */
 function stamp(req: FastifyRequest, user: PublicUser, level: ShareLevel): void {
   stampSessionUser(req, user);
   (req as FastifyRequest & { cardLevel?: ShareLevel }).cardLevel = level;
   const cardId = String((req.params as { id?: string } | undefined)?.id ?? "");
-  if (req.ws) trackCardSocket(user.id, cardId, req.raw.socket);
+  if (req.ws) trackCallerCardSocket(user, cardId, req.raw.socket);
 }
 
 /**

@@ -10,6 +10,7 @@ import type { Share, ShareLevel, SharesResponse, User } from "@/api/types";
 import { USERS_KEY, boardApi } from "@/features/board/api";
 import { SELECT_CLASS } from "@/components/ui/select";
 import { t as translate, useT } from "@/i18n";
+import { GuestLinks } from "@/features/auth/components/GuestLinks.component";
 
 /**
  * SHARING one card — or one whole project — with somebody who works with you.
@@ -86,7 +87,7 @@ export function ShareDialog({ kind, targetId, title, open, onOpenChange }: Share
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md" data-testid="share-dialog">
+      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-md" data-testid="share-dialog">
         <DialogHeader>
           <DialogTitle>{kind === "card" ? t("share.cardTitle") : t("share.projectTitle")}</DialogTitle>
           <DialogDescription>
@@ -127,6 +128,8 @@ export function ShareDialog({ kind, targetId, title, open, onOpenChange }: Share
             })}
           </ul>
         )}
+
+        {kind === "card" ? <GuestLinks cardId={targetId} /> : null}
 
         <div className="flex justify-end">
           <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>

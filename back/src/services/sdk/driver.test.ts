@@ -69,6 +69,14 @@ describe("sdkDriverCommand — flag do /code-review embutido", () => {
 describe("buildSdkDriverCommandLine", () => {
   const base = { containerName: "vibehub-runner", cwd: "/work/o--r-worktrees/card-1", profileDir: "/root/.claude" };
 
+  it("leva as regras dos MCPs do dono desligados ao driver numa flag só", () => {
+    const line = buildSdkDriverCommandLine({ ...base, mcpDenyRules: ["mcp__erp-multiverso__*", "mcp__tech-multi__*"] });
+    expect(line).toContain("--disallowed-tools");
+    expect(line).toContain("mcp__erp-multiverso__*,mcp__tech-multi__*");
+    expect(buildSdkDriverCommandLine(base)).not.toContain("--disallowed-tools");
+    expect(() => buildSdkDriverCommandLine({ ...base, mcpDenyRules: ["mcp__x;y__*"] })).toThrow(/invalid MCP deny rule/);
+  });
+
   it("wraps a `docker exec -i` (no tty) so stdio stays clean pipes for NDJSON", () => {
     const line = buildSdkDriverCommandLine(base);
     expect(line).toContain("'docker' 'exec' '-i' 'vibehub-runner' 'bash' '-c'");

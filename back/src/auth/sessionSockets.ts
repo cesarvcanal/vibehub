@@ -82,3 +82,16 @@ export function endCardSockets(userId: string, cardId: string): void {
   const socketsOnCard = [...(cardSocketsByUser.get(userId) ?? [])].filter(([, socketCardId]) => socketCardId === cardId);
   for (const [socket] of socketsOnCard) socket.destroy();
 }
+
+const MAX_TIMER_MS = 2 ** 31 - 1;
+
+export function endSocketAt(socket: Duplex, endsAt: number): void {
+  if (socket.destroyed) return;
+  const remainingMs = endsAt - Date.now();
+  if (remainingMs <= 0) {
+    socket.destroy();
+    return;
+  }
+  const timer = setTimeout(() => endSocketAt(socket, endsAt), Math.min(remainingMs, MAX_TIMER_MS));
+  socket.once("close", () => clearTimeout(timer));
+}

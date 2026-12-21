@@ -6,6 +6,7 @@ import type { FastifyInstance } from "fastify";
 import { WebSocket } from "ws";
 import { requestUser, requireOwner, sessionUserId } from "../auth/session.js";
 import { recordCardActor, isCardActor } from "../services/board/actor.js";
+import { guestLinkService } from "../auth/guestLink.service.js";
 import { requireCardAccess, requireCardOwner, requireCardWork, requestCardLevel } from "../auth/access.js";
 import * as registry from "../services/board/registry.js";
 import * as workspace from "../services/board/workspace.js";
@@ -534,6 +535,11 @@ export async function sessionRoutes(app: FastifyInstance): Promise<void> {
       // Who is on this socket — stamped as the card's author when they TYPE (see onInput below),
       // never for attaching: watching a card is not an order.
       const typist = await requestUser(req);
+      if (shell && typist && guestLinkService.isGuestUser(typist)) {
+        socket.send("\r\n[vibehub] the runner shell is not available through a guest link\r\n");
+        socket.close();
+        return;
+      }
       // SNAPSHOT: `getCard` hands back the live cached record, which the provisioning below mutates
       // in place. The attach command has to be built from the card as it is NOW — a card that never
       // had a conversation must be born with a plain `claude`, never with `claude -c` (which prints
@@ -579,6 +585,7 @@ export async function sessionRoutes(app: FastifyInstance): Promise<void> {
         }
       }
 
+      const mcpDenyRules = await guestLinkService.ownerMcpDenyRules(card.id);
       socket.off("message", bufferFrame);
       // No await from here to the bridge: if the socket is still open now, its close listener is
       // in place before it can fire. The STATE is checked, not only the event: a close this route
@@ -587,7 +594,7 @@ export async function sessionRoutes(app: FastifyInstance): Promise<void> {
         logger.debug({ card: card.worktreeSlug }, "terminal socket closed during setup — not attaching");
         return;
       }
-      const { file, args } = workspace.cardTerminalCommand(project, snapshot, { shell });
+      const { file, args } = workspace.cardTerminalCommand(project, snapshot, { shell, mcpDenyRules });
       const term = spawnTerminalPty(file, args);
       logger.info({ card: card.worktreeSlug, shell }, "terminal attached");
       // A human typing here makes the card "human-active": a maestro must not send into it while a

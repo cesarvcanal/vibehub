@@ -69,6 +69,7 @@ let currentEffort = argOf("--effort");
 // Mirror of `parseGateMode` in protocol.ts: anything unrecognised falls back to the STRICTER mode.
 const GATE_MODE = argOf("--permission-gate") === "same-as-terminal" ? "same-as-terminal" : "ask-sensitive";
 const ALLOW_BUILTIN_CODE_REVIEW = process.argv.includes("--allow-builtin-code-review");
+const DISALLOWED_TOOLS = (argOf("--disallowed-tools") ?? "").split(",").filter(Boolean);
 /* ------------------------------------------------------------- output */
 
 function emit(event) {
@@ -509,6 +510,8 @@ function baseOptions() {
   };
   if (MODEL) opts.model = MODEL;
   if (currentEffort) opts.effort = currentEffort;
+  // external: Options.disallowedTools denies those tools even in bypassPermissions; `mcp__<server>__*` covers every tool of that server (code.claude.com/docs/en/agent-sdk/permissions)
+  if (DISALLOWED_TOOLS.length > 0) opts.disallowedTools = DISALLOWED_TOOLS;
   return opts;
 }
 
