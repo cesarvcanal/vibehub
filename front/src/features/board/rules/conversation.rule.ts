@@ -143,7 +143,7 @@ export const conversationRule = {
       return { tone: "awaiting_user", labelKey: "conversations.state.awaitingUser" };
     }
     const isTurnHandedBack = stateKind === "your_turn" || stateKind === "idle";
-    if (isTurnHandedBack && conversationRule.hasReviewRunning(card)) {
+    if (isTurnHandedBack && conversationRule.hasReviewRunning(card) && !conversationRule.requiresPersonAction(card)) {
       return { tone: "working", labelKey: "conversations.state.working" };
     }
     return { tone, labelKey: conversationRule.readStateLabelKey(stateKind, card.column) };

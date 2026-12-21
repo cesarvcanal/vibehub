@@ -210,6 +210,7 @@ describe("conversationRule.readMarker", () => {
     ["a revisão de PR esperando a decisão de uma pessoa", { review: createReview({ phase: "reviewing", pendingQuestions: 1 }) }],
     ["a revisão de PR em impasse", { review: createReview({ phase: "impasse" }) }],
     ["o PR pronto para merge", { review: createReview() }],
+    ["um PR em revisão e outro em impasse", { review: createReview({ phase: "reviewing" }), reviews: [createReview({ phase: "reviewing" }), createReview({ id: "r2", prNumber: 228, phase: "impasse" })] }],
     ["a revisão de PR rodando e uma pergunta aberta ao usuário", { pendingQuestionAt: 2_500, review: createReview({ phase: "reviewing" }) }],
     ["a revisão de PR rodando e o agente declarando que precisa do usuário", { declaredState: "needs_me", review: createReview({ phase: "reviewing" }) }],
     ["a revisão de PR rodando e o agente declarando que está bloqueado", { declaredState: "blocked", review: createReview({ phase: "fixing" }) }],
