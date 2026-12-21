@@ -34,6 +34,8 @@ const PURGE_UNIT_KEY = {
   days: "card.purgeDays",
 } as const;
 
+const MERGE_GATE_STATES_IN_MOTION = new Set<ReviewSummary["mergeGateState"]>(["running", "fixing", "conflict"]);
+
 export const conversationRule = {
   reduceStateToTone(stateKind: CardStateKind | null, column: CardColumn): ConversationTone {
     if (stateKind === "working") return "working";
@@ -121,8 +123,7 @@ export const conversationRule = {
   hasReviewRunning(card: BoardCard): boolean {
     return conversationRule.listFollowedReviews(card).some((review) => {
       const isAiRound = (review.phase === "reviewing" || review.phase === "fixing") && !awaitingDecision(review);
-      const isMergeGateMoving =
-        review.phase === "ready" && (review.mergeGateState === "running" || review.mergeGateState === "fixing" || review.mergeGateState === "conflict");
+      const isMergeGateMoving = review.phase === "ready" && MERGE_GATE_STATES_IN_MOTION.has(review.mergeGateState);
       return isAiRound || isMergeGateMoving;
     });
   },
