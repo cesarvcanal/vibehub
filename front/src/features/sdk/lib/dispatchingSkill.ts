@@ -7,7 +7,8 @@ export function findDispatchingSkill(rows: readonly SdkRow[], agentRowId: string
     if (opensTurn(row)) lastSkillByCaller.clear();
     if (row.kind !== "tool") continue;
     if (row.id === agentRowId) return lastSkillByCaller.get(row.parent);
-    if (row.name === "Skill") lastSkillByCaller.set(row.parent, readSkillName(row.input));
+    const isUnrefusedSkillCall = row.name === "Skill" && row.result?.isError !== true;
+    if (isUnrefusedSkillCall) lastSkillByCaller.set(row.parent, readSkillName(row.input));
   }
   return undefined;
 }

@@ -26,6 +26,8 @@ describe("findDispatchingSkill", () => {
       [userRow("u1"), agentRow("a1"), skillRow("s1", "mattpocock-skills:code-review")], undefined],
     ["skill chamada por outro subagente não é dona do despacho do agente principal",
       [userRow("u1"), agentRow("a0"), skillRow("s1", "mattpocock-skills:code-review", "a0"), agentRow("a1")], undefined],
+    ["skill recusada (um hook barrou a chamada) não é dona do despacho que veio no lugar dela",
+      [userRow("u1"), { ...skillRow("s1", "code-review"), result: { isError: true, error: "PreToolUse:Skill hook error: Blocked by vibehub" } }, agentRow("a1")], undefined],
     ["despacho sem skill no turno não tem dona",
       [userRow("u1"), readRow("r1"), agentRow("a1")], undefined],
     ["a skill pedida pelo campo command também é dona do despacho, como na linha do chat",
