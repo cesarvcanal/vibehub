@@ -7,6 +7,8 @@ export type DefinitionRequestState = (typeof DEFINITION_REQUEST_STATES)[number];
 export const MAX_OPEN_DEFINITION_REQUESTS_PER_CARD = 5;
 export const MAX_ANSWERED_DEFINITION_REQUESTS_PER_PROJECT = 200;
 export const ANSWER_DELIVERY_CLAIM_TTL_MS = 2 * 60_000;
+export const ANSWERED_NOTICE_QUESTION_MAX = 120;
+export const ANSWERED_NOTICE_TIMEOUT_MS = 5_000;
 export const DEFINITION_REQUESTS_CHANGED_FRAME = { type: "definition_requests_changed" } as const;
 
 export interface DefinitionRequest {

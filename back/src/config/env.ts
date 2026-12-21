@@ -132,6 +132,23 @@ export function previewProxyAuth(name: string, host: string): boolean {
   return true;
 }
 
+export interface AnsweredNoticeConfig {
+  zapiInstanceUrl: string;
+  zapiClientToken: string;
+  phone: string;
+}
+
+function answeredNotice(instanceUrlName: string, clientTokenName: string, phoneName: string): AnsweredNoticeConfig | null {
+  const instanceUrl = str(instanceUrlName, "");
+  const zapiClientToken = str(clientTokenName, "");
+  const phone = str(phoneName, "");
+  if (instanceUrl === "" || zapiClientToken === "" || phone === "") return null;
+  if (!URL.canParse(instanceUrl) || !/^https?:$/.test(new URL(instanceUrl).protocol)) {
+    throw new Error(`${instanceUrlName} must be the http(s) URL of the Z-API instance (its value is not printed: it carries the instance token)`);
+  }
+  return { zapiInstanceUrl: instanceUrl.replace(/\/+$/, ""), zapiClientToken, phone };
+}
+
 /** Where the runner containers live: this machine's Docker, or a remote host over SSH. */
 export type RunnerHostKind = "local" | "ssh";
 
@@ -178,6 +195,7 @@ export interface VibehubConfig {
    */
   trustProxy: string | number | false;
   mcpTokenTtlDays: number;
+  answeredNotice: AnsweredNoticeConfig | null;
   logLevel: string;
   /**
    * POC of the GPT-Live voice mode (services/voice/live.ts). OFF unless VIBEHUB_VOICE_LIVE=1, so an
@@ -212,6 +230,7 @@ export const config: VibehubConfig = {
   insecureCookies: str("VIBEHUB_INSECURE_COOKIES", "") === "1",
   trustProxy: trustProxy("VIBEHUB_TRUST_PROXY"),
   mcpTokenTtlDays: mcpTokenTtlDays("VIBEHUB_MCP_TOKEN_TTL_DAYS", 90),
+  answeredNotice: answeredNotice("VIBEHUB_ZAPI_INSTANCE_URL", "VIBEHUB_ZAPI_CLIENT_TOKEN", "VIBEHUB_DEFINITION_NOTICE_PHONE"),
   logLevel: str("VIBEHUB_LOG_LEVEL", "info"),
   voiceLive: {
     enabled: str("VIBEHUB_VOICE_LIVE", "") === "1",
