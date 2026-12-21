@@ -336,6 +336,7 @@ describe("PrReviewBlocks", () => {
     live = {
       review: fullReview({ phase: "ready", reviewedSha: "abc", mergeGate: { sha: "abc", state: "failed", at: 5, noVerifyScript: true } }),
       working: { author: false, reviewer: false },
+      steps: [],
     };
     renderApp(<PrReviewBlocks card={{ id: "c1", prs: [PR], review: reviewOf({ phase: "ready" }) }} onOpenPanel={() => {}} />);
     expect(await screen.findByText("Repo sem verify:changed")).toBeInTheDocument();
@@ -346,6 +347,7 @@ describe("PrReviewBlocks", () => {
     live = {
       review: fullReview({ phase: "ready", reviewedSha: "abc", mergeGate: { sha: "abc", state: "passed", at: 5 } }),
       working: { author: false, reviewer: false },
+      steps: [],
     };
     renderApp(<PrReviewBlocks card={{ id: "c1", prs: [PR], review: reviewOf({ phase: "ready", mergeGateState: "failed" }) }} onOpenPanel={() => {}} />);
     expect(await screen.findByText("pronto pra merge")).toBeInTheDocument();
