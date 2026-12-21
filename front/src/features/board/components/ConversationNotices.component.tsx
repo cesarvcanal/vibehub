@@ -3,16 +3,11 @@ import { cn, isNewTabClick } from "@/lib/utils";
 import { BADGE_TEXT } from "@/components/ui/badge";
 import type { BoardCard } from "@/features/board/api";
 import { cardHref, cardState } from "@/features/board/lib/board";
-import { donePurgeAt, purgeCountdown } from "@/features/board/lib/doneRetention";
+import { donePurgeAt } from "@/features/board/lib/doneRetention";
 import { reviewPill } from "@/features/board/lib/review";
 import { conversationRule } from "@/features/board/rules/conversation.rule";
 import { useT } from "@/i18n";
-
-const PURGE_UNIT_KEY = {
-  minutes: "card.purgeMinutes",
-  hours: "card.purgeHours",
-  days: "card.purgeDays",
-} as const;
+import { useNow } from "@/lib/useNow";
 
 export function ConversationNotices({
   card,
@@ -31,14 +26,8 @@ export function ConversationNotices({
   const pill = reviewPill(review ?? undefined, { authorWorking: review?.authorWorking === true, gate: review?.mergeGateState });
   const reviewHintKey = review?.side ? `review.side.hint.${review.side}` : "review.sidebar.hint";
   const reviewSidePrefix = review?.side ? `${t(`review.side.${review.side}`)} · ` : "";
-  const purgeAt = donePurgeAt(card, doneRetentionDays);
-  const timeUntilPurge = purgeAt === null ? null : purgeCountdown(purgeAt, Date.now());
-  const purgeLabel =
-    timeUntilPurge === null
-      ? undefined
-      : timeUntilPurge.unit === "now"
-        ? t("card.purgeSoon")
-        : t("card.purgeIn", { time: t(PURGE_UNIT_KEY[timeUntilPurge.unit], { n: timeUntilPurge.value }) });
+  const now = useNow(donePurgeAt(card, doneRetentionDays) !== null);
+  const purgeLabel = conversationRule.readPurgeDeadline(card, doneRetentionDays, now, t)?.label;
 
   if (!agentSummary && !pausePending && !card.analysisMerging && !review && !purgeLabel) return null;
 

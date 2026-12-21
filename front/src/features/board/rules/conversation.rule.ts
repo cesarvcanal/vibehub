@@ -1,6 +1,8 @@
 import type { CardColumn } from "@/api/types";
 import type { BoardCard } from "@/features/board/api";
 import { cardState, type CardStateKind } from "@/features/board/lib/board";
+import { donePurgeAt, purgeCountdown } from "@/features/board/lib/doneRetention";
+import type { Translate } from "@/i18n";
 
 export type ConversationTone = "awaiting_user" | "working" | "dormant" | "finished" | "idle";
 
@@ -12,7 +14,18 @@ export interface ConversationGroups {
   finished: BoardCard[];
 }
 
+export interface ConversationPurgeDeadline {
+  purgeAt: number;
+  label: string;
+}
+
 const COMBINING_MARKS = /[\u0300-\u036f]/g;
+
+const PURGE_UNIT_KEY = {
+  minutes: "card.purgeMinutes",
+  hours: "card.purgeHours",
+  days: "card.purgeDays",
+} as const;
 
 export const conversationRule = {
   reduceStateToTone(stateKind: CardStateKind | null, column: CardColumn): ConversationTone {
@@ -65,6 +78,22 @@ export const conversationRule = {
 
   isRestartPending(card: Pick<BoardCard, "column" | "openedAt" | "pausedAt" | "restartPendingAt">): boolean {
     return Boolean(card.restartPendingAt) && !card.pausedAt && !conversationRule.isPausePending(card);
+  },
+
+  readPurgeDeadline(
+    card: BoardCard,
+    doneRetentionDays: number | undefined,
+    now: number,
+    translate: Translate,
+  ): ConversationPurgeDeadline | null {
+    const purgeAt = donePurgeAt(card, doneRetentionDays);
+    if (purgeAt === null) return null;
+    const timeUntilPurge = purgeCountdown(purgeAt, now);
+    const label =
+      timeUntilPurge.unit === "now"
+        ? translate("card.purgeSoon")
+        : translate("card.purgeIn", { time: translate(PURGE_UNIT_KEY[timeUntilPurge.unit], { n: timeUntilPurge.value }) });
+    return { purgeAt, label };
   },
 
   normalizeSearchText(text: string): string {

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { ReviewSummary } from "@/api/types";
 import type { BoardCard } from "@/features/board/api";
 import { ConversationNotices } from "@/features/board/components/ConversationNotices.component";
@@ -54,6 +54,21 @@ describe("ConversationNotices — os avisos da conversa aberta, que saíram da l
     const now = Date.now();
     renderNotices(createCard({ column: "done", doneAt: now - 60 * MINUTE_MS, openedAt: 1 }), 1);
     expect(screen.getByTestId("conversation-notices")).toHaveTextContent(/Deleted in 2[23] h/);
+  });
+
+  it("o prazo de exclusão acompanha o relógio com a conversa aberta, sem esperar outra atualização", () => {
+    vi.useFakeTimers();
+    try {
+      const now = Date.now();
+      renderNotices(createCard({ column: "done", doneAt: now - (23 * 60 - 1) * MINUTE_MS, openedAt: 1 }), 1);
+      expect(screen.getByTestId("conversation-notices")).toHaveTextContent("Deleted in 1 h");
+      act(() => {
+        vi.advanceTimersByTime(2 * MINUTE_MS);
+      });
+      expect(screen.getByTestId("conversation-notices")).toHaveTextContent("Deleted in 59 min");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it.each<[string, BoardCard, number | undefined]>([

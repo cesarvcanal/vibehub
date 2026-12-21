@@ -162,13 +162,32 @@ describe("ConversationList — a lista de conversas do projeto", () => {
     expect(screen.getByRole("link", { name: "rodando os testes" })).toHaveAccessibleDescription(expect.stringContaining("storefront"));
   });
 
-  it("a conversa concluída não escreve na linha quando o servidor vai apagar o card", async () => {
+  it("a conversa concluída mostra na linha, no lugar do tempo, em quanto tempo o servidor apaga o card", async () => {
     const now = Date.now();
     const user = userEvent.setup();
-    const doneCard = createCard({ id: "done", title: "entregue ontem", column: "done", doneAt: now - 60 * MINUTE_MS, openedAt: 1, lastMessageAt: now - 60 * MINUTE_MS });
+    const doneCard = createCard({ id: "done", title: "entregue ontem", column: "done", doneAt: now - 30 * MINUTE_MS, openedAt: 1, lastMessageAt: now - 60 * MINUTE_MS });
     renderProjectSidebarWithMockedApi([doneCard], { doneRetentionDays: 1 });
     await openEveryFolder(user);
+    const meta = within(findRow("entregue ontem")).getByTestId("conversation-meta");
+    await waitFor(() => expect(meta.textContent).toBe("Deleted in 23 h"));
+    expect(meta.querySelector("time")).toHaveAttribute("datetime", new Date(now - 30 * MINUTE_MS + 24 * 60 * MINUTE_MS).toISOString());
+  });
+
+  it("na instalação que não apaga concluídas, a conversa concluída segue mostrando há quanto tempo foi a última fala", async () => {
+    const now = Date.now();
+    const user = userEvent.setup();
+    const doneCard = createCard({ id: "done", title: "entregue ontem", column: "done", doneAt: now - 30 * MINUTE_MS, openedAt: 1, lastMessageAt: now - 60 * MINUTE_MS });
+    renderProjectSidebarWithMockedApi([doneCard]);
+    await openEveryFolder(user);
     expect(within(findRow("entregue ontem")).getByTestId("conversation-meta").textContent).toBe("1 h");
+  });
+
+  it("a conversa em andamento não mostra prazo de exclusão, mesmo na instalação que apaga concluídas", async () => {
+    const now = Date.now();
+    renderProjectSidebarWithMockedApi([createCard({ id: "busy", title: "rodando os testes", column: "working", status: "working", lastMessageAt: now - 60 * MINUTE_MS })], { doneRetentionDays: 1 });
+    await screen.findByRole("link", { name: "rodando os testes" });
+    await waitFor(() => expect(vi.mocked(get)).toHaveBeenCalledWith("/features"));
+    expect(within(findRow("rodando os testes")).getByTestId("conversation-meta").textContent).toBe("1 h");
   });
 
   it("o interruptor de ocultar concluídas não existe mais", async () => {

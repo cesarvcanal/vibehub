@@ -45,6 +45,7 @@ export function ConversationRow({
   projectName,
   active,
   now,
+  doneRetentionDays,
   canManage,
   deleting,
   actions,
@@ -53,6 +54,7 @@ export function ConversationRow({
   projectName?: string;
   active: boolean;
   now: number;
+  doneRetentionDays?: number;
   canManage: boolean;
   deleting: boolean;
   actions: ConversationRowActions;
@@ -65,6 +67,7 @@ export function ConversationRow({
   const lastMessageAt = conversationRule.readLastMessageAt(card);
   const elapsedTime = dateUtils.readElapsedTime(lastMessageAt, now);
   const elapsedLabel = t(`conversations.elapsed.${elapsedTime.unit}`, elapsedTime.unit === "now" ? undefined : { n: elapsedTime.value });
+  const purgeDeadline = conversationRule.readPurgeDeadline(card, doneRetentionDays, now, t);
 
   const hasLiveSession = Boolean(card.openedAt) && !card.pausedAt && !card.hibernatedAt;
   const pausePending = conversationRule.isPausePending(card);
@@ -150,8 +153,8 @@ export function ConversationRow({
           {card.title}
         </a>
         <p data-testid="conversation-meta" className="truncate pt-px text-[11px] leading-snug text-muted-foreground">
-          <time dateTime={new Date(lastMessageAt).toISOString()} className="tabular-nums">
-            {elapsedLabel}
+          <time dateTime={new Date(purgeDeadline ? purgeDeadline.purgeAt : lastMessageAt).toISOString()} className="tabular-nums">
+            {purgeDeadline ? purgeDeadline.label : elapsedLabel}
           </time>
           {projectName ? ` · ${projectName}` : null}
         </p>

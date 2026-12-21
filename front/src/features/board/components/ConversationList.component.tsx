@@ -4,7 +4,7 @@ import { Loader2, Plus, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { ALL_CARDS_KEY, boardApi, cardsKey, type BoardCard, type BoardProject } from "@/features/board/api";
+import { ALL_CARDS_KEY, FEATURES_KEY, boardApi, cardsKey, type BoardCard, type BoardProject } from "@/features/board/api";
 import { CardAccountDialog } from "@/features/board/components/CardAccountDialog.component";
 import { ConversationFolder } from "@/features/board/components/ConversationFolder.component";
 import { ConversationRow, type ConversationRowActions } from "@/features/board/components/ConversationRow.component";
@@ -14,6 +14,7 @@ import { conversationRule, type ConversationFolderKind } from "@/features/board/
 import { useT } from "@/i18n";
 
 const LIST_REFRESH_MS = 2_000;
+const FEATURES_STALE_MS = 60_000;
 const FOLDER_ORDER: readonly ConversationFolderKind[] = ["dormant", "finished"];
 
 export function ConversationList({
@@ -42,6 +43,7 @@ export function ConversationList({
     queryFn: () => (selectedProjectId ? boardApi.listCards(selectedProjectId) : boardApi.listAllCards()),
     refetchInterval: LIST_REFRESH_MS,
   });
+  const featuresQuery = useQuery({ queryKey: FEATURES_KEY, queryFn: boardApi.features, staleTime: FEATURES_STALE_MS });
 
   const [search, setSearch] = React.useState("");
   const [openFolders, setOpenFolders] = React.useState<ReadonlySet<ConversationFolderKind>>(new Set());
@@ -138,6 +140,7 @@ export function ConversationList({
         projectName={selectedProjectId ? undefined : projectNameById.get(card.projectId)}
         active={card.id === activeCardId}
         now={cardsQuery.dataUpdatedAt}
+        doneRetentionDays={featuresQuery.data?.doneRetentionDays}
         canManage={canManage}
         deleting={conversationActions.deletingCardIds.has(card.id)}
         actions={rowActions}
