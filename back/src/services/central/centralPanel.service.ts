@@ -162,6 +162,7 @@ export const centralPanelService = {
     const cancelled = await centralPanelService.mutatePanel((doc) => {
       const pendency = centralPanelService.findOwnPendency(doc, central.id, pendencyId);
       if (pendency.state !== "open") throw new Error(`this pendency is no longer open (${pendency.state})`);
+      if (centralPanelService.isBeingAnswered(pendency, Date.now())) throw new Error("this pendency is being answered right now");
       pendency.state = "cancelled";
       pendency.cancelledAt = Date.now();
       pendency.answering = undefined;

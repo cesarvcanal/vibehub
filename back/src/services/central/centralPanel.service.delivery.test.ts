@@ -108,3 +108,20 @@ describe("resposta entregue exatamente uma vez", () => {
     expect(retry).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("cancelamento durante a entrega", () => {
+  it("o coordenador que cancela com a resposta a caminho é recusado, e a pendência termina respondida", async () => {
+    const { world, central, panel } = await createPanelWorld();
+    const pendencyId = await createPendency(world);
+    const slow = slowDelivery();
+    const answering = panel.answerPendency(central, pendencyId, OPTIONS[0], slow.deliver);
+    await slow.started;
+
+    const cancelled = await world.callTool("vibehub_central_pendency_cancel", { card: world.centralId, pendency: pendencyId });
+
+    expect(cancelled).toEqual({ error: "this pendency is being answered right now" });
+    slow.finish();
+    expect(await answering).toMatchObject({ state: "answered", answer: OPTIONS[0] });
+    expect((await panel.readPanel(world.centralId)).pendencies[0]).toMatchObject({ state: "answered", answer: OPTIONS[0] });
+  });
+});
