@@ -24,10 +24,14 @@ function readPanel(world: CentralWorld, cookie: string | undefined, cardId: stri
   return world.app.inject({ method: "GET", url: `/api/cards/${cardId}/central/panel`, headers: cookie ? { cookie } : {} });
 }
 
-function answerPendency(world: CentralWorld, cookie: string | undefined, pendencyId: string, answer: unknown, cardId: string = world.centralId) {
+function sendAnswer(world: CentralWorld, cookie: string | undefined, pendencyId: string, payload: Record<string, unknown>, cardId: string = world.centralId) {
   return world.app.inject({
-    method: "POST", url: `/api/cards/${cardId}/central/pendencies/${pendencyId}/answer`, headers: cookie ? { cookie } : {}, payload: { answer },
+    method: "POST", url: `/api/cards/${cardId}/central/pendencies/${pendencyId}/answer`, headers: cookie ? { cookie } : {}, payload,
   });
+}
+
+function answerPendency(world: CentralWorld, cookie: string | undefined, pendencyId: string, answer: unknown, cardId: string = world.centralId) {
+  return sendAnswer(world, cookie, pendencyId, { answer }, cardId);
 }
 
 async function pendencyOf(world: CentralWorld, pendencyId: string) {
@@ -263,6 +267,81 @@ describe("POST /api/cards/:id/central/pendencies/:pendencyId/answer", () => {
     const panel = (await readPanel(world, world.alex.cookie)).json() as PanelBody;
 
     expect(panel.pendencies.map((pendency) => pendency.id)).toEqual([openId]);
+  });
+});
+
+describe("a resposta de uma pendência com opções pode levar uma instrução", () => {
+  const INSTRUCTION = "Only after the stock count closes";
+
+  it("a opção e a instrução ficam gravadas em campos próprios", async () => {
+    const world = await createCentralWorld();
+    const pendencyId = await createPendency(world);
+    await world.startCentralChat();
+
+    const answered = await sendAnswer(world, world.alex.cookie, pendencyId, { answer: OPTIONS[1], instruction: `  ${INSTRUCTION}  ` });
+
+    expect(answered.statusCode).toBe(200);
+    expect(answered.json().pendency).toMatchObject({ state: "answered", answer: OPTIONS[1], instruction: INSTRUCTION });
+    expect(await pendencyOf(world, pendencyId)).toMatchObject({ state: "answered", answer: OPTIONS[1], instruction: INSTRUCTION });
+  });
+
+  it("só o texto da pessoa, sem opção escolhida, responde a pendência: a instrução fica gravada e a opção fica ausente", async () => {
+    const world = await createCentralWorld();
+    const pendencyId = await createPendency(world);
+    const driver = await world.startCentralChat();
+
+    const answered = await sendAnswer(world, world.alex.cookie, pendencyId, { instruction: INSTRUCTION });
+
+    expect(answered.statusCode).toBe(200);
+    expect(answered.json().pendency).toMatchObject({ state: "answered", instruction: INSTRUCTION });
+    expect(answered.json().pendency).not.toHaveProperty("answer");
+    expect(await pendencyOf(world, pendencyId)).not.toHaveProperty("answer");
+    expect(turnsCarrying(driver, INSTRUCTION)).toBe(1);
+  });
+
+  it.each([["vazia", "   "], ["ausente", undefined]])("instrução %s junto da opção grava só a opção, como antes", async (_case, instruction) => {
+    const world = await createCentralWorld();
+    const pendencyId = await createPendency(world);
+    await world.startCentralChat();
+
+    const answered = await sendAnswer(world, world.alex.cookie, pendencyId, { answer: OPTIONS[0], instruction });
+
+    expect(answered.json().pendency).toMatchObject({ state: "answered", answer: OPTIONS[0] });
+    expect(answered.json().pendency).not.toHaveProperty("instruction");
+  });
+
+  it.each([
+    ["sem opção e sem instrução", { options: OPTIONS }, {}],
+    ["com a instrução só de espaços e sem opção", { options: OPTIONS }, { instruction: "  " }],
+    ["com a instrução maior que o limite da resposta aberta", { options: OPTIONS }, { answer: OPTIONS[0], instruction: "x".repeat(2001) }],
+    ["com a instrução que não é texto", { options: OPTIONS }, { answer: OPTIONS[0], instruction: { text: "x" } }],
+    ["com a opção fora das oferecidas, mesmo com instrução", { options: OPTIONS }, { answer: "Uptown", instruction: INSTRUCTION }],
+    ["com instrução numa pergunta aberta, que já é texto livre", {}, { answer: "Monday", instruction: INSTRUCTION }],
+  ])("resposta %s é recusada com 400 e a pendência continua aberta", async (_case, fields, payload) => {
+    const world = await createCentralWorld();
+    const pendencyId = await createPendency(world, fields);
+    const driver = await world.startCentralChat();
+
+    const refused = await sendAnswer(world, world.alex.cookie, pendencyId, payload);
+
+    expect(refused.statusCode).toBe(400);
+    expect((await pendencyOf(world, pendencyId)).state).toBe("open");
+    expect(turnsCarrying(driver, QUESTION)).toBe(0);
+  });
+
+  it("repetir a mesma opção com a mesma instrução entrega uma mensagem só; com outra instrução é recusado com 409", async () => {
+    const world = await createCentralWorld();
+    const pendencyId = await createPendency(world);
+    const driver = await world.startCentralChat();
+    await sendAnswer(world, world.alex.cookie, pendencyId, { answer: OPTIONS[0], instruction: INSTRUCTION });
+
+    const repeated = await sendAnswer(world, world.alex.cookie, pendencyId, { answer: OPTIONS[0], instruction: INSTRUCTION });
+    const changed = await sendAnswer(world, world.alex.cookie, pendencyId, { answer: OPTIONS[0], instruction: "Right now" });
+
+    expect(repeated.statusCode).toBe(200);
+    expect(changed.statusCode).toBe(409);
+    expect(turnsCarrying(driver, QUESTION)).toBe(1);
+    expect(turnsCarrying(driver, "Right now")).toBe(0);
   });
 });
 

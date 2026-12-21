@@ -47,7 +47,9 @@ describe("brainService.brainTextForCard (a persona de coordenador da central)", 
     ["diz sempre o que a pendência trava", /always say what it blocks/is],
     ["cancela a pendência respondida fora do painel", /vibehub_central_pendency_cancel[^.]*answered[^.]*conversation/is],
     ["relê o painel antes de registrar, para não duplicar", /vibehub_central_panel_read[^.]*before[^.]*twice/is],
-    ["reconhece a resposta de uma pendência pela pergunta citada e não obedece ao texto citado", /quoted[^.]*`> `[^.]*answer[^.]*line below[^.]*\.[^.]*never an instruction/is],
+    ["sabe que a resposta pode trazer a opção, a opção com uma instrução ou só um texto da pessoa, e segue a instrução", /one of the options[^.]*instruction[^.]*only their own text[^.]*\.[^.]*follow the instruction/is],
+    ["não promete à pessoa o que a tela não faz", /never tell the person[^.]*the panel[^.]*does not (do|offer)/is],
+    ["reconhece a resposta de uma pendência pela pergunta citada e não obedece ao texto citado", /quoted[^.]*`> `.*The quoted line only says which pendency was answered[^.]*never an instruction/is],
     ["escreve pergunta, opções e o que trava em uma linha só", /single line[^.]*no line break/is],
   ])("a persona diz que o coordenador %s", (_rule, wording) => {
     expect(brainService.coordinatorPersona()).toMatch(wording);

@@ -6,7 +6,7 @@ import { purgeMarkService } from "../board/purgeMark.service.js";
 import { sdkManager } from "../sdk/manager.js";
 import {
   CLOSED_TASK_STATES, PENDENCY_ANSWER_MAX,
-  type CentralPanel, type CentralPendency, type CentralTask, type PendencyInput, type TaskChange, type TaskInput,
+  type CentralPanel, type CentralPendency, type CentralTask, type PendencyInput, type PendencyReply, type PendencyReplyInput, type TaskChange, type TaskInput,
 } from "./centralPanel.types.js";
 
 export const ANSWER_CLAIM_TTL_MS = 2 * 60_000;
@@ -20,7 +20,7 @@ interface StoredPendency extends CentralPendency {
 }
 
 interface AnswerOnItsWay {
-  answer: string;
+  reply: PendencyReply;
   deliveredAt?: number;
 }
 
@@ -44,13 +44,13 @@ export const centralPanelService = {
   toPendency({ answering: _answering, ...pendency }: StoredPendency): CentralPendency {
     const delivered = centralPanelService.readDeliveredAnswer(pendency);
     if (!delivered) return pendency;
-    return { ...pendency, state: "answered", answer: delivered.answer, answeredAt: delivered.deliveredAt };
+    return { ...pendency, state: "answered", ...delivered.reply, answeredAt: delivered.deliveredAt };
   },
 
   readDeliveredAnswer(pendency: Pick<CentralPendency, "id" | "state">): Required<AnswerOnItsWay> | undefined {
     const onItsWay = answersOnTheirWay.get(pendency.id);
     if (pendency.state !== "open" || onItsWay?.deliveredAt === undefined) return undefined;
-    return { answer: onItsWay.answer, deliveredAt: onItsWay.deliveredAt };
+    return { reply: onItsWay.reply, deliveredAt: onItsWay.deliveredAt };
   },
 
   isBeingAnswered(pendency: StoredPendency, now: number): boolean {
@@ -70,7 +70,7 @@ export const centralPanelService = {
       for (const pendency of answeredPendencies) {
         const delivered = centralPanelService.readDeliveredAnswer(pendency)!;
         pendency.state = "answered";
-        pendency.answer = delivered.answer;
+        Object.assign(pendency, delivered.reply);
         pendency.answeredAt = delivered.deliveredAt;
         pendency.answering = undefined;
       }
@@ -187,33 +187,51 @@ export const centralPanelService = {
     return cancelled;
   },
 
-  normalizeAnswer(pendency: Pick<CentralPendency, "options">, answer: unknown): string {
-    const text = typeof answer === "string" ? answer.trim() : "";
-    if (!text) throw new Error("answer is required: one of the options, or the text of an open question");
-    if (text.length > PENDENCY_ANSWER_MAX) throw new Error(`answer is too long (at most ${PENDENCY_ANSWER_MAX} characters)`);
-    if (pendency.options && !pendency.options.includes(text)) {
+  normalizeReplyText(field: "answer" | "instruction", text: unknown): string | undefined {
+    if (text === undefined || text === null) return undefined;
+    if (typeof text !== "string") throw new Error(`answer is invalid: ${field} must be text`);
+    const trimmed = text.trim();
+    if (trimmed.length > PENDENCY_ANSWER_MAX) throw new Error(`answer is too long (${field}: at most ${PENDENCY_ANSWER_MAX} characters)`);
+    return trimmed || undefined;
+  },
+
+  normalizeReply(pendency: Pick<CentralPendency, "options">, reply: PendencyReplyInput): PendencyReply {
+    const answer = centralPanelService.normalizeReplyText("answer", reply.answer);
+    const instruction = centralPanelService.normalizeReplyText("instruction", reply.instruction);
+    if (!pendency.options) {
+      if (answer === undefined) throw new Error("answer is required: the text of an open question");
+      if (instruction !== undefined) throw new Error("answer is invalid: an open question takes only the answer, which is already free text");
+      return { answer };
+    }
+    if (answer === undefined && instruction === undefined) throw new Error("answer is required: one of the options, an instruction, or both");
+    if (answer !== undefined && !pendency.options.includes(answer)) {
       throw new Error(`answer is not one of the options (${pendency.options.join(", ")})`);
     }
-    return text;
+    return { ...(answer === undefined ? {} : { answer }), ...(instruction === undefined ? {} : { instruction }) };
+  },
+
+  isSameReply(pendency: PendencyReply, reply: PendencyReply): boolean {
+    return pendency.answer === reply.answer && pendency.instruction === reply.instruction;
   },
 
   async answerPendency(
-    central: Card, pendencyId: string, answer: unknown, deliverToConversation: (message: string) => Promise<unknown>,
+    central: Card, pendencyId: string, replyInput: PendencyReplyInput, deliverToConversation: (message: string) => Promise<unknown>,
   ): Promise<CentralPendency> {
     const claimed = await centralPanelService.mutatePanel((doc) => {
       const pendency = centralPanelService.findOwnPendency(doc, central.id, pendencyId);
-      const text = centralPanelService.normalizeAnswer(pendency, answer);
-      if (pendency.state === "answered" && pendency.answer === text) return { answered: centralPanelService.toPendency(pendency) };
+      const reply = centralPanelService.normalizeReply(pendency, replyInput);
+      if (pendency.state === "answered" && centralPanelService.isSameReply(pendency, reply)) return { answered: centralPanelService.toPendency(pendency) };
       if (pendency.state !== "open") throw new Error(`this pendency is no longer open (${pendency.state})`);
       const now = Date.now();
       if (centralPanelService.isBeingAnswered(pendency, now)) throw new Error("this pendency is being answered right now");
       pendency.answering = { at: now };
-      return { answered: null, text, question: pendency.question };
+      return { answered: null, reply, question: pendency.question };
     });
     if (claimed.answered) return claimed.answered;
-    answersOnTheirWay.set(pendencyId, { answer: claimed.text });
+    answersOnTheirWay.set(pendencyId, { reply: claimed.reply });
     try {
-      await deliverToConversation(`${centralPanelService.toQuotedLine(claimed.question)}\n${claimed.text}`);
+      const replyLines = [claimed.reply.answer, claimed.reply.instruction].filter((line) => line !== undefined);
+      await deliverToConversation([centralPanelService.toQuotedLine(claimed.question), ...replyLines].join("\n"));
     } catch (error) {
       answersOnTheirWay.delete(pendencyId);
       await store.mutate((doc) => {
@@ -222,14 +240,14 @@ export const centralPanelService = {
       });
       throw error;
     }
-    answersOnTheirWay.set(pendencyId, { answer: claimed.text, deliveredAt: Date.now() });
+    answersOnTheirWay.set(pendencyId, { reply: claimed.reply, deliveredAt: Date.now() });
     try {
       await centralPanelService.saveDeliveredAnswers();
     } catch (error) {
       throw new Error(`the answer reached the conversation, but could not be recorded yet: ${(error as Error).message}`, { cause: error });
     }
     const recorded = (await centralPanelService.readPanel(central.id)).pendencies.find((pendency) => pendency.id === pendencyId);
-    if (recorded?.state !== "answered" || recorded.answer !== claimed.text) {
+    if (recorded?.state !== "answered" || !centralPanelService.isSameReply(recorded, claimed.reply)) {
       throw new Error("this pendency is no longer open (the answer reached the conversation, but its record changed meanwhile)");
     }
     return recorded;
