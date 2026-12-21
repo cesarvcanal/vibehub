@@ -153,3 +153,33 @@ describe("a mensagem entregue à conversa", () => {
     void world;
   });
 });
+
+describe("teto de registros abertos", () => {
+  it("recusa a pendência que passaria do teto de abertas e volta a aceitar quando uma sai", async () => {
+    const { world, central, panel } = await createPanelWorld();
+    const { MAX_OPEN_PENDENCIES_PER_CENTRAL } = await import("./centralPanel.service.js");
+    const created = [];
+    for (const position of Array.from({ length: MAX_OPEN_PENDENCIES_PER_CENTRAL }, (_unused, index) => index)) {
+      created.push(await panel.createPendency(central, { question: `Question ${position}?`, blocks: "x" }));
+    }
+
+    const refused = await world.callTool("vibehub_central_pendency_create", { card: world.centralId, question: "One more?", blocks: "x" });
+
+    expect(refused.error).toMatch(new RegExp(`already has ${MAX_OPEN_PENDENCIES_PER_CENTRAL} open pendencies`));
+    await panel.cancelPendency(central, created[0]!.id);
+    await expect(panel.createPendency(central, { question: "One more?", blocks: "x" })).resolves.toMatchObject({ state: "open" });
+  });
+
+  it("recusa a tarefa que passaria do teto de abertas; as encerradas não contam", async () => {
+    const { world, central, panel } = await createPanelWorld();
+    const { MAX_OPEN_TASKS_PER_CENTRAL } = await import("./centralPanel.service.js");
+    for (const position of Array.from({ length: MAX_OPEN_TASKS_PER_CENTRAL }, (_unused, index) => index)) {
+      await panel.createTask(central, { title: `Task ${position}` });
+    }
+    await panel.createTask(central, { title: "Already done", state: "delivered" });
+
+    const refused = await world.callTool("vibehub_central_task_create", { card: world.centralId, title: "One more" });
+
+    expect(refused.error).toMatch(new RegExp(`already has ${MAX_OPEN_TASKS_PER_CENTRAL} open tasks`));
+  });
+});

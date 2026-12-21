@@ -11,6 +11,8 @@ import {
 
 export const ANSWER_CLAIM_TTL_MS = 2 * 60_000;
 export const MAX_CLOSED_RECORDS_PER_CENTRAL = 200;
+export const MAX_OPEN_PENDENCIES_PER_CENTRAL = 20;
+export const MAX_OPEN_TASKS_PER_CENTRAL = 100;
 export const PANEL_CHANGED_FRAME = { type: "central_panel_changed" } as const;
 
 interface StoredPendency extends CentralPendency {
@@ -150,6 +152,12 @@ export const centralPanelService = {
   async createPendency(central: Card, input: PendencyInput): Promise<CentralPendency> {
     const created = await centralPanelService.mutatePanel((doc) => {
       centralPanelService.assertLiveCentral(central);
+      const openPendencies = doc.pendencies.filter((pendency) => pendency.centralId === central.id && pendency.state === "open");
+      if (openPendencies.length >= MAX_OPEN_PENDENCIES_PER_CENTRAL) {
+        throw new Error(
+          `this central already has ${MAX_OPEN_PENDENCIES_PER_CENTRAL} open pendencies: cancel the ones that no longer matter before registering another`,
+        );
+      }
       const pendency: StoredPendency = {
         id: randomUUID(), centralId: central.id, question: input.question,
         ...(input.options ? { options: input.options } : {}),
@@ -236,6 +244,12 @@ export const centralPanelService = {
         ...(input.cardId !== undefined ? { cardId: input.cardId } : {}),
         createdAt: now, updatedAt: now,
       };
+      const openTasks = doc.tasks.filter((existing) => existing.centralId === central.id && !centralPanelService.isClosedTask(existing));
+      if (!centralPanelService.isClosedTask(task) && openTasks.length >= MAX_OPEN_TASKS_PER_CENTRAL) {
+        throw new Error(
+          `this central already has ${MAX_OPEN_TASKS_PER_CENTRAL} open tasks: mark as delivered or cancelled the ones that are over before registering another`,
+        );
+      }
       doc.tasks.push(task);
       centralPanelService.dropOldestClosedRecords(doc, central.id);
       return { ...task };
