@@ -2149,7 +2149,7 @@ describe("CardTerminalView — compartilhar o card pelo cabeçalho", () => {
     expect(screen.queryByRole("button", { name: "Share" })).toBeNull();
   });
 
-  it("o convidado não vê Compartilhar, nem o Voltar, nem o menu de previews", async () => {
+  it("o convidado não vê Compartilhar, nem o Voltar, nem o menu de previews, nem o Shell do runner", async () => {
     const client = testQueryClient();
     client.setQueryData(cardsKey(project.id), [card({ openedAt: 10 })]);
     writeCardMode("c1", "terminal");
@@ -2158,5 +2158,6 @@ describe("CardTerminalView — compartilhar o card pelo cabeçalho", () => {
     expect(screen.queryByRole("button", { name: "Share" })).toBeNull();
     expect(screen.queryByTestId("card-back")).toBeNull();
     expect(screen.queryByRole("button", { name: /preview/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Shell" })).toBeNull();
   });
 });

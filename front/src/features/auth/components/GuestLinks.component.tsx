@@ -6,16 +6,16 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { SELECT_CLASS } from "@/components/ui/select";
 import { useGuestLinks } from "@/features/auth/hooks/useGuestLinks.hook";
+import { GUEST_LINK_DURATIONS, GUEST_LINK_LABEL_MAX_LENGTH } from "@/features/auth/constants/guestLink.constant";
+import type { GuestLinkMcpChoice } from "@/features/auth/types/guestLink.types";
 import { useT } from "@/i18n";
 
-const DURATIONS: readonly GuestLinkDuration[] = ["1d", "7d", "30d", "never"];
-type McpChoice = "without" | "with";
 
 export function GuestLinks({ cardId }: { cardId: string }) {
   const t = useT();
   const { links, urlsByLinkId, create, revoke, copyLink } = useGuestLinks(cardId);
   const [label, setLabel] = React.useState("");
-  const [mcpChoice, setMcpChoice] = React.useState<McpChoice>("without");
+  const [mcpChoice, setMcpChoice] = React.useState<GuestLinkMcpChoice>("without");
   const [duration, setDuration] = React.useState<GuestLinkDuration>("7d");
   const activeLinks = links.data ?? [];
   const hasLinkWithoutUrl = activeLinks.some((link) => !urlsByLinkId[link.id]);
@@ -44,7 +44,7 @@ export function GuestLinks({ cardId }: { cardId: string }) {
           <Input
             id="guest-link-label"
             value={label}
-            maxLength={60}
+            maxLength={GUEST_LINK_LABEL_MAX_LENGTH}
             placeholder={t("share.link.namePlaceholder")}
             onChange={(event) => setLabel(event.target.value)}
           />
@@ -56,7 +56,7 @@ export function GuestLinks({ cardId }: { cardId: string }) {
               id="guest-link-permission"
               className={SELECT_CLASS}
               value={mcpChoice}
-              onChange={(event) => setMcpChoice(event.target.value as McpChoice)}
+              onChange={(event) => setMcpChoice(event.target.value as GuestLinkMcpChoice)}
             >
               <option value="without">{t("share.link.withoutMcps")}</option>
               <option value="with">{t("share.link.withMcps")}</option>
@@ -70,7 +70,7 @@ export function GuestLinks({ cardId }: { cardId: string }) {
               value={duration}
               onChange={(event) => setDuration(event.target.value as GuestLinkDuration)}
             >
-              {DURATIONS.map((option) => (
+              {GUEST_LINK_DURATIONS.map((option) => (
                 <option key={option} value={option}>{t(`share.link.duration.${option}`)}</option>
               ))}
             </select>

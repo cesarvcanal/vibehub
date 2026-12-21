@@ -44,6 +44,7 @@ import { ConversationNotices } from "@/features/board/components/ConversationNot
 import { VncPanel } from "@/features/board/components/VncPanel";
 import { PreviewChip, PreviewMenu } from "@/features/board/components/PreviewMenu";
 import { ShareDialog } from "@/features/board/components/ShareDialog";
+import { shareRule } from "@/features/auth/rules/share.rule";
 import { TerminalComposer } from "@/features/board/components/TerminalComposer";
 import { CardOutbox } from "@/features/board/components/CardOutbox";
 import { SdkQueueTray } from "@/features/board/components/SdkQueueTray";
@@ -883,7 +884,7 @@ export function CardTerminalView({
    * is beside you, but an arrow where every other app puts one costs nothing and the Escape
    * shortcut is unchanged.
    */
-  const canShare = !guest && card !== null && !card.central && (isOwner || (user !== null && card.ownerUserId === user.id));
+  const canShare = !guest && card !== null && shareRule.canShareCard(card, user, isOwner);
   const identity = (
     <>
       {guest ? null : <Tooltip>
@@ -1046,13 +1047,15 @@ export function CardTerminalView({
             onClick={toggleBrowserPane}
             hint={browserTitle}
           />
-          <PaneToggle
-            label={t("cardView.shell")}
-            open={shellOpen}
-            disabled={!showTerminal}
-            icon={<TerminalSquare className="h-3.5 w-3.5" />}
-            onClick={() => setShellOpen((v) => !v)}
-          />
+          {guest ? null : (
+            <PaneToggle
+              label={t("cardView.shell")}
+              open={shellOpen}
+              disabled={!showTerminal}
+              icon={<TerminalSquare className="h-3.5 w-3.5" />}
+              onClick={() => setShellOpen((v) => !v)}
+            />
+          )}
           {card ? (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
@@ -1197,13 +1200,15 @@ export function CardTerminalView({
               {t("cardView.browser")}
               {browserLive ? <ActivityDot busy={browserBusy} /> : null}
             </DropdownMenuCheckboxItem>
-            <DropdownMenuCheckboxItem
-              checked={shellOpen}
-              disabled={!showTerminal}
-              onSelect={() => setShellOpen((v) => !v)}
-            >
-              {t("cardView.shell")}
-            </DropdownMenuCheckboxItem>
+            {guest ? null : (
+              <DropdownMenuCheckboxItem
+                checked={shellOpen}
+                disabled={!showTerminal}
+                onSelect={() => setShellOpen((v) => !v)}
+              >
+                {t("cardView.shell")}
+              </DropdownMenuCheckboxItem>
+            )}
             {card ? (
               <>
                 <DropdownMenuSeparator />
