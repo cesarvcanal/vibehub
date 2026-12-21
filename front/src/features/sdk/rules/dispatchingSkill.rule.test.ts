@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { SdkRow } from "@/features/board/lib/sdkChat";
-import { findDispatchingSkill } from "./dispatchingSkill";
+import { dispatchingSkillRule } from "./dispatchingSkill.rule";
 
 const userRow = (id: string): SdkRow => ({ kind: "user", id, text: "revisa", state: "sent" });
 const skillRow = (id: string, skill: string, parent?: string): SdkRow => ({
@@ -33,15 +33,15 @@ describe("findDispatchingSkill", () => {
     ["a skill pedida pelo campo command também é dona do despacho, como na linha do chat",
       [userRow("u1"), { kind: "tool", id: "s1", name: "Skill", summary: "x", input: { command: "x" } }, agentRow("a1")], "x"],
   ])("%s", (_name, rows, expected) => {
-    expect(findDispatchingSkill(rows, "a1")).toBe(expected);
+    expect(dispatchingSkillRule.findDispatchingSkill(rows, "a1")).toBe(expected);
   });
 
   it("subagente despachado por outro subagente acha a skill que esse outro chamou", () => {
     const rows = [userRow("u1"), agentRow("a0"), skillRow("s1", "mattpocock-skills:code-review", "a0"), agentRow("a1", "a0")];
-    expect(findDispatchingSkill(rows, "a1")).toBe("mattpocock-skills:code-review");
+    expect(dispatchingSkillRule.findDispatchingSkill(rows, "a1")).toBe("mattpocock-skills:code-review");
   });
 
   it("despacho que não está nas linhas não tem dona", () => {
-    expect(findDispatchingSkill([userRow("u1"), skillRow("s1", "mattpocock-skills:code-review")], "a1")).toBeUndefined();
+    expect(dispatchingSkillRule.findDispatchingSkill([userRow("u1"), skillRow("s1", "mattpocock-skills:code-review")], "a1")).toBeUndefined();
   });
 });
