@@ -1,0 +1,36 @@
+import type { DefinitionRequest } from "@/api/types";
+
+export interface CardDefinitionRequestGroups<Request extends DefinitionRequest> {
+  drafts: Request[];
+  awaitingAnswer: Request[];
+  awaitingDelivery: Request[];
+}
+
+export type DefinitionAnswerDelivery = "delivered" | "cardGone" | "waiting";
+
+export const definitionRequestRule = {
+  listAwaitingAnswer<Request extends DefinitionRequest>(requests: readonly Request[]): Request[] {
+    const awaitingAnswer = requests.filter((request) => request.state === "sent");
+    return awaitingAnswer.sort(
+      (left, right) => Number(right.blocksWorkNow) - Number(left.blocksWorkNow) || (left.sentAt ?? left.createdAt) - (right.sentAt ?? right.createdAt),
+    );
+  },
+
+  listAnswered<Request extends DefinitionRequest>(requests: readonly Request[]): Request[] {
+    const answered = requests.filter((request) => request.state === "answered");
+    return answered.sort((left, right) => (right.answeredAt ?? right.createdAt) - (left.answeredAt ?? left.createdAt));
+  },
+
+  groupRequestsOfCard<Request extends DefinitionRequest>(requests: readonly Request[]): CardDefinitionRequestGroups<Request> {
+    return {
+      drafts: requests.filter((request) => request.state === "draft"),
+      awaitingAnswer: requests.filter((request) => request.state === "sent"),
+      awaitingDelivery: requests.filter((request) => request.state === "answered"),
+    };
+  },
+
+  readDelivery(request: Pick<DefinitionRequest, "deliveredAt" | "cardGoneAt">): DefinitionAnswerDelivery {
+    if (request.deliveredAt !== undefined) return "delivered";
+    return request.cardGoneAt !== undefined ? "cardGone" : "waiting";
+  },
+};

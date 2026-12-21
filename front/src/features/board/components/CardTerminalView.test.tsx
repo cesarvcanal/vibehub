@@ -183,6 +183,7 @@ function serve() {
     if (/^\/cards\/[^/]+\/browser$/.test(url)) {
       return Promise.resolve({ live: false, busy: false, control: "agent", controlBy: null });
     }
+    if (/^\/cards\/[^/]+\/definition-requests$/.test(url)) return Promise.resolve({ requests: [] });
     return Promise.reject(new Error(`unexpected GET ${url}`));
   });
 }
@@ -380,6 +381,28 @@ describe("CardTerminalView — which chat the Chat tab mounts (the INSTALL flag,
     renderWithCache([card({ openedAt: 10 })], testQueryClient(), "chat");
     expect(await screen.findByTestId("sdk-chat")).toBeInTheDocument();
     expect(screen.queryByTestId("claude-stopped-banner")).toBeNull();
+  });
+
+  it("o rascunho do pedido de definição do card aparece junto ao campo de mensagem, com enviar e descartar", async () => {
+    serveFeaturesOn();
+    const base = mockGet.getMockImplementation();
+    mockGet.mockImplementation((url: string, ...rest: unknown[]) => {
+      if (url === "/cards/c1/definition-requests") {
+        return Promise.resolve({
+          requests: [{
+            id: "r1", projectId: project.id, cardId: "c1", kind: "definition", question: "Round the total up or down?",
+            options: ["Round down (recommended)", "Round up"], blocks: "The checkout total", blocksWorkNow: false, state: "draft", createdAt: 1,
+          }],
+        });
+      }
+      return (base as (u: string, ...r: unknown[]) => Promise<unknown>)(url, ...rest);
+    });
+    renderWithCache([card({ openedAt: 10 })], testQueryClient(), "chat");
+
+    const draft = await within(await screen.findByTestId("sdk-chat")).findByRole("group", { name: "Round the total up or down?" });
+    expect(within(draft).getByRole("button", { name: "Send to who decides" })).toBeInTheDocument();
+    expect(within(draft).getByRole("button", { name: "Discard" })).toBeInTheDocument();
+    expect(draft.compareDocumentPosition(screen.getByTestId("sdk-composer-stub")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   // Production, 2026-11-10: a message pasted during the "Preparando…" of a freshly created card went to

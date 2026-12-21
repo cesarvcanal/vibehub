@@ -109,6 +109,7 @@ export interface SdkEvent {
     | "peer_question_draft"
     | "server_clock"
     | "central_panel_changed"
+    | "definition_requests_changed"
     | "voice_turn"
     | "error"
     | "parse_error";

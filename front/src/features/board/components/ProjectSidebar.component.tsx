@@ -1,5 +1,5 @@
 import * as React from "react";
-import { Check, ChevronDown, ChevronUp, FolderGit2, GitPullRequest, MoreHorizontal, Plus, Share2, Trash2 } from "lucide-react";
+import { Check, ChevronDown, ChevronUp, FolderGit2, GitPullRequest, MoreHorizontal, Plus, Share2, Trash2, UserCheck } from "lucide-react";
 import { cn, isNewTabClick } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import {
@@ -15,6 +15,7 @@ import { ConversationList } from "@/features/board/components/ConversationList.c
 import { ShareDialog } from "@/features/board/components/ShareDialog";
 import { ProjectPrsDialog } from "@/features/board/components/ProjectPrsDialog";
 import { CentralEntry } from "@/features/central/components/CentralEntry.component";
+import { ProjectDeciderDialog } from "@/features/central/components/ProjectDeciderDialog.component";
 import type { BoardProject } from "@/features/board/api";
 import { useT } from "@/i18n";
 
@@ -160,6 +161,7 @@ function ProjectSwitcher({
   const [menuOpen, setMenuOpen] = React.useState(false);
   const [shareOpen, setShareOpen] = React.useState(false);
   const [pullRequestsOpen, setPullRequestsOpen] = React.useState(false);
+  const [deciderOpen, setDeciderOpen] = React.useState(false);
   const selectedIndex = selectedProject ? projects.findIndex((project) => project.id === selectedProject.id) : -1;
   const iconButtonClass = "h-11 w-11 shrink-0 text-muted-foreground hover:text-foreground lg:h-7 lg:w-7";
 
@@ -265,6 +267,10 @@ function ProjectSwitcher({
                 {t("sidebar.moveDown")}
               </DropdownMenuItem>
             ) : null}
+            <DropdownMenuItem onSelect={() => setDeciderOpen(true)} className="gap-2">
+              <UserCheck className="h-3.5 w-3.5 shrink-0" />
+              {t("definitionRequest.decider.menu")}
+            </DropdownMenuItem>
             <DropdownMenuItem onSelect={() => onDeleteProject(selectedProject)} className="gap-2 text-destructive focus:text-destructive">
               <Trash2 className="h-3.5 w-3.5 shrink-0" />
               {t("sidebar.deleteProject")}
@@ -276,6 +282,7 @@ function ProjectSwitcher({
       {selectedProject && shareOpen ? (
         <ShareDialog kind="project" targetId={selectedProject.id} title={selectedProject.name} open onOpenChange={setShareOpen} />
       ) : null}
+      {selectedProject && deciderOpen ? <ProjectDeciderDialog project={selectedProject} open onOpenChange={setDeciderOpen} /> : null}
       {selectedProject && pullRequestsOpen ? (
         <ProjectPrsDialog
           projectId={selectedProject.id}

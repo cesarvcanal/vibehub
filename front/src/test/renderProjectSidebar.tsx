@@ -16,10 +16,13 @@ interface SidebarScenario {
   role?: "owner" | "member";
   userId?: string;
   doneRetentionDays?: number;
+  draftCardIds?: string[];
   props?: Partial<SidebarProps>;
 }
 
-export function mockSidebarApi(cards: BoardCard[] | Error, scenario: Pick<SidebarScenario, "role" | "userId" | "doneRetentionDays"> = {}): void {
+export function mockSidebarApi(
+  cards: BoardCard[] | Error, scenario: Pick<SidebarScenario, "role" | "userId" | "doneRetentionDays" | "draftCardIds"> = {},
+): void {
   const serveCards = (servedCards: BoardCard[]) => (cards instanceof Error ? Promise.reject(cards) : Promise.resolve({ cards: servedCards }));
   vi.mocked(get).mockImplementation((url: string) => {
     if (url === "/setup/state") return Promise.resolve(setupState());
@@ -30,6 +33,7 @@ export function mockSidebarApi(cards: BoardCard[] | Error, scenario: Pick<Sideba
     if (projectCards) return serveCards(cards instanceof Error ? [] : cards.filter((card) => card.projectId === projectCards[1]));
     if (/^\/projects\/[^/]+\/prs$/.test(url)) return Promise.resolve({ pulls: [] });
     if (url === "/accounts") return Promise.resolve({ accounts: [{ slug: "team", name: "Team", createdAt: 1 }], defaultLabel: "Runner" });
+    if (url === "/me/definition-requests/drafts") return Promise.resolve({ cardIds: scenario.draftCardIds ?? [] });
     return Promise.reject(new Error(`unexpected GET ${url}`));
   });
 }

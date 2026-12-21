@@ -8,6 +8,7 @@ import { ALL_CARDS_KEY, FEATURES_KEY, boardApi, cardsKey, type BoardCard, type B
 import { CardAccountDialog } from "@/features/board/components/CardAccountDialog.component";
 import { ConversationFolders } from "@/features/board/components/ConversationFolders.component";
 import { ConversationRow, type ConversationRowActions } from "@/features/board/components/ConversationRow.component";
+import { useDefinitionDraftCards } from "@/features/central/hooks/useDefinitionDraftCards.hook";
 import { ShareDialog } from "@/features/board/components/ShareDialog";
 import { useConversationActions } from "@/features/board/hooks/useConversationActions.hook";
 import { conversationRule } from "@/features/board/rules/conversation.rule";
@@ -44,6 +45,7 @@ export function ConversationList({
     refetchInterval: LIST_REFRESH_MS,
   });
   const featuresQuery = useQuery({ queryKey: FEATURES_KEY, queryFn: boardApi.features, staleTime: FEATURES_STALE_MS });
+  const definitionDraftCardIds = useDefinitionDraftCards();
 
   const [search, setSearch] = React.useState("");
   const [renamingCardId, setRenamingCardId] = React.useState<string | null>(null);
@@ -131,6 +133,7 @@ export function ConversationList({
         doneRetentionDays={featuresQuery.data?.doneRetentionDays}
         canManage={canManage}
         deleting={conversationActions.deletingCardIds.has(card.id)}
+        hasDefinitionDraft={definitionDraftCardIds.has(card.id)}
         actions={rowActions}
       />
     );

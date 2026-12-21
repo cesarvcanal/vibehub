@@ -413,6 +413,62 @@ export interface CentralSummary {
   openPendencies: number;
 }
 
+export type DefinitionRequestKind = "definition" | "validation";
+export type DefinitionRequestState = "draft" | "sent" | "answered";
+
+export interface PersonName {
+  id: string;
+  username: string;
+}
+
+export interface DefinitionRequest {
+  id: string;
+  projectId: string;
+  cardId: string;
+  kind: DefinitionRequestKind;
+  question: string;
+  options?: string[];
+  blocks: string;
+  blocksWorkNow: boolean;
+  state: DefinitionRequestState;
+  createdAt: number;
+  sentAt?: number;
+  answer?: string;
+  answeredAt?: number;
+  deliveredAt?: number;
+  cardGoneAt?: number;
+  deliveryError?: string;
+  requestedBy?: PersonName;
+  answeredBy?: PersonName;
+  cardTitle?: string;
+}
+
+export interface CardDefinitionRequests {
+  requests: DefinitionRequest[];
+}
+
+export interface ProjectDefinitionRequest extends DefinitionRequest {
+  cardReachable: boolean;
+}
+
+export interface ProjectDefinitionRequests {
+  canAnswer: boolean;
+  requests: ProjectDefinitionRequest[];
+}
+
+export interface DefinitionRequestResponse {
+  request: DefinitionRequest;
+}
+
+export interface DefinitionDraftCards {
+  cardIds: string[];
+}
+
+export interface ProjectDecider {
+  decider: PersonName | null;
+  candidates: PersonName[];
+}
+
 /**
  * `GET /api/features` — install-wide flags every signed-in user can read (settings stay
  * owner-only). `sdkChat` true = the Chat tab of EVERY card is the native (SDK) chat; false = the

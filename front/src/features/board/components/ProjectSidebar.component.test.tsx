@@ -223,12 +223,27 @@ describe("ProjectSidebar — o que o dono gerencia e o membro não vê", () => {
     const user = userEvent.setup();
     const first = renderProjectSidebarWithMockedApi([], { projects: THREE_PROJECTS });
     const firstMenu = await openProjectActions(user, "storefront");
-    expect(within(firstMenu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Move down", "Delete project…"]);
+    expect(within(firstMenu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Move down", "Who decides…", "Delete project…"]);
     first.unmount();
 
     renderProjectSidebarWithMockedApi([], { projects: THREE_PROJECTS, selectedProjectId: "p3" });
     const lastMenu = await openProjectActions(user, "mobile");
-    expect(within(lastMenu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Move up", "Delete project…"]);
+    expect(within(lastMenu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Move up", "Who decides…", "Delete project…"]);
+  });
+
+  it("o dono da instalação abre pelo menu do projeto a escolha de quem decide nele", async () => {
+    const user = userEvent.setup();
+    renderProjectSidebarWithMockedApi([]);
+
+    await user.click(within(await openProjectActions(user, "storefront")).getByRole("menuitem", { name: "Who decides…" }));
+
+    expect(await screen.findByRole("dialog", { name: "Who decides in storefront" })).toBeInTheDocument();
+  });
+
+  it("quem não é dono da instalação não tem o menu do projeto, nem a escolha de quem decide", () => {
+    renderProjectSidebarWithMockedApi([], { role: "member" });
+
+    expect(screen.queryByRole("button", { name: "Actions for storefront" })).toBeNull();
   });
 
   it("excluir projeto entrega o projeto escolhido a quem confirma a exclusão", async () => {

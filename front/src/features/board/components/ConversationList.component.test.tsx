@@ -143,6 +143,18 @@ describe("ConversationList — a lista de conversas do projeto", () => {
     expect(screen.getByRole("link", { name: "card antigo pausado" })).not.toHaveAccessibleDescription(expect.stringContaining("last"));
   });
 
+  it("a conversa com rascunho de pedido de definição esperando envio leva uma marca, e as outras não", async () => {
+    renderProjectSidebarWithMockedApi(createConversations(Date.now()), { draftCardIds: ["busy"] });
+
+    const markedRow = await waitFor(() => {
+      const row = findRow("rodando os testes");
+      expect(within(row).getByRole("img", { name: "Definition request waiting for you to send" })).toBeInTheDocument();
+      return row;
+    });
+    expect(markedRow).toBeInTheDocument();
+    expect(within(findRow("precisa de resposta")).queryByRole("img", { name: "Definition request waiting for you to send" })).toBeNull();
+  });
+
   it("o resumo que o agente deixou e a branch não aparecem na linha da conversa", async () => {
     renderProjectSidebarWithMockedApi(createConversations(Date.now()));
     await screen.findByRole("link", { name: "rodando os testes" });

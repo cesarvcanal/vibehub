@@ -25,7 +25,7 @@ const TASK_STATE_CLASS: Record<CentralTaskTone, string> = {
 
 const SECTION_TITLE_CLASS = "flex items-baseline gap-1.5 text-[13px] font-semibold text-foreground";
 
-export function CentralPanel({ panelState, projectId }: { panelState: CentralPanelState; projectId: string }) {
+export function CentralPanel({ panelState, projectId, lead }: { panelState: CentralPanelState; projectId: string; lead: React.ReactNode }) {
   const t = useT();
 
   if (panelState.status === "loading") {
@@ -48,6 +48,7 @@ export function CentralPanel({ panelState, projectId }: { panelState: CentralPan
   }
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto overflow-x-hidden p-3">
+      {lead}
       <PendencySection panel={panelState} />
       <TaskSection panel={panelState} projectId={projectId} />
     </div>

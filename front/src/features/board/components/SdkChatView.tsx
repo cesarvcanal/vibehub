@@ -235,6 +235,7 @@ export interface SdkChatViewProps {
   className?: string;
   analysisCard?: boolean;
   onCentralPanelChanged?: () => void;
+  onDefinitionRequestsChanged?: () => void;
 }
 
 /**
@@ -251,7 +252,7 @@ function ownSends(outbox: readonly OutboxMessage[], viewer: string | undefined):
 
 export function SdkChatView({
   cardId, active = true, onUploadImage, onStatus, terminalWorking = false, footer, account, accountNotice, ariaLabel, className, analysisCard = false,
-  onCentralPanelChanged,
+  onCentralPanelChanged, onDefinitionRequestsChanged,
 }: SdkChatViewProps) {
   const t = useT();
   // Whose screen this is — the edit affordance belongs only to one's own messages.
@@ -326,6 +327,8 @@ export function SdkChatView({
   statusRef.current = onStatus;
   const centralPanelChangedRef = React.useRef<SdkChatViewProps["onCentralPanelChanged"]>(onCentralPanelChanged);
   centralPanelChangedRef.current = onCentralPanelChanged;
+  const definitionRequestsChangedRef = React.useRef<SdkChatViewProps["onDefinitionRequestsChanged"]>(onDefinitionRequestsChanged);
+  definitionRequestsChangedRef.current = onDefinitionRequestsChanged;
   const [connected, setConnected] = React.useState(false);
   /**
    * The sends this browser has not seen confirmed yet (see lib/sdkOutbox.ts). They live in
@@ -484,6 +487,10 @@ export function SdkChatView({
         }
         if (parsed.type === "central_panel_changed") {
           centralPanelChangedRef.current?.();
+          return;
+        }
+        if (parsed.type === "definition_requests_changed") {
+          definitionRequestsChangedRef.current?.();
           return;
         }
         if (parsed.type === "server_clock") {
