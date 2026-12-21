@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { JsonStore } from "../../store/jsonStore.js";
-import { dataPath } from "../../config/env.js";
+import { config, dataPath, type AnsweredNoticeConfig } from "../../config/env.js";
+import { clipLine } from "../../utils/clipLine.js";
 import { logger } from "../../utils/logger.js";
 import { canWorkOnProject } from "../../auth/access.js";
 import { findUser, listUsers, type PublicUser } from "../../auth/users.js";
@@ -8,10 +9,11 @@ import { cardRegistry, getCard, getProject, type Card, type Project } from "../b
 import { purgeMarkService } from "../board/purgeMark.service.js";
 import { originOfUser, type MessageOrigin } from "../chat/provenance.js";
 import { sdkManager } from "../sdk/manager.js";
+import { zapiClient } from "../zapi/zapi.client.js";
 import { PANEL_CHANGED_FRAME, centralPanelService } from "./centralPanel.service.js";
 import type { PendencyReplyInput } from "./centralPanel.types.js";
 import {
-  ANSWER_DELIVERY_CLAIM_TTL_MS, DEFINITION_REQUESTS_CHANGED_FRAME, MAX_ANSWERED_DEFINITION_REQUESTS_PER_PROJECT,
+  ANSWER_DELIVERY_CLAIM_TTL_MS, ANSWERED_NOTICE_QUESTION_MAX, ANSWERED_NOTICE_TIMEOUT_MS, DEFINITION_REQUESTS_CHANGED_FRAME, MAX_ANSWERED_DEFINITION_REQUESTS_PER_PROJECT,
   MAX_OPEN_DEFINITION_REQUESTS_PER_CARD,
   type DeciderRequestView, type DefinitionRequest, type DefinitionRequestInput, type DefinitionRequestView, type PersonName, type ProjectDecider,
 } from "./definitionRequest.types.js";
@@ -303,7 +305,27 @@ export const definitionRequestService = {
     if (!answered.changed) return answered.request;
     await definitionRequestService.notifyDeciderPanel(answered.request.projectId);
     definitionRequestService.startAnswerDelivery(answered.request.cardId, requestId, deliver);
+    if (config.answeredNotice !== null) definitionRequestService.startAnsweredNotice(config.answeredNotice, answered.request, answerer);
     return answered.request;
+  },
+
+  composeAnsweredNotice(question: string, deciderName: string, projectName: string): string {
+    return `Definição feita por ${deciderName}: "${clipLine(question, ANSWERED_NOTICE_QUESTION_MAX)}" (projeto ${projectName}). Veja no VibeHub.`;
+  },
+
+  async sendAnsweredNotice(notice: AnsweredNoticeConfig, request: Pick<DefinitionRequest, "projectId" | "question">, answerer: PublicUser): Promise<void> {
+    const project = await definitionRequestService.requireProject(request.projectId);
+    await zapiClient.sendText({
+      instanceUrl: notice.zapiInstanceUrl, clientToken: notice.zapiClientToken, phone: notice.phone,
+      message: definitionRequestService.composeAnsweredNotice(request.question, answerer.username, project.name),
+      timeoutMs: ANSWERED_NOTICE_TIMEOUT_MS,
+    });
+  },
+
+  startAnsweredNotice(notice: AnsweredNoticeConfig, request: Pick<DefinitionRequest, "id" | "projectId" | "question">, answerer: PublicUser): void {
+    void definitionRequestService.sendAnsweredNotice(notice, request, answerer).catch((error: unknown) => {
+      logger.warn({ definitionRequest: request.id, detail: (error as Error).message }, "answered definition request could not be announced to the notice group");
+    });
   },
 
   startAnswerDelivery(cardId: string, requestId: string, deliver: AnswerDelivery): void {
