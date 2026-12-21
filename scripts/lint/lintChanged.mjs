@@ -22,6 +22,7 @@ const APPROVED_BOARD_FILES = [
   "front/src/features/board/components/CardWaitNotice.component.test.tsx",
   "front/src/features/board/components/CardWaitNotice.component.tsx",
   "front/src/features/board/components/ConversationFolder.component.tsx",
+  "front/src/features/board/components/ConversationFolders.component.tsx",
   "front/src/features/board/components/ConversationList.component.test.tsx",
   "front/src/features/board/components/ConversationList.component.tsx",
   "front/src/features/board/components/ConversationNotices.component.test.tsx",

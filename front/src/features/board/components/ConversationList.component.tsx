@@ -6,17 +6,16 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input";
 import { ALL_CARDS_KEY, FEATURES_KEY, boardApi, cardsKey, type BoardCard, type BoardProject } from "@/features/board/api";
 import { CardAccountDialog } from "@/features/board/components/CardAccountDialog.component";
-import { ConversationFolder } from "@/features/board/components/ConversationFolder.component";
+import { ConversationFolders } from "@/features/board/components/ConversationFolders.component";
 import { ConversationRow, type ConversationRowActions } from "@/features/board/components/ConversationRow.component";
 import { ShareDialog } from "@/features/board/components/ShareDialog";
 import { useConversationActions } from "@/features/board/hooks/useConversationActions.hook";
-import { conversationRule, type ConversationFolderKind } from "@/features/board/rules/conversation.rule";
+import { conversationRule } from "@/features/board/rules/conversation.rule";
 import { useT } from "@/i18n";
 
 const LIST_REFRESH_MS = 2_000;
 const FEATURES_STALE_MS = 60_000;
-const FOLDER_ORDER: readonly ConversationFolderKind[] = ["dormant", "finished"];
-const NO_FOLDERS: ReadonlySet<ConversationFolderKind> = new Set();
+const ALL_PROJECTS_FOLDERS_KEY = "all-projects";
 
 export function ConversationList({
   projects,
@@ -47,11 +46,6 @@ export function ConversationList({
   const featuresQuery = useQuery({ queryKey: FEATURES_KEY, queryFn: boardApi.features, staleTime: FEATURES_STALE_MS });
 
   const [search, setSearch] = React.useState("");
-  const [handOpenedFolders, setHandOpenedFolders] = React.useState<{
-    projectId: string | null;
-    folders: ReadonlySet<ConversationFolderKind>;
-  }>({ projectId: selectedProjectId, folders: NO_FOLDERS });
-  const [cardIdOfCollapsedFolder, setCardIdOfCollapsedFolder] = React.useState<string | null>(null);
   const [renamingCardId, setRenamingCardId] = React.useState<string | null>(null);
   const [titleDraft, setTitleDraft] = React.useState("");
   const [sharedCard, setSharedCard] = React.useState<BoardCard | null>(null);
@@ -76,20 +70,6 @@ export function ConversationList({
   const isSearching = conversationRule.normalizeSearchText(search) !== "";
   const activeCard = cardsOfKnownProjects.find((card) => card.id === activeCardId);
   const activeFolder = activeCard ? conversationRule.readFolder(activeCard) : null;
-
-  const foldersOpenedByHand = handOpenedFolders.projectId === selectedProjectId ? handOpenedFolders.folders : NO_FOLDERS;
-  const isFolderOpen = (folder: ConversationFolderKind) =>
-    foldersOpenedByHand.has(folder) || (folder === activeFolder && cardIdOfCollapsedFolder !== activeCardId);
-
-  const toggleFolder = (folder: ConversationFolderKind) => {
-    const wasOpen = isFolderOpen(folder);
-    const holdsActiveCard = folder === activeFolder;
-    const foldersLeftOpen = new Set(foldersOpenedByHand);
-    if (wasOpen) foldersLeftOpen.delete(folder);
-    else if (!holdsActiveCard) foldersLeftOpen.add(folder);
-    setHandOpenedFolders({ projectId: selectedProjectId, folders: foldersLeftOpen });
-    if (holdsActiveCard) setCardIdOfCollapsedFolder(wasOpen ? activeCardId : null);
-  };
 
   const conversationActions = useConversationActions({
     listKey,
@@ -201,19 +181,13 @@ export function ConversationList({
             {conversationGroups.active.length > 0 ? (
               <ul className="divide-y divide-border/40">{conversationGroups.active.map(renderConversation)}</ul>
             ) : null}
-            {FOLDER_ORDER.map((folder) =>
-              conversationGroups[folder].length > 0 ? (
-                <ConversationFolder
-                  key={folder}
-                  folder={folder}
-                  conversationCount={conversationGroups[folder].length}
-                  open={isFolderOpen(folder)}
-                  onToggle={() => toggleFolder(folder)}
-                >
-                  {conversationGroups[folder].map(renderConversation)}
-                </ConversationFolder>
-              ) : null,
-            )}
+            <ConversationFolders
+              key={selectedProjectId ?? ALL_PROJECTS_FOLDERS_KEY}
+              groups={conversationGroups}
+              activeCardId={activeCardId}
+              activeFolder={activeFolder}
+              renderConversation={renderConversation}
+            />
           </>
         )}
       </div>
