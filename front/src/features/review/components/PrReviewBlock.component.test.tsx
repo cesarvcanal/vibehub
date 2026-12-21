@@ -483,6 +483,17 @@ describe("PrReviewBlocks", () => {
     expect(await screen.findByTestId("branch-pr-line")).toHaveTextContent("#46");
   });
 
+  it("PR da branch que o card já entregou aparece uma vez só, no bloco do PR", async () => {
+    const base = get.getMockImplementation()!;
+    get.mockImplementation(async (url: string) => (url === "/cards/c1/branch-pr"
+      ? { kind: "workBranch", pr: { number: PR.number, title: "pedidos", url: PR.url, state: "open", head: PR.branch, base: PR.base } }
+      : await base(url)));
+    renderApp(<PrReviewBlocks card={{ id: "c1", prs: [PR] }} onOpenPanel={() => {}} />);
+    await waitFor(() => expect(get).toHaveBeenCalledWith("/cards/c1/branch-pr"));
+    expect(await screen.findByTestId("pr-review-block")).toHaveAttribute("data-pr", "553");
+    expect(screen.queryByTestId("branch-pr-line")).toBeNull();
+  });
+
   it("hands the card's actor to the dialog as the suggested author", async () => {
     get.mockImplementation(async (url: string) => {
       if (url === "/auth/me") return { user: { id: "u1", username: "mussa", role: "member" } };

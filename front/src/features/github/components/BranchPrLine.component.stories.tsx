@@ -37,7 +37,7 @@ function SeededLines() {
   });
   return ready ? (
     <div className="flex w-[520px] flex-col gap-3">
-      {VARIANTS.map(({ cardId }) => <BranchPrLine key={cardId} cardId={cardId} />)}
+      {VARIANTS.map(({ cardId }) => <BranchPrLine key={cardId} cardId={cardId} cardPrUrls={[]} />)}
     </div>
   ) : null;
 }

@@ -284,7 +284,7 @@ export function PrReviewBlocks({
 }) {
   return (
     <>
-      <BranchPrLine cardId={card.id} />
+      <BranchPrLine cardId={card.id} cardPrUrls={(card.prs ?? []).map((pr) => pr.url)} />
       {readsPerPr(card)
         ? <PerPrBlocks card={card} onOpenPanel={onOpenPanel} askDecisions={askDecisions} />
         : <CardReviewBlocks card={card} onOpenPanel={onOpenPanel} askDecisions={askDecisions} />}
