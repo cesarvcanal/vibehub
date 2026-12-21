@@ -67,7 +67,11 @@ describe("MCP server instructions (the maestro persona)", () => {
   });
 
   it("ensina todo agente de card a levar a quem decide no projeto a decisão que não é da pessoa da conversa", () => {
-    const description = cardToolDescription("vibehub_definition_request_create");
+    const toolsOfCardAgent = (createMcpServer("card") as unknown as { _registeredTools: Record<string, { description?: string }> })._registeredTools;
+    const description = toolsOfCardAgent["vibehub_definition_request_create"]?.description ?? "";
+    expect(description.length).toBeLessThanOrEqual(MCP_DESCRIPTION_DELIVERED_CHARS);
+    expect(description).toMatch(/the recommended one first[^.]*recommendFirstOption/);
+    expect(description).toMatch(/THE ANSWER arrives in this conversation as a message quoting your question/);
     expect(INSTRUCTIONS).toMatch(/who decides in this project[^.]*even one you two settled here[^.]*`vibehub_definition_request_create`/);
     expect(description).toMatch(/product, a business rule, priority, scope, cost, or anything that cannot be undone/);
     expect(description).toMatch(/keep working on what does not depend on the answer/);

@@ -391,7 +391,7 @@ describe("CardTerminalView — which chat the Chat tab mounts (the INSTALL flag,
         return Promise.resolve({
           requests: [{
             id: "r1", projectId: project.id, cardId: "c1", kind: "definition", question: "Round the total up or down?",
-            options: ["Round down (recommended)", "Round up"], blocks: "The checkout total", blocksWorkNow: false, state: "draft", createdAt: 1,
+            options: ["Round down", "Round up"], recommendedOption: "Round down", blocks: "The checkout total", blocksWorkNow: false, state: "draft", createdAt: 1,
           }],
         });
       }

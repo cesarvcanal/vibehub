@@ -22,7 +22,7 @@ const CENTRAL = { id: "central-1", projectId: "p1" };
 
 function request(id: string, fields: Partial<ProjectDefinitionRequest> = {}): ProjectDefinitionRequest {
   return {
-    id, projectId: "p1", cardId: "work-1", kind: "definition", question: `Question ${id}?`, options: ["Yes (recommended)", "No"],
+    id, projectId: "p1", cardId: "work-1", kind: "definition", question: `Question ${id}?`, options: ["Yes", "No"], recommendedOption: "Yes",
     blocks: `Work of ${id}`, blocksWorkNow: false, state: "sent", createdAt: 1, sentAt: 1,
     requestedBy: { id: "u2", username: "robin" }, cardTitle: "Checkout rounding", cardReachable: true, ...fields,
   };
@@ -100,7 +100,7 @@ describe("DefinitionRequestSection", () => {
 
     await userEvent.click(await screen.findByRole("button", { name: "Yes (recommended)" }));
 
-    expect(vi.mocked(post).mock.calls).toEqual([[`${REQUESTS_URL}/r1/answer`, { answer: "Yes (recommended)" }]]);
+    expect(vi.mocked(post).mock.calls).toEqual([[`${REQUESTS_URL}/r1/answer`, { answer: "Yes" }]]);
     expect(screen.getByRole("button", { name: "Yes (recommended)" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "No" })).toBeDisabled();
     expect(invalidated).not.toHaveBeenCalled();
@@ -176,7 +176,7 @@ describe("DefinitionRequestSection", () => {
     serveRequests({
       canAnswer: true,
       requests: [
-        request("delivered", { state: "answered", answer: "Yes (recommended)", answeredAt: 30, answeredBy: { id: "u1", username: "sam" }, deliveredAt: 31 }),
+        request("delivered", { state: "answered", answer: "Yes", answeredAt: 30, answeredBy: { id: "u1", username: "sam" }, deliveredAt: 31 }),
         request("waiting", { state: "answered", answer: "No", answeredAt: 20, answeredBy: { id: "u1", username: "sam" } }),
         request("gone", { state: "answered", answer: "No", answeredAt: 10, answeredBy: { id: "u1", username: "sam" }, cardGoneAt: 11 }),
       ],
@@ -189,7 +189,7 @@ describe("DefinitionRequestSection", () => {
 
     const answered = screen.getAllByRole("listitem").map((item) => item.textContent);
     expect(answered).toEqual([
-      "Question delivered?sam answered: Yes (recommended)Delivered to the conversation",
+      "Question delivered?sam answered: YesDelivered to the conversation",
       "Question waiting?sam answered: NoWaiting to enter the conversation",
       "Question gone?sam answered: NoThe conversation was deleted: the answer stays only here",
     ]);

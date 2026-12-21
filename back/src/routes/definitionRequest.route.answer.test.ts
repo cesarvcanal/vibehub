@@ -159,7 +159,7 @@ describe("a resposta de quem decide", () => {
     });
     const delivered = workDriver.stdin.written.filter((line) => line.includes(CHOSEN));
     expect(delivered).toHaveLength(1);
-    expect(delivered[0]).toContain(`[answer of blake, who decides in this project, to the definition request \\"${DEFINITION_QUESTION}\\"]`);
+    expect(delivered[0]).toContain(JSON.stringify(`> ${DEFINITION_QUESTION}\nblake: ${CHOSEN}`).slice(1, -1));
     expect(await world.requestsOfCard(world.alex.cookie)).toEqual([]);
   });
 
@@ -221,7 +221,7 @@ describe("a resposta de quem decide", () => {
     expect([first.statusCode, second.statusCode]).toEqual([200, 409]);
     expect((await storedRequest(world, sent.id)).answer).toBe(DEFINITION_OPTIONS[0]);
     expect(turnsCarrying(workDriver, DEFINITION_OPTIONS[1]!)).toBe(0);
-    expect(workDriver.stdin.written.filter((line) => line.includes("[answer of blake"))).toHaveLength(1);
+    expect(workDriver.stdin.written.filter((line) => line.includes("blake: "))).toHaveLength(1);
   });
 
   it("responder de novo depois de entregue devolve a mesma resposta e não entrega outra vez", async () => {

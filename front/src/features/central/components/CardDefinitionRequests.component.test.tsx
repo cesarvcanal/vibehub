@@ -22,7 +22,7 @@ const REQUESTS_URL = "/cards/work-1/definition-requests";
 function request(id: string, fields: Partial<DefinitionRequest> = {}): DefinitionRequest {
   return {
     id, projectId: "p1", cardId: "work-1", kind: "definition", question: "Round the total up or down?",
-    options: ["Round down (recommended)", "Round up"], blocks: "The checkout total", blocksWorkNow: false, state: "draft", createdAt: 1, ...fields,
+    options: ["Round down", "Round up"], recommendedOption: "Round down", blocks: "The checkout total", blocksWorkNow: false, state: "draft", createdAt: 1, ...fields,
   };
 }
 
@@ -108,7 +108,7 @@ describe("CardDefinitionRequests", () => {
   it("mostra a resposta que ainda não entrou na conversa, com o motivo, e a leva à conversa", async () => {
     serveRequests([
       request("r1", {
-        state: "answered", answer: "Round down (recommended)", answeredBy: { id: "u2", username: "robin" },
+        state: "answered", answer: "Round down", answeredBy: { id: "u2", username: "robin" },
         deliveryError: "the card is paused",
       }),
     ]);
@@ -116,7 +116,7 @@ describe("CardDefinitionRequests", () => {
     renderRequests();
 
     const answered = await screen.findByRole("group", { name: "Round the total up or down?" });
-    expect(within(answered).getByText("robin answered: Round down (recommended)")).toBeInTheDocument();
+    expect(within(answered).getByText("robin answered: Round down")).toBeInTheDocument();
     expect(within(answered).getByText("The answer has not entered this conversation yet: the card is paused")).toBeInTheDocument();
 
     await userEvent.click(within(answered).getByRole("button", { name: "Bring the answer into the conversation" }));

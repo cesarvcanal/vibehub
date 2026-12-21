@@ -84,7 +84,7 @@ export function createMcpServer(actor = "mcp", user?: PublicUser, principal?: Pr
   registerPlatformFailureTools(server);
   registerAttachmentTools(server);
   registerCentralPanelTools(server, { changesAllowed: actor === "card" });
-  registerDefinitionRequestTools(server);
+  if (actor === "card") registerDefinitionRequestTools(server);
   registerEvents(server, null, principal);
   return server;
 }

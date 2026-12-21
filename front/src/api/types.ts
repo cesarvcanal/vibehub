@@ -429,6 +429,7 @@ export interface DefinitionRequest {
   kind: DefinitionRequestKind;
   question: string;
   options?: string[];
+  recommendedOption?: string;
   blocks: string;
   blocksWorkNow: boolean;
   state: DefinitionRequestState;

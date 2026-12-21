@@ -178,7 +178,10 @@ describe("CentralView com a central aberta, em tela larga", () => {
     const reload: { finish: (panel: CentralPanel) => void } = { finish: () => undefined };
     const reloadedPanel = new Promise<CentralPanel>((finish) => { reload.finish = finish; });
     serveAnswer(() => {
-      vi.mocked(get).mockImplementation((url: string) => (url === "/cards/central-1/central/panel" ? reloadedPanel : Promise.resolve({ openPendencies: 0 })));
+      vi.mocked(get).mockImplementation((url: string) => {
+        if (url === "/cards/central-1/central/panel") return reloadedPanel;
+        return Promise.resolve(url === "/projects/p1/definition-requests" ? NO_DEFINITION_REQUESTS : { openPendencies: 0 });
+      });
       return Promise.resolve({ pendency: { ...STORE_PENDENCY, state: "answered", answer: "Downtown" } });
     });
     renderWorkspace();

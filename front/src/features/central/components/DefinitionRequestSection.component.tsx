@@ -155,6 +155,7 @@ function AnswerControls({ request, requests }: { request: ProjectDefinitionReque
           >
             {sendingThisAnswer === option ? <Loader2 aria-hidden className="animate-spin" /> : null}
             {option}
+            {option === request.recommendedOption ? ` ${t("central.pendencies.recommended")}` : null}
           </Button>
         ))}
       </div>

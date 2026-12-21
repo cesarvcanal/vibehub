@@ -3,11 +3,11 @@ import { JsonStore } from "../../store/jsonStore.js";
 import { dataPath } from "../../config/env.js";
 import { canWorkOnProject } from "../../auth/access.js";
 import { findUser, listUsers, type PublicUser } from "../../auth/users.js";
-import { cardRegistry, getCard, getProject, listAllCards, type Card, type Project } from "../board/registry.js";
+import { cardRegistry, getCard, getProject, type Card, type Project } from "../board/registry.js";
 import { purgeMarkService } from "../board/purgeMark.service.js";
 import { originOfUser, type MessageOrigin } from "../chat/provenance.js";
 import { sdkManager } from "../sdk/manager.js";
-import { PANEL_CHANGED_FRAME } from "./centralPanel.service.js";
+import { PANEL_CHANGED_FRAME, centralPanelService } from "./centralPanel.service.js";
 import { PENDENCY_ANSWER_MAX } from "./centralPanel.types.js";
 import {
   ANSWER_DELIVERY_CLAIM_TTL_MS, DEFINITION_REQUESTS_CHANGED_FRAME, MAX_ANSWERED_DEFINITION_REQUESTS_PER_PROJECT,
@@ -127,7 +127,9 @@ export const definitionRequestService = {
 
   async describeRequests(requests: readonly DefinitionRequest[]): Promise<DefinitionRequestView[]> {
     const peopleById = new Map((await listUsers()).map((person) => [person.id, definitionRequestService.toPersonName(person)]));
-    const cardTitleById = new Map((await listAllCards()).map((card) => [card.id, card.title]));
+    const requestingCardIds = [...new Set(requests.map((request) => request.cardId))];
+    const requestingCards = await Promise.all(requestingCardIds.map((cardId) => getCard(cardId)));
+    const cardTitleById = new Map(requestingCards.flatMap((card) => (card ? [[card.id, card.title] as const] : [])));
     return requests.map((request) => {
       const requestedBy = request.sentByUserId === undefined ? undefined : peopleById.get(request.sentByUserId);
       const answeredBy = request.answeredByUserId === undefined ? undefined : peopleById.get(request.answeredByUserId);
@@ -148,6 +150,10 @@ export const definitionRequestService = {
     if (input.kind === "validation" && input.options === undefined) {
       throw new Error("a validation needs options: the decision reached first, the alternative after it");
     }
+    if (input.recommendFirstOption && input.options === undefined) {
+      throw new Error("recommendFirstOption needs options: an open question has nothing to recommend");
+    }
+    const recommendedOption = input.kind === "validation" || input.recommendFirstOption ? input.options?.[0] : undefined;
     const decider = await definitionRequestService.requireDecider(card.projectId);
     if (decider.id === card.ownerUserId) {
       throw new Error("the person of this card is who decides in this project: ask them in this conversation instead");
@@ -165,6 +171,7 @@ export const definitionRequestService = {
       const request: StoredDefinitionRequest = {
         id: randomUUID(), projectId: card.projectId, cardId: card.id, kind: input.kind, question: input.question,
         ...(input.options ? { options: input.options } : {}),
+        ...(recommendedOption === undefined ? {} : { recommendedOption }),
         blocks: input.blocks, blocksWorkNow: input.blocksWorkNow, state: "draft", createdAt: Date.now(),
       };
       doc.requests.push(request);
@@ -268,8 +275,8 @@ export const definitionRequestService = {
   },
 
   composeAnswerMessage(request: DefinitionRequest, answerer: PublicUser | null): string {
-    const who = answerer ? `${answerer.username}, who decides in this project,` : "who decides in this project";
-    return `[answer of ${who} to the definition request "${request.question}"]\n${request.answer}`;
+    const quotedQuestion = centralPanelService.toQuotedLine(request.question);
+    return answerer ? `${quotedQuestion}\n${answerer.username}: ${request.answer}` : `${quotedQuestion}\n${request.answer}`;
   },
 
   async deliverAnswer(cardId: string, requestId: string, deliver: AnswerDelivery): Promise<{ request: DefinitionRequest; failure?: string }> {

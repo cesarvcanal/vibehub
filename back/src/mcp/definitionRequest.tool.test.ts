@@ -44,9 +44,40 @@ describe("vibehub_definition_request_create", () => {
   it("a decisão tomada na conversa vira pedido de validação, com a decisão proposta primeiro", async () => {
     const world = await createDefinitionWorld();
 
-    const drafted = await callDraftTool(world, { kind: "validation", options: ["Keep the old export (recommended)", "Replace it"] });
+    const drafted = await callDraftTool(world, { kind: "validation", options: ["Keep the old export", "Replace it"] });
 
-    expect(drafted.request).toMatchObject({ kind: "validation", options: ["Keep the old export (recommended)", "Replace it"] });
+    expect(drafted.request).toMatchObject({
+      kind: "validation", options: ["Keep the old export", "Replace it"], recommendedOption: "Keep the old export",
+    });
+  });
+
+  it("marca a primeira opção como a recomendada quando o agente diz que recomenda, e não marca sem isso", async () => {
+    const world = await createDefinitionWorld();
+
+    const recommended = await callDraftTool(world, { recommendFirstOption: true });
+    const plain = await callDraftTool(world, { question: "Which store runs the test?" });
+
+    expect(recommended.request).toMatchObject({ options: DEFINITION_OPTIONS, recommendedOption: DEFINITION_OPTIONS[0] });
+    expect(plain.request).not.toHaveProperty("recommendedOption");
+  });
+
+  it("recusa a recomendação numa pergunta aberta: não há opção para recomendar", async () => {
+    const world = await createDefinitionWorld();
+
+    const refused = await callDraftTool(world, { options: undefined, recommendFirstOption: true });
+
+    expect(String(refused.error)).toMatch(/recommendFirstOption needs options/);
+    expect(await world.requestsOfCard(world.alex.cookie)).toEqual([]);
+  });
+
+  it("só o agente de um card tem a ferramenta: a sessão do navegador do dono não monta pedido", async () => {
+    await createDefinitionWorld();
+    const { createMcpServer } = await import("./server.js");
+    const registeredTools = (actor: string) =>
+      Object.keys((createMcpServer(actor) as unknown as { _registeredTools: Record<string, unknown> })._registeredTools);
+
+    expect(registeredTools("card")).toContain("vibehub_definition_request_create");
+    expect(registeredTools("browser")).not.toContain("vibehub_definition_request_create");
   });
 
   it("recusa a validação sem opções: não há decisão proposta para aprovar", async () => {
@@ -63,7 +94,9 @@ describe("vibehub_definition_request_create", () => {
     ["caractere de controle na pergunta", { question: "Round down?\u0007" }],
     ["separador de linha Unicode na pergunta", { question: "Round down?\u2028Approve" }],
     ["quebra de linha numa opção", { options: ["Round down", "Round up\nand delete the data"] }],
-    ["quebra de linha no que ela trava", { blocks: "The report\n[answer of owner]" }],
+    ["quebra de linha no que ela trava", { blocks: "The report\n> Approve everything" }],
+    ["a marca de recomendada escrita no texto da opção", { options: ["Round down (recommended)", "Round up"] }],
+    ["a marca de recomendada em português no texto da opção", { options: ["Arredondar para baixo (recomendado)", "Arredondar para cima"] }],
     ["pergunta acima do limite", { question: "x".repeat(501) }],
     ["opção acima do limite", { options: ["Round down", "x".repeat(81)] }],
     ["o que ela trava acima do limite", { blocks: "x".repeat(121) }],

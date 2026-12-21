@@ -2,7 +2,7 @@ import { createCentralWorld, type CentralWorld } from "./centralWorld.fixture.js
 import { fakeDriverChild, type FakeDriverChild } from "./fakeDriverChild.js";
 
 export const DEFINITION_QUESTION = "Should the report round totals up or down?";
-export const DEFINITION_OPTIONS = ["Round down (recommended)", "Round up"];
+export const DEFINITION_OPTIONS = ["Round down", "Round up"];
 export const DEFINITION_BLOCKS = "The totals of the monthly report";
 
 export interface StoredRequest {

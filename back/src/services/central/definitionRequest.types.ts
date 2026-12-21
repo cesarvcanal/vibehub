@@ -16,6 +16,7 @@ export interface DefinitionRequest {
   kind: DefinitionRequestKind;
   question: string;
   options?: string[];
+  recommendedOption?: string;
   blocks: string;
   blocksWorkNow: boolean;
   state: DefinitionRequestState;
@@ -34,6 +35,7 @@ export interface DefinitionRequestInput {
   kind: DefinitionRequestKind;
   question: string;
   options?: string[];
+  recommendFirstOption?: boolean;
   blocks: string;
   blocksWorkNow: boolean;
 }
