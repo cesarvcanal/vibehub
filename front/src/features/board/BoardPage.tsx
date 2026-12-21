@@ -354,26 +354,24 @@ export function BoardPage() {
       ) : null}
     </div>
   ) : (
-    <section aria-labelledby="pick-conversation-title" className="panel flex min-h-[60vh] flex-col">
-      <div className="flex items-center justify-between gap-2 px-3 py-2">
+    <section aria-labelledby="pick-conversation-title" className="relative flex min-h-[calc(100dvh-1.5rem)] flex-col">
+      <div className="absolute inset-x-0 top-0 flex items-center justify-between gap-2">
         {menuButton}
         <span className="flex-1" />
         {platformFailuresButton}
       </div>
-      <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 pb-12 text-center">
-        <div className="grid h-11 w-11 place-items-center rounded-xl bg-primary/10 text-primary">
-          <MessagesSquare className="h-5 w-5" />
-        </div>
+      <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 py-12 text-center text-foreground/70">
+        <MessagesSquare aria-hidden className="h-5 w-5" />
         <div className="max-w-sm">
-          <h1 id="pick-conversation-title" className="font-medium">
+          <h1 id="pick-conversation-title" className="text-sm font-medium">
             {t("conversations.pick.title")}
           </h1>
-          <p className="text-sm leading-relaxed text-muted-foreground">
+          <p className="text-xs leading-relaxed">
             {isOwner ? t("conversations.pick.body") : t("conversations.pick.memberBody")}
           </p>
         </div>
         {isOwner ? (
-          <Button onClick={() => askCard(selected)}>
+          <Button variant="outline" size="sm" onClick={() => askCard(selected)}>
             <Plus /> {t("conversations.new")}
           </Button>
         ) : null}
