@@ -107,6 +107,12 @@ describe("ConversationList — a lista de conversas do projeto", () => {
     expect(screen.getByRole("link", { name: title })).toHaveAccessibleDescription(expect.stringContaining(label));
   });
 
+  it("a bolinha da conversa em chamada usa o mesmo vermelho do microfone do card no board", async () => {
+    renderProjectSidebarWithMockedApi(createConversations(Date.now()));
+    await screen.findByRole("link", { name: "conversando por voz" });
+    expect(within(findRow("conversando por voz")).getByRole("img", { name: "In a voice call" })).toHaveClass("bg-rose-500", "dark:bg-rose-400");
+  });
+
   it.each([
     ["dormindo", "dormant", "Hibernated"],
     ["entregue e fria", "finished", "Finished"],
