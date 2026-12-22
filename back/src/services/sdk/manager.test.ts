@@ -4216,9 +4216,9 @@ describe("latência até a primeira resposta — fiação para as falhas da plat
     const sentAt = Date.now();
     spawned[0]!.stdout.emit("data", line({ type: "command_agent", agentId: "review-agent", status: "running", description: "/code-review" }));
     expect(markNewlyStalledTurns(Date.now() + 10 * STALLED_TURN_MS)).toEqual([]);
-    vi.setSystemTime(sentAt + 600_000);
+    const helperEndedAt = sentAt + 600_000;
+    vi.setSystemTime(helperEndedAt);
     spawned[0]!.stdout.emit("data", line({ type: "command_agent", agentId: "review-agent", status: "completed", description: "/code-review" }));
-    const helperEndedAt = Date.now();
     expect(markNewlyStalledTurns(helperEndedAt + STALLED_TURN_MS)).toEqual([]);
     expect(markNewlyStalledTurns(helperEndedAt + STALLED_TURN_MS + 1)).toEqual([{ cardId: CARD, sentAt, lastSignalAt: helperEndedAt }]);
   });
