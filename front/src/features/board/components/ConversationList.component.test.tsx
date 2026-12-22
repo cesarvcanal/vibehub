@@ -38,6 +38,7 @@ function createConversations(now: number): BoardCard[] {
     createCard({ id: "asks", title: "precisa de resposta", status: "waiting", declaredState: "needs_me", declaredSummary: "qual branch?", lastMessageAt: now - 5 * MINUTE_MS, lastMessageFrom: "agent" }),
     createCard({ id: "busy", title: "rodando os testes", column: "working", status: "working", branch: "card/testes", lastMessageAt: now - 1000, lastMessageFrom: "user" }),
     createCard({ id: "legacy", title: "card antigo pausado", column: "paused", humanActiveAt: now - 2 * 24 * 60 * MINUTE_MS, pausedAt: now - 60 * MINUTE_MS }),
+    createCard({ id: "call", title: "conversando por voz", column: "working", status: "working", voiceCallAt: now - MINUTE_MS, lastMessageAt: now - 10 * MINUTE_MS }),
   ];
 }
 
@@ -88,7 +89,7 @@ describe("ConversationList — a lista de conversas do projeto", () => {
   it("as conversas ativas ficam no topo, pela última fala, e as hibernadas e concluídas só dentro das pastas", async () => {
     renderProjectSidebarWithMockedApi(createConversations(Date.now()));
     await screen.findByRole("link", { name: "rodando os testes" });
-    expect(listRowTitles()).toEqual(["rodando os testes", "precisa de resposta"]);
+    expect(listRowTitles()).toEqual(["rodando os testes", "precisa de resposta", "conversando por voz"]);
   });
 
   it.each([
@@ -96,6 +97,7 @@ describe("ConversationList — a lista de conversas do projeto", () => {
     ["precisa de resposta", "awaiting_user", "Waiting for you"],
     ["entregue ontem", "finished", "Finished"],
     ["card antigo pausado", "dormant", "Paused"],
+    ["conversando por voz", "in_call", "In a voice call"],
   ])("a conversa %s tem a cor %s, e o marcador diz %s a quem não vê a cor", async (title, tone, label) => {
     const user = userEvent.setup();
     renderProjectSidebarWithMockedApi(createConversations(Date.now()));
@@ -103,15 +105,6 @@ describe("ConversationList — a lista de conversas do projeto", () => {
     expect(findRow(title)).toHaveAttribute("data-tone", tone);
     expect(within(findRow(title)).getByRole("img", { name: label })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: title })).toHaveAccessibleDescription(expect.stringContaining(label));
-  });
-
-  it("a conversa com alguém falando no microfone tem a bolinha vermelha da chamada, e o marcador diz isso a quem não vê a cor", async () => {
-    renderProjectSidebarWithMockedApi([
-      createCard({ id: "call", title: "conversando por voz", column: "working", status: "working", voiceCallAt: Date.now() }),
-    ]);
-    await screen.findByRole("link", { name: "conversando por voz" });
-    expect(findRow("conversando por voz")).toHaveAttribute("data-tone", "in_call");
-    expect(within(findRow("conversando por voz")).getByRole("img", { name: "In a voice call" })).toHaveClass("bg-red-500");
   });
 
   it.each([
@@ -676,7 +669,7 @@ describe("ConversationList — as pastas de hibernadas e de concluídas", () => 
     await screen.findByRole("link", { name: "rodando os testes" });
     await user.click(findFolderButton("Hibernated"));
     expect(findFolderButton("Hibernated")).toHaveAttribute("aria-expanded", "true");
-    expect(listRowTitles()).toEqual(["rodando os testes", "precisa de resposta", "dormindo", "card antigo pausado"]);
+    expect(listRowTitles()).toEqual(["rodando os testes", "precisa de resposta", "conversando por voz", "dormindo", "card antigo pausado"]);
     expect(screen.queryByRole("link", { name: "entregue ontem" })).not.toBeInTheDocument();
     await user.click(findFolderButton("Hibernated"));
     expect(findFolderButton("Hibernated")).toHaveAttribute("aria-expanded", "false");
@@ -734,7 +727,7 @@ describe("ConversationList — as pastas de hibernadas e de concluídas", () => 
     renderProjectSidebarWithMockedApi(createConversations(Date.now()));
     await screen.findByRole("link", { name: "rodando os testes" });
     await user.type(screen.getByRole("searchbox", { name: "Search conversations" }), "e");
-    expect(listRowTitles()).toEqual(["rodando os testes", "precisa de resposta", "entregue ontem"]);
+    expect(listRowTitles()).toEqual(["rodando os testes", "precisa de resposta", "conversando por voz", "entregue ontem"]);
     expect(document.querySelector("[data-conversation-folder]")).toBeNull();
     await user.clear(screen.getByRole("searchbox", { name: "Search conversations" }));
     expect(findFolderButton("Finished")).toHaveAttribute("aria-expanded", "false");
