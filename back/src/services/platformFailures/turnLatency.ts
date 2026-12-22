@@ -94,7 +94,6 @@ export const turnLatencyService = {
     const isWaitEnd = WAIT_ENDING_EVENTS.has(event.type) || (event.type === "compaction" && event.phase !== "started");
     if (turnLatencyService.isWaitStart(event)) {
       openTurn.pausedByWait = true;
-      openTurn.disturbed = true;
       return;
     }
     if (!isWaitEnd && !AGENT_SIGNAL_EVENTS.has(event.type)) return;
@@ -113,7 +112,10 @@ export function noteTurnEvent(cardId: string, event: TurnEvent, at: number): voi
   const openTurn = openTurns.get(cardId);
   if (!openTurn) return;
   turnLatencyService.trackStallClock(openTurn, event, at);
-  if (openTurn.pausedByWait) return;
+  if (turnLatencyService.isWaitStart(event)) {
+    openTurn.disturbed = true;
+    return;
+  }
   const isFirstMainAgentOutput = !openTurn.answered && FIRST_OUTPUT_EVENTS.has(event.type) && !event.parentToolUseId;
   if (!isFirstMainAgentOutput) return;
   openTurn.answered = true;
