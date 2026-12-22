@@ -28,6 +28,7 @@ export interface ConversationRowActions {
 }
 
 const TONE_DOT_CLASS: Record<Exclude<ConversationTone, "finished">, string> = {
+  in_call: "animate-pulse bg-rose-500 dark:bg-rose-400",
   awaiting_user: "bg-amber-400",
   working: "animate-pulse bg-sky-400",
   dormant: "border-[1.5px] border-dormant",

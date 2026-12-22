@@ -384,6 +384,7 @@ export const ptBR: Record<string, string> = {
   "conversations.emptyAll": "Nenhuma conversa ainda.",
   "conversations.noMatch": "Nenhuma conversa bate com a busca.",
   "conversations.loadError": "Não foi possível carregar as conversas.",
+  "conversations.state.inCall": "Em chamada de voz",
   "conversations.state.working": "Trabalhando",
   "conversations.state.awaitingUser": "Aguardando você",
   "conversations.state.blocked": "Bloqueada",

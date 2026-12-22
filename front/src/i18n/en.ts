@@ -383,6 +383,7 @@ export const en: Record<string, string> = {
   "conversations.emptyAll": "No conversations yet.",
   "conversations.noMatch": "No conversation matches the search.",
   "conversations.loadError": "The conversations could not be loaded.",
+  "conversations.state.inCall": "In a voice call",
   "conversations.state.working": "Working",
   "conversations.state.awaitingUser": "Waiting for you",
   "conversations.state.blocked": "Blocked",

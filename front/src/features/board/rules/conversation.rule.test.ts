@@ -224,6 +224,21 @@ describe("conversationRule.readMarker", () => {
     expect(conversationRule.readMarker(card).tone).toBe("awaiting_user");
   });
 
+  it.each<[string, Partial<BoardCard>]>([
+    ["com a IA trabalhando", { column: "working", status: "working" }],
+    ["com a IA devolvendo a vez", { status: "waiting" }],
+    ["com uma pergunta aberta ao usuário", { status: "waiting", pendingQuestionAt: 2_500 }],
+    ["aberta e parada", {}],
+  ])("a conversa em chamada de voz %s ganha o marcador de chamada a chamada toda", (_label, signals) => {
+    const card = createCard({ openedAt: 2_000, voiceCallAt: 2_100, ...signals });
+    expect(conversationRule.readMarker(card)).toEqual({ tone: "in_call", labelKey: "conversations.state.inCall" });
+  });
+
+  it("a conversa em chamada de voz fica entre as ativas, fora das pastas", () => {
+    const card = createCard({ openedAt: 2_000, status: "waiting", voiceCallAt: 2_100 });
+    expect(conversationRule.readFolder(card)).toBeNull();
+  });
+
   it("a conversa que está trabalhando mantém o marcador de trabalhando mesmo com aviso que pede ação", () => {
     const card = createCard({ column: "working", openedAt: 2_000, status: "working", review: createReview({ mergeGateState: "failed" }) });
     expect(conversationRule.readMarker(card)).toEqual({ tone: "working", labelKey: "conversations.state.working" });
