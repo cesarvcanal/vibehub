@@ -22,7 +22,9 @@ type SlowTurnsListener = (cardId: string, slowTurns: SlowTurn[]) => void;
 const FIRST_OUTPUT_EVENTS: ReadonlySet<DriverEvent["type"]> = new Set(["assistant_delta", "assistant_text", "thinking_delta", "thinking", "tool_use_start", "tool_use"]);
 const WAIT_DISTURBING_EVENTS: ReadonlySet<DriverEvent["type"]> = new Set(["user_question", "permission_request", "usage_limited", "login_failed", "subscription_disabled"]);
 const WAIT_ENDING_EVENTS: ReadonlySet<DriverEvent["type"]> = new Set(["question_result", "permission"]);
-const AGENT_SIGNAL_EVENTS: ReadonlySet<DriverEvent["type"]> = new Set([...FIRST_OUTPUT_EVENTS, "tool_input_progress", "tool_progress", "tool_result"]);
+const AGENT_SIGNAL_EVENTS: ReadonlySet<DriverEvent["type"]> = new Set([...FIRST_OUTPUT_EVENTS, "tool_input_progress", "tool_progress", "tool_result", "command_agent"]);
+
+type TurnEvent = { type: DriverEvent["type"]; id?: unknown; parentToolUseId?: unknown; phase?: unknown; agentId?: unknown; status?: unknown };
 
 interface OpenTurn {
   since: number;
@@ -34,7 +36,7 @@ interface OpenTurn {
 }
 
 const openTurns = new Map<string, OpenTurn>();
-const runningToolIdsByCard = new Map<string, Set<string>>();
+const runningWorkIdsByCard = new Map<string, Set<string>>();
 const slowTurnsByCard = new Map<string, SlowTurn[]>();
 const slowTurnsListeners = new Set<SlowTurnsListener>();
 const userStops: { last?: UserStopMark } = {};
@@ -63,16 +65,24 @@ export function noteTurnSent(cardId: string, at: number): void {
   }
 }
 
-function trackMainAgentTool(cardId: string, event: { type: DriverEvent["type"]; id?: unknown; parentToolUseId?: unknown }): void {
-  if (typeof event.id !== "string") return;
-  if (event.type === "tool_result") {
-    runningToolIdsByCard.get(cardId)?.delete(event.id);
+function readMainAgentWork(event: TurnEvent): { workId: string; isRunning: boolean } | undefined {
+  if (event.type === "command_agent" && typeof event.agentId === "string") return { workId: event.agentId, isRunning: event.status === "running" };
+  if (typeof event.id !== "string") return undefined;
+  if (event.type === "tool_result") return { workId: event.id, isRunning: false };
+  if (event.type === "tool_use" && !event.parentToolUseId) return { workId: event.id, isRunning: true };
+  return undefined;
+}
+
+function trackMainAgentWork(cardId: string, event: TurnEvent): void {
+  const work = readMainAgentWork(event);
+  if (!work) return;
+  if (!work.isRunning) {
+    runningWorkIdsByCard.get(cardId)?.delete(work.workId);
     return;
   }
-  if (event.type !== "tool_use" || event.parentToolUseId) return;
-  const runningToolIds = runningToolIdsByCard.get(cardId) ?? new Set<string>();
-  runningToolIds.add(event.id);
-  runningToolIdsByCard.set(cardId, runningToolIds);
+  const runningWorkIds = runningWorkIdsByCard.get(cardId) ?? new Set<string>();
+  runningWorkIds.add(work.workId);
+  runningWorkIdsByCard.set(cardId, runningWorkIds);
 }
 
 function trackStallClock(openTurn: OpenTurn, event: { type: DriverEvent["type"]; phase?: unknown }, at: number): void {
@@ -87,17 +97,13 @@ function trackStallClock(openTurn: OpenTurn, event: { type: DriverEvent["type"];
   openTurn.lastSignalAt = at;
 }
 
-export function noteTurnEvent(
-  cardId: string,
-  event: { type: DriverEvent["type"]; id?: unknown; parentToolUseId?: unknown; phase?: unknown },
-  at: number,
-): void {
+export function noteTurnEvent(cardId: string, event: TurnEvent, at: number): void {
   if (event.type === "result") {
     openTurns.delete(cardId);
-    runningToolIdsByCard.delete(cardId);
+    runningWorkIdsByCard.delete(cardId);
     return;
   }
-  trackMainAgentTool(cardId, event);
+  trackMainAgentWork(cardId, event);
   const openTurn = openTurns.get(cardId);
   if (!openTurn) return;
   trackStallClock(openTurn, event, at);
@@ -115,7 +121,7 @@ export function noteTurnEvent(
 export function markNewlyStalledTurns(now: number): StalledTurn[] {
   const newlyStalledTurns: StalledTurn[] = [];
   for (const [cardId, openTurn] of openTurns) {
-    const isStalled = !openTurn.stallMarked && !openTurn.pausedByWait && !runningToolIdsByCard.get(cardId)?.size
+    const isStalled = !openTurn.stallMarked && !openTurn.pausedByWait && !runningWorkIdsByCard.get(cardId)?.size
       && now - openTurn.lastSignalAt > STALLED_TURN_MS;
     if (!isStalled) continue;
     openTurn.stallMarked = true;
@@ -126,7 +132,7 @@ export function markNewlyStalledTurns(now: number): StalledTurn[] {
 
 export function noteDriverGone(cardId: string): void {
   openTurns.delete(cardId);
-  runningToolIdsByCard.delete(cardId);
+  runningWorkIdsByCard.delete(cardId);
 }
 
 export function noteUserStop(cardId: string, cardWorktreeSlug: string, at: number): void {
@@ -151,7 +157,7 @@ export function onSlowTurns(listener: SlowTurnsListener): () => void {
 
 export function resetTurnLatencyForTesting(): void {
   openTurns.clear();
-  runningToolIdsByCard.clear();
+  runningWorkIdsByCard.clear();
   slowTurnsByCard.clear();
   slowTurnsListeners.clear();
   userStops.last = undefined;
