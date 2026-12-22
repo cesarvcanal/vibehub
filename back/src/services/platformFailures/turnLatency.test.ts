@@ -136,14 +136,32 @@ describe("turno parado", () => {
     expect(markNewlyStalledTurns(400_000 + STALLED)).toEqual([{ cardId: "card-1", sentAt: 1_000, lastSignalAt: 400_000 }]);
   });
 
-  it.each([
-    ["fechou com result", () => noteTurnEvent("card-1", { type: "result" }, 500)],
-    ["perdeu o driver", () => noteDriverGone("card-1")],
-  ])("ferramenta de um turno que %s não segura o turno seguinte", (_cause, closeTurn) => {
-    noteTurnEvent("card-1", { type: "tool_use", id: "tool-1" }, 0);
-    closeTurn();
-    noteTurnSent("card-1", 1_000);
-    expect(markNewlyStalledTurns(1_000 + STALLED)).toEqual([{ cardId: "card-1", sentAt: 1_000, lastSignalAt: 1_000 }]);
+  describe.each([
+    ["ferramenta do agente principal", { type: "tool_use", id: "work-1" }, { type: "tool_result", id: "work-1" }],
+    [
+      "ajudante de comando de barra (/code-review)",
+      { type: "command_agent", agentId: "work-1", status: "running" },
+      { type: "command_agent", agentId: "work-1", status: "completed" },
+    ],
+  ] as const)("%s", (_work, workStarted, workEnded) => {
+    it("rodando não é turno parado; quando termina, o silêncio conta do fim dele", () => {
+      noteTurnSent("card-1", 0);
+      noteTurnEvent("card-1", workStarted, 2_000);
+      expect(markNewlyStalledTurns(2_000 + 10 * STALLED_TURN_MS)).toEqual([]);
+      noteTurnEvent("card-1", workEnded, 900_000);
+      expect(markNewlyStalledTurns(900_000 + STALLED_TURN_MS)).toEqual([]);
+      expect(markNewlyStalledTurns(900_000 + STALLED)).toEqual([{ cardId: "card-1", sentAt: 0, lastSignalAt: 900_000 }]);
+    });
+
+    it.each([
+      ["fechou com result", () => noteTurnEvent("card-1", { type: "result" }, 500)],
+      ["perdeu o driver", () => noteDriverGone("card-1")],
+    ])("de um turno que %s não segura o turno seguinte", (_cause, closeTurn) => {
+      noteTurnEvent("card-1", workStarted, 0);
+      closeTurn();
+      noteTurnSent("card-1", 1_000);
+      expect(markNewlyStalledTurns(1_000 + STALLED)).toEqual([{ cardId: "card-1", sentAt: 1_000, lastSignalAt: 1_000 }]);
+    });
   });
 
   it("com duas ferramentas do agente principal abertas, o turno só volta a contar o silêncio quando as duas devolvem resultado", () => {
@@ -182,34 +200,6 @@ describe("turno parado", () => {
     noteTurnEvent("card-1", waitEnded, 400_000);
     expect(markNewlyStalledTurns(400_000 + STALLED_TURN_MS)).toEqual([]);
     expect(markNewlyStalledTurns(400_000 + STALLED)).toEqual([{ cardId: "card-1", sentAt: 0, lastSignalAt: 400_000 }]);
-  });
-
-  it("ferramenta que devolveu resultado volta a contar o silêncio a partir do resultado", () => {
-    noteTurnSent("card-1", 0);
-    noteTurnEvent("card-1", { type: "tool_use", id: "tool-1" }, 2_000);
-    noteTurnEvent("card-1", { type: "tool_result", id: "tool-1" }, 500_000);
-    expect(markNewlyStalledTurns(500_000 + STALLED_TURN_MS)).toEqual([]);
-    expect(markNewlyStalledTurns(500_000 + STALLED)).toEqual([{ cardId: "card-1", sentAt: 0, lastSignalAt: 500_000 }]);
-  });
-
-  it("comando de barra com ajudante rodando (/code-review) não é turno parado; quando o ajudante termina, o silêncio conta do fim dele", () => {
-    noteTurnSent("card-1", 0);
-    noteTurnEvent("card-1", { type: "assistant_text" }, 1_000);
-    noteTurnEvent("card-1", { type: "command_agent", agentId: "review-agent", status: "running" }, 2_000);
-    expect(markNewlyStalledTurns(2_000 + 10 * STALLED_TURN_MS)).toEqual([]);
-    noteTurnEvent("card-1", { type: "command_agent", agentId: "review-agent", status: "completed" }, 900_000);
-    expect(markNewlyStalledTurns(900_000 + STALLED_TURN_MS)).toEqual([]);
-    expect(markNewlyStalledTurns(900_000 + STALLED)).toEqual([{ cardId: "card-1", sentAt: 0, lastSignalAt: 900_000 }]);
-  });
-
-  it.each([
-    ["fechou com result", () => noteTurnEvent("card-1", { type: "result" }, 500)],
-    ["perdeu o driver", () => noteDriverGone("card-1")],
-  ])("ajudante de comando de barra de um turno que %s não segura o turno seguinte", (_cause, closeTurn) => {
-    noteTurnEvent("card-1", { type: "command_agent", agentId: "review-agent", status: "running" }, 0);
-    closeTurn();
-    noteTurnSent("card-1", 1_000);
-    expect(markNewlyStalledTurns(1_000 + STALLED)).toEqual([{ cardId: "card-1", sentAt: 1_000, lastSignalAt: 1_000 }]);
   });
 
   it("ferramenta de subagente não segura o turno: só a do agente principal é espera de comando", () => {
