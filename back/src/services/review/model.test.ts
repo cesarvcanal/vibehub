@@ -267,6 +267,7 @@ describe("autoMergeEligible", () => {
     expect(autoMergeEligible(ready([finding({ status: "fixed" }), finding({ id: "f2", severity: "suggestion", status: "wontfix" })]))).toBe(true);
     expect(autoMergeEligible(ready([finding({ severity: "question", status: "dropped", humanDecision: "drop" })]))).toBe(true);
     expect(autoMergeEligible(ready([finding({ status: "accepted_risk" })]))).toBe(true);
+    expect(autoMergeEligible(ready([finding({ severity: "refuted" })]))).toBe(true);
   });
 
   it("qualquer coisa em pé segura: sugestão aberta, contestado, fase que não é ready, sem commit revisado", () => {

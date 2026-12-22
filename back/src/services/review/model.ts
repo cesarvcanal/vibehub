@@ -545,7 +545,8 @@ export function waivedText(review: Review): string | null {
  * PURE.
  */
 export function autoMergeEligible(review: Review): boolean {
-  const holds = (f: Finding): boolean => f.severity !== "improvement" && isOpen(f) && !isWaived(review, f);
+  const holds = (f: Finding): boolean =>
+    f.severity !== "improvement" && f.severity !== "refuted" && isOpen(f) && !isWaived(review, f);
   return (
     review.phase === "ready" && !!review.reviewedSha && !review.findings.some(holds) &&
     // An Approve that did not reach GitHub: the PR still has round 1's "changes requested" — the automatic
