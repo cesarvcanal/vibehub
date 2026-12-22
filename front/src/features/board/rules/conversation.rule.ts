@@ -6,7 +6,7 @@ import { awaitingDecision, reviewIsOpen, reviewIsWorking, reviewWaitsOnPerson, v
 import { donePurgeAt, purgeCountdown } from "@/features/board/lib/doneRetention";
 import type { Translate } from "@/i18n";
 
-export type ConversationTone = "awaiting_user" | "working" | "dormant" | "finished" | "idle";
+export type ConversationTone = "in_call" | "awaiting_user" | "working" | "dormant" | "finished" | "idle";
 
 export type ConversationFolderKind = "dormant" | "finished";
 
@@ -137,6 +137,7 @@ export const conversationRule = {
 
   readMarker(card: BoardCard): ConversationMarker {
     const state = cardState(card);
+    if (state?.inCall) return { tone: "in_call", labelKey: "conversations.state.inCall" };
     const stateKind = state ? state.kind : null;
     const tone = conversationRule.reduceStateToTone(stateKind, card.column);
     const isFiled = tone === "dormant" || tone === "finished";
