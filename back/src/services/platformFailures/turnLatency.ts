@@ -85,7 +85,7 @@ function trackMainAgentWork(cardId: string, event: TurnEvent): void {
   runningWorkIdsByCard.set(cardId, runningWorkIds);
 }
 
-function trackStallClock(openTurn: OpenTurn, event: { type: DriverEvent["type"]; phase?: unknown }, at: number): void {
+function trackStallClock(openTurn: OpenTurn, event: TurnEvent, at: number): void {
   const isWaitStart = WAIT_DISTURBING_EVENTS.has(event.type) || (event.type === "compaction" && event.phase === "started");
   const isWaitEnd = WAIT_ENDING_EVENTS.has(event.type) || (event.type === "compaction" && event.phase !== "started");
   if (isWaitStart) {
