@@ -4,7 +4,7 @@ import { verifyCommandLine } from "../maestro/verify.service.js";
 import { clipLine } from "../../utils/clipLine.js";
 import { defuseUltraWords } from "../../utils/ultraWords.js";
 import {
-  actionableForAuthor, autoMergeEligible, waivedText, IMPASSE_ROUNDS, MAX_ROUNDS, MERGE_GATE_AUTO_RETRIES, MERGE_GATE_NOT_RUN_RETRIES, pendingImprovements, pendingQuestions, roundOfMaxText, type Finding,
+  actionableForAuthor, reviewModel, waivedText, IMPASSE_ROUNDS, MAX_ROUNDS, MERGE_GATE_AUTO_RETRIES, MERGE_GATE_NOT_RUN_RETRIES, pendingImprovements, pendingQuestions, roundOfMaxText, type Finding,
   type FindingStatus, type HeadMovedCause, type HeadMovedFrom, type MergeGateRetry, type Review, type ReviewNews,
 } from "./model.js";
 import type { AnalysisFinding } from "./analysisModel.js";
@@ -591,7 +591,7 @@ export function reviewerApprovePrompt(r: Review): string {
   const risks = r.findings.filter((f) => f.status === "accepted_risk");
   return [
     header(r),
-    autoMergeEligible(r)
+    reviewModel.isAutoMergeEligible(r)
       ? `A revisão terminou ${waivedText(r) ? `sem bloqueante (${waivedText(r)})` : "sem nada em aberto"}: depois do seu Approve, o PAINEL mergeia sozinho (não você).`
       : "A revisão terminou sem bloqueante em aberto: o PR está pronto para o merge HUMANO.",
     rules(),
@@ -600,7 +600,7 @@ export function reviewerApprovePrompt(r: Review): string {
     "   O resumo diz o que foi revisado, o que o autor corrigiu e as sugestões que ficaram.",
     ...(risks.length ? ["   Cite os riscos aceitos pelo revisor humano:", lines(risks, "")] : []),
     ghReviewFallback("vibehub_report"),
-    autoMergeEligible(r)
+    reviewModel.isAutoMergeEligible(r)
       ? "2. Não mergeie por conta própria: o merge sai do vibehub quando você reportar o passo 3."
       : "2. Não mergeie por conta própria: o merge é o botão do responsável no vibehub, ou seu se alguém com papel na revisão mandar (regras acima).",
     `3. No fim, chame a ferramenta MCP vibehub_report com card: "${r.reviewerCardId}", state: "ready", ` +
@@ -637,7 +637,7 @@ export function phaseNoticeText(r: Review): string {
   const at = `rodada ${roundOfMaxText(r.round)}`;
   switch (r.phase) {
     case "ready":
-      return autoMergeEligible(r)
+      return reviewModel.isAutoMergeEligible(r)
         ? `PR #${r.prNumber}: revisão pronta (${at}) — ${waivedText(r) ?? "nada em aberto"}; o merge sai sozinho.`
         : `PR #${r.prNumber}: revisão pronta (${at}) — sem bloqueante em aberto; o merge é do responsável.`;
     case "impasse":
