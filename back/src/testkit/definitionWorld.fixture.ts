@@ -33,6 +33,7 @@ export interface DefinitionWorld extends CentralWorld {
   drew: { id: string; cookie: string };
   setDecider(userId: string | null): Promise<void>;
   startWorkChat(cardId?: string): Promise<FakeDriverChild>;
+  pauseWorkCard(): Promise<void>;
   draftRequest(fields?: Record<string, unknown>): Promise<StoredRequest>;
   sendRequest(fields?: Record<string, unknown>): Promise<StoredRequest>;
   requestsOfCard(cookie: string, cardId?: string): Promise<StoredRequest[]>;
@@ -87,6 +88,10 @@ export async function createDefinitionWorld(): Promise<DefinitionWorld> {
       sdkManager.setDriverSpawnerForTesting(() => driver as never);
       sdkManager.ensureDriverSession({ cardId, label: "work", command: { file: "driver", args: [] } });
       return driver;
+    },
+    async pauseWorkCard() {
+      await registry.applyOpenTerminal(world.workCardId);
+      await registry.pauseCard(world.workCardId, { effective: true });
     },
     async sendRequest(fields = {}) {
       const draft = await draftRequest(fields);

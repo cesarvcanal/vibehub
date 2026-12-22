@@ -11,15 +11,9 @@ function asWrittenToDriver(message: string): string {
   return JSON.stringify(message).slice(1, -1);
 }
 
-async function pauseWorkCard(world: DefinitionWorld): Promise<void> {
-  const registry = await import("../services/board/registry.js");
-  await registry.applyOpenTerminal(world.workCardId);
-  await registry.pauseCard(world.workCardId, { effective: true });
-}
-
 async function answerWhilePaused(world: DefinitionWorld): Promise<string> {
   const sent = await world.sendRequest();
-  await pauseWorkCard(world);
+  await world.pauseWorkCard();
   await world.answerRequest(world.blake.cookie, sent.id, CHOSEN);
   return sent.id;
 }

@@ -26,12 +26,6 @@ function deliverAnswer(world: DefinitionWorld, cookie: string, requestId: string
   });
 }
 
-async function pauseWorkCard(world: DefinitionWorld): Promise<void> {
-  const registry = await import("../services/board/registry.js");
-  await registry.applyOpenTerminal(world.workCardId);
-  await registry.pauseCard(world.workCardId, { effective: true });
-}
-
 describe("o pedido de definição no painel de quem decide", () => {
   it("quem decide lê a pergunta sempre, e só lê de qual conversa e de quem ela veio quando a conversa é compartilhada com ele", async () => {
     const world = await createDefinitionWorld();
@@ -308,7 +302,7 @@ describe("a resposta de quem decide", () => {
   it("com o card pausado a resposta fica gravada e espera: quem trabalha nele a vê e a leva à conversa depois, uma vez só", async () => {
     const world = await createDefinitionWorld();
     const sent = await world.sendRequest();
-    await pauseWorkCard(world);
+    await world.pauseWorkCard();
 
     const answered = await world.answerRequest(world.blake.cookie, sent.id, CHOSEN);
     const waitingOnCard = await world.requestsOfCard(world.alex.cookie);
@@ -333,7 +327,7 @@ describe("a resposta de quem decide", () => {
   it("levar a resposta à conversa exige acesso de trabalho ao card", async () => {
     const world = await createDefinitionWorld();
     const sent = await world.sendRequest();
-    await pauseWorkCard(world);
+    await world.pauseWorkCard();
     await world.answerRequest(world.blake.cookie, sent.id, CHOSEN);
 
     expect((await deliverAnswer(world, world.casey.cookie, sent.id)).statusCode).toBe(403);
