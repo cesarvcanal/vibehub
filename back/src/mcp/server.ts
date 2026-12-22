@@ -9,6 +9,7 @@ import { registerAttachmentTools } from "./attachmentTools.js";
 import { registerCentralPanelTools } from "./centralPanel.tool.js";
 import { registerDefinitionRequestTools } from "./definitionRequest.tool.js";
 import { registerExternalTools } from "./externalTools.js";
+import { registerAwaitingAnswerTools } from "./awaitingAnswer.tool.js";
 import { registerEvents, type Principal } from "./events.js";
 import type { PublicUser } from "../auth/users.js";
 import { logger } from "../utils/logger.js";
@@ -75,6 +76,7 @@ export function createMcpServer(actor = "mcp", user?: PublicUser, principal?: Pr
     if (!user) throw new Error("an external MCP server needs the user it acts for");
     const server = new McpServer({ name: "vibehub", version: "0.1.0" }, { instructions: EXTERNAL_INSTRUCTIONS });
     registerExternalTools(server, user);
+    registerAwaitingAnswerTools(server, user);
     registerEvents(server, user, principal);
     return server;
   }

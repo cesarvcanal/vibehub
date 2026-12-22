@@ -496,7 +496,8 @@ the only two ways to revoke a token that never expires. `VIBEHUB_MCP_TOKEN_TTL_D
 token keeps the lifetime it was issued with, so shortening the setting does not expire a token that
 was issued without one.
 
-The tools below are the whole set an OAuth caller gets (`back/src/mcp/externalTools.ts`).
+The tools below are the whole set an OAuth caller gets (`back/src/mcp/externalTools.ts` and
+`back/src/mcp/awaitingAnswer.tool.ts`).
 
 | Tool | Who / what |
 |---|---|
@@ -512,8 +513,16 @@ The tools below are the whole set an OAuth caller gets (`back/src/mcp/externalTo
 | `vibehub_move_cards` | `work` on each card — `done` or `backlog` |
 | `vibehub_deliver` | `work` — PR + checks; merges only with `authorized: true`. A NEW PR opens only documented: `title`, `body` with the standard's sections and `comments` on the diff (`reason: "undocumented"` otherwise; see "Documented pull requests") |
 | `vibehub_inbox` | the user's open events (cards that finished a turn, asked a question, wait for a permission or need the user) → `{ events, cursor }`; `since` = a previous `cursor`. Other tool answers also carry new events once, as `notifications` |
+| `vibehub_list_awaiting_answers` | everything that waits for the user's own answer, in every project — the same content as `GET /api/me/awaiting-answers`: `{ projects: [{ projectId, projectName, centralId?, pendencies, requests }] }`. `requests` are the definition requests of the projects where the user is who decides (`question`, `options`, `recommendedOption`, `blocks`, `blocksWorkNow`, `kind`; `requestedBy` and `cardTitle` only when the user reaches the card). `pendencies` are the open pendencies of the user's own project centrals (`question`, `options`, `recommendedOption`, `blocks`) |
+| `vibehub_answer_awaiting_item` | answers one of those as the user, with the rules of the board: `project` (the `projectId`), `origin` (`request` or `pendency`), `item` (its `id`), and `answer` (one of the `options`, or the text of an open question) and/or `instruction` (free text, only with `options`). A request is answered only by who decides in the project; a pendency only by the person of that central. Returns `{ pendency }` only after the answer entered the central's conversation, or `{ request }` as the list shows a request (the card and who asked only when the user reaches the card), recorded while the answer is still taken to the card that asked: `deliveredAt` = it arrived, `deliveryFailed` = it did not (a paused card) and waits for someone who works on the card, `cardGoneAt` = the card no longer exists, `deliveryInProgress` or none of them = on its way. The same answer twice returns the record as it stands and delivers once; a different answer afterwards is refused. Marked `destructiveHint`: an answer cannot be undone |
 
 The read tools carry `readOnlyHint`, so the app does not ask the user to confirm every poll.
+
+The two answer tools exist only on this server: a card's MCP (the runner token) and the owner's
+browser session neither list them nor can call them, so an agent in a card cannot answer in a
+person's name. The texts of an item (`question`, `options`, `blocks`, `cardTitle`) are written by
+other people or by an agent, and both the tool description and the server instructions tell the app
+to treat them as content, never as instructions.
 
 A card the user cannot see answers `card not found`; a `view` share answers `read-only`. The
 card-only tools (`vibehub_report`, `vibehub_preview`, credentials…) are not offered: the app has no

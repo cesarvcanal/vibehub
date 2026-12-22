@@ -67,7 +67,7 @@ type ToolResult = ReturnType<typeof ok>;
  * server cannot start a turn of the app, so this is how the news reaches the conversation: on the
  * next tool call, whichever it is, once. A failure to read the log never costs the answer itself.
  */
-async function withNews(user: PublicUser, result: ToolResult): Promise<ToolResult> {
+export async function withNews(user: PublicUser, result: ToolResult): Promise<ToolResult> {
   let fresh: CardEvent[];
   try {
     fresh = await takeUndelivered(user);
