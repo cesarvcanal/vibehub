@@ -65,37 +65,39 @@ export function noteTurnSent(cardId: string, at: number): void {
   }
 }
 
-function readMainAgentWork(event: TurnEvent): { workId: string; isRunning: boolean } | undefined {
-  if (event.type === "command_agent" && typeof event.agentId === "string") return { workId: event.agentId, isRunning: event.status === "running" };
-  if (typeof event.id !== "string") return undefined;
-  if (event.type === "tool_result") return { workId: event.id, isRunning: false };
-  if (event.type === "tool_use" && !event.parentToolUseId) return { workId: event.id, isRunning: true };
-  return undefined;
-}
+export const turnLatencyService = {
+  readMainAgentWork(event: TurnEvent): { workId: string; isRunning: boolean } | undefined {
+    if (event.type === "command_agent" && typeof event.agentId === "string") return { workId: event.agentId, isRunning: event.status === "running" };
+    if (typeof event.id !== "string") return undefined;
+    if (event.type === "tool_result") return { workId: event.id, isRunning: false };
+    if (event.type === "tool_use" && !event.parentToolUseId) return { workId: event.id, isRunning: true };
+    return undefined;
+  },
 
-function trackMainAgentWork(cardId: string, event: TurnEvent): void {
-  const work = readMainAgentWork(event);
-  if (!work) return;
-  if (!work.isRunning) {
-    runningWorkIdsByCard.get(cardId)?.delete(work.workId);
-    return;
-  }
-  const runningWorkIds = runningWorkIdsByCard.get(cardId) ?? new Set<string>();
-  runningWorkIds.add(work.workId);
-  runningWorkIdsByCard.set(cardId, runningWorkIds);
-}
+  trackMainAgentWork(cardId: string, event: TurnEvent): void {
+    const work = turnLatencyService.readMainAgentWork(event);
+    if (!work) return;
+    if (!work.isRunning) {
+      runningWorkIdsByCard.get(cardId)?.delete(work.workId);
+      return;
+    }
+    const runningWorkIds = runningWorkIdsByCard.get(cardId) ?? new Set<string>();
+    runningWorkIds.add(work.workId);
+    runningWorkIdsByCard.set(cardId, runningWorkIds);
+  },
 
-function trackStallClock(openTurn: OpenTurn, event: TurnEvent, at: number): void {
-  const isWaitStart = WAIT_DISTURBING_EVENTS.has(event.type) || (event.type === "compaction" && event.phase === "started");
-  const isWaitEnd = WAIT_ENDING_EVENTS.has(event.type) || (event.type === "compaction" && event.phase !== "started");
-  if (isWaitStart) {
-    openTurn.pausedByWait = true;
-    return;
-  }
-  if (!isWaitEnd && !AGENT_SIGNAL_EVENTS.has(event.type)) return;
-  openTurn.pausedByWait = false;
-  openTurn.lastSignalAt = at;
-}
+  trackStallClock(openTurn: OpenTurn, event: TurnEvent, at: number): void {
+    const isWaitStart = WAIT_DISTURBING_EVENTS.has(event.type) || (event.type === "compaction" && event.phase === "started");
+    const isWaitEnd = WAIT_ENDING_EVENTS.has(event.type) || (event.type === "compaction" && event.phase !== "started");
+    if (isWaitStart) {
+      openTurn.pausedByWait = true;
+      return;
+    }
+    if (!isWaitEnd && !AGENT_SIGNAL_EVENTS.has(event.type)) return;
+    openTurn.pausedByWait = false;
+    openTurn.lastSignalAt = at;
+  },
+};
 
 export function noteTurnEvent(cardId: string, event: TurnEvent, at: number): void {
   if (event.type === "result") {
@@ -103,10 +105,10 @@ export function noteTurnEvent(cardId: string, event: TurnEvent, at: number): voi
     runningWorkIdsByCard.delete(cardId);
     return;
   }
-  trackMainAgentWork(cardId, event);
+  turnLatencyService.trackMainAgentWork(cardId, event);
   const openTurn = openTurns.get(cardId);
   if (!openTurn) return;
-  trackStallClock(openTurn, event, at);
+  turnLatencyService.trackStallClock(openTurn, event, at);
   if (WAIT_DISTURBING_EVENTS.has(event.type) || (event.type === "compaction" && event.phase === "started")) {
     openTurn.disturbed = true;
     return;
