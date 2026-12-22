@@ -86,10 +86,13 @@ export const turnLatencyService = {
     runningWorkIdsByCard.set(cardId, runningWorkIds);
   },
 
+  isWaitStart(event: TurnEvent): boolean {
+    return WAIT_DISTURBING_EVENTS.has(event.type) || (event.type === "compaction" && event.phase === "started");
+  },
+
   trackStallClock(openTurn: OpenTurn, event: TurnEvent, at: number): void {
-    const isWaitStart = WAIT_DISTURBING_EVENTS.has(event.type) || (event.type === "compaction" && event.phase === "started");
     const isWaitEnd = WAIT_ENDING_EVENTS.has(event.type) || (event.type === "compaction" && event.phase !== "started");
-    if (isWaitStart) {
+    if (turnLatencyService.isWaitStart(event)) {
       openTurn.pausedByWait = true;
       return;
     }
@@ -109,7 +112,7 @@ export function noteTurnEvent(cardId: string, event: TurnEvent, at: number): voi
   const openTurn = openTurns.get(cardId);
   if (!openTurn) return;
   turnLatencyService.trackStallClock(openTurn, event, at);
-  if (WAIT_DISTURBING_EVENTS.has(event.type) || (event.type === "compaction" && event.phase === "started")) {
+  if (turnLatencyService.isWaitStart(event)) {
     openTurn.disturbed = true;
     return;
   }
