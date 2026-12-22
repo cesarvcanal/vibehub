@@ -4209,6 +4209,20 @@ describe("latência até a primeira resposta — fiação para as falhas da plat
     expect(markNewlyStalledTurns(Date.now() + STALLED_TURN_MS + 1)).toEqual([]);
   });
 
+  it("comando de barra com ajudante rodando (/code-review) não vira turno parado enquanto o ajudante trabalha; depois do fim dele, o silêncio volta a contar", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1_700_000_000_000);
+    injectSystemTurn(ensure(), "/code-review", { kind: "system", name: "vibehub" }, 1);
+    const sentAt = Date.now();
+    spawned[0]!.stdout.emit("data", line({ type: "command_agent", agentId: "review-agent", status: "running", description: "/code-review" }));
+    expect(markNewlyStalledTurns(Date.now() + 10 * STALLED_TURN_MS)).toEqual([]);
+    const helperEndedAt = sentAt + 600_000;
+    vi.setSystemTime(helperEndedAt);
+    spawned[0]!.stdout.emit("data", line({ type: "command_agent", agentId: "review-agent", status: "completed", description: "/code-review" }));
+    expect(markNewlyStalledTurns(helperEndedAt + STALLED_TURN_MS)).toEqual([]);
+    expect(markNewlyStalledTurns(helperEndedAt + STALLED_TURN_MS + 1)).toEqual([{ cardId: CARD, sentAt, lastSignalAt: helperEndedAt }]);
+  });
+
   it("turno enviado a um driver parado de propósito não vira turno parado", () => {
     vi.useFakeTimers();
     vi.setSystemTime(1_700_000_000_000);
