@@ -421,12 +421,14 @@ The match is on the dispatch's text, so a review named and worded otherwise ("Au
 the change") still runs as `general-purpose`.
 
 A `/code-review` the person types never reaches the hook: the CLI expands the command and forks its
-`general-purpose` subagent itself, with no `Skill` or `Agent` call. So `sendUser` passes the text
-through `routeCodeReviewCommand` before the CLI gets it: outside a PR review card, a message that is
-`/code-review` (alone or with arguments) becomes an instruction to dispatch `code-reviewer` with the
-arguments verbatim; with `--fix`, the main agent applies the findings afterwards, since the profile
-does not edit. `/code-review ultra` (the cloud review, no local subagent) and every other text go
-unchanged. The chat bubble and a rewind keep the text the person typed.
+`general-purpose` subagent itself, with no `Skill` or `Agent` call. So the manager passes the text
+through `routeCodeReviewCommand` (`protocol.ts`) before writing it to the driver: outside a PR review
+card, a message that is `/code-review` (alone or with arguments) becomes an instruction to dispatch
+`code-reviewer` with the arguments verbatim; with `--fix`, the main agent applies the findings
+afterwards, since the profile does not edit. `/code-review ultra` (the cloud review, no local
+subagent) and every other text go unchanged. The history line keeps the typed text and records the
+instruction in `sent`, and the mirror counts the instruction as the chat's own turn, so neither a
+reload nor the live transcript mirror shows it as a second message.
 
 Specialised types (`Explore`, `feature-dev:code-reviewer`, a project's own agents) pass untouched.
 When the session's `init` does not list `code-reviewer`, the same calls are denied with a message
