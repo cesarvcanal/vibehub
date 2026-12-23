@@ -420,6 +420,14 @@ Before the permission gate, in both modes, `reviewRoutingDenial` denies:
 The match is on the dispatch's text, so a review named and worded otherwise ("Auditoria", "check
 the change") still runs as `general-purpose`.
 
+A `/code-review` the person types never reaches the hook: the CLI expands the command and forks its
+`general-purpose` subagent itself, with no `Skill` or `Agent` call. So `sendUser` passes the text
+through `routeCodeReviewCommand` before the CLI gets it: outside a PR review card, a message that is
+`/code-review` (alone or with arguments) becomes an instruction to dispatch `code-reviewer` with the
+arguments verbatim; with `--fix`, the main agent applies the findings afterwards, since the profile
+does not edit. `/code-review ultra` (the cloud review, no local subagent) and every other text go
+unchanged. The chat bubble and a rewind keep the text the person typed.
+
 Specialised types (`Explore`, `feature-dev:code-reviewer`, a project's own agents) pass untouched.
 When the session's `init` does not list `code-reviewer`, the same calls are denied with a message
 that tells the model to report to the person that Code Review is unavailable, never to fall back to

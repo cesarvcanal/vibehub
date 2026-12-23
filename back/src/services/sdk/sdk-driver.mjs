@@ -374,6 +374,20 @@ function isReviewDispatch(toolInput) {
   return REVIEW_DESCRIPTION.test(description) || REVIEW_PROMPT.test(String(toolInput.prompt ?? ""));
 }
 
+const TYPED_CODE_REVIEW = /^\/code-review(?:\s+([\s\S]*))?$/;
+
+function routeCodeReviewCommand(text, allowBuiltinCodeReview) {
+  const typed = TYPED_CODE_REVIEW.exec(text);
+  if (!typed || allowBuiltinCodeReview) return text;
+  const args = (typed[1] ?? "").trim();
+  const words = args.split(/\s+/);
+  if (words[0] === "ultra") return text;
+  const fixStep = words.includes("--fix")
+    ? " The arguments ask for --fix: once the review is back, apply the findings yourself, since the profile does not edit files."
+    : "";
+  return `The person typed /code-review with the arguments \`${args}\`. In vibehub, code reviews run in the Code Review profile: dispatch the Agent tool with subagent_type "${CODE_REVIEWER_AGENT_TYPE}", description "/code-review", and as its prompt a review of the change those arguments name (no arguments: the current branch against its base), with the arguments verbatim.${fixStep} Tell the person which profile ran the review.`;
+}
+
 function reviewRoutingDenial(toolName, toolInput, availableAgentTypes, callerAgentType, allowBuiltinCodeReview) {
   if (allowBuiltinCodeReview) return null;
   const builtinReviewSkill = toolName === "Skill"
@@ -1891,6 +1905,7 @@ function queueEffortSwitch(id, level) {
 
 function sendUser(text) {
   const ultra = ultraKeywords(text);
+  const cliMessage = userMessage(routeCodeReviewCommand(text, ALLOW_BUILTIN_CODE_REVIEW));
   const fresh = !channel;
   if (fresh) {
     // The catalog's throwaway query (if it is still up) has no reason to exist any more —
@@ -1909,7 +1924,7 @@ function sendUser(text) {
   if (absorbed) absorbedSinceFork = true;
   else { forkPoint = lastAssistantUuid; forkText = text; absorbedSinceFork = false; }
   if (!ultra.any) {
-    myChannel.push(userMessage(text));
+    myChannel.push(cliMessage);
   } else if (!fresh) {
     // A live CLI: with the effort queue empty (the usual case) the raise starts right away and its
     // control frame is written before the push below, so the effort is pinned by the time the
@@ -1920,7 +1935,7 @@ function sendUser(text) {
     // holds from when the raise lands, unless a later switch in the pill replaces it.
     const keyword = ++keywordMessages;
     void inEffortQueue(() => raiseUltra(ultra, false, keyword));
-    myChannel.push(userMessage(text));
+    myChannel.push(cliMessage);
   } else {
     // The FIRST message of a fresh stream has to wait for the CLI to exist. The push moves into
     // the continuation — `finally`, so no failure up there can ever swallow the message.
@@ -1929,7 +1944,7 @@ function sendUser(text) {
       try {
         await inEffortQueue(() => raiseUltra(ultra, true, keyword));
       } finally {
-        myChannel.push(userMessage(text));
+        myChannel.push(cliMessage);
       }
     })();
   }
