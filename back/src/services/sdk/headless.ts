@@ -73,7 +73,10 @@ async function prepareAndSpawn(cardId: string): Promise<DriverSession> {
   // Re-check: a chat tab may have spawned the driver while this one was preparing.
   const raced = liveDriverSession(card.id);
   if (raced) return raced;
-  const session = ensureDriverSession({ cardId: card.id, label: card.worktreeSlug, command, transcriptDir, resumeSessionId: resumeTarget, rememberedContext });
+  const session = ensureDriverSession({
+    cardId: card.id, label: card.worktreeSlug, command, transcriptDir, resumeSessionId: resumeTarget, rememberedContext,
+    allowBuiltinCodeReview: registry.cardRegistry.isAnalysisOrReviewerCard(card),
+  });
   logger.info(
     { audit: true, action: "sdk.driver.headless", card: card.worktreeSlug, resume: resumeTarget ?? null },
     "native chat driver started for an order from outside the board (no browser)",

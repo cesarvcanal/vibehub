@@ -24,7 +24,7 @@ import { readCardChanges, readCardFileDiff } from "../maestro/changes.js";
 import { mergeTaskEvent, taskSnapshot, toolResultEvent, type AgentTaskEvent, type RawTaskEvent, type RawToolResultEvent } from "./toolResult.js";
 import { isHarnessFiller } from "../chat/chat.js";
 import {
-  NOTE_CONVERSATION_CLEARED, appendStoppedTasksNotice, buildLateAnswerText, buildOrphanAnswerText, mergePeerAnswers, buildSupersedeText, interruptNote, normalizeSlashCommands, withBtwCommand, parseDriverLine, parseSdkClientFrame, parseTypingFrame, parseVoiceCallFrame, parseQueuedNoteFrame, parseQuestionDraftFrame, isEmptyQuestionDraft, measureClockOffset, parseWorkflowFeedFrame, parseDetailFrame, encodeControl,
+  NOTE_CONVERSATION_CLEARED, appendStoppedTasksNotice, routeCodeReviewCommand, buildLateAnswerText, buildOrphanAnswerText, mergePeerAnswers, buildSupersedeText, interruptNote, normalizeSlashCommands, withBtwCommand, parseDriverLine, parseSdkClientFrame, parseTypingFrame, parseVoiceCallFrame, parseQueuedNoteFrame, parseQuestionDraftFrame, isEmptyQuestionDraft, measureClockOffset, parseWorkflowFeedFrame, parseDetailFrame, encodeControl,
   type AccountAccessLossEvent, type BackgroundTaskInfo, type CatalogEvent, type DriverControl, type DriverEvent, type EffortAckEvent, type QuestionAnswerControl, type QuestionDraft, type RunningCommandAgentEvent, type StopHow, type UserQuestionItem,
   type WorkflowFeedEvent, type WorkflowFeedRequest, type DetailRequest, type ResultEvent,
 } from "./protocol.js";
@@ -201,6 +201,7 @@ export interface DriverSession {
   pendingNotices: string[];
   stoppedTasksUnknownToModel: string[];
   sentTextByShownText: Map<string, string>;
+  allowBuiltinCodeReview: boolean;
   /**
    * An AUTOMATIC resume (injectSystemTurn) that has not produced anything yet. `marker` is its
    * in-flight marker: the first text or tool call rewrites it with `progressed: true` — the proof the
@@ -1288,6 +1289,7 @@ export interface EnsureDriverOpts {
    * different session does not inherit another's number.
    */
   rememberedContext?: StoredContext | null;
+  allowBuiltinCodeReview?: boolean;
 }
 
 /**
@@ -1312,6 +1314,7 @@ export function ensureDriverSession(opts: EnsureDriverOpts): DriverSession {
     pendingNotices: [],
     stoppedTasksUnknownToModel: [],
     sentTextByShownText: new Map(),
+    allowBuiltinCodeReview: opts.allowBuiltinCodeReview === true,
     tasks: new Map(),
     rateLimits: new Map(),
     accountAccessLoss: null,
@@ -1643,17 +1646,17 @@ export function dispatchClientFrame(
     // it whatever question is open.
     if (control.now && session.openAsks.size > 0) noteStop(session, origin, "send_now");
     else if (control.now && session.activeTurns > 0) noteUserStop(session.cardId, session.label, Date.now());
-    const sentText = appendStoppedTasksNotice(control.text, session.stoppedTasksUnknownToModel);
+    const textWithNotice = appendStoppedTasksNotice(control.text, session.stoppedTasksUnknownToModel);
+    const sentText = routeCodeReviewCommand(textWithNotice, session.allowBuiltinCodeReview);
     if (!writeToDriver(session, { ...control, text: sentText })) return { kind: "refused", cid: control.cid, reason: "driver-gone" };
-    const noticeWent = sentText !== control.text;
-    if (noticeWent) {
-      session.stoppedTasksUnknownToModel = [];
-      session.sentTextByShownText.set(control.text, sentText);
-    }
+    const noticeWent = textWithNotice !== control.text;
+    if (noticeWent) session.stoppedTasksUnknownToModel = [];
+    const sentDiffers = sentText !== control.text;
+    if (sentDiffers) session.sentTextByShownText.set(control.text, sentText);
     countSentTurn(session, sentText);
     noteChatActivity(session, typistUserId);
     const at = Date.now();
-    const sent = noticeWent ? { sent: sentText } : {};
+    const sent = sentDiffers ? { sent: sentText } : {};
     const line: HistoryEvent = { type: "user", text: control.text, ...sent, at, from: origin };
     const persisted = appendHistoryReported(session.cardId, line);
     relayToPeers(session, sender, line);
