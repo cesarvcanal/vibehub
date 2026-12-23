@@ -607,6 +607,22 @@ export function buildOrphanAnswerText(
     `chegar:\n${list}\nConfira o estado atual, rode de novo o que ainda for necessário e siga até o fim.`;
 }
 
+export const CODE_REVIEWER_AGENT_TYPE = "code-reviewer";
+const TYPED_CODE_REVIEW = /^\/code-review(?:\s+([\s\S]*))?$/;
+
+export function routeCodeReviewCommand(text: string, allowBuiltinCodeReview: boolean): string {
+  if (allowBuiltinCodeReview) return text;
+  const typedCommand = TYPED_CODE_REVIEW.exec(text);
+  if (!typedCommand) return text;
+  const args = (typedCommand[1] ?? "").trim();
+  const argumentWords = args.split(/\s+/);
+  if (argumentWords[0] === "ultra") return text;
+  const fixStep = argumentWords.includes("--fix")
+    ? " The arguments ask for --fix: once the review is back, apply the findings yourself, since the profile does not edit files."
+    : "";
+  return `The person typed /code-review with the arguments \`${args}\`. In vibehub, code reviews run in the Code Review profile: dispatch the Agent tool with subagent_type "${CODE_REVIEWER_AGENT_TYPE}", description "/code-review", and as its prompt a review of the change those arguments name (no arguments: the current branch against its base), with the arguments verbatim.${fixStep} Tell the person which profile ran the review.`;
+}
+
 export function appendStoppedTasksNotice(text: string, stoppedTasks: readonly string[]): string {
   const isSlashCommand = text.trimStart().startsWith("/");
   if (stoppedTasks.length === 0 || isSlashCommand) return text;

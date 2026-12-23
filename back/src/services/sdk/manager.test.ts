@@ -3128,6 +3128,54 @@ describe("background_tasks — o trabalho que segue depois do turno", () => {
   });
 });
 
+describe("/code-review digitado no chat — roda no perfil code-reviewer sem bolha a mais", () => {
+  const sendTyped = (allowBuiltinCodeReview: boolean): string => {
+    const session = ensureDriverSession({ cardId: CARD, label: "t", command: { file: "docker", args: ["exec"] }, allowBuiltinCodeReview });
+    const socket = fakeSocket();
+    attachSocket(session, socket as never);
+    spawned[0]!.stdout.emit("data", line({ type: "ready" }));
+    socket.emit("message", Buffer.from(JSON.stringify({ type: "user", text: "/code-review 526" })));
+    const userFrames = spawned[0]!.stdin.written
+      .map((written) => JSON.parse(written) as { type: string; text?: string })
+      .filter((frame) => frame.type === "user");
+    return userFrames.at(-1)!.text!;
+  };
+
+  const transcriptUserLine = (content: string): string =>
+    JSON.stringify({ type: "user", uuid: "t-1", timestamp: new Date(Date.now() + 1000).toISOString(), message: { role: "user", content } });
+
+  it("caso real (card do PR #526): num card comum, o driver recebe o despacho do code-reviewer e o histórico guarda o que foi enviado", async () => {
+    const sent = sendTyped(false);
+    expect(sent).toContain('subagent_type "code-reviewer"');
+    expect(sent).toContain("`526`");
+    await vi.waitFor(async () => {
+      const userLines = (await readHistory(CARD)).filter((entry) => entry.type === "user");
+      expect(userLines).toEqual([expect.objectContaining({ text: "/code-review 526", sent })]);
+    });
+  });
+
+  it("depois de recarregar a tela, a conversa gravada pelo CLI não vira uma segunda bolha com a instrução interna", async () => {
+    const sent = sendTyped(false);
+    await vi.waitFor(async () => expect((await readHistory(CARD)).some((entry) => entry.type === "user")).toBe(true));
+    const replayedUserLines = mergeTranscriptReplay(transcriptUserLine(sent), await readHistory(CARD)).filter((entry) => entry.type === "user");
+    expect(replayedUserLines).toEqual([expect.objectContaining({ text: "/code-review 526" })]);
+  });
+
+  it("com a aba aberta, o espelho reconhece a instrução enviada como mensagem do próprio chat", () => {
+    const sent = sendTyped(false);
+    expect(sent).not.toBe("/code-review 526");
+    expect(driverKeysFor(CARD).has(`user:${sent}`)).toBe(true);
+  });
+
+  it("num card de revisão de PR, o comando vai ao driver como a pessoa digitou", async () => {
+    expect(sendTyped(true)).toBe("/code-review 526");
+    await vi.waitFor(async () => {
+      const userLines = (await readHistory(CARD)).filter((entry) => entry.type === "user");
+      expect(userLines).toEqual([expect.not.objectContaining({ sent: expect.anything() })]);
+    });
+  });
+});
+
 describe("subagente em segundo plano parado — o modelo fica sabendo que o resultado não vai chegar", () => {
   const userTextsWritten = (): string[] =>
     spawned[0]!.stdin.written

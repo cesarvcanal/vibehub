@@ -5,7 +5,6 @@ interface ReviewRouting {
   CODE_REVIEWER_AGENT_TYPE: string;
   CODE_REVIEWER_AGENT: { description: string; prompt: string; disallowedTools: string[] };
   reviewRoutingDenial: (toolName: string, input: unknown, availableAgentTypes: unknown, callerAgentType?: string, allowBuiltinCodeReview?: boolean) => string | null;
-  routeCodeReviewCommand: (text: string, allowBuiltinCodeReview: boolean) => string;
 }
 
 function loadReviewRouting(): ReviewRouting {
@@ -14,12 +13,12 @@ function loadReviewRouting(): ReviewRouting {
   const end = source.indexOf("function reviewRoutingDenial(");
   const to = source.indexOf("\n}", end) + 2;
   const factory = new Function(
-    `${source.slice(from, to)}\nreturn { CODE_REVIEWER_AGENT_TYPE, CODE_REVIEWER_AGENT, reviewRoutingDenial, routeCodeReviewCommand };`,
+    `${source.slice(from, to)}\nreturn { CODE_REVIEWER_AGENT_TYPE, CODE_REVIEWER_AGENT, reviewRoutingDenial };`,
   );
   return factory() as ReviewRouting;
 }
 
-const { CODE_REVIEWER_AGENT_TYPE, CODE_REVIEWER_AGENT, reviewRoutingDenial, routeCodeReviewCommand } = loadReviewRouting();
+const { CODE_REVIEWER_AGENT_TYPE, CODE_REVIEWER_AGENT, reviewRoutingDenial } = loadReviewRouting();
 const SESSION_AGENTS = ["general-purpose", "claude", "Explore", CODE_REVIEWER_AGENT_TYPE];
 
 describe("driver — pedido de Code Review roda no perfil code-reviewer, nunca no general-purpose", () => {
@@ -104,33 +103,6 @@ describe("driver — pedido de Code Review roda no perfil code-reviewer, nunca n
 
   it("ferramenta que não despacha agente nem skill passa", () => {
     expect(reviewRoutingDenial("Bash", { command: "git diff origin/main...HEAD", description: "code review" }, SESSION_AGENTS)).toBeNull();
-  });
-});
-
-describe("driver — /code-review digitado pela pessoa roda no perfil code-reviewer", () => {
-  it.each([
-    ["com o número do PR (caso real, card do PR #526)", "/code-review 526", "526"],
-    ["sem argumentos", "/code-review", ""],
-    ["com nível e --fix", "/code-review high --fix", "high --fix"],
-  ])("num card comum, o comando %s vira o despacho do code-reviewer com os argumentos intactos", (_scenario, typed, args) => {
-    const routed = routeCodeReviewCommand(typed, false);
-    expect(routed).not.toMatch(/^\/code-review/);
-    expect(routed).toContain(`subagent_type "${CODE_REVIEWER_AGENT_TYPE}"`);
-    expect(routed).toContain(`\`${args}\``);
-  });
-
-  it("o --fix manda a IA do card aplicar os achados depois, porque o code-reviewer não edita", () => {
-    expect(routeCodeReviewCommand("/code-review --fix", false)).toMatch(/apply the findings yourself/i);
-  });
-
-  it.each([
-    ["a revisão ultra, que roda na nuvem e não abre subagente", "/code-review ultra 526", false],
-    ["o comando num card de revisão de PR", "/code-review 526", true],
-    ["outro comando com o mesmo começo", "/code-reviewer 526", false],
-    ["a skill do plugin de PR", "/code-review:code-review 526", false],
-    ["texto que só cita o comando", "rode o /code-review 526", false],
-  ])("%s segue como a pessoa digitou", (_scenario, typed, allowBuiltin) => {
-    expect(routeCodeReviewCommand(typed, allowBuiltin)).toBe(typed);
   });
 });
 

@@ -7,11 +7,12 @@ const h = vi.hoisted(() => ({
   install: null as null | { promise: Promise<void>; resolve: () => void },
   installCalls: 0,
   cardRemoved: false,
+  pushBranch: undefined as string | undefined,
 }));
 
 vi.mock("../board/registry.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../board/registry.js")>()),
-  getCard: () => Promise.resolve(h.cardRemoved ? undefined : { id: CARD, projectId: "p1", worktreeSlug: "t" }),
+  getCard: () => Promise.resolve(h.cardRemoved ? undefined : { id: CARD, projectId: "p1", worktreeSlug: "t", pushBranch: h.pushBranch }),
   getProject: () => Promise.resolve({ id: "p1" }),
   effectiveAccountSlug: () => undefined,
 }));
@@ -60,6 +61,7 @@ beforeEach(() => {
   spawned.count = 0;
   h.installCalls = 0;
   h.cardRemoved = false;
+  h.pushBranch = undefined;
   const pendingInstall = Promise.withResolvers<void>();
   h.install = { promise: pendingInstall.promise, resolve: () => pendingInstall.resolve() };
   setDriverSpawnerForTesting(() => {
@@ -94,5 +96,17 @@ describe("startCardDriver — o card apagado enquanto o driver é preparado", ()
     await startCardDriver(CARD);
     expect(spawned.count).toBe(1);
     expect(hasDriverSession(CARD)).toBe(true);
+  });
+});
+
+describe("startCardDriver — o /code-review digitado segue o tipo do card", () => {
+  it.each([
+    { kind: "comum", pushBranch: undefined, allowBuiltinCodeReview: false },
+    { kind: "de análise de PR", pushBranch: "feat/x", allowBuiltinCodeReview: true },
+  ])("a ordem de fora do board num card $kind abre a sessão sabendo se o comando embutido roda sem desvio", async ({ pushBranch, allowBuiltinCodeReview }) => {
+    h.pushBranch = pushBranch;
+    h.install?.resolve();
+    const session = await startCardDriver(CARD);
+    expect(session.allowBuiltinCodeReview).toBe(allowBuiltinCodeReview);
   });
 });

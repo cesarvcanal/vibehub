@@ -33,6 +33,7 @@ const h = vi.hoisted(() => ({
   cardRemoved: false,
   installCalls: 0,
   history: [] as object[],
+  reviewOf: undefined as string | undefined,
 }));
 
 // The route reads the author with `requestUser` (the user the gate already resolved); with no gate here, nobody.
@@ -49,7 +50,7 @@ vi.mock("../services/board/registry.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../services/board/registry.js")>();
   return {
     ...actual,
-    getCard: () => Promise.resolve(h.cardRemoved ? undefined : { id: CARD, projectId: "p1", worktreeSlug: "t", ...(h.resumeId ? { resumeSessionId: h.resumeId } : {}) }),
+    getCard: () => Promise.resolve(h.cardRemoved ? undefined : { id: CARD, projectId: "p1", worktreeSlug: "t", reviewOf: h.reviewOf, ...(h.resumeId ? { resumeSessionId: h.resumeId } : {}) }),
     getProject: () => Promise.resolve({ id: "p1" }),
     effectiveAccountSlug: () => undefined,
     updateCard: () => Promise.resolve(undefined),
@@ -122,7 +123,7 @@ vi.mock("../services/platformFailures/cardNotice.js", () => ({
 
 const { cardSdkRoutes } = await import("./cardSdk.js");
 const { purgeMarkService } = await import("../services/board/purgeMark.service.js");
-const { hasDriverSession, isCardChatInUse, resetSdkSessionsForTesting, setDriverSpawnerForTesting } =
+const { ensureDriverSession, hasDriverSession, isCardChatInUse, resetSdkSessionsForTesting, setDriverSpawnerForTesting } =
   await import("../services/sdk/manager.js");
 
 type Handler = (socket: WebSocket, req: { params: { id: string } }) => Promise<void>;
@@ -185,6 +186,7 @@ beforeEach(() => {
   h.cardRemoved = false;
   h.installCalls = 0;
   h.history = [];
+  h.reviewOf = undefined;
   let resolve: () => void = () => undefined;
   const promise = new Promise<void>((r) => { resolve = r; });
   h.install = { promise, resolve };
@@ -232,6 +234,20 @@ describe("/api/cards/:id/sdk — a aba que fecha no meio do setup", () => {
     expect(isCardChatInUse(CARD)).toBe(false);
     expect(h.acquireCalls).toBe(0);
     expect(h.externalSubscriptions).toBe(0);
+  });
+});
+
+describe("/api/cards/:id/sdk — o /code-review digitado segue o tipo do card", () => {
+  it.each([
+    { kind: "comum", reviewOf: undefined, allowBuiltinCodeReview: false },
+    { kind: "revisor de PR", reviewOf: "review-1", allowBuiltinCodeReview: true },
+  ])("abrir o chat de um card $kind sobe a sessão sabendo se o comando embutido roda sem desvio", async ({ reviewOf, allowBuiltinCodeReview }) => {
+    h.reviewOf = reviewOf;
+    const handler = await captureHandler();
+    h.install?.resolve();
+    await handler(fakeSocket() as unknown as WebSocket, { params: { id: CARD } });
+    const session = ensureDriverSession({ cardId: CARD, label: "t", command: { file: "docker", args: ["exec"] } });
+    expect(session.allowBuiltinCodeReview).toBe(allowBuiltinCodeReview);
   });
 });
 

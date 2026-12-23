@@ -77,11 +77,6 @@ export function query({ prompt, options }) {
         yield { type: "result", subtype: "success", session_id: SESSION, result: "" };
         continue;
       }
-      if (text.includes("/code-review")) {
-        mark("cli-text:" + JSON.stringify(text));
-        yield { type: "result", subtype: "success", session_id: SESSION, result: "" };
-        continue;
-      }
       if (text === "registered-agents") {
         mark("agents:" + JSON.stringify(options.agents ?? null));
         yield { type: "result", subtype: "success", session_id: SESSION, result: "" };
@@ -1068,24 +1063,6 @@ describe("sdk-driver.mjs — pedido de Code Review", () => {
     driver.send({ type: "user", text: "dispatch:" + JSON.stringify(toReviewer) });
     const [mark] = await marksOnceThere(driver, "dispatch:", 1);
     expect(JSON.parse(mark!.slice("dispatch:".length))).toEqual({});
-  });
-
-  it("o /code-review digitado num card comum chega ao CLI como despacho do code-reviewer, com os argumentos", async () => {
-    const driver = startDriver();
-    await driver.waitFor((e) => e.type === "ready");
-    driver.send({ type: "user", text: "/code-review 526" });
-    const [mark] = await marksOnceThere(driver, "cli-text:", 1);
-    const cliText = JSON.parse(mark!.slice("cli-text:".length)) as string;
-    expect(cliText).toContain('subagent_type "code-reviewer"');
-    expect(cliText).toContain("`526`");
-  });
-
-  it("o /code-review digitado num card de revisão de PR chega ao CLI como a pessoa digitou", async () => {
-    const driver = startDriver(["--allow-builtin-code-review"]);
-    await driver.waitFor((e) => e.type === "ready");
-    driver.send({ type: "user", text: "/code-review 526" });
-    const [mark] = await marksOnceThere(driver, "cli-text:", 1);
-    expect(JSON.parse(mark!.slice("cli-text:".length))).toBe("/code-review 526");
   });
 });
 
