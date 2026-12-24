@@ -187,8 +187,8 @@ export function registerExternalTools(server: McpServer, user: PublicUser): void
       description:
         "Send an instruction to a card, as YOUR message: it arrives in that card's conversation " +
         "exactly as if you had typed it on the board. The card's agent does not hear this " +
-        "conversation, so send a SELF-CONTAINED instruction (what to do, where, what done looks " +
-        "like), not a fragment. Also how you ANSWER a card's pending question (say the chosen option). " +
+        "conversation, so send a SELF-CONTAINED instruction (what to do, where, the decisions and " +
+        "constraints the user gave, what done looks like), not a fragment. Also how you ANSWER a card's pending question (say the chosen option). " +
         "Returns `sentAt`: pass it to vibehub_wait_for_card as `since`. A card that is asleep " +
         "(hibernated, never opened, or restarted) is woken on its own — no need to open it first — and " +
         "a card still starting is waited for. A card PAUSED on purpose is refused (`paused:`), and so " +
@@ -242,11 +242,13 @@ export function registerExternalTools(server: McpServer, user: PublicUser): void
       description:
         "Wait for a card's turn to END (or for it to need the user) and get what it said — use it " +
         "right after vibehub_send_to_terminal, with `since` = the `sentAt` it returned. Holds the call " +
-        `up to ${WAIT_MAX_MS / 1000}s. \`outcome\`: 'finished' (read \`answers\`), 'question' (relay ` +
+        `up to ${WAIT_MAX_MS / 1000}s. \`outcome\`: 'finished' (read \`answers\` and tell the user in a sentence or two), 'question' (relay ` +
         "`pendingQuestion` with its options to the user; answer by sending their choice), 'permission' " +
-        "(a sensitive action waits for Allow/Deny on the board — tell the user), 'timeout' (still " +
+        "(a sensitive action waits for Allow/Deny on the board and cannot be answered from here: tell the user what " +
+        "`pendingPermission` says), 'timeout' (still " +
         "working: tell the user briefly what `activity` shows, then wait again), 'not_started' (the " +
-        "card did not start a turn after `since`), 'no session' (open the card first).",
+        "card did not start a turn after `since`: read it and check it is open before sending again), " +
+        "'no session' (open the card first).",
       inputSchema: {
         cardId: z.string().describe("id of the card (from vibehub_list_terminals)"),
         since: z.number().int().optional().describe("epoch ms of your send (`sentAt`); keeps an old answer from reading as the new one"),
