@@ -45,6 +45,16 @@ describe("o que o Claude Code entrega ao card sem cortar", () => {
   });
 });
 
+describe("o que o servidor dos cards declara sobre as ferramentas que só leem", () => {
+  it.each([
+    "vibehub_list_terminals", "vibehub_list_projects", "vibehub_read_terminal", "vibehub_review_findings",
+    "vibehub_diagnose_slowness", "vibehub_credential_list", "vibehub_credential_captures", "vibehub_central_panel_read",
+  ])("%s vem marcada como somente leitura", (name) => {
+    const tools = (createMcpServer("card") as unknown as { _registeredTools: Record<string, { annotations?: { readOnlyHint?: boolean } }> })._registeredTools;
+    expect(tools[name]?.annotations?.readOnlyHint).toBe(true);
+  });
+});
+
 describe("MCP server instructions (the maestro persona)", () => {
   it("are non-empty and come straight from maestro.md", () => {
     expect(INSTRUCTIONS.length).toBeGreaterThan(0);

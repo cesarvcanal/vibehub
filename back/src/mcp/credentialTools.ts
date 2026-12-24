@@ -36,6 +36,7 @@ export function registerCredentialTools(server: McpServer, actor: string): void 
       inputSchema: {
         card: z.string().describe("your own card id — the $VIBEHUB_CARD_ID of this terminal"),
       },
+      annotations: { readOnlyHint: true },
     },
     async (a) => {
       try {
@@ -122,6 +123,7 @@ export function registerCredentialTools(server: McpServer, actor: string): void 
       inputSchema: {
         card: z.string().describe("your own card id — the $VIBEHUB_CARD_ID of this terminal"),
       },
+      annotations: { readOnlyHint: true },
     },
     async (a) => {
       try {

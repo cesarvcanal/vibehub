@@ -39,6 +39,7 @@ import { ok, fail } from "./toolResult.js";
  * read-only — by voice, a confirmation on every poll of a card would make following it unusable.
  */
 const READ_ONLY = { readOnlyHint: true, openWorldHint: false } as const;
+const CHANGES_THE_BOARD_ONLY = { readOnlyHint: false, destructiveHint: false, openWorldHint: false } as const;
 
 /**
  * A moment in the SERVER's zone with its offset ("2026-10-20T18:05:00-03:00"): the assistant reads
@@ -146,6 +147,7 @@ export function registerExternalTools(server: McpServer, user: PublicUser): void
         title: z.string().min(1).max(200).describe("short title of the task, as it should read on the board"),
         open: z.boolean().optional().describe("start the session right away (default true)"),
       },
+      annotations: CHANGES_THE_BOARD_ONLY,
     },
     async (a) => {
       try {
@@ -166,6 +168,7 @@ export function registerExternalTools(server: McpServer, user: PublicUser): void
       inputSchema: {
         cardId: z.string().describe("id of the card (from vibehub_list_terminals)"),
       },
+      annotations: { ...CHANGES_THE_BOARD_ONLY, idempotentHint: true },
     },
     async (a) => {
       try {
@@ -196,7 +199,7 @@ export function registerExternalTools(server: McpServer, user: PublicUser): void
         text: z.string().min(1).describe("the instruction, self-contained"),
         inReplyTo: z.string().optional().describe("the eventId this message answers (card.event / inbox)"),
       },
-      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+      annotations: CHANGES_THE_BOARD_ONLY,
     },
     async (a) => {
       try {
@@ -323,6 +326,7 @@ export function registerExternalTools(server: McpServer, user: PublicUser): void
         cards: z.array(z.string()).min(1).max(MOVE_BATCH_MAX).describe("card ids (from vibehub_list_terminals)"),
         column: z.enum(AGENT_MOVABLE_COLUMNS as unknown as [BoardColumn, ...BoardColumn[]]).describe("done | backlog"),
       },
+      annotations: CHANGES_THE_BOARD_ONLY,
     },
     async (a) => {
       try {
@@ -364,6 +368,7 @@ export function registerExternalTools(server: McpServer, user: PublicUser): void
         ),
         ...prDocsInput,
       },
+      annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
     },
     async (a) => {
       try {

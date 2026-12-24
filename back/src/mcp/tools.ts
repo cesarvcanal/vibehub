@@ -337,6 +337,7 @@ export function registerMaestroTools(server: McpServer, actor: string): void {
       inputSchema: {
         project: z.string().optional().describe("project id, or part of its name. Absent = every project."),
       },
+      annotations: { readOnlyHint: true },
     },
     async (a) => {
       try {
@@ -360,6 +361,7 @@ export function registerMaestroTools(server: McpServer, actor: string): void {
       inputSchema: {
         from: z.string().describe("YOUR OWN card id — the $VIBEHUB_CARD_ID of this terminal"),
       },
+      annotations: { readOnlyHint: true },
     },
     async (input) => {
       try {
@@ -579,6 +581,7 @@ export function registerMaestroTools(server: McpServer, actor: string): void {
         cardId: z.string().describe("id of the card to read (from vibehub_list_terminals)"),
         last: z.number().int().min(1).max(20).optional().describe("how many answers to return (default 3)"),
       },
+      annotations: { readOnlyHint: true },
     },
     async (a) => {
       try {
@@ -918,6 +921,7 @@ export function registerMaestroTools(server: McpServer, actor: string): void {
         card: z.string().describe("your own card id — the $VIBEHUB_CARD_ID of this (author) terminal"),
         review: z.string().optional().describe("the review id from the prompt"),
       },
+      annotations: { readOnlyHint: true },
     },
     async (args) => {
       try {
@@ -1147,6 +1151,7 @@ export function registerMaestroTools(server: McpServer, actor: string): void {
       inputSchema: {
         from: z.string().describe("YOUR OWN card id — the $VIBEHUB_CARD_ID of this terminal"),
       },
+      annotations: { readOnlyHint: true },
     },
     async (input) => {
       try {

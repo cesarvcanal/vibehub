@@ -120,6 +120,37 @@ describe("external MCP — the tools an assistant gets", () => {
   });
 });
 
+describe("external MCP — o que cada ferramenta declara ao aplicativo sobre o efeito dela", () => {
+  it("toda ferramenta diz se só lê e, a que muda algo, se destrói e se sai do board", async () => {
+    const env = await load();
+    const { client, close } = await env.connect(env.owner);
+    const tools = (await client.listTools()).tools;
+    await close();
+    const toolsWithoutEffectDeclared = tools.filter((tool) => {
+      const annotations = tool.annotations ?? {};
+      if (annotations.readOnlyHint === true) return typeof annotations.openWorldHint !== "boolean";
+      return annotations.readOnlyHint !== false || typeof annotations.destructiveHint !== "boolean" || typeof annotations.openWorldHint !== "boolean";
+    }).map((tool) => tool.name);
+    expect(tools.length).toBeGreaterThan(0);
+    expect(toolsWithoutEffectDeclared).toEqual([]);
+  });
+
+  it.each([
+    ["vibehub_create_card", { readOnlyHint: false, destructiveHint: false, openWorldHint: false }],
+    ["vibehub_move_cards", { readOnlyHint: false, destructiveHint: false, openWorldHint: false }],
+    ["vibehub_send_to_terminal", { readOnlyHint: false, destructiveHint: false, openWorldHint: false }],
+    ["vibehub_open_card", { readOnlyHint: false, destructiveHint: false, openWorldHint: false, idempotentHint: true }],
+    ["vibehub_deliver", { readOnlyHint: false, destructiveHint: true, openWorldHint: true }],
+    ["vibehub_answer_awaiting_item", { readOnlyHint: false, destructiveHint: true, openWorldHint: false, idempotentHint: true }],
+  ])("%s declara o efeito que tem", async (name, declaredEffect) => {
+    const env = await load();
+    const { client, close } = await env.connect(env.owner);
+    const tool = (await client.listTools()).tools.find((listed) => listed.name === name);
+    await close();
+    expect(tool?.annotations).toEqual(declaredEffect);
+  });
+});
+
 describe("external MCP — vibehub_deliver pede a documentação do PR (diretriz de todo repositório)", () => {
   it("lista title e body, sem comments, e a descrição diz a regra", async () => {
     const env = await load();
