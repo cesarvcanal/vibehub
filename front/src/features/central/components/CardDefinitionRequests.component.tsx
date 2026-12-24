@@ -36,7 +36,8 @@ export function CardDefinitionRequests({ cardId }: { cardId: string }) {
     );
   }
   const { drafts, awaitingAnswer, awaitingDelivery, delivered } = requests.groups;
-  if (drafts.length + awaitingAnswer.length + awaitingDelivery.length + delivered.length === 0) return null;
+  const awaitingDeciderHere = requests.canAnswer ? awaitingAnswer : [];
+  if (drafts.length + awaitingDeciderHere.length + awaitingDelivery.length + delivered.length === 0) return null;
   const ReceivedChevron = receivedShown ? ChevronDown : ChevronRight;
   return (
     <div className="mt-2 flex max-h-[40vh] flex-col gap-2 overflow-y-auto overflow-x-hidden">
@@ -46,26 +47,17 @@ export function CardDefinitionRequests({ cardId }: { cardId: string }) {
       {drafts.map((request) => (
         <DraftRequest key={request.id} request={request} requests={requests} />
       ))}
-      {awaitingAnswer.map((request) =>
-        requests.canAnswer ? (
-          <div key={request.id} role="group" aria-label={request.question} className={BLOCK_CLASS}>
-            <p className="flex flex-wrap items-center gap-x-2 gap-y-1 break-words text-[11px] font-medium leading-snug text-amber-500">
-              {t("definitionRequest.card.awaiting", { kind: t(`definitionRequest.kind.${request.kind}`) })}
-              {request.blocksWorkNow ? <DefinitionBlockingMark /> : null}
-            </p>
-            <p className="break-words text-sm leading-snug text-foreground">{request.question}</p>
-            <p className="break-words text-[11px] leading-snug text-muted-foreground">{t("central.pendencies.blocks", { blocks: request.blocks })}</p>
-            <DeciderReply request={request} requests={requests} />
-          </div>
-        ) : (
-          <div key={request.id} role="group" aria-label={request.question} className={QUIET_BLOCK_CLASS}>
-            <p className="break-words text-[11px] font-medium leading-snug text-muted-foreground">
-              {t("definitionRequest.card.awaiting", { kind: t(`definitionRequest.kind.${request.kind}`) })}
-            </p>
-            <p className="break-words text-[13px] leading-snug text-foreground">{request.question}</p>
-          </div>
-        ),
-      )}
+      {awaitingDeciderHere.map((request) => (
+        <div key={request.id} role="group" aria-label={request.question} className={BLOCK_CLASS}>
+          <p className="flex flex-wrap items-center gap-x-2 gap-y-1 break-words text-[11px] font-medium leading-snug text-amber-500">
+            {t("definitionRequest.card.awaiting", { kind: t(`definitionRequest.kind.${request.kind}`) })}
+            {request.blocksWorkNow ? <DefinitionBlockingMark /> : null}
+          </p>
+          <p className="break-words text-sm leading-snug text-foreground">{request.question}</p>
+          <p className="break-words text-[11px] leading-snug text-muted-foreground">{t("central.pendencies.blocks", { blocks: request.blocks })}</p>
+          <DeciderReply request={request} requests={requests} />
+        </div>
+      ))}
       {delivered.length > 0 ? (
         <div>
           <button

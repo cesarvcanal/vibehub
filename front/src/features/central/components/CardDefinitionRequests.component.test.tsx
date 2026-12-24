@@ -3,6 +3,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { DefinitionRequest } from "@/api/types";
 import { CardDefinitionRequests } from "@/features/central/components/CardDefinitionRequests.component";
+import { cardDefinitionRequestsKey } from "@/features/central/constants/definitionRequestQuery.constant";
 import { setLanguage } from "@/i18n";
 import { del, get, post } from "@/lib/api";
 import { apiReject, renderApp, setupState } from "@/test/render";
@@ -96,13 +97,21 @@ describe("CardDefinitionRequests", () => {
     expect(screen.getByRole("button", { name: "Send to who decides" })).toBeEnabled();
   });
 
-  it("mostra o pedido enviado como esperando quem decide, sem botões", async () => {
-    serveRequests([request("r1", { state: "sent", sentAt: 2 })]);
+  it("não ocupa a conversa com os pedidos enviados que esperam outra pessoa decidir", async () => {
+    serveRequests([request("r1", { state: "sent", sentAt: 2 }), request("r2", { state: "sent", sentAt: 3, question: "Ship on Friday?" })]);
+    const { container, queryClient } = renderRequests();
+
+    await waitFor(() => expect(queryClient.getQueryState(cardDefinitionRequestsKey("work-1"))?.status).toBe("success"));
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it("com um pedido enviado esperando outra pessoa, mostra só o rascunho que pede ação", async () => {
+    serveRequests([request("r1", { state: "sent", sentAt: 2, question: "Ship on Friday?" }), request("r2")]);
     renderRequests();
 
-    const sent = await screen.findByRole("group", { name: "Round the total up or down?" });
-    expect(within(sent).getByText("Definition request · sent, waiting on who decides")).toBeInTheDocument();
-    expect(within(sent).queryByRole("button")).not.toBeInTheDocument();
+    expect(await screen.findByRole("group", { name: "Round the total up or down?" })).toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: "Ship on Friday?" })).not.toBeInTheDocument();
+    expect(screen.queryByText("Definition request · sent, waiting on who decides")).not.toBeInTheDocument();
   });
 
   it("guarda as respostas já entregues atrás de um botão, com a opção escolhida, a instrução, quem respondeu e quando", async () => {
