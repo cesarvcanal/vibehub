@@ -9,10 +9,10 @@ import {
 } from "../services/review/orchestrator.js";
 import { reachingCard, startReviewChecked } from "../services/review/start.js";
 import { mergeReviewedPr } from "../services/review/merge.js";
-import { isBusy } from "../services/maestro/maestro.js";
 import { readCardAgentFeed, sdkManager, watchCardFleet } from "../services/sdk/manager.js";
-import { activeReviewFor, getReview, listReviewsFollowedBy, listReviewsForCards, newest } from "../services/review/store.js";
-import { canMergeReview, fleetRunForReaders, isReviewClosed, type Review } from "../services/review/model.js";
+import { getReview } from "../services/review/store.js";
+import { reviewReadService } from "../services/review/reviewRead.service.js";
+import { canMergeReview, fleetRunForReaders, type Review } from "../services/review/model.js";
 import {
   getAnalysis, getAnalysisMergeGate, getAnalysisMergeRefusal, listAnalysisTimeline, listPreviousRounds,
 } from "../services/review/analysisStore.js";
@@ -78,32 +78,10 @@ async function cardPeople(card: registry.Card): Promise<Person[]> {
   );
 }
 
-/** A PR's review in a list: the active one, or the latest of any phase. */
-function prReview(list: Review[], prNumber: number): Review | undefined {
-  const ofPr = list.filter((r) => r.prNumber === prNumber);
-  return newest(ofPr.filter((r) => !isReviewClosed(r.phase))) ?? newest(ofPr);
-}
-
 function parsePrQuery(raw: string | undefined): number | undefined | null {
   if (raw === undefined) return undefined;
   const pr = Number(raw);
   return Number.isInteger(pr) && pr > 0 ? pr : null;
-}
-
-async function findCardReview(cardId: string, pr: number | undefined): Promise<Review | undefined> {
-  if (pr !== undefined) return prReview(await listReviewsFollowedBy([cardId]), pr);
-  return (await activeReviewFor(cardId)) ?? newest(await listReviewsForCards([cardId]));
-}
-
-/**
- * Whether each side's AI is in a turn RIGHT NOW (`isBusy`: the hooks' status, or the native chat's turn).
- * The phase only changes when a tool lands; this changes the instant the AI starts or stops working, and
- * it is what lets the panel say "IA trabalhando" with the review still in `ready`. A card that is gone =
- * stopped.
- */
-async function sidesWorking(r: Review): Promise<{ author: boolean; reviewer: boolean }> {
-  const [author, reviewer] = await Promise.all([registry.getCard(r.cardId), registry.getCard(r.reviewerCardId)]);
-  return { author: !!author && isBusy(author), reviewer: !!reviewer && isBusy(reviewer) };
 }
 
 /** `not found` (and an unknown finding) is a 404; each route adds its own 409 codes after it. */
@@ -132,21 +110,21 @@ export async function reviewRoutes(app: FastifyInstance): Promise<void> {
   app.get<{ Params: { id: string }; Querystring: { pr?: string } }>("/api/cards/:id/review", { preHandler: requireCardAccess }, async (req, reply) => {
     const pr = parsePrQuery(req.query?.pr);
     if (pr === null) return await reply.code(400).send({ error: "pr inválido" });
-    const found = await findCardReview(req.params.id, pr);
+    const found = await reviewReadService.findCardReview(req.params.id, pr);
     if (!found) return await reply.send({ review: null });
     const { review, merging } = await reviewForRead(found);
     const reviewerRoundOpen = (review.phase === "reviewing" || review.phase === "impasse") && review.lastSubmitRound !== review.round;
     const fleet = reviewerRoundOpen ? watchCardFleet(review.reviewerCardId).map(fleetRunForReaders) : [];
     const steps = workStepReadService.listView(await workStepStore.listForReview(review.id));
     sdkManager.markCardsViewed(workStepReadService.listRunningHelperCards(steps));
-    return await reply.send({ review, working: await sidesWorking(review), merging, fleet, steps });
+    return await reply.send({ review, working: await reviewReadService.readSidesWorking(review), merging, fleet, steps });
   });
 
   app.get<{ Params: { id: string; runId: string; agentId: string }; Querystring: { pr?: string } }>(
     "/api/cards/:id/review/agents/:runId/:agentId/feed", { preHandler: requireCardAccess }, async (req, reply) => {
       const pr = parsePrQuery(req.query?.pr);
       if (pr === null) return await reply.code(400).send({ error: "pr inválido" });
-      const review = await findCardReview(req.params.id, pr);
+      const review = await reviewReadService.findCardReview(req.params.id, pr);
       if (!review) return await reply.code(404).send({ error: "review not found" });
       const feed = await readCardAgentFeed(review.reviewerCardId, { runId: req.params.runId, agentId: req.params.agentId });
       switch (feed.error) {
@@ -166,7 +144,7 @@ export async function reviewRoutes(app: FastifyInstance): Promise<void> {
     "/api/cards/:id/review/conversation/:runId", { preHandler: requireCardAccess }, async (req, reply) => {
       const pr = parsePrQuery(req.query?.pr);
       if (pr === null) return await reply.code(400).send({ error: "pr inválido" });
-      const review = await findCardReview(req.params.id, pr);
+      const review = await reviewReadService.findCardReview(req.params.id, pr);
       if (!review) return await reply.code(404).send({ error: "review not found" });
       const reviewerCard = await registry.getCard(review.reviewerCardId);
       if (!reviewerCard) return await reply.code(404).send({ error: "reviewer card not found" });

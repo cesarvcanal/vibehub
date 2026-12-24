@@ -11,13 +11,8 @@ import {
 import { reportCardStatus } from "../services/board/status.js";
 import { purgeRemovedCards } from "../services/board/purge.js";
 import { runnerToken } from "../runtime/runner.js";
-import { listReviewsFollowedBy } from "../services/review/store.js";
-import {
-  mergeGateSelfHealing, pendingQuestions, readDistinctHubCardId, readReviewSide, type MergeGate, type Review, type ReviewSide,
-} from "../services/review/model.js";
+import { boardCardService, type CardWithReviewSummary } from "../services/board/boardCard.service.js";
 import { logger } from "../utils/logger.js";
-import { isBusy } from "../services/maestro/maestro.js";
-import { isAnalysisMerging } from "../services/review/analysisMerge.js";
 import { NOT_FOUND, sendError } from "./httpError.js";
 import { cancelCardWait, fireCardWait } from "../services/waits/waits.js";
 import type { PublicUser } from "../auth/users.js";
@@ -30,77 +25,7 @@ import type { PublicUser } from "../auth/users.js";
  * board's data surface.
  */
 
-/**
- * The PR review summary a board card carries: what the sidebar's "↳ PR #N · estado" line reads.
- * `pendingQuestions` (only when there is one) counts the doubts no human decided yet — the line reads
- * "aguardando decisão" instead of the orange "rodada N/3" that means the AIs are on it.
- */
-type ReviewSummary = Pick<Review, "id" | "prNumber" | "phase" | "round"> & {
-  side?: ReviewSide;
-  pendingQuestions?: number;
-  authorWorking?: boolean;
-  /**
-   * Ready, but the merge gate on the approved commit is still running, failed and the author's AI is fixing
-   * it (`fixing`: runs again on its own) or failed and waits for a person; or the PR conflicts with its base
-   * while the author's AI brings it in (`conflict`) or past the orders it gets (`conflictFailed`): the line does
-   * not say "pronto pra merge".
-   */
-  mergeGateState?: "running" | "fixing" | "failed" | "conflict" | "conflictFailed" | "noVerifyScript";
-};
-/**
- * `review` = the most recent; `reviews` = the most recent of EACH PR (only with more than one PR
- * reviewed), the one line per PR of a card that attached several.
- */
-type BoardCard = registry.Card & {
-  review?: ReviewSummary; reviews?: ReviewSummary[]; analysisMerging?: true; waitTargetTitle?: string; hasDefinitionDraft?: true;
-};
-
-/**
- * Each card with the summary of its most recent review that was not cancelled (a merged one stays:
- * the line reads "mergeado") — the reviews it FOLLOWS: its own as the author and those of the PRs it
- * attached. ONE read of the review store for the whole batch, never one per card — and the same rule
- * for a listing and for a single card (`GET /api/cards/:id`), so a deep link does not show "sem
- * revisão" for a PR the list already shows under review.
- */
-async function withReviewSummary(cards: registry.Card[]): Promise<BoardCard[]> {
-  // card → PR → its most recent review that was not cancelled.
-  const latest = new Map<string, Map<number, Review>>();
-  const keep = (cardId: string, r: Review) => {
-    const perPr = latest.get(cardId) ?? new Map<number, Review>();
-    const seen = perPr.get(r.prNumber);
-    if (!seen || r.createdAt >= seen.createdAt) perPr.set(r.prNumber, r);
-    latest.set(cardId, perPr);
-  };
-  for (const r of await listReviewsFollowedBy(cards.map((c) => c.id))) {
-    if (r.phase === "cancelled") continue;
-    keep(r.cardId, r);
-    const hubCardId = readDistinctHubCardId(r);
-    if (hubCardId) keep(hubCardId, r);
-  }
-  return cards.map((card) => withAnalysisMerging(card)).map((c) => {
-    const perPr = [...(latest.get(c.id)?.values() ?? [])].sort((a, b) => b.createdAt - a.createdAt);
-    if (perPr.length === 0) return c;
-    const summaries = perPr.map((r) => {
-      const waiting = pendingQuestions(r.findings).length;
-      const review: ReviewSummary = { id: r.id, prNumber: r.prNumber, phase: r.phase, round: r.round };
-      const side = readReviewSide(r, c.id);
-      if (side) review.side = side;
-      if (waiting > 0) review.pendingQuestions = waiting;
-      // Ready, with the author's AI in a turn (hooks or native chat): the line says "IA trabalhando". Only when
-      // the author is THIS card; an attached PR's is another one, and the line reads that live.
-      if (r.phase === "ready" && r.cardId === c.id && isBusy(c)) review.authorWorking = true;
-      const gate = r.mergeGate?.sha === r.reviewedSha ? r.mergeGate : undefined;
-      if (r.phase === "ready" && gate?.state === "running") review.mergeGateState = "running";
-      if (r.phase === "ready" && gate?.state === "failed") review.mergeGateState = failedMergeGateState(gate);
-      return review;
-    });
-    return { ...c, review: summaries[0], ...(summaries.length > 1 ? { reviews: summaries } : {}) };
-  });
-}
-
-function withAnalysisMerging(card: registry.Card): BoardCard {
-  return isAnalysisMerging(card.id) ? { ...card, analysisMerging: true } : card;
-}
+type BoardCard = CardWithReviewSummary & { waitTargetTitle?: string; hasDefinitionDraft?: true };
 
 async function withWaitTargetTitles(user: PublicUser | null, cards: BoardCard[]): Promise<BoardCard[]> {
   const targetIds = new Set(cards.flatMap((card) => (card.waitingFor ? [card.waitingFor.cardId] : [])));
@@ -119,7 +44,7 @@ async function withWaitTargetTitles(user: PublicUser | null, cards: BoardCard[])
  */
 async function boardCards(user: PublicUser | null, cards: registry.Card[]): Promise<BoardCard[]> {
   const listedCards = cards.filter((card) => !card.reviewOf && !registry.cardRegistry.isCentralCard(card));
-  return await withDefinitionDraftMark(user, await withWaitTargetTitles(user, await withReviewSummary(listedCards)));
+  return await withDefinitionDraftMark(user, await withWaitTargetTitles(user, await boardCardService.withReviewSummary(listedCards)));
 }
 
 async function withDefinitionDraftMark(user: PublicUser | null, cards: BoardCard[]): Promise<BoardCard[]> {
@@ -144,12 +69,6 @@ const MEMBER_CARD_FIELDS: ReadonlySet<string> = new Set<keyof registry.UpdateCar
 /** The fields of a card patch a member may not send (empty = the patch is theirs to make). PURE. */
 function fieldsRefusedToMember(patch: registry.UpdateCardInput): string[] {
   return Object.keys(patch).filter((key) => !MEMBER_CARD_FIELDS.has(key));
-}
-
-function failedMergeGateState(gate: MergeGate): "fixing" | "failed" | "conflict" | "conflictFailed" | "noVerifyScript" {
-  if (gate.noVerifyScript) return "noVerifyScript";
-  if (gate.conflict) return gate.exhausted ? "conflictFailed" : "conflict";
-  return mergeGateSelfHealing(gate) ? "fixing" : "failed";
 }
 
 export async function boardRoutes(app: FastifyInstance): Promise<void> {
@@ -292,7 +211,7 @@ export async function boardRoutes(app: FastifyInstance): Promise<void> {
     const card = await registry.getCard(req.params.id);
     if (!card) return await reply.code(404).send({ error: "card not found" });
     // Not through `boardCards`: a reviewer card is still reachable by its id (the panel opens its session).
-    const [boardCard] = await withWaitTargetTitles(await requestUser(req), await withReviewSummary([card]));
+    const [boardCard] = await withWaitTargetTitles(await requestUser(req), await boardCardService.withReviewSummary([card]));
     return await reply.send({ card: boardCard });
   });
 

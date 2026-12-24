@@ -4,7 +4,7 @@ import type { PublicUser } from "../auth/users.js";
 import { recordCardActor } from "../services/board/actor.js";
 import type { BoardColumn } from "../services/board/registry.js";
 import {
-  requireCardLevel, openCardFor, listProjectsFor, listCardsFor, createCardFor, sendToCardAs, moveCardsAs,
+  requireCardLevel, openCardFor, createCardFor, sendToCardAs, moveCardsAs,
 } from "../services/maestro/asUser.js";
 import {
   readTerminal, readCardActivity, waitForTurn, WAIT_MAX_MS, ACTIVITY_LIMIT_MAX,
@@ -26,8 +26,7 @@ import { ok, fail } from "./toolResult.js";
  * So every tool answers to that user's reach, the same rules the board's own routes apply
  * (auth/access.ts): the owner reaches everything; a member reaches what was shared with them, and
  * changes only what was shared at `work` level. A card the user cannot see is "not found" — the
- * same 404 the board answers, so an id never confirms that something exists. Creating cards and
- * projects stays the owner's, as on the board.
+ * same 404 the board answers, so an id never confirms that something exists.
  *
  * A send here is the person's OWN message (attributed to them, like the chat composer), not one
  * card talking to another — which is also why it records the user as the card's actor: the commits
@@ -91,52 +90,6 @@ export function registerExternalTools(server: McpServer, user: PublicUser): void
     server.registerTool(name, config as never, (async (...args: unknown[]) => await withNews(user, await cb(...args))) as never)) as McpServer["registerTool"];
 
   registerTool(
-    "vibehub_list_projects",
-    {
-      description:
-        "List the projects you can reach on the vibehub board (id, name, repository, base branch). " +
-        "A card always belongs to a project: use the id here to create a card or to filter terminals. " +
-        "`canCreateCards` says whether this account may create cards in at least one of them (the owner in all, a member in the projects shared with them to work on).",
-      inputSchema: z.strictObject({}),
-      annotations: READ_ONLY,
-    },
-    async () => {
-      try {
-        return ok(await listProjectsFor(user));
-      } catch (e) {
-        return fail(e);
-      }
-    },
-  );
-
-  registerTool(
-    "vibehub_list_terminals",
-    {
-      description:
-        "List the cards (terminals) you can reach. Each card is a real Claude Code terminal with its " +
-        "own session, worktree and branch. Each entry: `cardId`, `title`, `projectId`, `project` (its name), " +
-        "`column`, `base` (the branch the card was cut from, where its PR goes), `status` (the board's dot: " +
-        "working, waiting or null), `situation` (working/waiting/paused/done/no session), `liveSession` " +
-        "(the session is open), `declaredState` and `declaredSummary` (what the card's agent last reported " +
-        "about its work, null when nothing), `humanActive` (a person typed in that card in the last minutes), " +
-        "`updatedAt` (epoch ms of its last change) and your `access` (work = you can send/open/move/deliver; " +
-        "view = read only). situation 'waiting' means its last turn is over — read it. `project` " +
-        "(id or part of the name) filters.",
-      inputSchema: z.strictObject({
-        project: z.string().optional().describe("project id, or part of its name. Absent = every project you can reach."),
-      }),
-      annotations: READ_ONLY,
-    },
-    async (a) => {
-      try {
-        return ok(await listCardsFor(user, a.project));
-      } catch (e) {
-        return fail(e);
-      }
-    },
-  );
-
-  registerTool(
     "vibehub_create_card",
     {
       description:
@@ -164,7 +117,8 @@ export function registerExternalTools(server: McpServer, user: PublicUser): void
     "vibehub_open_card",
     {
       description:
-        "Open (or resume) a card's terminal session, so it can receive instructions. Idempotent: an " +
+        "Open (or resume) a card's terminal session, so it can receive instructions — also how a card paused with " +
+        "vibehub_pause_card comes back (it leaves the Paused column). Idempotent: an " +
         "already-open card just answers opened. When the answer says `opening`, the workspace is " +
         "still being prepared — poll vibehub_list_terminals until liveSession is true.",
       inputSchema: z.strictObject({
@@ -324,7 +278,7 @@ export function registerExternalTools(server: McpServer, user: PublicUser): void
     {
       description:
         "Move one or more cards to 'done' (finished — sticky) or 'backlog' (parked, not started). " +
-        "Pausing or resuming is not here. Each card is processed on its own: one you cannot change " +
+        "Pausing is vibehub_pause_card and resuming is vibehub_open_card, one card at a time. Each card is processed on its own: one you cannot change " +
         "fails on its line and the rest still move. Returns { column, moved, unchanged, failed, results }.",
       inputSchema: z.strictObject({
         cards: z.array(z.string()).min(1).max(MOVE_BATCH_MAX).describe("card ids (from vibehub_list_terminals)"),
