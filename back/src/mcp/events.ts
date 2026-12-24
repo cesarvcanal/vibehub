@@ -101,6 +101,16 @@ export const DEFINITION = {
 
 const typeOf = (e: CardEvent): MessageType => (e.kind === "message" ? e.messageType ?? "info" : KIND_TYPE[e.kind]);
 
+export function classifyCardEvent(event: CardEvent) {
+  const type = typeOf(event);
+  const asksForAnswer = type === "question" || type === "approval";
+  return {
+    type,
+    severity: event.severity ?? (asksForAnswer || type === "error" ? "warning" : "info"),
+    needsAnswer: asksForAnswer && !event.resolvedAt,
+  };
+}
+
 export function matches(filter: Filter, e: CardEvent): boolean {
   return (!filter.projectId || e.projectId === filter.projectId) && (!filter.cardId || e.cardId === filter.cardId)
     && (!filter.types || filter.types.includes(typeOf(e))) && (!filter.kinds || filter.kinds.includes(e.kind));
@@ -132,7 +142,7 @@ function readable(e: CardEvent, question?: string, options?: { label: string; de
  * `cursor` = the position to hand the client (push: the event's own; webhook: the safe watermark).
  */
 export async function occurrenceOf(e: CardEvent, cursor: string = String(e.seq)) {
-  const type = typeOf(e);
+  const { type, severity, needsAnswer } = classifyCardEvent(e);
   const first = e.questions?.[0];
   const options = first?.options.map((o) => ({ label: o.label, ...(o.description ? { description: o.description } : {}) }));
   const sessionId = (await getCard(e.cardId))?.resumeSessionId;
@@ -142,9 +152,7 @@ export async function occurrenceOf(e: CardEvent, cursor: string = String(e.seq))
     timestamp: new Date(e.at).toISOString(),
     cursor,
     data: {
-      contractVersion: CONTRACT_VERSION, type, kind: e.kind,
-      severity: e.severity ?? (type === "question" || type === "approval" || type === "error" ? "warning" : "info"),
-      needsAnswer: (type === "question" || type === "approval") && !e.resolvedAt,
+      contractVersion: CONTRACT_VERSION, type, kind: e.kind, severity, needsAnswer,
       text: readable(e, first?.question, options),
       cardId: e.cardId, projectId: e.projectId, cardTitle: e.title, correlationId: e.id, at: new Date(e.at).toISOString(),
       ...(sessionId ? { sessionId } : {}),

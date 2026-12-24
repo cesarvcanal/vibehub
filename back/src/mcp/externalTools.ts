@@ -14,6 +14,7 @@ import { deliverCard } from "../services/review/deliverCard.js";
 import { prDocsInput, prDocsOf, PR_DOCS_RULE } from "./prDocsInput.js";
 import { inboxFor, markDelivered, takeUndelivered, type CardEvent } from "../services/events/cardEvents.js";
 import { AGENT_MOVABLE_COLUMNS, MOVE_BATCH_MAX } from "./cardMove.js";
+import { classifyCardEvent } from "./events.js";
 import { logger } from "../utils/logger.js";
 import { ok, fail } from "./toolResult.js";
 
@@ -51,12 +52,11 @@ export function localIso(ms: number): string {
   return `${local}${off >= 0 ? "+" : "-"}${pad(off / 60)}:${pad(off % 60)}`;
 }
 
-/** A card event as the assistant gets it: the card by title (what is spoken), the time readable. */
-function forAssistant(e: CardEvent) {
-  // Absent fields are undefined, and JSON leaves them out.
+function forAssistant(event: CardEvent) {
   return {
-    cardId: e.cardId, card: e.title, kind: e.kind, at: localIso(e.at),
-    questions: e.questions, tool: e.tool, reason: e.reason, state: e.state, summary: e.summary,
+    eventId: event.id, cardId: event.cardId, card: event.title, kind: event.kind, ...classifyCardEvent(event), at: localIso(event.at),
+    text: event.text, context: event.context, questions: event.questions, recommended: event.recommended,
+    tool: event.tool, reason: event.reason, state: event.state, summary: event.summary,
   };
 }
 
@@ -388,7 +388,9 @@ export function registerExternalTools(server: McpServer, user: PublicUser): void
         "asked a QUESTION (with its options), wait for a PERMISSION on the board, or declared they " +
         "NEED the user. A turn_finished only says the card stopped — read it (vibehub_read_terminal): " +
         "a terminal card waiting on a menu question stops the same way. Only open events — an answered question or a card that moved on leaves the " +
-        "list. Check it when the user asks for news or resumes the conversation. Other tool answers " +
+        "list. Each entry carries `eventId`, `type` (info, question, approval, error, done), `severity`, the card's `text` " +
+        "and `context` when it sent a message, and `needsAnswer`: true = it waits for an answer, sent with " +
+        "vibehub_send_to_terminal passing the `eventId` as `inReplyTo`. Check it when the user asks for news or resumes the conversation. Other tool answers " +
         "also carry new events once, as `notifications`. `since` (a previous `cursor`) returns only newer ones.",
       inputSchema: {
         since: z.number().int().optional().describe("a previous answer's `cursor`; only events after it"),

@@ -277,6 +277,47 @@ describe("the inbox — what happened on the board while the user was not asking
     expect(typeof inbox.cursor).toBe("number");
   });
 
+  it("a pergunta que o card mandou chega com o id e o texto, e a resposta com inReplyTo fecha o evento", async () => {
+    const env = await load();
+    const events = await import("../services/events/cardEvents.js");
+    const asked = await events.recordMessage({
+      cardId: env.card.id, type: "question", text: "Preciso escolher o banco antes de seguir", context: "a migração depende disso",
+      question: Q[0]!.question, options: Q[0]!.options, recommended: "Mongo (recomendado)",
+    });
+    const written: string[] = [];
+    env.manager.setDriverSpawnerForTesting(() => fakeDriver(written));
+    env.manager.ensureDriverSession({ cardId: env.card.id, label: "login", command: { file: "x", args: [] } });
+    const { call, close } = await env.connect(env.owner);
+
+    const inbox = await call("vibehub_inbox");
+    const [entry] = inbox.events as { eventId: string }[];
+    const sent = await call("vibehub_send_to_terminal", { cardId: env.card.id, text: "Mongo", inReplyTo: entry!.eventId });
+    const inboxAfterAnswer = await call("vibehub_inbox");
+    await close();
+    env.manager.resetSdkSessionsForTesting();
+
+    expect(entry).toMatchObject({
+      eventId: asked.id, kind: "message", type: "question", severity: "warning", needsAnswer: true,
+      text: "Preciso escolher o banco antes de seguir", context: "a migração depende disso", recommended: "Mongo (recomendado)",
+    });
+    expect(sent).toMatchObject({ sent: true });
+    const userTurns = written.map((line) => JSON.parse(line) as { type: string; text?: string }).filter((frame) => frame.type === "user");
+    expect(userTurns).toEqual([{ type: "user", text: `[resposta a ${asked.id} — "Qual banco?"]\nMongo` }]);
+    expect(inboxAfterAnswer.events).toEqual([]);
+  });
+
+  it("as novidades que vêm junto de outra resposta trazem o id e o que o evento pede", async () => {
+    const env = await load();
+    const events = await import("../services/events/cardEvents.js");
+    await events.observeCardStatus(env.card.id, "working", "waiting");
+    const { client, close } = await env.connect(env.owner);
+    const [, news] = await blocks(client, "vibehub_list_projects");
+    await close();
+    const [notification] = news!.notifications as Record<string, unknown>[];
+    expect(notification).toMatchObject({ kind: "turn_finished", type: "info", severity: "info", needsAnswer: false });
+    expect(typeof notification!.eventId).toBe("string");
+  });
+
   it("a member hears nothing about a card not shared with them", async () => {
     const env = await load();
     const events = await import("../services/events/cardEvents.js");
