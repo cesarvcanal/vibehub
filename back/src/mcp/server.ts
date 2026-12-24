@@ -13,6 +13,7 @@ import { registerAwaitingAnswerTools } from "./awaitingAnswer.tool.js";
 import { registerEvents, type Principal } from "./events.js";
 import type { PublicUser } from "../auth/users.js";
 import { logger } from "../utils/logger.js";
+import { APP_VERSION } from "../config/appVersion.config.js";
 
 /**
  * What a connecting agent is told this server is for — the MCP `instructions` every client receives
@@ -74,13 +75,13 @@ export function createMcpServer(actor?: string, user?: undefined, principal?: Pr
 export function createMcpServer(actor = "mcp", user?: PublicUser, principal?: Principal): McpServer {
   if (actor === "external") {
     if (!user) throw new Error("an external MCP server needs the user it acts for");
-    const server = new McpServer({ name: "vibehub", version: "0.1.0" }, { instructions: EXTERNAL_INSTRUCTIONS });
+    const server = new McpServer({ name: "vibehub", version: APP_VERSION }, { instructions: EXTERNAL_INSTRUCTIONS });
     registerExternalTools(server, user);
     registerAwaitingAnswerTools(server, user);
     registerEvents(server, user, principal);
     return server;
   }
-  const server = new McpServer({ name: "vibehub", version: "0.1.0" }, { instructions: INSTRUCTIONS });
+  const server = new McpServer({ name: "vibehub", version: APP_VERSION }, { instructions: INSTRUCTIONS });
   registerMaestroTools(server, actor);
   registerCredentialTools(server, actor);
   registerPlatformFailureTools(server);

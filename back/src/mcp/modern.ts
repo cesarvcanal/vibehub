@@ -6,6 +6,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { DEFINITION } from "./events.js";
 import { EventsError, subscribeWebhook, unsubscribeWebhook, type WebhookPrincipal } from "../services/webhooks/subscriptions.js";
 import { logger } from "../utils/logger.js";
+import { APP_VERSION } from "../config/appVersion.config.js";
 
 /**
  * MCP 2026-07-28 ("modern", stateless) ON THE SAME /mcp. The official TypeScript SDK only speaks up
@@ -28,7 +29,7 @@ import { logger } from "../utils/logger.js";
 
 export const MODERN_VERSION = "2026-07-28";
 const VERSION_KEY = "io.modelcontextprotocol/protocolVersion";
-const SERVER_INFO = { "io.modelcontextprotocol/serverInfo": { name: "vibehub", version: "0.1.0" } };
+const SERVER_INFO = { "io.modelcontextprotocol/serverInfo": { name: "vibehub", version: APP_VERSION } };
 /** How long a client may cache discover / tools/list. Private: they vary with the account. */
 const CACHE = { ttlMs: 5 * 60_000, cacheScope: "private" as const };
 
@@ -85,7 +86,7 @@ async function viaSdk(make: () => McpServer, method: string, params: Record<stri
   const { _meta: _ignored, ...rest } = params;
   const server = make();
   const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
-  const client = new Client({ name: "vibehub-modern-bridge", version: "0.1.0" });
+  const client = new Client({ name: "vibehub-modern-bridge", version: APP_VERSION });
   try {
     await server.connect(serverSide);
     await client.connect(clientSide);

@@ -85,6 +85,28 @@ describe("/mcp authentication", () => {
   });
 });
 
+describe("a versão que o servidor anuncia", () => {
+  it("é a mesma na saúde da API, no servidor MCP e na era 2026-07-28, lida de um lugar só", async () => {
+    await app.close();
+    vi.doMock("../config/appVersion.config.js", () => ({ APP_VERSION: "9.8.7-test" }));
+    app = await boot();
+    vi.doUnmock("../config/appVersion.config.js");
+    const cardHeaders = { authorization: `Bearer ${TOKEN}`, accept: "application/json, text/event-stream" };
+
+    const health = await app.inject({ method: "GET", url: "/api/health" });
+    const initialized = await app.inject({ method: "POST", url: "/mcp", headers: cardHeaders, payload: INITIALIZE });
+    const discovered = await app.inject({
+      method: "POST", url: "/mcp",
+      headers: { ...cardHeaders, "mcp-protocol-version": "2026-07-28", "mcp-method": "server/discover" },
+      payload: { jsonrpc: "2.0", id: 9, method: "server/discover", params: { _meta: { "io.modelcontextprotocol/protocolVersion": "2026-07-28" } } },
+    });
+
+    expect(health.json()).toEqual({ ok: true, version: "9.8.7-test" });
+    expect(initialized.body).toContain('"serverInfo":{"name":"vibehub","version":"9.8.7-test"}');
+    expect(discovered.json().result._meta["io.modelcontextprotocol/serverInfo"]).toEqual({ name: "vibehub", version: "9.8.7-test" });
+  });
+});
+
 describe("/mcp tools", () => {
   it("advertises exactly the three maestro tools", async () => {
     const res = await app.inject({
