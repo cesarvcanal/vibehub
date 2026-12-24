@@ -796,18 +796,7 @@ export async function gateAtCommit(cardId: string, prUrl: string, sha: string, b
   }
   const { cwd } = cardWorkPaths(project, card);
   const token = await cardConnectionToken(card, project);
-  return await startOrAwaitGate({ cardId: card.id, cwd, token, prUrl, sha, base }, { awaitVerdict: true, rerunFailed: true });
-}
-
-async function startOrAwaitGate(target: VerifyTarget, opts: { awaitVerdict: boolean; rerunFailed: boolean }): Promise<GateResult> {
-  const repo = parsePrUrl(target.prUrl)?.repo;
-  if (!repo) throw new Error(`the PR url names no GitHub repository: '${target.prUrl}'`);
-  if (!(await githubClient.readHasPullRequestWorkflow(target.token, repo, target.base))) {
-    return await startOrAwaitVerification(target, opts);
-  }
-  return opts.awaitVerdict
-    ? await ciGateService.awaitCiVerdict(target.token, repo, target.sha, Date.now() + VERIFY_TIMEOUT_MS)
-    : await ciGateService.readCiVerdict(target.token, repo, target.sha);
+  return await deliverService.startOrAwaitGate({ cardId: card.id, cwd, token, prUrl, sha, base }, { awaitVerdict: true, rerunFailed: true });
 }
 
 async function startOrAwaitVerification(target: VerifyTarget, opts: { awaitVerdict: boolean; rerunFailed: boolean }): Promise<GateResult> {
@@ -838,6 +827,17 @@ async function rememberPr(card: Card, prUrl: string, base: string, branch: strin
 }
 
 export const deliverService = {
+  async startOrAwaitGate(target: VerifyTarget, opts: { awaitVerdict: boolean; rerunFailed: boolean }): Promise<GateResult> {
+    const repo = parsePrUrl(target.prUrl)?.repo;
+    if (!repo) throw new Error(`the PR url names no GitHub repository: '${target.prUrl}'`);
+    if (!(await githubClient.readHasPullRequestWorkflow(target.token, repo, target.base))) {
+      return await startOrAwaitVerification(target, opts);
+    }
+    return opts.awaitVerdict
+      ? await ciGateService.awaitCiVerdict(target.token, repo, target.sha, Date.now() + VERIFY_TIMEOUT_MS)
+      : await ciGateService.readCiVerdict(target.token, repo, target.sha);
+  },
+
   buildDeleteBranchScript(
     containerName: string, token: string, prUrl: string, branch: string, opts: { keepTargetOfOpenPr: boolean },
   ): string {
@@ -1114,7 +1114,7 @@ async function runDelivery(cardId: string, opts: DeliverOpts): Promise<DeliverRe
       output: "o HEAD da worktree do card não foi lido: sem o commit que vai entrar, a verificação não tem a que se prender e o merge não sai",
     };
   }
-  const gate: GateResult = mergeOnly && opts.gatePassed ? { passed: true, output: "" } : await startOrAwaitGate(
+  const gate: GateResult = mergeOnly && opts.gatePassed ? { passed: true, output: "" } : await deliverService.startOrAwaitGate(
     { cardId: card.id, cwd, token, prUrl, sha: verifiedSha, base: target },
     { awaitVerdict: !queueWhileVerifying, rerunFailed: !(mergeOnly && queueWhileVerifying) },
   );

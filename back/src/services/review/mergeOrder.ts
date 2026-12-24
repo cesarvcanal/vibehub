@@ -26,69 +26,69 @@ export function startMergeOrders(): void {
 
 export async function runMergeOrders(now: number = Date.now()): Promise<void> {
   for (const card of await listCardsWithMergeOrder()) {
-    await runMergeOrder(card.id, now).catch(async (err: unknown) => {
+    await mergeOrderService.runMergeOrder(card.id, now).catch(async (err: unknown) => {
       logger.warn({ card: card.worktreeSlug, detail: (err as Error).message }, "merge order step failed — released for the next tick");
       if (card.mergeOrder) await releaseMergeOrder(card.id, card.mergeOrder.sha);
     });
   }
 }
 
-async function runMergeOrder(cardId: string, now: number): Promise<void> {
-  const order = await claimMergeOrder(cardId, now);
-  if (!order) return;
-  const card = await getCard(cardId);
-  if (!card) return;
-  const shortSha = order.sha.slice(0, 7);
-  if (card.column === "done") {
-    await dropMergeOrder(card, order, "card_done", `O card foi concluído: a ordem de merge guardada do commit ${shortSha} caiu sem merge.`);
-    return;
-  }
-  if (now - order.orderedAt >= MERGE_ORDER_TTL_MS) {
-    await dropMergeOrder(card, order, "expired",
-      `A ordem de merge guardada caiu: passaram 6 h sem merge do commit ${shortSha}. A verificação (o CI do GitHub ou o verify:changed) não terminou ` +
-      "verde a tempo, ou a leitura do PR no GitHub falhou em todas as tentativas. Nada foi mergeado; entregue de novo.");
-    return;
-  }
-  if (!(await getGithubConnection(order.connectionId))) {
-    await dropMergeOrder(card, order, "connection_gone",
-      `A ordem de merge guardada caiu: a conexão GitHub de quem mandou foi removida do vibehub. Nada foi mergeado; entregue de ` +
-      "novo com uma conta GitHub conectada.");
-    return;
-  }
-  if (card.pushBranch === undefined && (await activeReviewFor(card.id))) {
-    await dropMergeOrder(card, order, "review_active",
-      "A ordem de merge guardada caiu: o PR entrou em revisão, e o merge agora é do responsável pela revisão, no painel dela.");
-    return;
-  }
-  const result = await deliverMergeOrder(card, order).catch((err: unknown) => {
-    logger.warn({ card: card.worktreeSlug, sha: order.sha, detail: (err as Error).message }, "merge order could not read the PR — trying again next tick");
-    return null;
-  });
-  if (!result || result.reason === "merge_queued") {
-    await releaseMergeOrder(cardId, order.sha);
-    return;
-  }
-  if (result.reason === "head_moved" && result.movedToSha && (await mergeOrderService.readRepoHasCi(order))) {
-    await cardRegistry.repinMergeOrder(cardId, order.sha, result.movedToSha);
-    logger.info(
-      { audit: true, action: "maestro.merge_order", card: card.worktreeSlug, sha: order.sha, movedTo: result.movedToSha, outcome: "repinned", by: order.orderedBy },
-      "merge order follows the PR's new head: the CI decides on the new commit",
-    );
-    return;
-  }
-  if (result.merged) {
-    await deleteMergeOrderAt(cardId, order.sha);
-    const concluded = await concludeMergedCard(cardId);
-    const mergedText = result.alreadyMerged
-      ? `O PR já estava mergeado em ${order.target} no commit ${shortSha}, fora desta ordem: a ordem de merge guardada terminou sem merge novo.`
-      : `Mergeado: a verificação ficou verde e a ordem de merge guardada saiu em ${order.target} (commit ${shortSha}).`;
-    await notifyMergeOrder(card, order, "merged", "done", `${mergedText} ${concluded}`.trim());
-    return;
-  }
-  await dropMergeOrder(card, order, result.reason, `A ordem de merge guardada caiu sem merge do commit ${shortSha}. ${describeDroppedOrder(result)}`);
-}
-
 export const mergeOrderService = {
+  async runMergeOrder(cardId: string, now: number): Promise<void> {
+    const order = await claimMergeOrder(cardId, now);
+    if (!order) return;
+    const card = await getCard(cardId);
+    if (!card) return;
+    const shortSha = order.sha.slice(0, 7);
+    if (card.column === "done") {
+      await dropMergeOrder(card, order, "card_done", `O card foi concluído: a ordem de merge guardada do commit ${shortSha} caiu sem merge.`);
+      return;
+    }
+    if (now - order.orderedAt >= MERGE_ORDER_TTL_MS) {
+      await dropMergeOrder(card, order, "expired",
+        `A ordem de merge guardada caiu: passaram 6 h sem merge do commit ${shortSha}. A verificação (o CI do GitHub ou o verify:changed) não terminou ` +
+        "verde a tempo, ou a leitura do PR no GitHub falhou em todas as tentativas. Nada foi mergeado; entregue de novo.");
+      return;
+    }
+    if (!(await getGithubConnection(order.connectionId))) {
+      await dropMergeOrder(card, order, "connection_gone",
+        `A ordem de merge guardada caiu: a conexão GitHub de quem mandou foi removida do vibehub. Nada foi mergeado; entregue de ` +
+        "novo com uma conta GitHub conectada.");
+      return;
+    }
+    if (card.pushBranch === undefined && (await activeReviewFor(card.id))) {
+      await dropMergeOrder(card, order, "review_active",
+        "A ordem de merge guardada caiu: o PR entrou em revisão, e o merge agora é do responsável pela revisão, no painel dela.");
+      return;
+    }
+    const result = await deliverMergeOrder(card, order).catch((err: unknown) => {
+      logger.warn({ card: card.worktreeSlug, sha: order.sha, detail: (err as Error).message }, "merge order could not read the PR — trying again next tick");
+      return null;
+    });
+    if (!result || result.reason === "merge_queued") {
+      await releaseMergeOrder(cardId, order.sha);
+      return;
+    }
+    if (result.reason === "head_moved" && result.movedToSha && (await mergeOrderService.readRepoHasCi(order))) {
+      await cardRegistry.repinMergeOrder(cardId, order.sha, result.movedToSha);
+      logger.info(
+        { audit: true, action: "maestro.merge_order", card: card.worktreeSlug, sha: order.sha, movedTo: result.movedToSha, outcome: "repinned", by: order.orderedBy },
+        "merge order follows the PR's new head: the CI decides on the new commit",
+      );
+      return;
+    }
+    if (result.merged) {
+      await deleteMergeOrderAt(cardId, order.sha);
+      const concluded = await concludeMergedCard(cardId);
+      const mergedText = result.alreadyMerged
+        ? `O PR já estava mergeado em ${order.target} no commit ${shortSha}, fora desta ordem: a ordem de merge guardada terminou sem merge novo.`
+        : `Mergeado: a verificação ficou verde e a ordem de merge guardada saiu em ${order.target} (commit ${shortSha}).`;
+      await notifyMergeOrder(card, order, "merged", "done", `${mergedText} ${concluded}`.trim());
+      return;
+    }
+    await dropMergeOrder(card, order, result.reason, `A ordem de merge guardada caiu sem merge do commit ${shortSha}. ${describeDroppedOrder(result)}`);
+  },
+
   async readRepoHasCi(order: MergeOrder): Promise<boolean> {
     const repo = parsePrUrl(order.prUrl)?.repo;
     if (!repo) throw new Error(`the merge order's PR url names no GitHub repository: '${order.prUrl}'`);

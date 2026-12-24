@@ -177,6 +177,16 @@ describe("servidor cumpre a ordem de merge guardada", { timeout: 30_000 }, () =>
       expect(deliver).toHaveBeenLastCalledWith(card.id, expect.objectContaining({ expectedHeadSha: NEW_HEAD }));
     });
 
+    it("GitHub falhando ao ler se o repositório tem CI: a ordem fica no commit antigo, solta para o próximo ciclo, sem aviso", async () => {
+      const { mergeOrder, registry, events, card } = await cardWithOrderInRepo("on:\n  pull_request:\n");
+      vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ message: "boom" }), { status: 502 })));
+      await mergeOrder.runMergeOrders(ORDERED_AT + 60_000);
+      const order = (await registry.getCard(card.id))?.mergeOrder;
+      expect(order).toMatchObject({ sha: SHA });
+      expect(order).not.toHaveProperty("claimedAt");
+      expect(await messagesOf(events, card.id)).toEqual([]);
+    });
+
     it("repositório sem CI: a ordem cai como antes, porque o verify:changed roda no commit da worktree do card", async () => {
       const { mergeOrder, registry, card } = await cardWithOrderInRepo(null);
       await mergeOrder.runMergeOrders(ORDERED_AT + 60_000);
