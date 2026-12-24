@@ -22,8 +22,8 @@ async function load() {
   const project = await registry.createProject({ name: "vibehub" });
   const waiting = await registry.createCard({ projectId: project.id, title: "Complemento" });
   const target = await registry.createCard({ projectId: project.id, title: "Captura de falhas" });
-  const { call } = await connectMcpClient(createMcpServer("test"));
-  return { registry, owner, member, waiting, target, call };
+  const { call, client } = await connectMcpClient(createMcpServer("test"));
+  return { registry, owner, member, waiting, target, call, client };
 }
 
 describe("vibehub_wait_for_card e vibehub_cancel_wait", () => {
@@ -45,6 +45,15 @@ describe("vibehub_wait_for_card e vibehub_cancel_wait", () => {
     const answer = await env.call("vibehub_wait_for_card", { card: env.waiting.id, waitFor: env.target.id, instruction: "x" });
     expect(answer.error).toMatch(/card not found/);
     expect((await env.registry.getCard(env.waiting.id))?.waitingFor).toBeUndefined();
+  });
+
+  it("a espera recusada volta marcada como erro da ferramenta, e a aceita não", async () => {
+    const env = await load();
+    const refused = await env.client.callTool({ name: "vibehub_wait_for_card", arguments: { card: env.waiting.id, waitFor: env.target.id, instruction: "x" } });
+    await env.registry.stampCardActor(env.waiting.id, env.owner.id);
+    const accepted = await env.client.callTool({ name: "vibehub_wait_for_card", arguments: { card: env.waiting.id, waitFor: env.target.id, instruction: "x" } });
+    expect(refused.isError).toBe(true);
+    expect(accepted.isError).toBeUndefined();
   });
 
   it("sem pessoa por trás do card não há em nome de quem esperar", async () => {

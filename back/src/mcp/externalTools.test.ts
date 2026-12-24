@@ -239,6 +239,21 @@ describe("reach — the assistant is the person, never more", () => {
     expect(runScript).not.toHaveBeenCalled();
   });
 
+  it("a recusa volta marcada como erro da ferramenta, com as novidades do board junto, e a resposta boa não", async () => {
+    const env = await load();
+    const events = await import("../services/events/cardEvents.js");
+    await events.observeCardStatus(env.card.id, "working", "waiting");
+    const { client, close } = await env.connect(env.owner);
+    const refused = await client.callTool({ name: "vibehub_read_terminal", arguments: { cardId: "no-such-card" } });
+    const answered = await client.callTool({ name: "vibehub_list_projects", arguments: {} });
+    await close();
+    const refusedBlocks = (refused.content as { text: string }[]).map((block) => JSON.parse(block.text) as Record<string, unknown>);
+    expect(refused.isError).toBe(true);
+    expect(refusedBlocks[0]!.error).toMatch(/not found/);
+    expect(refusedBlocks[1]!.notifications).toHaveLength(1);
+    expect(answered.isError).toBeUndefined();
+  });
+
   it("a read-only share may follow the card but not send to it", async () => {
     const env = await load();
     await env.registry.shareWith({ kind: "card", targetId: env.card.id, userId: env.member.id, level: "view" });
