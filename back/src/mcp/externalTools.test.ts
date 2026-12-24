@@ -120,6 +120,29 @@ describe("external MCP — the tools an assistant gets", () => {
   });
 });
 
+describe("external MCP — parâmetro que a ferramenta não conhece", () => {
+  it("toda ferramenta declara que não aceita parâmetro fora da lista", async () => {
+    const env = await load();
+    const { client, close } = await env.connect(env.owner);
+    const tools = (await client.listTools()).tools;
+    await close();
+    const toolsAcceptingUnknownParameters = tools.filter((tool) => tool.inputSchema.additionalProperties !== false).map((tool) => tool.name);
+    expect(tools.length).toBeGreaterThan(0);
+    expect(toolsAcceptingUnknownParameters).toEqual([]);
+  });
+
+  it("um nome de parâmetro errado é recusado dizendo qual, em vez de a lista vir sem o filtro pedido", async () => {
+    const env = await load();
+    const { client, close } = await env.connect(env.owner);
+    const refused = await client.callTool({ name: "vibehub_list_terminals", arguments: { projectId: "no-such-project" } });
+    const accepted = await client.callTool({ name: "vibehub_list_terminals", arguments: { project: "no-such-project" } });
+    await close();
+    expect(refused.isError).toBe(true);
+    expect((refused.content as { text: string }[])[0]!.text).toMatch(/projectId/);
+    expect(JSON.parse((accepted.content as { text: string }[])[0]!.text)).toEqual([]);
+  });
+});
+
 describe("external MCP — a descrição da lista de cards", () => {
   it("cita cada campo que a lista devolve", async () => {
     const env = await load();
@@ -276,8 +299,9 @@ describe("reach — the assistant is the person, never more", () => {
   it("a member reaches nothing that was not shared: every follow-up tool says not found", async () => {
     const env = await load();
     const { call, close } = await env.connect(env.member);
-    for (const name of ["vibehub_wait_for_card", "vibehub_card_activity", "vibehub_card_changes", "vibehub_read_terminal"]) {
-      expect(await call(name, { cardId: env.card.id, timeoutSeconds: 1 }), name).toEqual({ error: "card not found" });
+    expect(await call("vibehub_wait_for_card", { cardId: env.card.id, timeoutSeconds: 1 })).toEqual({ error: "card not found" });
+    for (const name of ["vibehub_card_activity", "vibehub_card_changes", "vibehub_read_terminal"]) {
+      expect(await call(name, { cardId: env.card.id }), name).toEqual({ error: "card not found" });
     }
     await close();
     expect(runScript).not.toHaveBeenCalled();
