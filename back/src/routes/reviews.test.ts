@@ -1113,14 +1113,38 @@ describe("GET da revisão confere o PR no GitHub (merge feito fora do painel)", 
     expect(read.json().review.phase).toBe("merged");
   });
 
-  it("sem revisão, ou revisão encerrada, a leitura não vai ao GitHub", async () => {
+  it("caso real (PR #534): PR sem revisão mergeado pelo botão do GitHub sai do card na leitura, e o freio segura o gh por um minuto", async () => {
     const w = await world();
+    prState = { state: "MERGED", headSha: SHA1 };
+    const read = async () => await app.inject({ method: "GET", url: `/api/cards/${w.cardId}/review`, headers: { cookie: w.autor.cookie } });
+    expect((await read()).json()).toEqual({ review: null });
+    expect(afterPrMerged).toHaveBeenCalledWith(w.cardId, PR.url, PR.base, PR.branch);
+    await read();
+    expect(readPrState).toHaveBeenCalledTimes(1);
+  });
+
+  it("PR sem revisão ainda aberto no GitHub continua no card", async () => {
+    const w = await world();
+    prState = { state: "OPEN", headSha: SHA1 };
     await app.inject({ method: "GET", url: `/api/cards/${w.cardId}/review`, headers: { cookie: w.autor.cookie } });
+    expect(readPrState).toHaveBeenCalledTimes(1);
+    expect(afterPrMerged).not.toHaveBeenCalled();
+  });
+
+  it("PR com a revisão cancelada também é conferido: sem revisão aberta, ninguém mais olharia o GitHub", async () => {
+    const w = await world();
     const id = (await startReview(w)).json().review.id as string;
     await app.inject({ method: "POST", url: `/api/reviews/${id}/cancel`, headers: { cookie: w.autor.cookie } });
     readPrState.mockClear();
+    prState = { state: "MERGED", headSha: SHA1 };
     await app.inject({ method: "GET", url: `/api/cards/${w.cardId}/review`, headers: { cookie: w.autor.cookie } });
-    await new Promise((r) => setTimeout(r, 30));
+    expect(afterPrMerged).toHaveBeenCalledWith(w.cardId, PR.url, PR.base, PR.branch);
+  });
+
+  it("PR já marcado como mergeado no card não vai ao GitHub de novo", async () => {
+    const w = await world();
+    await (await registry()).markCardPrMerged(w.cardId, PR.base, PR.number, Date.now());
+    await app.inject({ method: "GET", url: `/api/cards/${w.cardId}/review`, headers: { cookie: w.autor.cookie } });
     expect(readPrState).not.toHaveBeenCalled();
   });
 });

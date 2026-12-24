@@ -111,6 +111,7 @@ export async function reviewRoutes(app: FastifyInstance): Promise<void> {
     const pr = parsePrQuery(req.query?.pr);
     if (pr === null) return await reply.code(400).send({ error: "pr inválido" });
     const found = await reviewReadService.findCardReview(req.params.id, pr);
+    if (!found || found.phase === "cancelled") await reviewReadService.syncUnreviewedPrsWithGithub(req.params.id);
     if (!found) return await reply.send({ review: null });
     const { review, merging } = await reviewForRead(found);
     const reviewerRoundOpen = (review.phase === "reviewing" || review.phase === "impasse") && review.lastSubmitRound !== review.round;
