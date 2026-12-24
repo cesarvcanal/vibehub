@@ -5,13 +5,14 @@ import {
 } from "../board/registry.js";
 import { cardWorkPaths, cardBranch, provisionMissingWorktree } from "../board/workspace.js";
 import type { PublicUser } from "../../auth/users.js";
-import { tokenFor } from "../github/client.js";
+import { githubClient, tokenFor } from "../github/client.js";
 import { githubIdentity, resolveIdentity } from "../github/identity.js";
 import { identityPersonService } from "../github/identityPerson.service.js";
 import { getSettings } from "../settings/settings.js";
 import { redactSecrets } from "../../utils/redactSecrets.js";
 import { FULL_SHA_RE, cleanOutput, buildDecodeCommand, ghTokenPreamble } from "./runnerScript.js";
-import { verifyCommandLine, verifyCommit, type GateResult, type VerifyTarget } from "./verify.service.js";
+import { VERIFY_TIMEOUT_MS, verifyCommandLine, verifyCommit, type GateResult, type VerifyTarget } from "./verify.service.js";
+import { ciGateService } from "./ciGate.service.js";
 import { activeReviewFor, activeReviewForPr } from "../review/store.js";
 import {
   validatePrDocs, canOpenPr, undocumentedOutput, type PrDocs, type CleanPrDocs,
@@ -94,6 +95,7 @@ export interface DeliverResult {
   headBranch?: MergedBranchOutcome;
   alreadyMerged?: true;
   queuedSha?: string;
+  movedToSha?: string;
 }
 
 export interface DeliverOpts {
@@ -794,7 +796,18 @@ export async function gateAtCommit(cardId: string, prUrl: string, sha: string, b
   }
   const { cwd } = cardWorkPaths(project, card);
   const token = await cardConnectionToken(card, project);
-  return await verifyCommit({ cardId: card.id, cwd, token, prUrl, sha, base }, { rerunFailed: true }).done;
+  return await startOrAwaitGate({ cardId: card.id, cwd, token, prUrl, sha, base }, { awaitVerdict: true, rerunFailed: true });
+}
+
+async function startOrAwaitGate(target: VerifyTarget, opts: { awaitVerdict: boolean; rerunFailed: boolean }): Promise<GateResult> {
+  const repo = parsePrUrl(target.prUrl)?.repo;
+  if (!repo) throw new Error(`the PR url names no GitHub repository: '${target.prUrl}'`);
+  if (!(await githubClient.readHasPullRequestWorkflow(target.token, repo, target.base))) {
+    return await startOrAwaitVerification(target, opts);
+  }
+  return opts.awaitVerdict
+    ? await ciGateService.awaitCiVerdict(target.token, repo, target.sha, Date.now() + VERIFY_TIMEOUT_MS)
+    : await ciGateService.readCiVerdict(target.token, repo, target.sha);
 }
 
 async function startOrAwaitVerification(target: VerifyTarget, opts: { awaitVerdict: boolean; rerunFailed: boolean }): Promise<GateResult> {
@@ -1027,7 +1040,7 @@ async function runDelivery(cardId: string, opts: DeliverOpts): Promise<DeliverRe
         "merge-only deliver refused: the PR moved past the reviewed commit",
       );
       return {
-        prUrl, merged: false, reason: "head_moved", branch: target, cardBranch: source, ...lock,
+        prUrl, merged: false, reason: "head_moved", branch: target, cardBranch: source, ...lock, movedToSha: resolvedPr.headSha,
         output: `o PR está em ${resolvedPr.headSha.slice(0, 7)}, a revisão aprovou ${expectedHead.slice(0, 7)}`,
       };
     }
@@ -1101,7 +1114,7 @@ async function runDelivery(cardId: string, opts: DeliverOpts): Promise<DeliverRe
       output: "o HEAD da worktree do card não foi lido: sem o commit que vai entrar, a verificação não tem a que se prender e o merge não sai",
     };
   }
-  const gate: GateResult = mergeOnly && opts.gatePassed ? { passed: true, output: "" } : await startOrAwaitVerification(
+  const gate: GateResult = mergeOnly && opts.gatePassed ? { passed: true, output: "" } : await startOrAwaitGate(
     { cardId: card.id, cwd, token, prUrl, sha: verifiedSha, base: target },
     { awaitVerdict: !queueWhileVerifying, rerunFailed: !(mergeOnly && queueWhileVerifying) },
   );
@@ -1150,7 +1163,7 @@ async function runDelivery(cardId: string, opts: DeliverOpts): Promise<DeliverRe
   );
   if (movedTo) {
     return {
-      prUrl, merged: false, reason: "head_moved", branch: target, cardBranch: source, ...lock,
+      prUrl, merged: false, reason: "head_moved", branch: target, cardBranch: source, ...lock, movedToSha: movedTo,
       output: `o PR está em ${movedTo.slice(0, 7)}, ${mergeOnly ? "a revisão aprovou" : "a verificação passou em"} ${verifiedSha.slice(0, 7)}`,
     };
   }

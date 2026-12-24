@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { ciGateService } from "./ciGate.service.js";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { CI_POLL_MS, ciGateService } from "./ciGate.service.js";
 
 const SHA = "abcdef1".padEnd(40, "0");
 
@@ -60,6 +60,26 @@ describe("ciGateService.readCiVerdict", () => {
     expect(verdict).not.toHaveProperty("pending");
     expect(verdict.output).toContain("CI (https://github.com/octocat/hello/actions/runs/9)");
     expect(rerunCalls(fetchMock)).toEqual([]);
+  });
+
+  it("esperando o veredito, volta a ler o CI até ele terminar", async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => { vi.useRealTimers(); });
+    const fetchMock = stubGithub([{ id: 1, name: "CI", status: "in_progress", conclusion: null, run_attempt: 1 }]);
+    const verdict = ciGateService.awaitCiVerdict("tok", "octocat/hello", SHA, Date.now() + 10 * 60_000);
+    await vi.advanceTimersByTimeAsync(CI_POLL_MS);
+    stubGithub([{ id: 1, name: "CI", status: "completed", conclusion: "success", run_attempt: 1 }]);
+    await vi.advanceTimersByTimeAsync(CI_POLL_MS);
+    expect(await verdict).toMatchObject({ passed: true });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("esperando o veredito, desiste no prazo sem chamar o CI de vermelho", async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => { vi.useRealTimers(); });
+    stubGithub([]);
+    const verdict = ciGateService.awaitCiVerdict("tok", "octocat/hello", SHA, Date.now() + CI_POLL_MS / 2);
+    expect(await verdict).toMatchObject({ passed: false, notRun: true });
   });
 
   it("sem permissão para re-rodar, recusa dizendo o que falta", async () => {

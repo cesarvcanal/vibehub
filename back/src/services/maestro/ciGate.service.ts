@@ -4,6 +4,7 @@ import type { GateResult } from "./verify.service.js";
 
 const PASSED_RUN_CONCLUSIONS = new Set(["success", "skipped", "neutral"]);
 const FIRST_ATTEMPT = 1;
+export const CI_POLL_MS = 30_000;
 
 function listRunNames(runs: WorkflowRun[]): string {
   return runs.map((run) => run.name).join(", ");
@@ -33,6 +34,16 @@ export const ciGateService = {
       passed: false, pending: true,
       output: `o CI do GitHub falhou no commit ${commit}; re-rodando uma vez os jobs que falharam: ${listRunNames(failedRuns)}`,
     };
+  },
+
+  async awaitCiVerdict(token: string, repoFullName: string, sha: string, deadline: number): Promise<GateResult> {
+    const verdict = await ciGateService.readCiVerdict(token, repoFullName, sha);
+    if (!verdict.pending) return verdict;
+    if (Date.now() + CI_POLL_MS > deadline) {
+      return { passed: false, notRun: true, output: `${verdict.output}; o prazo de espera pelo CI acabou antes do resultado` };
+    }
+    await new Promise((resolve) => setTimeout(resolve, CI_POLL_MS));
+    return await ciGateService.awaitCiVerdict(token, repoFullName, sha, deadline);
   },
 
   async rerunFailedRuns(token: string, repoFullName: string, failedRuns: WorkflowRun[]): Promise<string | null> {
