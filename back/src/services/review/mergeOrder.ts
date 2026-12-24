@@ -45,7 +45,7 @@ async function runMergeOrder(cardId: string, now: number): Promise<void> {
   }
   if (now - order.orderedAt >= MERGE_ORDER_TTL_MS) {
     await dropMergeOrder(card, order, "expired",
-      `A ordem de merge guardada caiu: passaram 6 h sem merge do commit ${shortSha}. A verificação (verify:changed) não terminou ` +
+      `A ordem de merge guardada caiu: passaram 6 h sem merge do commit ${shortSha}. A verificação (o CI do GitHub ou o verify:changed) não terminou ` +
       "verde a tempo, ou a leitura do PR no GitHub falhou em todas as tentativas. Nada foi mergeado; entregue de novo.");
     return;
   }
@@ -156,7 +156,7 @@ export function buildMergeQueuedOutput(result: DeliverResult): string {
   const shortSha = queuedSha.slice(0, 7);
   const tickMinutes = MERGE_ORDER_TICK_MS / 60_000;
   const ttlHours = MERGE_ORDER_TTL_MS / 3_600_000;
-  return `A verificação do merge (verify:changed) está na fila ou rodando no runner: a ordem de merge ficou guardada no servidor, ` +
+  return `A verificação do merge (o CI do GitHub, ou o verify:changed no runner quando o repositório não tem CI) ainda não terminou: a ordem de merge ficou guardada no servidor, ` +
     `presa ao commit ${shortSha}. O servidor confere a cada ${tickMinutes} min, mergeia quando a verificação ficar verde (até ` +
     `${ttlHours} h) e conclui o card. Não encerre o turno: a ordem só está cumprida com o PR mergeado. Diga ao usuário que está ` +
     `esperando a verificação e acompanhe com \`gh pr view ${prUrl} --json state,mergeable\` a cada ~1 min (no Bash, um laço de ` +

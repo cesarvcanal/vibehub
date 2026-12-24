@@ -1102,8 +1102,8 @@ async function runDelivery(cardId: string, opts: DeliverOpts): Promise<DeliverRe
     return {
       prUrl, merged: false, reason: "unauthorized", branch: target, cardBranch: source,
       output: `o PR está aberto, mas o merge não foi pedido: falta authorized: true, que só vai quando a pessoa ` +
-        `manda mergear em ${target}. Não é falta de permissão de quem deu a ordem. A verificação (verify:changed) roda só ` +
-        "quando o merge for pedido, no commit que vai entrar.",
+        `manda mergear em ${target}. Não é falta de permissão de quem deu a ordem. A verificação (o CI do GitHub ou, sem CI, ` +
+        "o verify:changed) só é conferida quando o merge for pedido, no commit que vai entrar.",
     };
   }
   const verifiedSha = mergeOnly ? expectedHead : await readHeadAt(cwd);

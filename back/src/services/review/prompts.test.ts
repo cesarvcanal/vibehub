@@ -201,12 +201,12 @@ describe("prompts da revisão: o merge por ordem", () => {
 });
 
 describe("prompts da revisão: tempo de cada rodada", () => {
-  it("revisor e autor testam por recorte e sabem que antes do merge o vibehub roda o verify:changed, sem mandar ler o CI", () => {
+  it("revisor e autor testam por recorte e sabem que antes do merge o vibehub espera o CI ou roda o verify:changed, sem mandar ler o CI", () => {
     const delta = { ...review(), round: 2, reviewedSha: "a".repeat(40) };
     for (const text of [reviewerRoundPrompt(review()), reviewerDeltaPrompt(delta), authorFixPrompt(review())]) {
       expect(text).toMatch(/rode só os testes do que o PR tocou/);
-      expect(text).toMatch(/antes do merge o vibehub roda o verify:changed do repositório/);
-      expect(text).not.toMatch(/gh pr checks|do CI/);
+      expect(text).toMatch(/antes do merge o vibehub espera o CI do GitHub \(ou, sem CI, roda o verify:changed do repositório/);
+      expect(text).not.toMatch(/gh pr checks|gh run/);
     }
   });
 

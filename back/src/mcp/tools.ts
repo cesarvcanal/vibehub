@@ -699,11 +699,12 @@ export function registerMaestroTools(server: McpServer, actor: string): void {
     {
       description:
         "Deliver a card: push its branch, open (or reuse) a PR to `branch`, and ONLY when `authorized` is true run " +
-        "the repo's verify:changed on the commit that goes in and, if green, merge the PR with a merge commit " +
+        "the verification on the commit that goes in (the repo's GitHub Actions when a workflow runs on pull_request, else its " +
+        "verify:changed in the runner) and, if green, merge the PR with a merge commit " +
         "(never a squash). All git/gh runs as the GitHub account of whoever sent the card its latest order (else the project's). Returns { prUrl, " +
         "merged, reason }: `reason` is 'merged', 'merge_queued' (verifying: " +
         "do NOT end your turn till MERGED or the output says; never call again), 'gate' (verification red: fix, deliver again), " +
-        "'no_verify_script' (add a verify:changed script to package.json), 'unauthorized' " +
+        "'no_verify_script' (no CI and no verify:changed: add one of them), 'unauthorized' " +
         "(prepared the PR but was not told to merge: ask the merge as an AskUserQuestion with the options " +
         "'Mergear em <branch> (recomendado)' and 'Não mergear agora'; when the PR declares a blocking item, ask " +
         "the OK for that item first, without recommending the merge), 'locked' (see below), or a git failure. Pass " +

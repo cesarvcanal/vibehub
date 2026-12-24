@@ -50,7 +50,7 @@ const CONCLUDE_NOT_RECORDED =
   "com authorized e from = o próprio card, e a ordem vem de quem mergeia. Depois do merge, conclua o card com vibehub_move_cards.";
 
 const AUTO_MERGE_TERMS =
-  "sai sozinho quando ela ficar pronta sem bloqueante nem dúvida, com Approve no GitHub e a verificação (verify:changed) verde; " +
+  "sai sozinho quando ela ficar pronta sem bloqueante nem dúvida, com Approve no GitHub e a verificação (o CI do GitHub ou, sem CI, o verify:changed) verde;" +
   "se o merge automático falhar, fica para o botão do responsável";
 
 const plain = (result: DeliverResult): Delivered => ({ result, concludeRecorded: false });

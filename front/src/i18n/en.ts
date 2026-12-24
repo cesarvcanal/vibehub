@@ -1720,7 +1720,7 @@ export const en: Record<string, string> = {
   "analysis.mergeGate.noVerifyScript": "The merge stays blocked: the repository has no verify:changed script. Add the verify:changed script to package.json; vibehub runs it on the analysed commit and only merges with it green. Then run the check again.",
   "analysis.mergeGate.rerun": "Run the checks again",
   "analysis.merge.retry": "Retry the merge of PR #{n}",
-  "analysis.merge.refused.gate": "The last merge did not go through: the verification (verify:changed) is red or did not run.",
+  "analysis.merge.refused.gate": "The last merge did not go through: the verification (the GitHub CI, or verify:changed when the repository has no CI) is red or did not run.",
   "analysis.merge.refused.noVerifyScript": "The last merge did not go through: the repository has no verify:changed script. Add the verify:changed script to package.json; vibehub runs it on the commit that goes in and only merges with it green.",
   "analysis.merge.refused.conflict": "The last merge did not go through: the PR conflicts with its base. Ask the PR's card to bring the base in (git merge), test and push; then try again.",
   "analysis.merge.refused.other": "The last merge did not go through. vibehub's output:",

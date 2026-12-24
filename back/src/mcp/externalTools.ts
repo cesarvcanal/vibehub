@@ -300,9 +300,10 @@ export function registerExternalTools(server: McpServer, user: PublicUser): void
     {
       description:
         "Deliver a card: push its branch, open (or reuse) a pull request to `branch` and — ONLY when `authorized` is true — run " +
-        "the repo's verify:changed script on the commit that goes in and, when green, merge it with a merge commit. " +
-        "Returns { prUrl, merged, reason } ('merged', 'gate' = verification red, 'no_verify_script' = the repo has no verify:changed " +
-        "script in package.json, never merged, 'unauthorized' = PR " +
+        "the verification on the commit that goes in (the repo's GitHub Actions when a workflow runs on pull_request, else its " +
+        "verify:changed script) and, when green, merge it with a merge commit. " +
+        "Returns { prUrl, merged, reason } ('merged', 'gate' = verification red, 'no_verify_script' = the repo has neither CI nor a " +
+        "verify:changed script, never merged, 'unauthorized' = PR " +
         "prepared but not told to merge, 'locked' = merge belongs to the reviewer, 'base_divergente' = see `confirmTarget`). Pass " +
         "`authorized:true` ONLY when the user explicitly named where to ship ('sobe pra dev'); a " +
         "merge is a deploy, never a default. A PR under review: the push always happens; the merge only " +
