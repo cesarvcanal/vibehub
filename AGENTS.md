@@ -330,7 +330,7 @@ SDK e CLI do Claude, GitHub, Docker e afins seguem a **documentação oficial do
 **Rodar testes no runner: curto, só do que você tocou.** A suíte inteira leva muitos minutos, disputa CPU com os outros cards e costuma ser morta por um deploy.
 
 1. **Enquanto trabalha:** só o arquivo do que mexeu, filtrado pelo caso: `cd back && npx vitest run <arquivo> -t "<caso>"` (idem em `front/`).
-2. **Antes de entregar:** `npm run verify:changed -- origin/<base>` (raiz; `<base>` é a branch que recebe o PR, em geral `main`), a verificação que o `vibehub_deliver` exige antes do merge: `lint:changed`, o typecheck do pacote tocado e `test:changed`. Para rodar só o typecheck:
+2. **Antes de entregar:** `npm run verify:changed -- origin/<base>` (raiz; `<base>` é a branch que recebe o PR, em geral `main`): `lint:changed`, o typecheck do pacote tocado e `test:changed`. É o recorte que o `vibehub_deliver` roda no runner antes do merge quando o repositório não tem CI; com um workflow do GitHub Actions que roda em `pull_request`, o merge espera o CI verde no commit que vai entrar. Para rodar só o typecheck:
    - **front:** `npx tsc -b`. O `tsconfig.json` é uma solution com project references: `tsc --noEmit -p` não checa nada e dá verde falso.
    - **back:** `npx tsc --noEmit` (`tsc -b` emitiria JS em `back/dist`). O `tsconfig.json` do back exclui `*.test.ts`: erro de tipo em teste só aparece ao rodar o teste.
 3. **Nunca** `npm test` ou `npx vitest run` sem filtro no runner: a suíte inteira fica para o CI do GitHub, quando ele roda no repositório (`gh pr checks <N>`). A exceção é `npm run test:lint`, a suíte pequena do lint da raiz (`eslint.config.js` e `scripts/`): o `verify:changed` não a roda, então o PR que mexe nela a roda inteira à mão.
@@ -373,7 +373,7 @@ Decisão de produto, mudança de escopo, funcionalidade nova, mudança de compor
 | `npm run install:all` | Instala a raiz (o lint), `back/` e `front/` |
 | `npm --prefix back run dev` · `npm --prefix front run dev` | Backend (tsx watch) e frontend (Vite) em dev |
 | `npm run lint:changed` · `npm run test:changed` | Lint do que a branch acrescentou (§12, passo 7) e testes afetados por ela, desde a base (`$VIBEHUB_BASE_REF`, padrão `origin/main`) |
-| `npm run verify:changed -- origin/main` | O recorte que se roda antes de entregar e que o `vibehub_deliver` roda no runner antes do merge, no commit que vai entrar: os dois acima e o typecheck do pacote tocado |
+| `npm run verify:changed -- origin/main` | O recorte que se roda antes de entregar e que o `vibehub_deliver` roda no runner antes do merge, no commit que vai entrar, quando o repositório não tem CI (§11): os dois acima e o typecheck do pacote tocado |
 | `npm run build` | Build de back + front |
 | `npm --prefix front run storybook` | Storybook dos componentes |
 
@@ -570,7 +570,7 @@ com login saudável a tarefa em segundo plano continua protegida.
 
 - **PR pequeno e específico:** uma unidade lógica. Regra deste arquivo que o código do PR segue, criada ou ajustada, vai no mesmo PR; regra de processo que o PR só viveu (como revisar, entregar, quantas rodadas) vai num PR próprio.
 - **Mudança neste arquivo:** a regra vale para qualquer agente e área, é clara para quem nunca viu o repositório, diz o que fazer e por quê, e funciona fora do caso que a motivou. Fato que muda (ferramenta instalada, nome de branch) entra como condição ("se…").
-- **Merge só com autorização explícita** (§12), o `verify:changed` verde e revisão independente ("Como revisar um PR"). Pendência que bloqueia, aberta, segura o merge mesmo com a ordem dada, até o aval dela. Autorizado: **merge commit, nunca squash**, SHA verificado, título Gitmoji (`gh pr merge <N> --merge --match-head-commit <sha> --subject "🔀 merge: ..."`); depois, confira o que roda depois do merge (o deploy e, quando rodam, o CI e a publicação da imagem).
+- **Merge só com autorização explícita** (§12), a verificação verde (o CI do GitHub no repositório que tem, senão o `verify:changed`) e revisão independente ("Como revisar um PR"). Pendência que bloqueia, aberta, segura o merge mesmo com a ordem dada, até o aval dela. Autorizado: **merge commit, nunca squash**, SHA verificado, título Gitmoji (`gh pr merge <N> --merge --match-head-commit <sha> --subject "🔀 merge: ..."`); depois, confira o que roda depois do merge (o deploy e, quando rodam, o CI e a publicação da imagem).
 
 ### Como revisar um PR
 
