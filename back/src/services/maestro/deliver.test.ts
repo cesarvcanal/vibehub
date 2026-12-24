@@ -6,10 +6,17 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathWithFakeDocker } from "../../testkit/fakeDocker.js";
 import { ISOLATED_GIT_CONFIG } from "../../testkit/isolatedGit.js";
+import type { WorkflowRun } from "../github/workflowRun.types.js";
 
 const runScript = vi.fn(async () => ({ stdout: "", stderr: "" }));
 
 const tokenFor = vi.fn(async () => TOKEN);
+
+const githubClient = {
+  readHasPullRequestWorkflow: vi.fn(async () => false),
+  listWorkflowRuns: vi.fn(async (): Promise<WorkflowRun[]> => []),
+  rerunFailedJobs: vi.fn(async () => undefined),
+};
 
 /** A GitHub-token-shaped value (writeGhTokenLines validates it): safe charset, no spaces. */
 const TOKEN = "ghp_" + "A".repeat(36);
@@ -25,7 +32,7 @@ async function load() {
     const actual = await vi.importActual<typeof import("../../runtime/host.js")>("../../runtime/host.js");
     return { ...actual, hostExecutor: () => ({ kind: "local", label: "test", runScript, ptyCommand: vi.fn() }) };
   });
-  vi.doMock("../github/client.js", () => ({ tokenFor, gitAuthHeaderFor: vi.fn() }));
+  vi.doMock("../github/client.js", () => ({ tokenFor, gitAuthHeaderFor: vi.fn(), githubClient }));
   return {
     deliver: await import("./deliver.js"),
     registry: await import("../board/registry.js"),
@@ -38,6 +45,9 @@ beforeEach(async () => {
   runScript.mockResolvedValue({ stdout: "", stderr: "" });
   tokenFor.mockClear();
   tokenFor.mockResolvedValue(TOKEN);
+  githubClient.readHasPullRequestWorkflow.mockReset().mockResolvedValue(false);
+  githubClient.listWorkflowRuns.mockReset().mockResolvedValue([]);
+  githubClient.rerunFailedJobs.mockReset().mockResolvedValue(undefined);
 });
 afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
 
@@ -444,6 +454,56 @@ describe("parsePushAndPr / parseMerge", () => {
   });
 });
 
+
+describe("repositório com CI no GitHub: o merge espera o GitHub Actions, não o verify:changed", () => {
+  const ciRun = (conclusion: string | null, status = "completed"): WorkflowRun => ({
+    id: 11, name: "CI", status, conclusion, runAttempt: 2, url: "https://github.com/acme/repo/actions/runs/11",
+  });
+  const verifyRan = () => scripts().some((s) => s.includes("__VIBEHUB_VERIFY__"));
+
+  it("CI verde no commit que subiu: mergeia preso a ele, sem rodar nada no runner para verificar", async () => {
+    const { deliver, card } = await makeCard();
+    wire();
+    githubClient.readHasPullRequestWorkflow.mockResolvedValue(true);
+    githubClient.listWorkflowRuns.mockResolvedValue([ciRun("success")]);
+    const out = await deliver.deliver(card.id, { branch: "dev", authorized: true });
+    expect(out).toMatchObject({ merged: true, reason: "merged" });
+    expect(githubClient.readHasPullRequestWorkflow).toHaveBeenCalledWith(TOKEN, "acme/repo", "dev");
+    expect(githubClient.listWorkflowRuns).toHaveBeenCalledWith(TOKEN, "acme/repo", HEAD_SHA);
+    expect(verifyRan()).toBe(false);
+    expect(scripts().find((s) => s.includes("gh pr merge"))).toContain(`--match-head-commit '${HEAD_SHA}'`);
+  });
+
+  it("CI vermelho mesmo re-rodado: não mergeia e diz qual workflow caiu", async () => {
+    const { deliver, card } = await makeCard();
+    wire();
+    githubClient.readHasPullRequestWorkflow.mockResolvedValue(true);
+    githubClient.listWorkflowRuns.mockResolvedValue([ciRun("failure")]);
+    const out = await deliver.deliver(card.id, { branch: "dev", authorized: true, queueWhileVerifying: true });
+    expect(out).toMatchObject({ merged: false, reason: "gate" });
+    expect(out.output).toContain("https://github.com/acme/repo/actions/runs/11");
+    expect(mergeRan()).toBe(false);
+  });
+
+  it("CI ainda rodando com a ordem do próprio card: a ordem volta guardada no commit", async () => {
+    const { deliver, card } = await makeCard();
+    wire();
+    githubClient.readHasPullRequestWorkflow.mockResolvedValue(true);
+    githubClient.listWorkflowRuns.mockResolvedValue([ciRun(null, "in_progress")]);
+    const out = await deliver.deliver(card.id, { branch: "dev", authorized: true, queueWhileVerifying: true });
+    expect(out).toMatchObject({ merged: false, reason: "merge_queued", queuedSha: HEAD_SHA });
+    expect(verifyRan()).toBe(false);
+  });
+
+  it("falha do GitHub ao ler se o repositório tem CI não mergeia nem cai no verify:changed", async () => {
+    const { deliver, card } = await makeCard();
+    wire();
+    githubClient.readHasPullRequestWorkflow.mockRejectedValue(new Error("GitHub returned 502 while listing the repository's workflows"));
+    await expect(deliver.deliver(card.id, { branch: "dev", authorized: true })).rejects.toThrow(/502/);
+    expect(verifyRan()).toBe(false);
+    expect(mergeRan()).toBe(false);
+  });
+});
 
 describe("deliver só mergeia com a verificação verde (verify:changed no commit que entra)", () => {
   const verifyRan = () => scripts().some((s) => s.includes("__VIBEHUB_VERIFY__"));

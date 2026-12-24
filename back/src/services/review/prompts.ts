@@ -81,7 +81,7 @@ function rules(): string {
     // Measured in the transcripts of the erp-aux reviews (PRs #599, #605, #624, #627): most of the round
     // went into 5-to-10-minute commands (the whole suite, `npm ci`, `tsc --force`), one after the other.
     "- Teste por recorte: rode só os testes do que o PR tocou (o arquivo ou a pasta). A suíte inteira não roda aqui: " +
-      "antes do merge o vibehub roda o verify:changed do repositório, no que o PR mudou. Comando que passaria de uns 2 minutos troca por um recorte menor.",
+      "antes do merge o vibehub espera o CI do GitHub (ou, sem CI, roda o verify:changed do repositório no que o PR mudou). Comando que passaria de uns 2 minutos troca por um recorte menor.",
   ].join("\n");
 }
 
@@ -859,7 +859,7 @@ export function analysisPrompt(a: AnalysisInput): string {
       "repositório), sem commit nem vibehub_analysis_step; no done ele vai como fixed com prDescriptionChange.",
     "   Durante a correção, rode só o teste do achado, filtrado pelo caso (-t \"<caso>\"); antes da entrega (passo 7), " +
       "uma rodada só dos testes dos arquivos que você mexeu e o typecheck do pacote tocado, nunca a suíte inteira (antes do merge o vibehub " +
-      "roda o verify:changed do repositório). Corrija o que falhar e rode só o que falhou: não rode de novo o teste que já passou sem que o código dele mudasse.",
+      "espera o CI do GitHub ou, sem CI, roda o verify:changed do repositório). Corrija o que falhar e rode só o que falhou: não rode de novo o teste que já passou sem que o código dele mudasse.",
     "   Quando a pessoa responder uma question: se a resposta pede mudança, corrija como no passo 5, entregue (passo 7) e " +
       "marque fixed com o commit; se não pede, marque com status \"decided\" e decision (a decisão dela, numa frase). Nos " +
       "dois casos, se o done já foi gravado, grave de novo o relatório done (passo 8).",

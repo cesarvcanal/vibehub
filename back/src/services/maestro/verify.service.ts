@@ -39,7 +39,8 @@ const KILLED_BY_TIMEOUT_EXIT_CODE = 137;
 const MARKER = "__VIBEHUB_VERIFY__";
 
 export const NO_VERIFY_SCRIPT_OUTPUT =
-  `o repositório não tem o script ${VERIFY_SCRIPT_NAME}: adicione o script ${VERIFY_SCRIPT_NAME} ao package.json da raiz. ` +
+  `o repositório não tem o script ${VERIFY_SCRIPT_NAME} nem um workflow do GitHub Actions que rode em pull_request: ` +
+  `adicione o script ${VERIFY_SCRIPT_NAME} ao package.json da raiz, ou um workflow de CI, que o vibehub passa a esperar no lugar dele. ` +
   `O vibehub roda \`npm run ${VERIFY_SCRIPT_NAME} -- origin/<base>\` no commit que vai entrar e só mergeia com ele verde ` +
   "(código de saída 0); o script recebe a branch base e decide o que verificar do que mudou (lint, tipos, testes afetados, build).";
 

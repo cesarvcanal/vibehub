@@ -1731,7 +1731,7 @@ export const ptBR: Record<string, string> = {
   "analysis.mergeGate.noVerifyScript": "O merge fica barrado: o repositório não tem o script verify:changed. Adicione o script verify:changed ao package.json; o vibehub roda ele no commit analisado e só mergeia com ele verde. Depois, rode a conferência de novo.",
   "analysis.mergeGate.rerun": "Rodar os testes de novo",
   "analysis.merge.retry": "Tentar o merge do PR #{n} de novo",
-  "analysis.merge.refused.gate": "O último merge não saiu: a verificação (verify:changed) ficou vermelha ou não chegou a rodar.",
+  "analysis.merge.refused.gate": "O último merge não saiu: a verificação (o CI do GitHub, ou o verify:changed quando o repositório não tem CI) ficou vermelha ou não chegou a rodar.",
   "analysis.merge.refused.noVerifyScript": "O último merge não saiu: o repositório não tem o script verify:changed. Adicione o script verify:changed ao package.json; o vibehub roda ele no commit que vai entrar e só mergeia com ele verde.",
   "analysis.merge.refused.conflict": "O último merge não saiu: o PR está em conflito com a base. Peça ao card do PR para trazer a base (git merge), testar e subir; depois tente de novo.",
   "analysis.merge.refused.other": "O último merge não saiu. Saída do vibehub:",

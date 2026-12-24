@@ -2013,6 +2013,15 @@ export type CentralRefusedAction =
   | "put on a Claude account by hand";
 
 export const cardRegistry = {
+  async repinMergeOrder(cardId: string, fromSha: string, toSha: string): Promise<void> {
+    await store.mutate((doc) => {
+      const order = doc.cards.find((candidate) => candidate.id === cardId)?.mergeOrder;
+      if (order?.sha !== fromSha) return;
+      order.sha = toSha;
+      delete order.claimedAt;
+    });
+  },
+
   async readOwnerMigrationMark(): Promise<OwnerMigrationMark> {
     return await ownerMigrationStore.load().catch((error: Error) => {
       throw new Error(

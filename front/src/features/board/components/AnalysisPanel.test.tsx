@@ -473,7 +473,7 @@ describe("merge pelo painel da análise", () => {
     renderPanel(aptRead({ lastMergeRefusal: {
       cardId: "c1", analysedSha: doneReport().analysedSha, reason: "gate", output: "FAIL back/x.test.ts", by: "mussa", at: 1,
     } }));
-    expect(await screen.findByText("O último merge não saiu: a verificação (verify:changed) ficou vermelha ou não chegou a rodar.")).toBeInTheDocument();
+    expect(await screen.findByText("O último merge não saiu: a verificação (o CI do GitHub, ou o verify:changed quando o repositório não tem CI) ficou vermelha ou não chegou a rodar.")).toBeInTheDocument();
     expect(screen.getByText("FAIL back/x.test.ts")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Tentar o merge do PR #312 de novo" })).toBeEnabled();
   });
