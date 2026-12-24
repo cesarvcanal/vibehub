@@ -78,9 +78,10 @@ describe("/mcp authentication", () => {
     expect(res.body).toContain("vibehub");
   });
 
-  it("rejects GET with a useful message", async () => {
-    const res = await app.inject({ method: "GET", url: "/mcp" });
+  it.each(["GET", "DELETE"] as const)("recusa %s com 405 e diz no cabeçalho Allow que o método é POST", async (method) => {
+    const res = await app.inject({ method, url: "/mcp" });
     expect(res.statusCode).toBe(405);
+    expect(res.headers.allow).toBe("POST");
     expect(res.json().error).toMatch(/POST/);
   });
 });
