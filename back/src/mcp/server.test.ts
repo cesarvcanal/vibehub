@@ -45,6 +45,14 @@ describe("o que o Claude Code entrega ao card sem cortar", () => {
   });
 });
 
+describe("quem pode criar card, como a lista de projetos explica ao card", () => {
+  it("diz que o membro cria nos projetos compartilhados com ele para trabalhar, não que só o dono cria", () => {
+    const description = cardToolDescription("vibehub_list_projects");
+    expect(description).not.toMatch(/only the\s+owner creates cards/);
+    expect(description).toMatch(/a member in the projects shared with them to work on/);
+  });
+});
+
 describe("o que o servidor dos cards declara sobre as ferramentas que só leem", () => {
   it.each([
     "vibehub_list_terminals", "vibehub_list_projects", "vibehub_read_terminal", "vibehub_review_findings",

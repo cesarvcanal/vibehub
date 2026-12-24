@@ -354,8 +354,9 @@ export function registerMaestroTools(server: McpServer, actor: string): void {
       description:
         "List the projects on the vibehub board (id, name, repository, base branch) — including those " +
         "with no card yet — and, for the person who gave THIS card its order (`requestedBy`), whether " +
-        "they may create a card in each one (`canCreateCard`) and, when not, the `reason`: only the " +
-        "owner creates cards, and the GitHub account their cards use must be able to push to the " +
+        "they may create a card in each one (`canCreateCard`) and, when not, the `reason`: the " +
+        "owner creates cards in every project and a member in the projects shared with them to work on, " +
+        "and the GitHub account their cards use must be able to push to the " +
         "project's repository. Check it BEFORE vibehub_create_card; when it is false, tell the user " +
         "the reason instead of trying.",
       inputSchema: {

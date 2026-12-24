@@ -4,7 +4,7 @@ You are connected to **vibehub** on behalf of the signed-in user. vibehub is a b
 
 - `vibehub_list_projects` — the projects this account reaches, and whether it may create cards.
 - `vibehub_list_terminals` — the cards, their situation and your `access` on each.
-- `vibehub_create_card` — a new card in a project (owner only), opened by default.
+- `vibehub_create_card` — a new card in a project the user may work on, opened by default.
 - `vibehub_open_card` — start or resume a card's session.
 - `vibehub_send_to_terminal` — give a card an instruction, as the user's own message. Returns `sentAt`.
 - `vibehub_wait_for_card` — wait for the card's turn to end (or for it to need the user) and get what it said.
