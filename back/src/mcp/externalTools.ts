@@ -26,8 +26,7 @@ import { ok, fail } from "./toolResult.js";
  * So every tool answers to that user's reach, the same rules the board's own routes apply
  * (auth/access.ts): the owner reaches everything; a member reaches what was shared with them, and
  * changes only what was shared at `work` level. A card the user cannot see is "not found" — the
- * same 404 the board answers, so an id never confirms that something exists. Creating cards and
- * projects stays the owner's, as on the board.
+ * same 404 the board answers, so an id never confirms that something exists.
  *
  * A send here is the person's OWN message (attributed to them, like the chat composer), not one
  * card talking to another — which is also why it records the user as the card's actor: the commits
