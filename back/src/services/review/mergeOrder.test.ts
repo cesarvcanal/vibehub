@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, onTestFinished, vi } from "vitest";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -139,6 +139,50 @@ describe("servidor cumpre a ordem de merge guardada", { timeout: 30_000 }, () =>
     expect(sendToTerminal).toHaveBeenCalledWith(card.id, expect.stringContaining(expectedText), expect.objectContaining({
       wake: true, requireAgent: true, viaNativeChat: true,
     }));
+  });
+
+  describe("commit novo no PR depois da ordem (de quem for)", () => {
+    const NEW_HEAD = "e".repeat(40);
+
+    async function cardWithOrderInRepo(workflowText: string | null) {
+      const modules = await cardWithOrder();
+      const vault = await import("../../secrets/vault.js");
+      await vault.secretSet("GITHUB_TOKEN_CONN_MUSSA", "ghp_" + "M".repeat(36));
+      vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+        if (workflowText === null) return new Response(JSON.stringify({ message: "Not Found" }), { status: 404 });
+        if (url.includes("/contents/.github/workflows?")) {
+          return new Response(JSON.stringify([{ type: "file", name: "ci.yml", path: ".github/workflows/ci.yml" }]), { status: 200 });
+        }
+        return new Response(JSON.stringify({ content: Buffer.from(workflowText).toString("base64") }), { status: 200 });
+      }));
+      onTestFinished(() => { vi.unstubAllGlobals(); });
+      deliverAnswers.push(answer({ reason: "head_moved", output: "o PR está em eeeeeee", movedToSha: NEW_HEAD }));
+      return modules;
+    }
+
+    it("repositório com CI: a ordem passa para o commit novo e segue guardada, sem aviso de queda", async () => {
+      const { mergeOrder, registry, events, card } = await cardWithOrderInRepo("on:\n  pull_request:\n");
+      await mergeOrder.runMergeOrders(ORDERED_AT + 60_000);
+      const order = (await registry.getCard(card.id))?.mergeOrder;
+      expect(order).toMatchObject({ sha: NEW_HEAD, orderedBy: "mussa", orderedAt: ORDERED_AT });
+      expect(order).not.toHaveProperty("claimedAt");
+      expect(await messagesOf(events, card.id)).toEqual([]);
+      expect(sendToTerminal).not.toHaveBeenCalled();
+    });
+
+    it("repositório com CI: o ciclo seguinte relê o PR preso ao commit novo", async () => {
+      const { mergeOrder, card } = await cardWithOrderInRepo("on:\n  pull_request:\n");
+      await mergeOrder.runMergeOrders(ORDERED_AT + 60_000);
+      await mergeOrder.runMergeOrders(ORDERED_AT + 120_000);
+      expect(deliver).toHaveBeenLastCalledWith(card.id, expect.objectContaining({ expectedHeadSha: NEW_HEAD }));
+    });
+
+    it("repositório sem CI: a ordem cai como antes, porque o verify:changed roda no commit da worktree do card", async () => {
+      const { mergeOrder, registry, card } = await cardWithOrderInRepo(null);
+      await mergeOrder.runMergeOrders(ORDERED_AT + 60_000);
+      expect((await registry.getCard(card.id))?.mergeOrder).toBeUndefined();
+      expect(sendToTerminal).toHaveBeenCalledWith(card.id, expect.stringContaining("voltou para você"), expect.anything());
+    });
   });
 
   it("verificação na fila e merge que saiu: nada é digitado no card, que acompanha o PR sozinho", async () => {

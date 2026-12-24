@@ -1,8 +1,9 @@
 import {
-  claimMergeOrder, deleteMergeOrderAt, getCard, getGithubConnection, getProject, listCardsWithMergeOrder, releaseMergeOrder, saveMergeOrder,
-  updateCard, type Card, type MergeOrder,
+  cardRegistry, claimMergeOrder, deleteMergeOrderAt, getCard, getGithubConnection, getProject, listCardsWithMergeOrder, releaseMergeOrder,
+  saveMergeOrder, updateCard, type Card, type MergeOrder,
 } from "../board/registry.js";
-import { cardConnectionId, deliver, type DeliverOpts, type DeliverResult } from "../maestro/deliver.js";
+import { cardConnectionId, deliver, parsePrUrl, type DeliverOpts, type DeliverResult } from "../maestro/deliver.js";
+import { githubClient, tokenFor } from "../github/client.js";
 import { recordMessage } from "../events/cardEvents.js";
 import { SEND_READY_WAIT_MS, sendToTerminal } from "../maestro/maestro.js";
 import type { MessageOrigin } from "../chat/provenance.js";
@@ -67,6 +68,14 @@ async function runMergeOrder(cardId: string, now: number): Promise<void> {
     await releaseMergeOrder(cardId, order.sha);
     return;
   }
+  if (result.reason === "head_moved" && result.movedToSha && (await mergeOrderService.readRepoHasCi(order))) {
+    await cardRegistry.repinMergeOrder(cardId, order.sha, result.movedToSha);
+    logger.info(
+      { audit: true, action: "maestro.merge_order", card: card.worktreeSlug, sha: order.sha, movedTo: result.movedToSha, outcome: "repinned", by: order.orderedBy },
+      "merge order follows the PR's new head: the CI decides on the new commit",
+    );
+    return;
+  }
   if (result.merged) {
     await deleteMergeOrderAt(cardId, order.sha);
     const concluded = await concludeMergedCard(cardId);
@@ -78,6 +87,14 @@ async function runMergeOrder(cardId: string, now: number): Promise<void> {
   }
   await dropMergeOrder(card, order, result.reason, `A ordem de merge guardada caiu sem merge do commit ${shortSha}. ${describeDroppedOrder(result)}`);
 }
+
+export const mergeOrderService = {
+  async readRepoHasCi(order: MergeOrder): Promise<boolean> {
+    const repo = parsePrUrl(order.prUrl)?.repo;
+    if (!repo) throw new Error(`the merge order's PR url names no GitHub repository: '${order.prUrl}'`);
+    return await githubClient.readHasPullRequestWorkflow(await tokenFor(order.connectionId), repo, order.target);
+  },
+};
 
 function describeDroppedOrder(result: DeliverResult): string {
   if (result.reason === "head_moved") {
