@@ -109,7 +109,7 @@ describe("a versão que o servidor anuncia", () => {
 });
 
 describe("/mcp tools", () => {
-  it("advertises exactly the three maestro tools", async () => {
+  it("advertises the tools a card coordinates the others with: list, send and read", async () => {
     const res = await app.inject({
       method: "POST", url: "/mcp",
       headers: { authorization: `Bearer ${TOKEN}`, accept: "application/json, text/event-stream" },
