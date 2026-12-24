@@ -4,7 +4,7 @@ import type { PublicUser } from "../auth/users.js";
 import { recordCardActor } from "../services/board/actor.js";
 import type { BoardColumn } from "../services/board/registry.js";
 import {
-  requireCardLevel, openCardFor, listProjectsFor, listCardsFor, createCardFor, sendToCardAs, moveCardsAs,
+  requireCardLevel, openCardFor, createCardFor, sendToCardAs, moveCardsAs,
 } from "../services/maestro/asUser.js";
 import {
   readTerminal, readCardActivity, waitForTurn, WAIT_MAX_MS, ACTIVITY_LIMIT_MAX,
@@ -88,52 +88,6 @@ export function registerExternalTools(server: McpServer, user: PublicUser): void
   // registers on `server` directly. The casts only bridge the SDK's overloads; config passes as is.
   const registerTool = ((name: string, config: unknown, cb: (...args: unknown[]) => Promise<ToolResult>) =>
     server.registerTool(name, config as never, (async (...args: unknown[]) => await withNews(user, await cb(...args))) as never)) as McpServer["registerTool"];
-
-  registerTool(
-    "vibehub_list_projects",
-    {
-      description:
-        "List the projects you can reach on the vibehub board (id, name, repository, base branch). " +
-        "A card always belongs to a project: use the id here to create a card or to filter terminals. " +
-        "`canCreateCards` says whether this account may create cards in at least one of them (the owner in all, a member in the projects shared with them to work on).",
-      inputSchema: z.strictObject({}),
-      annotations: READ_ONLY,
-    },
-    async () => {
-      try {
-        return ok(await listProjectsFor(user));
-      } catch (e) {
-        return fail(e);
-      }
-    },
-  );
-
-  registerTool(
-    "vibehub_list_terminals",
-    {
-      description:
-        "List the cards (terminals) you can reach. Each card is a real Claude Code terminal with its " +
-        "own session, worktree and branch. Each entry: `cardId`, `title`, `projectId`, `project` (its name), " +
-        "`column`, `base` (the branch the card was cut from, where its PR goes), `status` (the board's dot: " +
-        "working, waiting or null), `situation` (working/waiting/paused/done/no session), `liveSession` " +
-        "(the session is open), `declaredState` and `declaredSummary` (what the card's agent last reported " +
-        "about its work, null when nothing), `humanActive` (a person typed in that card in the last minutes), " +
-        "`updatedAt` (epoch ms of its last change) and your `access` (work = you can send/open/move/deliver; " +
-        "view = read only). situation 'waiting' means its last turn is over — read it. `project` " +
-        "(id or part of the name) filters.",
-      inputSchema: z.strictObject({
-        project: z.string().optional().describe("project id, or part of its name. Absent = every project you can reach."),
-      }),
-      annotations: READ_ONLY,
-    },
-    async (a) => {
-      try {
-        return ok(await listCardsFor(user, a.project));
-      } catch (e) {
-        return fail(e);
-      }
-    },
-  );
 
   registerTool(
     "vibehub_create_card",
