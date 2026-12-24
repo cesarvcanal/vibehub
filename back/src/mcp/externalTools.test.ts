@@ -120,6 +120,50 @@ describe("external MCP — the tools an assistant gets", () => {
   });
 });
 
+describe("external MCP — a descrição da lista de cards", () => {
+  it("cita cada campo que a lista devolve", async () => {
+    const env = await load();
+    const { client, call, close } = await env.connect(env.owner);
+    const description = (await client.listTools()).tools.find((tool) => tool.name === "vibehub_list_terminals")?.description ?? "";
+    const [listedCard] = await call("vibehub_list_terminals") as unknown as Record<string, unknown>[];
+    await close();
+    const fieldsMissingFromDescription = Object.keys(listedCard!).filter((field) => !description.includes(`\`${field}\``));
+    expect(Object.keys(listedCard!)).toContain("humanActive");
+    expect(fieldsMissingFromDescription).toEqual([]);
+  });
+});
+
+describe("external MCP — o que cada ferramenta declara ao aplicativo sobre o efeito dela", () => {
+  it("toda ferramenta diz se só lê e, a que muda algo, se destrói e se sai do board", async () => {
+    const env = await load();
+    const { client, close } = await env.connect(env.owner);
+    const tools = (await client.listTools()).tools;
+    await close();
+    const toolsWithoutEffectDeclared = tools.filter((tool) => {
+      const annotations = tool.annotations ?? {};
+      if (annotations.readOnlyHint === true) return typeof annotations.openWorldHint !== "boolean";
+      return annotations.readOnlyHint !== false || typeof annotations.destructiveHint !== "boolean" || typeof annotations.openWorldHint !== "boolean";
+    }).map((tool) => tool.name);
+    expect(tools.length).toBeGreaterThan(0);
+    expect(toolsWithoutEffectDeclared).toEqual([]);
+  });
+
+  it.each([
+    ["vibehub_create_card", { readOnlyHint: false, destructiveHint: false, openWorldHint: false }],
+    ["vibehub_move_cards", { readOnlyHint: false, destructiveHint: false, openWorldHint: false }],
+    ["vibehub_send_to_terminal", { readOnlyHint: false, destructiveHint: false, openWorldHint: false }],
+    ["vibehub_open_card", { readOnlyHint: false, destructiveHint: false, openWorldHint: false, idempotentHint: true }],
+    ["vibehub_deliver", { readOnlyHint: false, destructiveHint: true, openWorldHint: true }],
+    ["vibehub_answer_awaiting_item", { readOnlyHint: false, destructiveHint: true, openWorldHint: false, idempotentHint: true }],
+  ])("%s declara o efeito que tem", async (name, declaredEffect) => {
+    const env = await load();
+    const { client, close } = await env.connect(env.owner);
+    const tool = (await client.listTools()).tools.find((listed) => listed.name === name);
+    await close();
+    expect(tool?.annotations).toEqual(declaredEffect);
+  });
+});
+
 describe("external MCP — vibehub_deliver pede a documentação do PR (diretriz de todo repositório)", () => {
   it("lista title e body, sem comments, e a descrição diz a regra", async () => {
     const env = await load();
@@ -239,6 +283,21 @@ describe("reach — the assistant is the person, never more", () => {
     expect(runScript).not.toHaveBeenCalled();
   });
 
+  it("a recusa volta marcada como erro da ferramenta, com as novidades do board junto, e a resposta boa não", async () => {
+    const env = await load();
+    const events = await import("../services/events/cardEvents.js");
+    await events.observeCardStatus(env.card.id, "working", "waiting");
+    const { client, close } = await env.connect(env.owner);
+    const refused = await client.callTool({ name: "vibehub_read_terminal", arguments: { cardId: "no-such-card" } });
+    const answered = await client.callTool({ name: "vibehub_list_projects", arguments: {} });
+    await close();
+    const refusedBlocks = (refused.content as { text: string }[]).map((block) => JSON.parse(block.text) as Record<string, unknown>);
+    expect(refused.isError).toBe(true);
+    expect(refusedBlocks[0]!.error).toMatch(/not found/);
+    expect(refusedBlocks[1]!.notifications).toHaveLength(1);
+    expect(answered.isError).toBeUndefined();
+  });
+
   it("a read-only share may follow the card but not send to it", async () => {
     const env = await load();
     await env.registry.shareWith({ kind: "card", targetId: env.card.id, userId: env.member.id, level: "view" });
@@ -275,6 +334,47 @@ describe("the inbox — what happened on the board while the user was not asking
     // The time in the server's own zone, with its offset — never a bare UTC "Z" read aloud as local.
     expect((inbox.events as { at: string }[])[0]!.at).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}$/);
     expect(typeof inbox.cursor).toBe("number");
+  });
+
+  it("a pergunta que o card mandou chega com o id e o texto, e a resposta com inReplyTo fecha o evento", async () => {
+    const env = await load();
+    const events = await import("../services/events/cardEvents.js");
+    const asked = await events.recordMessage({
+      cardId: env.card.id, type: "question", text: "Preciso escolher o banco antes de seguir", context: "a migração depende disso",
+      question: Q[0]!.question, options: Q[0]!.options, recommended: "Mongo (recomendado)",
+    });
+    const written: string[] = [];
+    env.manager.setDriverSpawnerForTesting(() => fakeDriver(written));
+    env.manager.ensureDriverSession({ cardId: env.card.id, label: "login", command: { file: "x", args: [] } });
+    const { call, close } = await env.connect(env.owner);
+
+    const inbox = await call("vibehub_inbox");
+    const [entry] = inbox.events as { eventId: string }[];
+    const sent = await call("vibehub_send_to_terminal", { cardId: env.card.id, text: "Mongo", inReplyTo: entry!.eventId });
+    const inboxAfterAnswer = await call("vibehub_inbox");
+    await close();
+    env.manager.resetSdkSessionsForTesting();
+
+    expect(entry).toMatchObject({
+      eventId: asked.id, kind: "message", type: "question", severity: "warning", needsAnswer: true,
+      text: "Preciso escolher o banco antes de seguir", context: "a migração depende disso", recommended: "Mongo (recomendado)",
+    });
+    expect(sent).toMatchObject({ sent: true });
+    const userTurns = written.map((line) => JSON.parse(line) as { type: string; text?: string }).filter((frame) => frame.type === "user");
+    expect(userTurns).toEqual([{ type: "user", text: `[resposta a ${asked.id} — "Qual banco?"]\nMongo` }]);
+    expect(inboxAfterAnswer.events).toEqual([]);
+  });
+
+  it("as novidades que vêm junto de outra resposta trazem o id e o que o evento pede", async () => {
+    const env = await load();
+    const events = await import("../services/events/cardEvents.js");
+    await events.observeCardStatus(env.card.id, "working", "waiting");
+    const { client, close } = await env.connect(env.owner);
+    const [, news] = await blocks(client, "vibehub_list_projects");
+    await close();
+    const [notification] = news!.notifications as Record<string, unknown>[];
+    expect(notification).toMatchObject({ kind: "turn_finished", type: "info", severity: "info", needsAnswer: false });
+    expect(typeof notification!.eventId).toBe("string");
   });
 
   it("a member hears nothing about a card not shared with them", async () => {

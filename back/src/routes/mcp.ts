@@ -100,7 +100,10 @@ export async function mcpRoutes(app: FastifyInstance): Promise<void> {
     }
   });
 
-  app.get("/mcp", async (_req, reply) =>
-    await reply.code(405).send({ error: "use POST (MCP streamable HTTP)" }),
-  );
+  app.route({
+    method: ["GET", "DELETE"],
+    url: "/mcp",
+    handler: async (_request, reply) =>
+      await reply.code(405).header("Allow", "POST").send({ error: "use POST (MCP streamable HTTP)" }),
+  });
 }

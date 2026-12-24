@@ -35,6 +35,7 @@ import { trackSessionSockets } from "./auth/sessionSockets.js";
 import { cardSdkRoutes } from "./routes/cardSdk.js";
 import { voiceRoutes } from "./routes/voice.js";
 import { ensurePreviewOwner } from "./auth/previewProxyAuth.js";
+import { APP_VERSION } from "./config/appVersion.config.js";
 
 const API_PATH_PREFIXES = ["/api", "/mcp", "/oauth", "/.well-known"];
 
@@ -66,7 +67,7 @@ export async function buildServer() {
     logger.error({ method: req.method, route, status: reply.statusCode, detail: `${reply.statusCode} ${req.method} ${route}` }, "request answered with a server error");
   });
 
-  app.get("/api/health", async () => ({ ok: true, version: "0.1.0" }));
+  app.get("/api/health", async () => ({ ok: true, version: APP_VERSION }));
   if (config.previewProxyAuth) await ensurePreviewOwner();
 
   await app.register(authRoutes);

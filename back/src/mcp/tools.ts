@@ -337,6 +337,7 @@ export function registerMaestroTools(server: McpServer, actor: string): void {
       inputSchema: {
         project: z.string().optional().describe("project id, or part of its name. Absent = every project."),
       },
+      annotations: { readOnlyHint: true },
     },
     async (a) => {
       try {
@@ -353,13 +354,15 @@ export function registerMaestroTools(server: McpServer, actor: string): void {
       description:
         "List the projects on the vibehub board (id, name, repository, base branch) — including those " +
         "with no card yet — and, for the person who gave THIS card its order (`requestedBy`), whether " +
-        "they may create a card in each one (`canCreateCard`) and, when not, the `reason`: only the " +
-        "owner creates cards, and the GitHub account their cards use must be able to push to the " +
+        "they may create a card in each one (`canCreateCard`) and, when not, the `reason`: the " +
+        "owner creates cards in every project and a member in the projects shared with them to work on, " +
+        "and the GitHub account their cards use must be able to push to the " +
         "project's repository. Check it BEFORE vibehub_create_card; when it is false, tell the user " +
         "the reason instead of trying.",
       inputSchema: {
         from: z.string().describe("YOUR OWN card id — the $VIBEHUB_CARD_ID of this terminal"),
       },
+      annotations: { readOnlyHint: true },
     },
     async (input) => {
       try {
@@ -579,6 +582,7 @@ export function registerMaestroTools(server: McpServer, actor: string): void {
         cardId: z.string().describe("id of the card to read (from vibehub_list_terminals)"),
         last: z.number().int().min(1).max(20).optional().describe("how many answers to return (default 3)"),
       },
+      annotations: { readOnlyHint: true },
     },
     async (a) => {
       try {
@@ -918,6 +922,7 @@ export function registerMaestroTools(server: McpServer, actor: string): void {
         card: z.string().describe("your own card id — the $VIBEHUB_CARD_ID of this (author) terminal"),
         review: z.string().optional().describe("the review id from the prompt"),
       },
+      annotations: { readOnlyHint: true },
     },
     async (args) => {
       try {
@@ -1147,6 +1152,7 @@ export function registerMaestroTools(server: McpServer, actor: string): void {
       inputSchema: {
         from: z.string().describe("YOUR OWN card id — the $VIBEHUB_CARD_ID of this terminal"),
       },
+      annotations: { readOnlyHint: true },
     },
     async (input) => {
       try {

@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { EXTERNAL_INSTRUCTIONS, INSTRUCTIONS, createMcpServer } from "./server.js";
+import type { PublicUser } from "../auth/users.js";
 
 /**
  * The MCP server hands its `instructions` to every connecting agent, and every card has this server
@@ -34,6 +35,11 @@ function cardToolDescription(name: string): string {
   return description;
 }
 
+const externalUser: PublicUser = { id: "user-of-the-app", username: "app-user", role: "owner", createdAt: "2026-01-01T00:00:00.000Z" };
+const externalToolDescriptions = Object.entries(
+  (createMcpServer("external", externalUser) as unknown as { _registeredTools: Record<string, { description?: string }> })._registeredTools,
+).map(([name, tool]) => [name, tool.description ?? ""] as const);
+
 describe("o que o Claude Code entrega ao card sem cortar", () => {
   it("a persona do maestro cabe inteira no limite das instructions", () => {
     expect(INSTRUCTIONS.length).toBeLessThanOrEqual(MCP_DESCRIPTION_DELIVERED_CHARS);
@@ -42,6 +48,24 @@ describe("o que o Claude Code entrega ao card sem cortar", () => {
   it.each(cardToolDescriptions)("a descrição da %s cabe inteira no limite de cada ferramenta", (_name, description) => {
     expect(description.length).toBeGreaterThan(0);
     expect(description.length).toBeLessThanOrEqual(MCP_DESCRIPTION_DELIVERED_CHARS);
+  });
+});
+
+describe("quem pode criar card, como a lista de projetos explica ao card", () => {
+  it("diz que o membro cria nos projetos compartilhados com ele para trabalhar, não que só o dono cria", () => {
+    const description = cardToolDescription("vibehub_list_projects");
+    expect(description).not.toMatch(/only the\s+owner creates cards/);
+    expect(description).toMatch(/a member in the projects shared with them to work on/);
+  });
+});
+
+describe("o que o servidor dos cards declara sobre as ferramentas que só leem", () => {
+  it.each([
+    "vibehub_list_terminals", "vibehub_list_projects", "vibehub_read_terminal", "vibehub_review_findings",
+    "vibehub_diagnose_slowness", "vibehub_credential_list", "vibehub_credential_captures", "vibehub_central_panel_read",
+  ])("%s vem marcada como somente leitura", (name) => {
+    const tools = (createMcpServer("card") as unknown as { _registeredTools: Record<string, { annotations?: { readOnlyHint?: boolean } }> })._registeredTools;
+    expect(tools[name]?.annotations?.readOnlyHint).toBe(true);
   });
 });
 
@@ -418,6 +442,31 @@ describe("regras da persona antiga que continuam chegando ao card", () => {
 
 describe("MCP server instructions for an external app (ChatGPT, Claude.ai)", () => {
   const externalFile = join(dirname(fileURLToPath(import.meta.url)), "..", "services", "brain", "personas", "external.md");
+
+  it("cabem inteiras no limite que o Claude Code entrega, sem cortar o fim", () => {
+    expect(EXTERNAL_INSTRUCTIONS.length).toBeLessThanOrEqual(MCP_DESCRIPTION_DELIVERED_CHARS);
+  });
+
+  it("a regra do merge vem antes do passo a passo, e as novidades e a conversa por voz continuam lá", () => {
+    const shippingAt = EXTERNAL_INSTRUCTIONS.indexOf("## Shipping");
+    expect(shippingAt).toBeGreaterThan(-1);
+    expect(shippingAt).toBeLessThan(EXTERNAL_INSTRUCTIONS.indexOf("## How to work"));
+    expect(EXTERNAL_INSTRUCTIONS).toMatch(/Pass it \*\*only\*\* when the user explicitly said where to ship in this conversation/);
+    expect(EXTERNAL_INSTRUCTIONS).toContain("`notifications`");
+    expect(EXTERNAL_INSTRUCTIONS).toContain("## Talking by voice");
+    expect(EXTERNAL_INSTRUCTIONS).toMatch(/`needsAnswer`[^.]*`eventId` as `inReplyTo`/);
+  });
+
+  it.each(externalToolDescriptions)("a descrição da %s cabe inteira no limite de cada ferramenta", (_name, description) => {
+    expect(description.length).toBeGreaterThan(0);
+    expect(description.length).toBeLessThanOrEqual(MCP_DESCRIPTION_DELIVERED_CHARS);
+  });
+
+  it("o que saiu das instruções por espaço está na descrição da ferramenta de esperar o card", () => {
+    const waitDescription = externalToolDescriptions.find(([name]) => name === "vibehub_wait_for_card")?.[1] ?? "";
+    expect(waitDescription).toMatch(/'permission'[^)]*cannot be answered from here[^)]*`pendingPermission`/);
+    expect(waitDescription).toMatch(/'not_started'[^)]*read it and check it is open before sending again/);
+  });
 
   it("come straight from external.md", () => {
     expect(EXTERNAL_INSTRUCTIONS).toBe(readFileSync(externalFile, "utf8").trim());

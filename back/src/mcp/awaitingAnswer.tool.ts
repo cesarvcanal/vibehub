@@ -62,7 +62,7 @@ export function registerAwaitingAnswerTools(server: McpServer, user: PublicUser)
         answer: z.string().optional().describe("one of the item's `options`, exactly as listed; for an open question, the user's text"),
         instruction: z.string().optional().describe("what the user added in their own words; only for an item with `options`"),
       },
-      annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     },
     async (input) => {
       try {

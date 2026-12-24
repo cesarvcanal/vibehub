@@ -14,6 +14,7 @@ import { deliverCard } from "../services/review/deliverCard.js";
 import { prDocsInput, prDocsOf, PR_DOCS_RULE } from "./prDocsInput.js";
 import { inboxFor, markDelivered, takeUndelivered, type CardEvent } from "../services/events/cardEvents.js";
 import { AGENT_MOVABLE_COLUMNS, MOVE_BATCH_MAX } from "./cardMove.js";
+import { classifyCardEvent } from "./events.js";
 import { logger } from "../utils/logger.js";
 import { ok, fail } from "./toolResult.js";
 
@@ -38,6 +39,7 @@ import { ok, fail } from "./toolResult.js";
  * read-only — by voice, a confirmation on every poll of a card would make following it unusable.
  */
 const READ_ONLY = { readOnlyHint: true, openWorldHint: false } as const;
+const CHANGES_THE_BOARD_ONLY = { readOnlyHint: false, destructiveHint: false, openWorldHint: false } as const;
 
 /**
  * A moment in the SERVER's zone with its offset ("2026-10-20T18:05:00-03:00"): the assistant reads
@@ -51,12 +53,11 @@ export function localIso(ms: number): string {
   return `${local}${off >= 0 ? "+" : "-"}${pad(off / 60)}:${pad(off % 60)}`;
 }
 
-/** A card event as the assistant gets it: the card by title (what is spoken), the time readable. */
-function forAssistant(e: CardEvent) {
-  // Absent fields are undefined, and JSON leaves them out.
+function forAssistant(event: CardEvent) {
   return {
-    cardId: e.cardId, card: e.title, kind: e.kind, at: localIso(e.at),
-    questions: e.questions, tool: e.tool, reason: e.reason, state: e.state, summary: e.summary,
+    eventId: event.id, cardId: event.cardId, card: event.title, kind: event.kind, ...classifyCardEvent(event), at: localIso(event.at),
+    text: event.text, context: event.context, questions: event.questions, recommended: event.recommended,
+    tool: event.tool, reason: event.reason, state: event.state, summary: event.summary,
   };
 }
 
@@ -113,10 +114,12 @@ export function registerExternalTools(server: McpServer, user: PublicUser): void
     {
       description:
         "List the cards (terminals) you can reach. Each card is a real Claude Code terminal with its " +
-        "own session, worktree and branch. Returns id, title, project, column, the base branch the card " +
-        "was cut from (where its PR goes), situation " +
-        "(working/waiting/paused/done/no session), whether the session is live, what the card's agent " +
-        "last reported about its work, and your `access` (work = you can send/open/move/deliver; " +
+        "own session, worktree and branch. Each entry: `cardId`, `title`, `projectId`, `project` (its name), " +
+        "`column`, `base` (the branch the card was cut from, where its PR goes), `status` (the board's dot: " +
+        "working, waiting or null), `situation` (working/waiting/paused/done/no session), `liveSession` " +
+        "(the session is open), `declaredState` and `declaredSummary` (what the card's agent last reported " +
+        "about its work, null when nothing), `humanActive` (a person typed in that card in the last minutes), " +
+        "`updatedAt` (epoch ms of its last change) and your `access` (work = you can send/open/move/deliver; " +
         "view = read only). situation 'waiting' means its last turn is over — read it. `project` " +
         "(id or part of the name) filters.",
       inputSchema: {
@@ -146,6 +149,7 @@ export function registerExternalTools(server: McpServer, user: PublicUser): void
         title: z.string().min(1).max(200).describe("short title of the task, as it should read on the board"),
         open: z.boolean().optional().describe("start the session right away (default true)"),
       },
+      annotations: CHANGES_THE_BOARD_ONLY,
     },
     async (a) => {
       try {
@@ -166,6 +170,7 @@ export function registerExternalTools(server: McpServer, user: PublicUser): void
       inputSchema: {
         cardId: z.string().describe("id of the card (from vibehub_list_terminals)"),
       },
+      annotations: { ...CHANGES_THE_BOARD_ONLY, idempotentHint: true },
     },
     async (a) => {
       try {
@@ -182,8 +187,8 @@ export function registerExternalTools(server: McpServer, user: PublicUser): void
       description:
         "Send an instruction to a card, as YOUR message: it arrives in that card's conversation " +
         "exactly as if you had typed it on the board. The card's agent does not hear this " +
-        "conversation, so send a SELF-CONTAINED instruction (what to do, where, what done looks " +
-        "like), not a fragment. Also how you ANSWER a card's pending question (say the chosen option). " +
+        "conversation, so send a SELF-CONTAINED instruction (what to do, where, the decisions and " +
+        "constraints the user gave, what done looks like), not a fragment. Also how you ANSWER a card's pending question (say the chosen option). " +
         "Returns `sentAt`: pass it to vibehub_wait_for_card as `since`. A card that is asleep " +
         "(hibernated, never opened, or restarted) is woken on its own — no need to open it first — and " +
         "a card still starting is waited for. A card PAUSED on purpose is refused (`paused:`), and so " +
@@ -196,7 +201,7 @@ export function registerExternalTools(server: McpServer, user: PublicUser): void
         text: z.string().min(1).describe("the instruction, self-contained"),
         inReplyTo: z.string().optional().describe("the eventId this message answers (card.event / inbox)"),
       },
-      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+      annotations: CHANGES_THE_BOARD_ONLY,
     },
     async (a) => {
       try {
@@ -237,11 +242,13 @@ export function registerExternalTools(server: McpServer, user: PublicUser): void
       description:
         "Wait for a card's turn to END (or for it to need the user) and get what it said — use it " +
         "right after vibehub_send_to_terminal, with `since` = the `sentAt` it returned. Holds the call " +
-        `up to ${WAIT_MAX_MS / 1000}s. \`outcome\`: 'finished' (read \`answers\`), 'question' (relay ` +
+        `up to ${WAIT_MAX_MS / 1000}s. \`outcome\`: 'finished' (read \`answers\` and tell the user in a sentence or two), 'question' (relay ` +
         "`pendingQuestion` with its options to the user; answer by sending their choice), 'permission' " +
-        "(a sensitive action waits for Allow/Deny on the board — tell the user), 'timeout' (still " +
+        "(a sensitive action waits for Allow/Deny on the board and cannot be answered from here: tell the user what " +
+        "`pendingPermission` says), 'timeout' (still " +
         "working: tell the user briefly what `activity` shows, then wait again), 'not_started' (the " +
-        "card did not start a turn after `since`), 'no session' (open the card first).",
+        "card did not start a turn after `since`: read it and check it is open before sending again), " +
+        "'no session' (open the card first).",
       inputSchema: {
         cardId: z.string().describe("id of the card (from vibehub_list_terminals)"),
         since: z.number().int().optional().describe("epoch ms of your send (`sentAt`); keeps an old answer from reading as the new one"),
@@ -323,6 +330,7 @@ export function registerExternalTools(server: McpServer, user: PublicUser): void
         cards: z.array(z.string()).min(1).max(MOVE_BATCH_MAX).describe("card ids (from vibehub_list_terminals)"),
         column: z.enum(AGENT_MOVABLE_COLUMNS as unknown as [BoardColumn, ...BoardColumn[]]).describe("done | backlog"),
       },
+      annotations: CHANGES_THE_BOARD_ONLY,
     },
     async (a) => {
       try {
@@ -364,6 +372,7 @@ export function registerExternalTools(server: McpServer, user: PublicUser): void
         ),
         ...prDocsInput,
       },
+      annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
     },
     async (a) => {
       try {
@@ -388,7 +397,9 @@ export function registerExternalTools(server: McpServer, user: PublicUser): void
         "asked a QUESTION (with its options), wait for a PERMISSION on the board, or declared they " +
         "NEED the user. A turn_finished only says the card stopped — read it (vibehub_read_terminal): " +
         "a terminal card waiting on a menu question stops the same way. Only open events — an answered question or a card that moved on leaves the " +
-        "list. Check it when the user asks for news or resumes the conversation. Other tool answers " +
+        "list. Each entry carries `eventId`, `type` (info, question, approval, error, done), `severity`, the card's `text` " +
+        "and `context` when it sent a message, and `needsAnswer`: true = it waits for an answer, sent with " +
+        "vibehub_send_to_terminal passing the `eventId` as `inReplyTo`. Check it when the user asks for news or resumes the conversation. Other tool answers " +
         "also carry new events once, as `notifications`. `since` (a previous `cursor`) returns only newer ones.",
       inputSchema: {
         since: z.number().int().optional().describe("a previous answer's `cursor`; only events after it"),
