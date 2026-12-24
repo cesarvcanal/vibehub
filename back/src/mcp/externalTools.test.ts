@@ -120,6 +120,19 @@ describe("external MCP — the tools an assistant gets", () => {
   });
 });
 
+describe("external MCP — a descrição da lista de cards", () => {
+  it("cita cada campo que a lista devolve", async () => {
+    const env = await load();
+    const { client, call, close } = await env.connect(env.owner);
+    const description = (await client.listTools()).tools.find((tool) => tool.name === "vibehub_list_terminals")?.description ?? "";
+    const [listedCard] = await call("vibehub_list_terminals") as unknown as Record<string, unknown>[];
+    await close();
+    const fieldsMissingFromDescription = Object.keys(listedCard!).filter((field) => !description.includes(`\`${field}\``));
+    expect(Object.keys(listedCard!)).toContain("humanActive");
+    expect(fieldsMissingFromDescription).toEqual([]);
+  });
+});
+
 describe("external MCP — o que cada ferramenta declara ao aplicativo sobre o efeito dela", () => {
   it("toda ferramenta diz se só lê e, a que muda algo, se destrói e se sai do board", async () => {
     const env = await load();

@@ -114,10 +114,12 @@ export function registerExternalTools(server: McpServer, user: PublicUser): void
     {
       description:
         "List the cards (terminals) you can reach. Each card is a real Claude Code terminal with its " +
-        "own session, worktree and branch. Returns id, title, project, column, the base branch the card " +
-        "was cut from (where its PR goes), situation " +
-        "(working/waiting/paused/done/no session), whether the session is live, what the card's agent " +
-        "last reported about its work, and your `access` (work = you can send/open/move/deliver; " +
+        "own session, worktree and branch. Each entry: `cardId`, `title`, `projectId`, `project` (its name), " +
+        "`column`, `base` (the branch the card was cut from, where its PR goes), `status` (the board's dot: " +
+        "working, waiting or null), `situation` (working/waiting/paused/done/no session), `liveSession` " +
+        "(the session is open), `declaredState` and `declaredSummary` (what the card's agent last reported " +
+        "about its work, null when nothing), `humanActive` (a person typed in that card in the last minutes), " +
+        "`updatedAt` (epoch ms of its last change) and your `access` (work = you can send/open/move/deliver; " +
         "view = read only). situation 'waiting' means its last turn is over — read it. `project` " +
         "(id or part of the name) filters.",
       inputSchema: {
