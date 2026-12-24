@@ -176,6 +176,13 @@ describe("version negotiation on the same authenticated /mcp", () => {
     expect(res.body).toBeNull();
   });
 
+  it("parâmetro que a ferramenta externa não conhece volta como erro da ferramenta também na era moderna", async () => {
+    const refused = await modern(OWNER, "tools/call", { name: "vibehub_list_terminals", arguments: { projectId: "no-such-project" } });
+    expect(refused.status).toBe(200);
+    expect(refused.body.result.isError).toBe(true);
+    expect(refused.body.result.content[0].text).toMatch(/projectId/);
+  });
+
   it("tools/list and tools/call work in the modern era (same tools as the user's legacy session)", async () => {
     const list = await modern(OWNER, "tools/list");
     expect(list.status).toBe(200);

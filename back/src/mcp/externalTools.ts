@@ -97,7 +97,7 @@ export function registerExternalTools(server: McpServer, user: PublicUser): void
         "List the projects you can reach on the vibehub board (id, name, repository, base branch). " +
         "A card always belongs to a project: use the id here to create a card or to filter terminals. " +
         "`canCreateCards` says whether this account may create cards in at least one of them (the owner in all, a member in the projects shared with them to work on).",
-      inputSchema: {},
+      inputSchema: z.strictObject({}),
       annotations: READ_ONLY,
     },
     async () => {
@@ -122,9 +122,9 @@ export function registerExternalTools(server: McpServer, user: PublicUser): void
         "`updatedAt` (epoch ms of its last change) and your `access` (work = you can send/open/move/deliver; " +
         "view = read only). situation 'waiting' means its last turn is over — read it. `project` " +
         "(id or part of the name) filters.",
-      inputSchema: {
+      inputSchema: z.strictObject({
         project: z.string().optional().describe("project id, or part of its name. Absent = every project you can reach."),
-      },
+      }),
       annotations: READ_ONLY,
     },
     async (a) => {
@@ -144,11 +144,11 @@ export function registerExternalTools(server: McpServer, user: PublicUser): void
         "(the card is yours). `open` (default true) also starts its session so you can send it work; the first card " +
         "of a project clones the repo, which can take a few minutes — when the answer says " +
         "`opening`, poll vibehub_list_terminals until its liveSession is true before sending.",
-      inputSchema: {
+      inputSchema: z.strictObject({
         projectId: z.string().describe("project id (from vibehub_list_projects)"),
         title: z.string().min(1).max(200).describe("short title of the task, as it should read on the board"),
         open: z.boolean().optional().describe("start the session right away (default true)"),
-      },
+      }),
       annotations: CHANGES_THE_BOARD_ONLY,
     },
     async (a) => {
@@ -167,9 +167,9 @@ export function registerExternalTools(server: McpServer, user: PublicUser): void
         "Open (or resume) a card's terminal session, so it can receive instructions. Idempotent: an " +
         "already-open card just answers opened. When the answer says `opening`, the workspace is " +
         "still being prepared — poll vibehub_list_terminals until liveSession is true.",
-      inputSchema: {
+      inputSchema: z.strictObject({
         cardId: z.string().describe("id of the card (from vibehub_list_terminals)"),
-      },
+      }),
       annotations: { ...CHANGES_THE_BOARD_ONLY, idempotentHint: true },
     },
     async (a) => {
@@ -196,11 +196,11 @@ export function registerExternalTools(server: McpServer, user: PublicUser): void
         "when no Claude can run there or a menu waits in its terminal. Answering an event that asked for something (a pushed card.event " +
         "with needsAnswer, or an inbox entry)? Pass its eventId as `inReplyTo`: the card is told which " +
         "question this answers, and the event closes.",
-      inputSchema: {
+      inputSchema: z.strictObject({
         cardId: z.string().describe("id of the destination card (from vibehub_list_terminals)"),
         text: z.string().min(1).describe("the instruction, self-contained"),
         inReplyTo: z.string().optional().describe("the eventId this message answers (card.event / inbox)"),
-      },
+      }),
       annotations: CHANGES_THE_BOARD_ONLY,
     },
     async (a) => {
@@ -220,10 +220,10 @@ export function registerExternalTools(server: McpServer, user: PublicUser): void
         "Read the LAST answers of a card's agent, as clean text, plus `pendingQuestion`: the question " +
         "it is waiting on you for (with its options), null when none. `last` = how many answers " +
         "(default 3). To wait for a turn to end, use vibehub_wait_for_card instead.",
-      inputSchema: {
+      inputSchema: z.strictObject({
         cardId: z.string().describe("id of the card to read (from vibehub_list_terminals)"),
         last: z.number().int().min(1).max(20).optional().describe("how many answers to return (default 3)"),
-      },
+      }),
       annotations: READ_ONLY,
     },
     async (a) => {
@@ -249,12 +249,12 @@ export function registerExternalTools(server: McpServer, user: PublicUser): void
         "working: tell the user briefly what `activity` shows, then wait again), 'not_started' (the " +
         "card did not start a turn after `since`: read it and check it is open before sending again), " +
         "'no session' (open the card first).",
-      inputSchema: {
+      inputSchema: z.strictObject({
         cardId: z.string().describe("id of the card (from vibehub_list_terminals)"),
         since: z.number().int().optional().describe("epoch ms of your send (`sentAt`); keeps an old answer from reading as the new one"),
         timeoutSeconds: z.number().int().min(1).max(WAIT_MAX_MS / 1000).optional()
           .describe(`how long to wait at most (default and max ${WAIT_MAX_MS / 1000})`),
-      },
+      }),
       annotations: READ_ONLY,
     },
     async (a) => {
@@ -279,11 +279,11 @@ export function registerExternalTools(server: McpServer, user: PublicUser): void
         "messages, each tool call as one line (the file it edited, the command it ran) and its " +
         "answers, oldest first. `since` (epoch ms, e.g. the previous call's `now`) returns only what " +
         "is new. Use it to tell the user what the card is up to while it works.",
-      inputSchema: {
+      inputSchema: z.strictObject({
         cardId: z.string().describe("id of the card (from vibehub_list_terminals)"),
         since: z.number().int().optional().describe("epoch ms; only events after it"),
         limit: z.number().int().min(1).max(ACTIVITY_LIMIT_MAX).optional().describe("newest events to return (default 30)"),
-      },
+      }),
       annotations: READ_ONLY,
     },
     async (a) => {
@@ -304,9 +304,9 @@ export function registerExternalTools(server: McpServer, user: PublicUser): void
         "the files it changed, what is not committed yet, and its pull request (url, state) when " +
         "there is one. Read only — it never pushes or fetches. Use it to tell the user what was " +
         "actually done before delivering.",
-      inputSchema: {
+      inputSchema: z.strictObject({
         cardId: z.string().describe("id of the card (from vibehub_list_terminals)"),
-      },
+      }),
       annotations: READ_ONLY,
     },
     async (a) => {
@@ -326,10 +326,10 @@ export function registerExternalTools(server: McpServer, user: PublicUser): void
         "Move one or more cards to 'done' (finished — sticky) or 'backlog' (parked, not started). " +
         "Pausing or resuming is not here. Each card is processed on its own: one you cannot change " +
         "fails on its line and the rest still move. Returns { column, moved, unchanged, failed, results }.",
-      inputSchema: {
+      inputSchema: z.strictObject({
         cards: z.array(z.string()).min(1).max(MOVE_BATCH_MAX).describe("card ids (from vibehub_list_terminals)"),
         column: z.enum(AGENT_MOVABLE_COLUMNS as unknown as [BoardColumn, ...BoardColumn[]]).describe("done | backlog"),
-      },
+      }),
       annotations: CHANGES_THE_BOARD_ONLY,
     },
     async (a) => {
@@ -359,7 +359,7 @@ export function registerExternalTools(server: McpServer, user: PublicUser): void
         "GitHub and a green verification (an automatic merge that fails waits for the merger's button); `concludeWhenMerged: true` " +
         "(\"…e concluir o card\") records that the card moves to done then. The answer says what was recorded, and " +
         "when the conclusion was not. " + PR_DOCS_RULE,
-      inputSchema: {
+      inputSchema: z.strictObject({
         cardId: z.string().describe("id of the card to deliver (from vibehub_list_terminals)"),
         branch: z.string().optional().describe("target branch. Absent = the branch the card was cut from (its `base`)."),
         confirmTarget: z.boolean().optional().describe(
@@ -371,7 +371,7 @@ export function registerExternalTools(server: McpServer, user: PublicUser): void
           "PR under review, with authorized: true = also conclude the card; recorded on the review, the card moves to done once it is merged.",
         ),
         ...prDocsInput,
-      },
+      }),
       annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
     },
     async (a) => {
@@ -401,9 +401,9 @@ export function registerExternalTools(server: McpServer, user: PublicUser): void
         "and `context` when it sent a message, and `needsAnswer`: true = it waits for an answer, sent with " +
         "vibehub_send_to_terminal passing the `eventId` as `inReplyTo`. Check it when the user asks for news or resumes the conversation. Other tool answers " +
         "also carry new events once, as `notifications`. `since` (a previous `cursor`) returns only newer ones.",
-      inputSchema: {
+      inputSchema: z.strictObject({
         since: z.number().int().optional().describe("a previous answer's `cursor`; only events after it"),
-      },
+      }),
       annotations: READ_ONLY,
     },
     async (a) => {
