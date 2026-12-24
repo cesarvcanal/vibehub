@@ -222,8 +222,7 @@ function LivePrLine({ card, pr, row, onOpenPanel, askDecisions }: {
   askDecisions: boolean;
 }) {
   const summary = summaryForPr(card, pr.number);
-  const reviewed = summary !== undefined && summary.phase !== "cancelled";
-  const live = useLiveReview(card.id, { enabled: reviewed, summaryId: summary?.id, pr: pr.number });
+  const live = useLiveReview(card.id, { summaryId: summary?.id, pr: pr.number });
   const { current, mergeGate } = readReviewOnScreen(live, summary);
   if (current?.phase === "merged") return null;
   const authorWorking = live.query.data && !live.outdated ? live.working.author : summary?.authorWorking === true;
@@ -316,8 +315,8 @@ function CardReviewBlocks({ card, onOpenPanel, askDecisions }: {
   onOpenPanel: () => void;
   askDecisions: boolean;
 }) {
-  const reviewed = card.review !== undefined && card.review.phase !== "cancelled";
-  const live = useLiveReview(card.id, { enabled: reviewed, summaryId: card.review?.id });
+  const hasOpenPr = (card.prs ?? []).some((pr) => pr.mergedAt === undefined);
+  const live = useLiveReview(card.id, { enabled: hasOpenPr, summaryId: card.review?.id });
   // The live read speaks, except: a cancelled review is no review (the board's summary — the latest
   // that was not cancelled — speaks then), and a closed one the board already moved past (`outdated`:
   // a newer review started; the live read is being taken again) gives way to the newer summary.

@@ -379,17 +379,26 @@ describe("PrReviewBlocks", () => {
     expect(screen.getByText("IA trabalhando")).toBeInTheDocument();
   });
 
-  it("a closed review stops reading; a card that never had one never reads", async () => {
+  it("a closed review stops reading", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     live = { steps: [], review: fullReview({ phase: "merged" }) };
-    const view = renderApp(<PrReviewBlocks active card={{ id: "c1", prs: [PR], review: reviewOf({ phase: "merged" }) }} onOpenPanel={() => {}} />);
+    renderApp(<PrReviewBlocks active card={{ id: "c1", prs: [PR], review: reviewOf({ phase: "merged" }) }} onOpenPanel={() => {}} />);
     await waitFor(() => expect(reviewGets).toBe(1));
     await tick(10_000);
     expect(reviewGets).toBe(1);
-    view.unmount();
+  });
 
-    reviewGets = 0;
+  it("caso real (PR #534): PR aberto sem revisão é lido uma vez, para o servidor ver se ele foi mergeado no GitHub, e não fica relendo", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     renderApp(<PrReviewBlocks active card={{ id: "c1", prs: [PR] }} onOpenPanel={() => {}} />);
+    await waitFor(() => expect(reviewGets).toBe(1));
+    await tick(10_000);
+    expect(reviewGets).toBe(1);
+  });
+
+  it("card sem PR aberto não lê a revisão", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    renderApp(<PrReviewBlocks active card={{ id: "c1", prs: [{ ...PR, mergedAt: 5 }] }} onOpenPanel={() => {}} />);
     await tick(10_000);
     expect(reviewGets).toBe(0);
   });
@@ -568,7 +577,7 @@ describe("PrReviewBlocks", () => {
       expect(screen.getAllByTestId("pr-review-block")).toHaveLength(3);
     });
 
-    it("cada linha lê a revisão DELA e abre o painel do PR dela; a sem revisão não lê nada", async () => {
+    it("cada linha lê a revisão DELA e abre o painel do PR dela; a sem revisão lê também, para o servidor conferir o GitHub", async () => {
       perPr = {
         600: { steps: [], review: fullReview({ id: "r9", prNumber: 600, phase: "reviewing", round: 2 }), working: { author: false, reviewer: true } },
         599: { steps: [], review: fullReview({ id: "r8", prNumber: 599, phase: "ready", round: 1 }), working: { author: false, reviewer: false } },
@@ -592,7 +601,7 @@ describe("PrReviewBlocks", () => {
       expect(within(line(598)).getByRole("button", { name: "Pedir revisão" })).toBeInTheDocument();
       // who opened each PR on GitHub shows on the line
       expect(within(line(598)).getByText("albert-gh")).toBeInTheDocument();
-      expect([...new Set(prGets)].sort()).toEqual([599, 600]);
+      await waitFor(() => expect([...new Set(prGets)].sort()).toEqual([598, 599, 600]));
       // the usual read, the card's, is not made
       expect(reviewGets).toBe(0);
 
