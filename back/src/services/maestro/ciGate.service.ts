@@ -1,0 +1,45 @@
+import { githubClient } from "../github/client.js";
+import type { WorkflowRun } from "../github/workflowRun.types.js";
+import type { GateResult } from "./verify.service.js";
+
+const PASSED_RUN_CONCLUSIONS = new Set(["success", "skipped", "neutral"]);
+const FIRST_ATTEMPT = 1;
+
+function listRunNames(runs: WorkflowRun[]): string {
+  return runs.map((run) => run.name).join(", ");
+}
+
+export const ciGateService = {
+  async readCiVerdict(token: string, repoFullName: string, sha: string): Promise<GateResult> {
+    const commit = sha.slice(0, 7);
+    const runs = await githubClient.listWorkflowRuns(token, repoFullName, sha);
+    if (runs.length === 0) {
+      return { passed: false, pending: true, output: `o CI do GitHub ainda não começou no commit ${commit}` };
+    }
+    const runningRuns = runs.filter((run) => run.status !== "completed");
+    if (runningRuns.length > 0) {
+      return { passed: false, pending: true, output: `o CI do GitHub está rodando no commit ${commit}: ${listRunNames(runningRuns)}` };
+    }
+    const failedRuns = runs.filter((run) => !PASSED_RUN_CONCLUSIONS.has(run.conclusion ?? ""));
+    if (failedRuns.length === 0) return { passed: true, output: `CI do GitHub verde no commit ${commit} (${listRunNames(runs)})` };
+    const failedList = failedRuns.map((run) => `${run.name} (${run.url})`).join(", ");
+    const neverRerun = failedRuns.every((run) => run.runAttempt === FIRST_ATTEMPT);
+    if (!neverRerun) return { passed: false, output: `o CI do GitHub ficou vermelho no commit ${commit}, mesmo re-rodado: ${failedList}` };
+    const rerunFailure = await ciGateService.rerunFailedRuns(token, repoFullName, failedRuns);
+    if (rerunFailure !== null) {
+      return { passed: false, output: `o CI do GitHub ficou vermelho no commit ${commit} (${failedList}) e não foi re-rodado: ${rerunFailure}` };
+    }
+    return {
+      passed: false, pending: true,
+      output: `o CI do GitHub falhou no commit ${commit}; re-rodando uma vez os jobs que falharam: ${listRunNames(failedRuns)}`,
+    };
+  },
+
+  async rerunFailedRuns(token: string, repoFullName: string, failedRuns: WorkflowRun[]): Promise<string | null> {
+    for (const run of failedRuns) {
+      const failure = await githubClient.rerunFailedJobs(token, repoFullName, run.id).then(() => null, (err: unknown) => (err as Error).message);
+      if (failure !== null) return failure;
+    }
+    return null;
+  },
+};
