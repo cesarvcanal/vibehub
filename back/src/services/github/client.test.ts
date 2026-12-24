@@ -689,6 +689,80 @@ describe("githubClient.findPullByHead", () => {
   });
 });
 
+describe("githubClient.readHasPullRequestWorkflow", () => {
+  const workflowFile = (text: string) => jsonResponse({ content: Buffer.from(text).toString("base64"), encoding: "base64" });
+
+  it.each([
+    ["roda em pull_request", "on:\n  pull_request:\n  push:\n    branches: [main]\n", true],
+    ["lista pull_request entre colchetes", "on: [push, pull_request]\n", true],
+    ["só roda em push", "on:\n  push:\n    branches: [main]\n", false],
+    ["só roda em pull_request_target", "on:\n  pull_request_target:\n", false],
+  ])("workflow que %s", async (_case, text, expected) => {
+    const { gh } = await fresh();
+    const fetchMock = vi.fn(async (url: string) => url.includes("/contents/.github/workflows?")
+      ? jsonResponse([{ type: "file", name: "ci.yml", path: ".github/workflows/ci.yml" }, { type: "file", name: "README", path: ".github/workflows/README" }])
+      : workflowFile(text));
+    vi.stubGlobal("fetch", fetchMock);
+    expect(await gh.githubClient.readHasPullRequestWorkflow("tok", "octocat/hello", "main")).toBe(expected);
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      "https://api.github.com/repos/octocat/hello/contents/.github/workflows?ref=main",
+      "https://api.github.com/repos/octocat/hello/contents/.github/workflows/ci.yml?ref=main",
+    ]);
+  });
+
+  it("repositório sem a pasta de workflows não tem CI", async () => {
+    const { gh } = await fresh();
+    vi.stubGlobal("fetch", vi.fn(async () => jsonResponse({ message: "Not Found" }, { status: 404 })));
+    expect(await gh.githubClient.readHasPullRequestWorkflow("tok", "octocat/hello", "main")).toBe(false);
+  });
+
+  it("falha do GitHub ao ler a pasta não vira 'sem CI'", async () => {
+    const { gh } = await fresh();
+    vi.stubGlobal("fetch", vi.fn(async () => jsonResponse({ message: "boom" }, { status: 502 })));
+    await expect(gh.githubClient.readHasPullRequestWorkflow("tok", "octocat/hello", "main")).rejects.toThrow(/502/);
+  });
+});
+
+describe("githubClient.listWorkflowRuns", () => {
+  it("lê as execuções do commit com a tentativa de cada uma", async () => {
+    const { gh } = await fresh();
+    const fetchMock = vi.fn(async () => jsonResponse({
+      workflow_runs: [{ id: 7, name: "CI", status: "completed", conclusion: "failure", run_attempt: 2, html_url: "https://github.com/octocat/hello/actions/runs/7" }],
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+    const sha = "a".repeat(40);
+    expect(await gh.githubClient.listWorkflowRuns("tok", "octocat/hello", sha)).toEqual([
+      { id: 7, name: "CI", status: "completed", conclusion: "failure", runAttempt: 2, url: "https://github.com/octocat/hello/actions/runs/7" },
+    ]);
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(`https://api.github.com/repos/octocat/hello/actions/runs?head_sha=${sha}&per_page=100`);
+  });
+
+  it("falha do GitHub falha à vista", async () => {
+    const { gh } = await fresh();
+    vi.stubGlobal("fetch", vi.fn(async () => jsonResponse({ message: "boom" }, { status: 500 })));
+    await expect(gh.githubClient.listWorkflowRuns("tok", "octocat/hello", "a".repeat(40))).rejects.toThrow(/500/);
+  });
+});
+
+describe("githubClient.rerunFailedJobs", () => {
+  it("pede ao GitHub para re-rodar só os jobs que falharam", async () => {
+    const { gh } = await fresh();
+    const fetchMock = vi.fn(async () => new Response(null, { status: 201 }));
+    vi.stubGlobal("fetch", fetchMock);
+    await gh.githubClient.rerunFailedJobs("tok", "octocat/hello", 7);
+    expect(fetchMock).toHaveBeenCalledWith(
+      "https://api.github.com/repos/octocat/hello/actions/runs/7/rerun-failed-jobs",
+      expect.objectContaining({ method: "POST" }),
+    );
+  });
+
+  it("conta sem permissão de Actions diz o que falta", async () => {
+    const { gh } = await fresh();
+    vi.stubGlobal("fetch", vi.fn(async () => jsonResponse({ message: "Resource not accessible" }, { status: 403 })));
+    await expect(gh.githubClient.rerunFailedJobs("tok", "octocat/hello", 7)).rejects.toThrow(/Actions/);
+  });
+});
+
 describe("splitRepo", () => {
   it("splits and validates owner/repo", async () => {
     const { gh } = await fresh();

@@ -1,6 +1,7 @@
 import { secretGet, secretSet, secretDelete } from "../../secrets/vault.js";
 import { logger } from "../../utils/logger.js";
 import type { BranchPr, BranchPrChecks, BranchPrChecksState, BranchPrState } from "./branchPr.types.js";
+import type { WorkflowRun } from "./workflowRun.types.js";
 import {
   addGithubConnection,
   clearGithubConnections,
@@ -71,8 +72,9 @@ export interface GithubRepo {
 /** Ceiling for one GitHub call. Nothing here is worth blocking a request on for longer. */
 const GITHUB_TIMEOUT_MS = 8_000;
 
-async function githubFetch(path: string, token: string): Promise<Response> {
+async function githubFetch(path: string, token: string, method: "GET" | "POST" = "GET"): Promise<Response> {
   return await fetch(`${API}${path}`, {
+    method,
     // Without this an unreachable github.com does not fail — it HANGS, and it hangs inside whatever
     // request asked (the setup probe used to be one of them, which is a blank app until it gives up).
     signal: AbortSignal.timeout(GITHUB_TIMEOUT_MS),
@@ -623,5 +625,56 @@ export const githubClient = {
     const passedContexts = rollup.contexts.nodes.filter((context) =>
       context.__typename === "StatusContext" ? context.state === "SUCCESS" : PASSED_CHECK_CONCLUSIONS.has(context.conclusion ?? ""));
     return { state, passed: passedContexts.length, total: rollup.contexts.totalCount };
+  },
+
+  async readHasPullRequestWorkflow(token: string, repoFullName: string, ref: string): Promise<boolean> {
+    const { owner, repo } = splitRepo(repoFullName);
+    const refQuery = `?ref=${encodeURIComponent(ref)}`;
+    const listing = await githubFetch(`/repos/${owner}/${repo}/contents/.github/workflows${refQuery}`, token);
+    if (listing.status === 404) {
+      await listing.body?.cancel();
+      return false;
+    }
+    if (!listing.ok) {
+      await listing.body?.cancel();
+      throw new Error(`GitHub returned ${listing.status} while listing the repository's workflows`);
+    }
+    const entries = (await listing.json()) as { type: string; name: string; path: string }[];
+    const workflowPaths = entries.filter((entry) => entry.type === "file" && /\.ya?ml$/.test(entry.name)).map((entry) => entry.path);
+    for (const path of workflowPaths) {
+      const file = await githubFetch(`/repos/${owner}/${repo}/contents/${path.split("/").map(encodeURIComponent).join("/")}${refQuery}`, token);
+      if (!file.ok) {
+        await file.body?.cancel();
+        throw new Error(`GitHub returned ${file.status} while reading the workflow ${path}`);
+      }
+      const { content } = (await file.json()) as { content: string };
+      if (/\bpull_request\b/.test(Buffer.from(content, "base64").toString("utf8"))) return true;
+    }
+    return false;
+  },
+
+  async listWorkflowRuns(token: string, repoFullName: string, sha: string): Promise<WorkflowRun[]> {
+    const { owner, repo } = splitRepo(repoFullName);
+    const res = await githubFetch(`/repos/${owner}/${repo}/actions/runs?head_sha=${encodeURIComponent(sha)}&per_page=100`, token);
+    if (!res.ok) {
+      await res.body?.cancel();
+      throw new Error(`GitHub returned ${res.status} while reading the commit's workflow runs`);
+    }
+    const { workflow_runs: rows } = (await res.json()) as {
+      workflow_runs: { id: number; name: string; status: string; conclusion: string | null; run_attempt: number; html_url: string }[];
+    };
+    return rows.map((row) => ({
+      id: row.id, name: row.name, status: row.status, conclusion: row.conclusion, runAttempt: row.run_attempt, url: row.html_url,
+    }));
+  },
+
+  async rerunFailedJobs(token: string, repoFullName: string, runId: number): Promise<void> {
+    const { owner, repo } = splitRepo(repoFullName);
+    const res = await githubFetch(`/repos/${owner}/${repo}/actions/runs/${runId}/rerun-failed-jobs`, token, "POST");
+    await res.body?.cancel();
+    if (res.status === 403) {
+      throw new Error("a conta GitHub de quem mandou mergear não tem permissão para re-rodar o CI (Actions: escrita)");
+    }
+    if (!res.ok) throw new Error(`GitHub returned ${res.status} while re-running the failed jobs of run ${runId}`);
   },
 };
