@@ -11,6 +11,8 @@ import { registerDefinitionRequestTools } from "./definitionRequest.tool.js";
 import { registerExternalTools } from "./externalTools.js";
 import { registerBoardListingTools } from "./boardListing.tool.js";
 import { registerCardLifecycleTools } from "./cardLifecycle.tool.js";
+import { registerCardReadingTools } from "./cardReading.tool.js";
+import { registerProjectReadingTools } from "./projectReading.tool.js";
 import { registerAwaitingAnswerTools } from "./awaitingAnswer.tool.js";
 import { registerEvents, type Principal } from "./events.js";
 import type { PublicUser } from "../auth/users.js";
@@ -81,6 +83,8 @@ export function createMcpServer(actor = "mcp", user?: PublicUser, principal?: Pr
     registerBoardListingTools(server, user);
     registerExternalTools(server, user);
     registerCardLifecycleTools(server, user);
+    registerCardReadingTools(server, user);
+    registerProjectReadingTools(server, user);
     registerAwaitingAnswerTools(server, user);
     registerEvents(server, user, principal);
     return server;
