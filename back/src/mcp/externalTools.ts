@@ -117,7 +117,8 @@ export function registerExternalTools(server: McpServer, user: PublicUser): void
     "vibehub_open_card",
     {
       description:
-        "Open (or resume) a card's terminal session, so it can receive instructions. Idempotent: an " +
+        "Open (or resume) a card's terminal session, so it can receive instructions — also how a card paused with " +
+        "vibehub_pause_card comes back (it leaves the Paused column). Idempotent: an " +
         "already-open card just answers opened. When the answer says `opening`, the workspace is " +
         "still being prepared — poll vibehub_list_terminals until liveSession is true.",
       inputSchema: z.strictObject({
@@ -277,7 +278,7 @@ export function registerExternalTools(server: McpServer, user: PublicUser): void
     {
       description:
         "Move one or more cards to 'done' (finished — sticky) or 'backlog' (parked, not started). " +
-        "Pausing or resuming is not here. Each card is processed on its own: one you cannot change " +
+        "Pausing is vibehub_pause_card and resuming is vibehub_open_card, one card at a time. Each card is processed on its own: one you cannot change " +
         "fails on its line and the rest still move. Returns { column, moved, unchanged, failed, results }.",
       inputSchema: z.strictObject({
         cards: z.array(z.string()).min(1).max(MOVE_BATCH_MAX).describe("card ids (from vibehub_list_terminals)"),
