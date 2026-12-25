@@ -3787,6 +3787,29 @@ describe("gate do merge rodado quando a revisão fica pronta", () => {
     }
   });
 
+  it("achado que o revisor derrubou (refuted) não segura o merge automático quando o gate fica verde", async () => {
+    const o = await load();
+    const { review } = await started(o);
+    const gateHeld = Promise.withResolvers<void>();
+    gateGate = gateHeld.promise;
+    const off = o.orch.startReviewOrchestrator({ graceMs: 0 });
+    try {
+      await o.orch.submitReviewerRound(review.reviewerCardId, {
+        round: 1, findings: [{ severity: "refuted", title: "falso alarme" }], headSha: SHA1, summary: "limpo",
+      });
+      await vi.waitFor(async () => expect((await o.store.getReview(review.id))?.mergeGate?.state).toBe("running"));
+      await o.registry.applyCardStatus(review.reviewerCardId, "working");
+      await o.events.observeCardStatus(review.reviewerCardId, "waiting", "working");
+      await o.registry.reportCardState(review.reviewerCardId, "ready", "PR #7 aprovado no GitHub");
+      await o.registry.applyCardStatus(review.reviewerCardId, "waiting");
+      await o.events.observeCardStatus(review.reviewerCardId, "working", "waiting", { state: "ready" });
+      gateHeld.resolve();
+      await vi.waitFor(() => expect(mergeSpy).toHaveBeenCalledWith(review.id, "u-merger", { auto: true }));
+    } finally {
+      off();
+    }
+  });
+
   describe("verificação do merge que não chegou a rodar tenta de novo sozinha", () => {
     const NOT_RUN_VERDICT = { passed: false, output: NOT_RUN.output, notRun: true as const };
     const useFakeClock = () => {

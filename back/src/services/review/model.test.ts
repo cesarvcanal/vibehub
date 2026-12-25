@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   applyAuthorResponses,
   applyReviewerVerdicts,
-  autoMergeEligible,
   fleetRunForReaders,
   readDistinctHubCardId,
   readReviewSide,
@@ -13,6 +12,7 @@ import {
   pendingImprovements,
   pendingQuestions,
   phaseAfterReviewerRound,
+  reviewModel,
   type Finding,
   type Review,
 } from "./model.js";
@@ -187,7 +187,7 @@ describe("melhoria autônoma (improvement)", () => {
 
   it("melhoria nunca segura o merge automático", () => {
     const ready: Review = { ...review([finding({ severity: "improvement" })]), phase: "ready", reviewedSha: "a".repeat(40) };
-    expect(autoMergeEligible(ready)).toBe(true);
+    expect(reviewModel.isAutoMergeEligible(ready)).toBe(true);
   });
 });
 
@@ -259,39 +259,40 @@ describe("phaseAfterReviewerRound", () => {
   });
 });
 
-describe("autoMergeEligible", () => {
+describe("reviewModel.isAutoMergeEligible", () => {
   const ready = (findings: Finding[]): Review => ({ ...review(findings), phase: "ready", reviewedSha: "a".repeat(40) });
 
   it("pronta, com o commit revisado e nada em pé: mergeia sozinha", () => {
-    expect(autoMergeEligible(ready([]))).toBe(true);
-    expect(autoMergeEligible(ready([finding({ status: "fixed" }), finding({ id: "f2", severity: "suggestion", status: "wontfix" })]))).toBe(true);
-    expect(autoMergeEligible(ready([finding({ severity: "question", status: "dropped", humanDecision: "drop" })]))).toBe(true);
-    expect(autoMergeEligible(ready([finding({ status: "accepted_risk" })]))).toBe(true);
+    expect(reviewModel.isAutoMergeEligible(ready([]))).toBe(true);
+    expect(reviewModel.isAutoMergeEligible(ready([finding({ status: "fixed" }), finding({ id: "f2", severity: "suggestion", status: "wontfix" })]))).toBe(true);
+    expect(reviewModel.isAutoMergeEligible(ready([finding({ severity: "question", status: "dropped", humanDecision: "drop" })]))).toBe(true);
+    expect(reviewModel.isAutoMergeEligible(ready([finding({ status: "accepted_risk" })]))).toBe(true);
+    expect(reviewModel.isAutoMergeEligible(ready([finding({ severity: "refuted" })]))).toBe(true);
   });
 
   it("qualquer coisa em pé segura: sugestão aberta, contestado, fase que não é ready, sem commit revisado", () => {
-    expect(autoMergeEligible(ready([finding({ severity: "suggestion" })]))).toBe(false);
-    expect(autoMergeEligible(ready([finding({ status: "contested" })]))).toBe(false);
-    expect(autoMergeEligible({ ...ready([]), phase: "reviewing" })).toBe(false);
-    expect(autoMergeEligible({ ...ready([]), reviewedSha: undefined })).toBe(false);
+    expect(reviewModel.isAutoMergeEligible(ready([finding({ severity: "suggestion" })]))).toBe(false);
+    expect(reviewModel.isAutoMergeEligible(ready([finding({ status: "contested" })]))).toBe(false);
+    expect(reviewModel.isAutoMergeEligible({ ...ready([]), phase: "reviewing" })).toBe(false);
+    expect(reviewModel.isAutoMergeEligible({ ...ready([]), reviewedSha: undefined })).toBe(false);
   });
 
   it("merge já autorizado por quem mergeia: sugestão em pé não segura mais; bloqueante e dúvida seguram", () => {
     const authorized = (findings: Finding[]): Review => ({ ...ready(findings), mergeAuthorized: true });
-    expect(autoMergeEligible(authorized([finding({ severity: "suggestion" })]))).toBe(true);
-    expect(autoMergeEligible(authorized([finding({ severity: "suggestion", status: "contested" })]))).toBe(true);
-    expect(autoMergeEligible(authorized([finding()]))).toBe(false);
-    expect(autoMergeEligible(authorized([finding({ status: "contested" })]))).toBe(false);
-    expect(autoMergeEligible(authorized([finding({ severity: "question" })]))).toBe(false);
-    expect(autoMergeEligible({ ...authorized([]), approvePending: true })).toBe(false);
-    expect(autoMergeEligible({ ...authorized([]), phase: "fixing" })).toBe(false);
+    expect(reviewModel.isAutoMergeEligible(authorized([finding({ severity: "suggestion" })]))).toBe(true);
+    expect(reviewModel.isAutoMergeEligible(authorized([finding({ severity: "suggestion", status: "contested" })]))).toBe(true);
+    expect(reviewModel.isAutoMergeEligible(authorized([finding()]))).toBe(false);
+    expect(reviewModel.isAutoMergeEligible(authorized([finding({ status: "contested" })]))).toBe(false);
+    expect(reviewModel.isAutoMergeEligible(authorized([finding({ severity: "question" })]))).toBe(false);
+    expect(reviewModel.isAutoMergeEligible({ ...authorized([]), approvePending: true })).toBe(false);
+    expect(reviewModel.isAutoMergeEligible({ ...authorized([]), phase: "fixing" })).toBe(false);
   });
 
   it("merge autorizado: a sugestão que alguém já mandou o autor aplicar ('Fazer') segura até ele subir", () => {
     const authorized = (findings: Finding[]): Review => ({ ...ready(findings), mergeAuthorized: true });
     const asked = finding({ severity: "suggestion", requested: { by: "mussa", at: 1 } });
-    expect(autoMergeEligible(authorized([asked]))).toBe(false);
-    expect(autoMergeEligible(authorized([asked, finding({ id: "f2", severity: "suggestion" })]))).toBe(false);
+    expect(reviewModel.isAutoMergeEligible(authorized([asked]))).toBe(false);
+    expect(reviewModel.isAutoMergeEligible(authorized([asked, finding({ id: "f2", severity: "suggestion" })]))).toBe(false);
   });
 
   it("waivedSuggestions: as sugestões em pé que o merge autorizado deixa passar (para os textos dizerem)", () => {

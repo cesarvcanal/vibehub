@@ -17,8 +17,8 @@ import { eventsAfter, onCardEvent, recordMessage, type CardEvent, type Severity 
 import { logger } from "../../utils/logger.js";
 import { clipLine } from "../../utils/clipLine.js";
 import {
-  actionableForAuthor, MAX_ROUNDS, MERGE_GATE_AUTO_RETRIES, MERGE_GATE_NOT_RUN_RETRIES, mergeGateFailedOnReviewedSha, mergeGateSelfHealing, applyAuthorResponses, applyReviewerVerdicts, autoMergeEligible, cardsToConclude, waivedText, type ReviewOrders, blockingOpen, normalizeSubmittedFindings, pendingImprovements, pendingQuestions, roundOfMaxText,
-  isOpen, isReviewClosed, phaseAfterReviewerRound, reopensOnNewHead, IMPASSE_ROUNDS, type HeadMovedCause, type HeadMovedFrom,
+  actionableForAuthor, MAX_ROUNDS, MERGE_GATE_AUTO_RETRIES, MERGE_GATE_NOT_RUN_RETRIES, mergeGateFailedOnReviewedSha, mergeGateSelfHealing, applyAuthorResponses, applyReviewerVerdicts, cardsToConclude, waivedText, type ReviewOrders, blockingOpen, normalizeSubmittedFindings, pendingImprovements, pendingQuestions, roundOfMaxText,
+  isReviewClosed, phaseAfterReviewerRound, reopensOnNewHead, IMPASSE_ROUNDS, type HeadMovedCause, type HeadMovedFrom,
   type AuthorAnswerStatus, type Finding, type FindingStatus, type IgnoredAnswer, type IgnoredAnswerReason, type Review, type ReviewEvent, type ReviewEventItem,
   type SubmittedFinding, readDistinctHubCardId, readReviewNewsSince, type ReviewNews,
   type MergeGate, type MergeGateRetry, reviewModel,
@@ -454,7 +454,7 @@ async function dispatch(r: Review): Promise<Review> {
 }
 
 /**
- * The automatic merge of a ready review with nothing standing ({@link autoMergeEligible}): the SAME path
+ * The automatic merge of a ready review with nothing standing ({@link reviewModel.isAutoMergeEligible}): the SAME path
  * as the button (`mergeReviewedPr`, on behalf of the merge owner, pinned to the reviewed commit, with gate).
  * Called AFTER the Approve: from the end of the reviewer's turn that reported `ready`, or from "não fazer"
  * on the last suggestion of an already approved review. A refusal of "not ready"/"merge already going out"/
@@ -465,7 +465,7 @@ async function dispatch(r: Review): Promise<Review> {
  */
 async function autoMerge(r: Review): Promise<void> {
   const now = (await getReview(r.id)) ?? r;
-  if (!autoMergeEligible(now)) return;
+  if (!reviewModel.isAutoMergeEligible(now)) return;
   // The merge gate is still running: its end calls this merge again. Red: the author was already told.
   const gate = now.mergeGate?.sha === now.reviewedSha ? now.mergeGate : undefined;
   if (gate && gate.state !== "passed") return;
@@ -687,7 +687,7 @@ async function runMergeGate(review: Review, sha: string, opts: MergeGateCheckOpt
   );
   if (!outcome.landed) return;
   if (verdict.passed) {
-    if (autoMergeEligible(after) && (await reviewerApproved(after))) await autoMerge(after);
+    if (reviewModel.isAutoMergeEligible(after) && (await reviewerApproved(after))) await autoMerge(after);
     return;
   }
   await sendMergeGateFailure(after);
@@ -768,7 +768,7 @@ function outcomeNote(r: Review): string {
       return `${blocking} bloqueante(s) em aberto${applies}: a lista vai ao autor.${questions}`;
     }
     case "ready":
-      return autoMergeEligible(r)
+      return reviewModel.isAutoMergeEligible(r)
         ? `${waivedText(r) ? `Sem bloqueante (${waivedText(r)})` : "Sem nada em aberto"}: pronto, e o merge sai sozinho.`
         : "Sem bloqueante em aberto: pronto para o merge humano.";
     case "impasse":
@@ -1106,7 +1106,7 @@ export async function listStandingFindingsForAuthor(authorCardId: string, review
   const review = await authorReview(authorCardId, reviewId);
   const inFixingRound = reviewModel.isInFixingRound(review);
   const awaitingReviewerIds = readAwaitingReviewerIds(review);
-  const standing = review.findings.filter((finding) => finding.severity !== "refuted" && isOpen(finding));
+  const standing = review.findings.filter(reviewModel.isStandingFinding);
   return {
     review: review.id, phase: review.phase, round: review.round, inFixingRound,
     findings: standing.map((finding) => ({
@@ -1307,7 +1307,7 @@ export async function decideSuggestions(
   });
   // "Não fazer" on the last suggestion of a review the reviewer ALREADY approved: nothing is left standing
   // and the turn ending that would fire the merge has already passed. No waiting: it is a person's click, not CI.
-  if (skip.length && apply.length === 0 && autoMergeEligible(after) && (await reviewerApproved(after))) {
+  if (skip.length && apply.length === 0 && reviewModel.isAutoMergeEligible(after) && (await reviewerApproved(after))) {
     void autoMerge(after);
   }
   if (skip.length) scheduleHumanDecisionsNotice(reviewId);
@@ -2056,8 +2056,8 @@ function describeNextStep(r: Review, side: Side): string {
     if (r.autoMergeFailedRound === r.round) return "pronto; o merge automático falhou nesta rodada: fica para o merge humano, pelo botão do responsável";
     if (mergeGateFailedOnReviewedSha(r)) return `pronto, mas o merge está parado: ${mergeGateFailedReason(r)}`;
     const notRunRetry = readMergeGateNotRunRetry(r);
-    if (notRunRetry && autoMergeEligible(r)) return `pronto, mas a verificação do merge não chegou a rodar no commit aprovado: ${mergeGateNotRunNextStep(notRunRetry)}`;
-    if (autoMergeEligible(r)) {
+    if (notRunRetry && reviewModel.isAutoMergeEligible(r)) return `pronto, mas a verificação do merge não chegou a rodar no commit aprovado: ${mergeGateNotRunNextStep(notRunRetry)}`;
+    if (reviewModel.isAutoMergeEligible(r)) {
       const waived = waivedText(r);
       return `pronto${waived ? ` (${waived})` : " e sem nada em pé"}: o painel mergeia sozinho; nenhuma IA mergeia daqui`;
     }

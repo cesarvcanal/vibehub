@@ -284,6 +284,20 @@ export const reviewModel = {
     const improvementWithoutFile = item.severity === "improvement" && !item.file?.trim();
     return blockingWithoutProof || improvementWithoutFile ? "suggestion" : item.severity;
   },
+
+  isStandingFinding(finding: Finding): boolean {
+    return finding.severity !== "refuted" && isOpen(finding);
+  },
+
+  isAutoMergeEligible(review: Review): boolean {
+    const holdsAutoMerge = (finding: Finding): boolean =>
+      finding.severity !== "improvement" && reviewModel.isStandingFinding(finding) && !isWaived(review, finding);
+    const approveReachedGithub = !review.approvePending;
+    return (
+      review.phase === "ready" && !!review.reviewedSha && !review.findings.some(holdsAutoMerge) &&
+      approveReachedGithub && review.autoMergeFailedRound !== review.round
+    );
+  },
 };
 
 /**
@@ -534,23 +548,3 @@ export function waivedText(review: Review): string | null {
     : `merge autorizado por quem mergeia; ${n} sugestões em aberto não seguram`;
 }
 
-/**
- * The merge goes out ON ITS OWN when nothing is left for a person to look at: review in `ready` and no
- * finding standing, of any severity — blocking, question or open/disputed suggestion. A suggestion does not
- * hold `ready`, but it holds the automatic merge: it is precisely what somebody may want applied first.
- * Without this the PR sat "pronto pra merge" waiting for somebody to come back to the card just to say "pode mergear".
- * An improvement never holds: it already had the author's turn, who decided on their own, and it is nobody's choice.
- * With the merge already authorised (`mergeAuthorized`) that person has already spoken: a standing suggestion does
- * not hold, except one somebody already told the author to apply ("Fazer"), which holds until they push ({@link waivedSuggestions}).
- * PURE.
- */
-export function autoMergeEligible(review: Review): boolean {
-  const holds = (f: Finding): boolean => f.severity !== "improvement" && isOpen(f) && !isWaived(review, f);
-  return (
-    review.phase === "ready" && !!review.reviewedSha && !review.findings.some(holds) &&
-    // An Approve that did not reach GitHub: the PR still has round 1's "changes requested" — the automatic
-    // merge does not override that; the panel's "tentar de novo" publishes it and the merge goes out afterwards.
-    !review.approvePending &&
-    review.autoMergeFailedRound !== review.round
-  );
-}
