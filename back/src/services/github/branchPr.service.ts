@@ -24,8 +24,8 @@ export const branchPrService = {
       return { kind: "sourceBranch" as const, pullFilter: { head: card.base, openOnly: true as const } };
     }
     const workBranch = cardBranch(card);
-    const hasDeliveredWorkBranchPr = (card.prs ?? []).some((pr) => !pr.attached && pr.branch === workBranch && pr.base === card.base);
-    if (hasDeliveredWorkBranchPr) return null;
+    const listsWorkBranchPr = (card.prs ?? []).some((pr) => pr.branch === workBranch && pr.base === card.base);
+    if (listsWorkBranchPr) return null;
     return { kind: "workBranch" as const, pullFilter: { head: workBranch, base: card.base } };
   },
 };
