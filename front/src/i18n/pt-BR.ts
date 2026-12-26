@@ -1761,6 +1761,7 @@ export const ptBR: Record<string, string> = {
   "analysis.timeline.delivered.unauthorized": "Correções na PR; o merge, com a verificação, espera a sua ordem",
   "analysis.timeline.delivered.merge_queued": "Merge guardado: sai quando a verificação ficar verde",
   "analysis.timeline.delivered.base_divergente": "Entrega parada: o alvo não é a branch de origem do card",
+  "analysis.timeline.delivered.nothing_to_deliver": "Entrega parada: não há commit novo para enviar",
   "analysis.timeline.delivered.merged": "PR mergeado",
   "analysis.timeline.delivered.conflict": "Entrega parada: a PR tem conflito com a base",
   "analysis.timeline.delivered.review_active": "Correções na PR; o merge é da revisão em andamento",

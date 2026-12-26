@@ -304,7 +304,8 @@ export function registerExternalTools(server: McpServer, user: PublicUser): void
         "verify:changed script) and, when green, merge it with a merge commit. " +
         "Returns { prUrl, merged, reason } ('merged', 'gate' = verification red, 'no_verify_script' = the repo has neither CI nor a " +
         "verify:changed script, never merged, 'unauthorized' = PR " +
-        "prepared but not told to merge, 'locked' = merge belongs to the reviewer, 'base_divergente' = see `confirmTarget`). Pass " +
+        "prepared but not told to merge, 'locked' = merge belongs to the reviewer, 'base_divergente' = see `confirmTarget`, " +
+        "'nothing_to_deliver' = no commit the base lacks: already merged, or not committed yet). Pass " +
         "`authorized:true` ONLY when the user explicitly named where to ship ('sobe pra dev'); a " +
         "merge is a deploy, never a default. A PR under review: the push always happens; the merge only " +
         "when you are the review's merger and it is ready ('review_active' otherwise, naming who merges; " +

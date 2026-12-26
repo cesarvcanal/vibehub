@@ -73,6 +73,7 @@ export type DeliverReason =
   // legacy-name: reason of the author's diff comments, no longer produced; analysis timelines saved before still carry it
   | "comments_failed"
   | "base_divergente"
+  | "nothing_to_deliver"
   | "no_verify_script"
   | "merge_queued";
 
@@ -775,6 +776,7 @@ export const deliverService = {
       ...ghTokenPreamble(token),
       `cd ${shQuote(cwd)} || { echo "${MARKER} error cwd"; exit 0; }`,
       ...(opts.offBaseOf !== undefined ? buildBaseDivergenceStop(branch, target, opts.offBaseOf) : []),
+      ...deliverService.buildNothingToDeliverStop(opts.pushHeadOnto ? "HEAD" : `refs/heads/${branch}`, target),
       forgetDeletedRemoteBranch(branch),
       ...(opts.pushHeadOnto
         ? [`if ! git ls-remote --exit-code origin ${shQuote(`refs/heads/${branch}`)} >/dev/null 2>&1; then ` +
@@ -796,11 +798,24 @@ export const deliverService = {
     return dockerBashScript(containerName, body);
   },
 
+  buildNothingToDeliverStop(sourceRef: string, target: string): string[] {
+    return [
+      `if ! git fetch --quiet --refmap= origin ${shQuote(`refs/heads/${target}`)}; then ` +
+        `printf 'não deu para ler origin/%s do GitHub para saber se há commit novo a entregar\\n' ${shQuote(target)}; echo "${MARKER} error base_check"; exit 0; fi`,
+      `if [ "$(git rev-list --count ${shQuote(`FETCH_HEAD..${sourceRef}`)})" = 0 ]; then`,
+      `  printf 'A branch do card não tem commit que origin/%s já não tenha: o trabalho commitado já foi mergeado, ou o novo ainda não foi commitado. ` +
+        `Nada foi enviado. Havendo mudança na worktree, commite e entregue de novo.\\n' ${shQuote(target)}`,
+      `  echo "${MARKER} error nothing_to_deliver"; exit 0`,
+      `fi`,
+    ];
+  },
+
   reasonForStage(stage: string): DeliverReason {
     switch (stage) {
       case "push": return "push_failed";
       case "undocumented": return "undocumented";
       case "base_divergente": return "base_divergente";
+      case "nothing_to_deliver": return "nothing_to_deliver";
       default: return "pr_failed";
     }
   },

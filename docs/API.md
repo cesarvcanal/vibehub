@@ -214,6 +214,10 @@ branch>` that the PR would carry. It goes ahead only with `confirmTarget: true` 
 target) or when the card already has a PR recorded for that target. Analysis cards (whose base is the PR's
 own branch) and locked cards (always their base) never stop here.
 
+A delivery with no commit that `origin/<target>` lacks (the work was already merged, or the new work is not
+committed yet) stops before the push with `{ reason: "nothing_to_deliver" }`: a branch the merge deleted on
+GitHub is not recreated and no PR is requested.
+
 ### Locked cards — deliver only as a pull request
 
 A card can be **locked to its base** (`locked: true`, owner-only, off by default and absent from

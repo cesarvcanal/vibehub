@@ -1,11 +1,12 @@
 import { describe, it, expect, beforeEach, afterEach, onTestFinished, vi } from "vitest";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathWithFakeDocker } from "../../testkit/fakeDocker.js";
-import { ISOLATED_GIT_CONFIG } from "../../testkit/isolatedGit.js";
+import { ISOLATED_GIT_CONFIG, createGitSandbox } from "../../testkit/isolatedGit.js";
 import type { WorkflowRun } from "../github/workflowRun.types.js";
 
 const runScript = vi.fn(async () => ({ stdout: "", stderr: "" }));
@@ -1981,6 +1982,60 @@ const DOC_BODY = [
 ].join("\n");
 const DOCS = { title: "feat: PR documentado", body: DOC_BODY };
 
+describe("entrega de um card cujo trabalho já está todo na base (git de verdade, gh falso)", () => {
+  const MERGED_REMOTELY = "git --git-dir=remote.git update-ref refs/heads/main refs/heads/card/x";
+  const BRANCH_DELETED_REMOTELY = "git --git-dir=remote.git update-ref -d refs/heads/card/x";
+
+  async function pushedCard() {
+    const { deliver } = await load();
+    const { root, sh, commit } = await createGitSandbox("vibehub-nothing-to-deliver-");
+    const fakeGh = await writeFakeGhLoggingTo("vibehub-nothing-to-deliver-gh-", [
+      '  "pr list"*) ;;',
+      `  "pr create"*) echo "${PR}" ;;`,
+    ]);
+    sh(`git init -q --bare remote.git && git clone -q remote.git repo 2>/dev/null && cd repo && ${commit("base")} && git push -q origin HEAD:main`);
+    sh(`cd repo && git checkout -q -b card/x && ${commit("work")} && git push -q origin card/x`);
+    const deliverCardBranch = (target: string, opts: { pushHeadOnto?: boolean } = {}) => execFileSync(
+      "bash",
+      ["-c", deliver.deliverService.buildPushAndPrScript("vibehub-runner", TOKEN, join(root, "repo"), "card/x", target, DOCS, opts)],
+      { env: { ...ISOLATED_GIT_CONFIG, PATH: fakeGh.PATH }, encoding: "utf8" },
+    );
+    const remoteCardBranch = () => sh("git --git-dir=remote.git rev-parse --verify -q refs/heads/card/x || true").trim();
+    return { sh, commit, deliverCardBranch, remoteCardBranch, ghWasCalled: () => existsSync(join(fakeGh.root, "log")) };
+  }
+
+  it("PR mergeado e branch apagada no GitHub: para sem recriar a branch nem pedir PR ao GitHub", async () => {
+    const card = await pushedCard();
+    card.sh(`${MERGED_REMOTELY} && ${BRANCH_DELETED_REMOTELY}`);
+    const stdout = card.deliverCardBranch("main");
+    expect(stdout).toContain("__VIBEHUB_DELIVER__ error nothing_to_deliver");
+    expect(stdout).toContain("origin/main");
+    expect(card.remoteCardBranch()).toBe("");
+    expect(card.ghWasCalled()).toBe(false);
+  });
+
+  it("card de análise com a PR já mergeada: para pelo HEAD dele, mesmo com a branch da PR ainda no GitHub", async () => {
+    const card = await pushedCard();
+    card.sh(`${MERGED_REMOTELY} && cd repo && git checkout -q -b analysis/a && git branch -q -D card/x`);
+    expect(card.deliverCardBranch("main", { pushHeadOnto: true })).toContain("__VIBEHUB_DELIVER__ error nothing_to_deliver");
+    expect(card.ghWasCalled()).toBe(false);
+  });
+
+  it("commit novo depois do merge: a branch sobe de novo e o PR abre", async () => {
+    const card = await pushedCard();
+    card.sh(`${MERGED_REMOTELY} && ${BRANCH_DELETED_REMOTELY} && cd repo && ${card.commit("more")}`);
+    expect(card.deliverCardBranch("main")).toContain(`__VIBEHUB_DELIVER__ pr ${PR}`);
+    expect(card.remoteCardBranch()).toBe(card.sh("git -C repo rev-parse card/x").trim());
+  });
+
+  it("base que não existe no GitHub: para à vista antes do push", async () => {
+    const card = await pushedCard();
+    card.sh(BRANCH_DELETED_REMOTELY);
+    expect(card.deliverCardBranch("nope")).toContain("__VIBEHUB_DELIVER__ error base_check");
+    expect(card.remoteCardBranch()).toBe("");
+  });
+});
+
 describe("buildPushAndPrScript executado de verdade (gh e git falsos): PR novo só abre documentado", () => {
   const roots: string[] = [];
   afterEach(async () => {
@@ -2176,6 +2231,7 @@ describe("recusa do deliver vira aviso de erro no log, que o detector de falhas 
     ["sem autorização", {}, false, "unauthorized"],
     ["gate vermelho pelo teste do próprio card", { verify: VERIFY_RED }, true, "gate"],
     ["merge feito", {}, true, "merged"],
+    ["card sem commit novo em relação à base", { push: "nada a entregar\n__VIBEHUB_DELIVER__ error nothing_to_deliver" }, true, "nothing_to_deliver"],
     [
       "PR que o GitHub não criou por erro interno do GraphQL",
       { push: "Everything up-to-date\npull request create failed: GraphQL: Something went wrong while executing your query on 2026-11-25T15:47:26Z. Please include `D168:3898C2:1DEDA56:2C96A11:6B0703F1` when reporting this issue.\n__VIBEHUB_DELIVER__ error create" },
