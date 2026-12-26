@@ -707,7 +707,8 @@ export function registerMaestroTools(server: McpServer, actor: string): void {
         "'no_verify_script' (no CI and no verify:changed: add one of them), 'unauthorized' " +
         "(prepared the PR but was not told to merge: ask the merge as an AskUserQuestion with the options " +
         "'Mergear em <branch> (recomendado)' and 'Não mergear agora'; when the PR declares a blocking item, ask " +
-        "the OK for that item first, without recommending the merge), 'locked' (see below), or a git failure. Pass " +
+        "the OK for that item first, without recommending the merge), 'locked' (see below), " +
+        "'nothing_to_deliver' (no commit the base lacks), or a git failure. Pass " +
         "`authorized:true` ONLY when the user named where to ship (e.g. 'sobe pra dev'); NEVER by " +
         "default — a merge is a deploy. A cherry-pick is a separate operation. A LOCKED card answers { reason: 'locked', locked: true }: the " +
         "PR goes to that card's own base whatever `branch` said, and it is NEVER merged from here — " +

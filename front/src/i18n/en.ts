@@ -1750,6 +1750,8 @@ export const en: Record<string, string> = {
   "analysis.timeline.delivered.unauthorized": "Fixes on the PR; the merge, with its verification, waits for your order",
   "analysis.timeline.delivered.merge_queued": "Merge saved: it goes out once the verification is green",
   "analysis.timeline.delivered.base_divergente": "Delivery stopped: the target is not the branch the card was cut from",
+  "analysis.timeline.delivered.base_unreadable": "Delivery stopped: the base could not be read from GitHub",
+  "analysis.timeline.delivered.nothing_to_deliver": "Delivery stopped: there is no new commit to send",
   "analysis.timeline.delivered.merged": "PR merged",
   "analysis.timeline.delivered.conflict": "Delivery stopped: the PR conflicts with the base",
   "analysis.timeline.delivered.review_active": "Fixes on the PR; the merge belongs to the running review",
