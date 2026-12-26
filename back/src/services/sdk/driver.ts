@@ -100,7 +100,7 @@ export const sdkDriverService = {
       `terminal_claude_version="$(claude --version 2>/dev/null | cut -d' ' -f1 || true)"`,
       'sdk_version=""',
       'if [ -n "$terminal_claude_version" ] && [ "$terminal_claude_version" != "$chat_claude_version" ]; then',
-      `  sdk_version="$(npm view ${shQuote(`${SDK_PACKAGE}@>=${SDK_MINIMUM_VERSION}`)} version claudeCodeVersion --json 2>/dev/null | node -e ${shQuote(PICK_PAIRED_SDK_VERSION_JS)} "$terminal_claude_version" || true)"`,
+      `  sdk_version="$(npm view ${shQuote(`${SDK_PACKAGE}@>=${SDK_MINIMUM_VERSION}`)} version claudeCodeVersion --json 2>/dev/null | node -e ${shQuote(PICK_PAIRED_SDK_VERSION_JS)} "$terminal_claude_version" 2>/dev/null || true)"`,
       "fi",
       `if [ -z "$sdk_version" ] && [ -z "$chat_claude_version" ]; then sdk_version=${shQuote(SDK_MINIMUM_VERSION)}; fi`,
       'if [ -n "$sdk_version" ]; then',
