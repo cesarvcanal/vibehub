@@ -38,11 +38,21 @@ validation, but nothing reads it: the front decides only by `/api/features`.
 ### Provisioning
 
 On connect, when the card has no live driver, `installCardSdkDriver()` plants `sdk-driver.mjs`
-in `/root/.vibehub-sdk/` (atomic `mktemp` + `mv`) and runs `buildEnsureSdkScript`, which installs
-`@anthropic-ai/claude-agent-sdk@<SDK_PACKAGE_VERSION>` there only when the `.sdk-version` marker
-disagrees. The first connect pays one `npm install`; later ones are a marker check. Upgrading the
-SDK means changing `SDK_PACKAGE_VERSION` in `driver.ts` (currently `0.3.300`). The runner container
-is never recreated.
+in `/root/.vibehub-sdk/` (atomic `mktemp` + `mv`) and runs `sdkDriverService.buildEnsureSdkScript`,
+which keeps the chat on the same Claude Code release as the runner's global `claude` (the one the
+terminal runs, which updates itself):
+
+1. It compares `claude --version` with the `claudeCodeVersion` of the installed SDK package. Equal:
+   nothing else runs, no npm and no network.
+2. Different: one `npm view @anthropic-ai/claude-agent-sdk@>=<SDK_MINIMUM_VERSION> version
+   claudeCodeVersion --json` finds the SDK release whose `claudeCodeVersion` is the terminal's, and
+   `npm install` puts it in place. The range starts at the minimum because npm drops the
+   `claudeCodeVersion` column when any matched release lacks it (the early 0.x ones do).
+3. No paired SDK yet, or the registry unreachable: the installed SDK stays, and the next connect
+   checks again. Nothing installed and no pair: `SDK_MINIMUM_VERSION` (currently `0.3.300`).
+
+So a new model (a new `opus` or `sonnet` release behind the same alias) reaches the chat on the first
+connect after the terminal's Claude Code updates. The runner container is never recreated.
 
 Before spawning, the route also rebuilds a missing worktree (`restoreMissingWorkspace`, for a card
 whose agent removed its own folder) and reapplies the card's git identity.
