@@ -128,20 +128,41 @@ describe("GET /api/cards/:id/branch-pr", () => {
     expect(findPullByHead).not.toHaveBeenCalled();
   });
 
-  it.each([
-    { how: "entregou pelo vibehub_deliver", listedAs: "delivered" },
-    { how: "anexou pelo vibehub_attach_prs", listedAs: "attached" },
-  ] as const)("card que já $how o PR da própria branch não consulta o GitHub: o bloco do PR do card já o mostra", async ({ listedAs }) => {
+  it("card que já entregou o PR da própria branch não consulta o GitHub: o bloco do PR do card já o mostra", async () => {
     const world = await createWorld();
     const cardId = await world.createCard();
-    const { getCardWithProject, recordCardPr, attachCardPrs } = await import("../services/board/registry.js");
+    const { getCardWithProject, recordCardPr } = await import("../services/board/registry.js");
     const { card } = await getCardWithProject(cardId);
-    const workBranchPr = { number: 46, url: OPEN_PR.url, base: "dev", branch: `card/${card.worktreeSlug}` };
-    if (listedAs === "delivered") await recordCardPr(cardId, workBranchPr);
-    else await attachCardPrs(cardId, [workBranchPr]);
+    await recordCardPr(cardId, { number: 46, url: OPEN_PR.url, base: "dev", branch: `card/${card.worktreeSlug}` });
     const res = await readBranchPr(world.owner, cardId);
     expect(res.json()).toEqual({ kind: null });
     expect(findPullByHead).not.toHaveBeenCalled();
+  });
+
+  const REPLACEMENT_PR: BranchPr = { ...OPEN_PR, number: 50, url: "https://github.com/acme/erp/pull/50" };
+
+  it.each([
+    { scenario: "o PR anexado segue aberto: a faixa não repete o PR que o bloco do card já mostra", foundPr: OPEN_PR, shownPr: null },
+    { scenario: "o PR anexado foi fechado e substituído por outro: a faixa mostra o PR novo sem esperar um novo anexo", foundPr: REPLACEMENT_PR, shownPr: REPLACEMENT_PR },
+  ])("card que anexou o PR da própria branch segue consultando o GitHub; $scenario", async ({ foundPr, shownPr }) => {
+    const world = await createWorld();
+    const cardId = await world.createCard();
+    const { getCardWithProject, attachCardPrs } = await import("../services/board/registry.js");
+    const { card } = await getCardWithProject(cardId);
+    await attachCardPrs(cardId, [{ number: 46, url: OPEN_PR.url, base: "dev", branch: `card/${card.worktreeSlug}` }]);
+    findPullByHead.mockResolvedValue(foundPr);
+    const res = await readBranchPr(world.owner, cardId);
+    expect(res.json()).toEqual({ kind: "workBranch", pr: shownPr });
+    expect(findPullByHead).toHaveBeenCalledOnce();
+  });
+
+  it("card cortado de uma branch cujo PR o card anexou: a faixa não repete o PR que o bloco do card já mostra", async () => {
+    const world = await createWorld();
+    const cardId = await world.createCard({ base: "fix-issue-46" });
+    const { attachCardPrs } = await import("../services/board/registry.js");
+    await attachCardPrs(cardId, [{ number: 46, url: OPEN_PR.url, base: "dev", branch: "fix-issue-46" }]);
+    const res = await readBranchPr(world.owner, cardId);
+    expect(res.json()).toEqual({ kind: "sourceBranch", pr: null });
   });
 
   it("branch sem PR responde pr nulo", async () => {
