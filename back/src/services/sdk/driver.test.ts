@@ -1,4 +1,5 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach, onTestFinished } from "vitest";
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -8,14 +9,14 @@ import type { Card, Project } from "../board/registry.js";
 import {
   buildSdkDriverCommandLine,
   buildInstallDriverScript,
-  buildEnsureSdkScript,
+  sdkDriverService,
   installCardSdkDriver,
   sdkDriverCommand,
   SDK_DRIVER_PATH,
   SDK_DRIVER_DIR,
-  SDK_PACKAGE_VERSION,
-  SDK_VERSION_MARKER,
+  SDK_MINIMUM_VERSION,
 } from "./driver.js";
+import { pathWithFakeDocker } from "../../testkit/fakeDocker.js";
 
 vi.mock("../../runtime/host.js", async (orig) => ({
   ...(await orig<typeof import("../../runtime/host.js")>()),
@@ -344,28 +345,98 @@ describe("auth hygiene — CLAUDE_CODE_OAUTH_TOKEN only (project rule)", () => {
   });
 });
 
-describe("buildEnsureSdkScript — the automatic, idempotent SDK install", () => {
-  it("installs the pinned SDK only when the version marker disagrees (idempotent by marker)", () => {
-    const script = buildEnsureSdkScript("vibehub-runner");
-    expect(script).toContain("docker exec -i 'vibehub-runner' bash -s");
-    // the guard: marker equal + package dir present => the whole install is skipped
-    expect(script).toContain(`cat '${SDK_VERSION_MARKER}'`);
-    expect(script).toContain(`!= '${SDK_PACKAGE_VERSION}'`);
-    expect(script).toContain("node_modules/@anthropic-ai/claude-agent-sdk");
-    // the install pins the exact version and writes the marker AFTER installing
-    expect(script).toContain(`'@anthropic-ai/claude-agent-sdk@${SDK_PACKAGE_VERSION}'`);
-    expect(script.indexOf("npm install")).toBeLessThan(script.indexOf(`printf '%s' '${SDK_PACKAGE_VERSION}'`));
+const FAKE_REGISTRY = [
+  { version: "0.3.300", claudeCodeVersion: "2.1.300" },
+  { version: "0.3.358", claudeCodeVersion: "2.1.358" },
+];
+
+const FAKE_NPM = [
+  "#!/bin/sh",
+  'echo "$*" >> "$FAKE_NPM_LOG"',
+  'if [ "$1" = view ]; then',
+  '  [ -z "$FAKE_NPM_OFFLINE" ] || exit 1',
+  `  if [ "$2" = "@anthropic-ai/claude-agent-sdk@>=${SDK_MINIMUM_VERSION}" ]; then cat "$FAKE_NPM_REGISTRY"; else echo '["0.0.4","0.3.300","0.3.358"]'; fi`,
+  "  exit 0",
+  "fi",
+  'for arg; do package="$arg"; done',
+  'sdk_version="${package##*@}"',
+  "mkdir -p node_modules/@anthropic-ai/claude-agent-sdk",
+  `printf '{"version":"%s","claudeCodeVersion":"2.1.%s"}' "$sdk_version" "\${sdk_version##*.}" > node_modules/@anthropic-ai/claude-agent-sdk/package.json`,
+].join("\n");
+
+interface EnsureSdkWorld {
+  terminalClaudeVersion?: string;
+  chatClaudeVersion?: string;
+  offline?: boolean;
+}
+
+async function runEnsureSdk(world: EnsureSdkWorld) {
+  const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), "vibehub-ensure-sdk-"));
+  onTestFinished(() => fs.rmSync(sandbox, { recursive: true, force: true }));
+  const bin = path.join(sandbox, "bin");
+  const sdkDir = path.join(sandbox, "sdk");
+  const npmLog = path.join(sandbox, "npm.log");
+  const registry = path.join(sandbox, "registry.json");
+  fs.mkdirSync(bin);
+  fs.writeFileSync(npmLog, "");
+  fs.writeFileSync(registry, JSON.stringify(FAKE_REGISTRY));
+  fs.writeFileSync(path.join(bin, "npm"), FAKE_NPM, { mode: 0o755 });
+  const claudeBody = world.terminalClaudeVersion ? `echo '${world.terminalClaudeVersion} (Claude Code)'` : "exit 127";
+  fs.writeFileSync(path.join(bin, "claude"), `#!/bin/sh\n${claudeBody}\n`, { mode: 0o755 });
+  if (world.chatClaudeVersion) {
+    const chatPackageDir = path.join(sdkDir, "node_modules/@anthropic-ai/claude-agent-sdk");
+    fs.mkdirSync(chatPackageDir, { recursive: true });
+    fs.writeFileSync(path.join(chatPackageDir, "package.json"), JSON.stringify({ claudeCodeVersion: world.chatClaudeVersion }));
+  }
+  execFileSync("bash", ["-c", sdkDriverService.buildEnsureSdkScript("vibehub-runner", sdkDir)], {
+    env: {
+      ...process.env,
+      PATH: `${bin}:${await pathWithFakeDocker()}`,
+      FAKE_NPM_LOG: npmLog,
+      FAKE_NPM_REGISTRY: registry,
+      ...(world.offline ? { FAKE_NPM_OFFLINE: "1" } : {}),
+    },
+  });
+  const npmCalls = fs.readFileSync(npmLog, "utf8").split("\n").filter(Boolean);
+  const npmInstalls = npmCalls.filter((call) => call.startsWith("install"));
+  return { npmCalls, npmInstalls };
+}
+
+describe("sdkDriverService.buildEnsureSdkScript — o chat acompanha a versão do Claude Code do terminal", () => {
+  it("terminal atualizado para um Claude Code novo: o chat instala a SDK que a Anthropic declara como par dele", async () => {
+    const { npmInstalls } = await runEnsureSdk({ terminalClaudeVersion: "2.1.358", chatClaudeVersion: "2.1.300" });
+    expect(npmInstalls).toEqual([expect.stringMatching(/ @anthropic-ai\/claude-agent-sdk@0\.3\.358$/)]);
+  });
+
+  it("chat já na versão do terminal: não chama o npm, nem para consultar o registro", async () => {
+    const { npmCalls } = await runEnsureSdk({ terminalClaudeVersion: "2.1.358", chatClaudeVersion: "2.1.358" });
+    expect(npmCalls).toEqual([]);
+  });
+
+  it("Claude Code do terminal sem SDK par publicada ainda: o chat segue na versão instalada", async () => {
+    const { npmInstalls } = await runEnsureSdk({ terminalClaudeVersion: "2.1.359", chatClaudeVersion: "2.1.358" });
+    expect(npmInstalls).toEqual([]);
+  });
+
+  it("registro do npm fora do ar: o chat abre na versão instalada", async () => {
+    const { npmInstalls } = await runEnsureSdk({ terminalClaudeVersion: "2.1.358", chatClaudeVersion: "2.1.300", offline: true });
+    expect(npmInstalls).toEqual([]);
+  });
+
+  it.each([
+    { scenario: "runner sem o Claude Code global", terminalClaudeVersion: undefined },
+    { scenario: "Claude Code do terminal sem SDK par", terminalClaudeVersion: "2.1.359" },
+  ])("chat nunca instalado e $scenario: instala a versão mínima provada", async ({ terminalClaudeVersion }) => {
+    const { npmInstalls } = await runEnsureSdk({ terminalClaudeVersion });
+    expect(npmInstalls).toEqual([expect.stringMatching(new RegExp(` @anthropic-ai/claude-agent-sdk@${SDK_MINIMUM_VERSION.replaceAll(".", "\\.")}$`))]);
   });
 
   it("never touches the container itself — only /root/.vibehub-sdk", () => {
-    const script = buildEnsureSdkScript("vibehub-runner");
+    const script = sdkDriverService.buildEnsureSdkScript("vibehub-runner");
+    expect(script).toContain("docker exec -i 'vibehub-runner' bash -s");
     expect(script).not.toContain("docker run");
     expect(script).not.toContain("docker rm");
     expect(script).toContain(SDK_DRIVER_DIR);
-  });
-
-  it("rejects a malformed version rather than passing it to npm", () => {
-    expect(() => buildEnsureSdkScript("vibehub-runner", "1.2; rm -rf /")).toThrow();
   });
 });
 

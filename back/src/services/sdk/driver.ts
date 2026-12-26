@@ -38,14 +38,8 @@ export const SDK_DRIVER_DIR = "/root/.vibehub-sdk";
 /** The driver script's path inside the runner. */
 export const SDK_DRIVER_PATH = `${SDK_DRIVER_DIR}/sdk-driver.mjs`;
 
-/**
- * The Agent SDK version the driver runs against — the one the spike proved. Bumping it is a
- * deliberate act: change the constant and the next connect reinstalls (the `.sdk-version` marker
- * no longer matches).
- */
-export const SDK_PACKAGE_VERSION = "0.3.300";
-/** Marker file recording which SDK version is installed — what makes the install a no-op on every open after the first. */
-export const SDK_VERSION_MARKER = `${SDK_DRIVER_DIR}/.sdk-version`;
+export const SDK_MINIMUM_VERSION = "0.3.300";
+const SDK_PACKAGE = "@anthropic-ai/claude-agent-sdk";
 
 /** Reserved heredoc delimiters — never derived from input. */
 const INSTALL_DELIM = "VIBEHUB_SDK_INSTALL";
@@ -91,33 +85,36 @@ export function buildInstallDriverScript(containerName: string, source: string):
   ].join("\n");
 }
 
-/**
- * Script that makes sure the Agent SDK is INSTALLED in the runner (in the driver's own dir, not the
- * card worktrees), idempotent by version marker: when `.sdk-version` already says
- * `SDK_PACKAGE_VERSION` and the package dir exists, it does NOTHING — no npm, no network. This is
- * what turned the manual step in docs/sdk-driver.md §"Live smoke test" into part of the connect
- * path. The runner is NEVER recreated by this; it only writes under /root/.vibehub-sdk. PURE.
- */
-export function buildEnsureSdkScript(containerName: string, version: string = SDK_PACKAGE_VERSION): string {
-  if (!/^\d+\.\d+\.\d+(-[A-Za-z0-9.-]+)?$/.test(version)) throw new Error(`invalid SDK version: '${version}'`);
-  const pkgDir = `${SDK_DRIVER_DIR}/node_modules/@anthropic-ai/claude-agent-sdk`;
-  const inner = [
-    "set -e",
-    "umask 077",
-    `mkdir -p ${shQuote(SDK_DRIVER_DIR)}`,
-    `if [ "$(cat ${shQuote(SDK_VERSION_MARKER)} 2>/dev/null || true)" != ${shQuote(version)} ] || [ ! -d ${shQuote(pkgDir)} ]; then`,
-    `  cd ${shQuote(SDK_DRIVER_DIR)}`,
-    `  npm install --no-audit --no-fund --loglevel=error ${shQuote(`@anthropic-ai/claude-agent-sdk@${version}`)}`,
-    `  printf '%s' ${shQuote(version)} > ${shQuote(SDK_VERSION_MARKER)}`,
-    "fi",
-  ].join("\n");
-  return [
-    "set -e",
-    `docker exec -i ${shQuote(containerName)} bash -s <<'${ENSURE_DELIM}'`,
-    inner,
-    ENSURE_DELIM,
-  ].join("\n");
-}
+const PICK_PAIRED_SDK_VERSION_JS =
+  'const pair = [].concat(JSON.parse(require("fs").readFileSync(0, "utf8"))).find((release) => release.claudeCodeVersion === process.argv[1]); if (pair) console.log(pair.version);';
+
+export const sdkDriverService = {
+  buildEnsureSdkScript(containerName: string, sdkDir: string = SDK_DRIVER_DIR): string {
+    const inner = [
+      "set -e",
+      "umask 077",
+      `mkdir -p ${shQuote(sdkDir)}`,
+      `cd ${shQuote(sdkDir)}`,
+      // external: claudeCodeVersion is the Claude Code release each @anthropic-ai/claude-agent-sdk version bundles (its package.json on npm)
+      `chat_claude_version="$(node -p ${shQuote(`require("./node_modules/${SDK_PACKAGE}/package.json").claudeCodeVersion`)} 2>/dev/null || true)"`,
+      `terminal_claude_version="$(claude --version 2>/dev/null | cut -d' ' -f1 || true)"`,
+      'sdk_version=""',
+      'if [ -n "$terminal_claude_version" ] && [ "$terminal_claude_version" != "$chat_claude_version" ]; then',
+      `  sdk_version="$(npm view ${shQuote(`${SDK_PACKAGE}@>=${SDK_MINIMUM_VERSION}`)} version claudeCodeVersion --json 2>/dev/null | node -e ${shQuote(PICK_PAIRED_SDK_VERSION_JS)} "$terminal_claude_version" || true)"`,
+      "fi",
+      `if [ -z "$sdk_version" ] && [ -z "$chat_claude_version" ]; then sdk_version=${shQuote(SDK_MINIMUM_VERSION)}; fi`,
+      'if [ -n "$sdk_version" ]; then',
+      `  npm install --no-audit --no-fund --loglevel=error "${SDK_PACKAGE}@$sdk_version"`,
+      "fi",
+    ].join("\n");
+    return [
+      "set -e",
+      `docker exec -i ${shQuote(containerName)} bash -s <<'${ENSURE_DELIM}'`,
+      inner,
+      ENSURE_DELIM,
+    ].join("\n");
+  },
+};
 
 export interface SdkDriverCommandOpts {
   containerName: string;
@@ -272,7 +269,7 @@ export function installCardSdkDriver(): Promise<void> {
   // must not lose the slice the plant used to get.
   const run = (async () => {
     await hostExecutor().runScript(
-      `${buildInstallDriverScript(container, sdkDriverSource())}\n${buildEnsureSdkScript(container)}`,
+      `${buildInstallDriverScript(container, sdkDriverSource())}\n${sdkDriverService.buildEnsureSdkScript(container)}`,
       { timeoutMs: 2 * EXEC_TIMEOUT_MS },
     );
   })().finally(() => installsInFlight.delete(container));
