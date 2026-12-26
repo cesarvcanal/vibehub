@@ -129,15 +129,16 @@ describe("GET /api/cards/:id/branch-pr", () => {
   });
 
   it.each([
-    ["entregou pelo vibehub_deliver", "delivered"],
-    ["anexou pelo vibehub_attach_prs", "attached"],
-  ] as const)("card que já %s o PR da própria branch não consulta o GitHub: o bloco do PR do card já o mostra", async (_how, listedAs) => {
+    { how: "entregou pelo vibehub_deliver", listedAs: "delivered" },
+    { how: "anexou pelo vibehub_attach_prs", listedAs: "attached" },
+  ] as const)("card que já $how o PR da própria branch não consulta o GitHub: o bloco do PR do card já o mostra", async ({ listedAs }) => {
     const world = await createWorld();
     const cardId = await world.createCard();
     const { getCardWithProject, recordCardPr, attachCardPrs } = await import("../services/board/registry.js");
     const { card } = await getCardWithProject(cardId);
     const workBranchPr = { number: 46, url: OPEN_PR.url, base: "dev", branch: `card/${card.worktreeSlug}` };
-    await (listedAs === "delivered" ? recordCardPr(cardId, workBranchPr) : attachCardPrs(cardId, [workBranchPr]));
+    if (listedAs === "delivered") await recordCardPr(cardId, workBranchPr);
+    else await attachCardPrs(cardId, [workBranchPr]);
     const res = await readBranchPr(world.owner, cardId);
     expect(res.json()).toEqual({ kind: null });
     expect(findPullByHead).not.toHaveBeenCalled();
