@@ -13,7 +13,8 @@ export const branchPrService = {
     if (!lookup || !project.repoFullName) return { kind: null };
     const { owner, repo } = splitRepo(project.repoFullName);
     const pr = await githubClient.findPullByHead(await cardConnectionId(card, project), owner, repo, lookup.pullFilter);
-    return { kind: lookup.kind, pr };
+    const isListedOnCard = pr !== null && (card.prs ?? []).some((cardPr) => cardPr.url === pr.url);
+    return { kind: lookup.kind, pr: isListedOnCard ? null : pr };
   },
 
   planLookup(card: Pick<Card, "branch" | "base" | "pushBranch" | "worktreeSlug" | "prs">, project: Pick<Project, "baseBranch">) {
@@ -24,8 +25,8 @@ export const branchPrService = {
       return { kind: "sourceBranch" as const, pullFilter: { head: card.base, openOnly: true as const } };
     }
     const workBranch = cardBranch(card);
-    const listsWorkBranchPr = (card.prs ?? []).some((pr) => pr.branch === workBranch && pr.base === card.base);
-    if (listsWorkBranchPr) return null;
+    const hasDeliveredWorkBranchPr = (card.prs ?? []).some((pr) => !pr.attached && pr.branch === workBranch && pr.base === card.base);
+    if (hasDeliveredWorkBranchPr) return null;
     return { kind: "workBranch" as const, pullFilter: { head: workBranch, base: card.base } };
   },
 };
