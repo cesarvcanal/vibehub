@@ -398,14 +398,14 @@ async function runEnsureSdk(world: EnsureSdkWorld) {
     },
   });
   const npmCalls = fs.readFileSync(npmLog, "utf8").split("\n").filter(Boolean);
-  const npmInstalls = npmCalls.filter((call) => call.startsWith("install"));
-  return { npmCalls, npmInstalls };
+  const installedPackages = npmCalls.filter((call) => call.startsWith("install ")).map((call) => call.split(" ").at(-1));
+  return { npmCalls, installedPackages };
 }
 
 describe("sdkDriverService.buildEnsureSdkScript — o chat acompanha a versão do Claude Code do terminal", () => {
   it("terminal atualizado para um Claude Code novo: o chat instala a SDK que a Anthropic declara como par dele", async () => {
-    const { npmInstalls } = await runEnsureSdk({ terminalClaudeVersion: "2.1.358", chatClaudeVersion: "2.1.300" });
-    expect(npmInstalls).toEqual([expect.stringMatching(/ @anthropic-ai\/claude-agent-sdk@0\.3\.358$/)]);
+    const { installedPackages } = await runEnsureSdk({ terminalClaudeVersion: "2.1.358", chatClaudeVersion: "2.1.300" });
+    expect(installedPackages).toEqual(["@anthropic-ai/claude-agent-sdk@0.3.358"]);
   });
 
   it("chat já na versão do terminal: não chama o npm, nem para consultar o registro", async () => {
@@ -414,21 +414,21 @@ describe("sdkDriverService.buildEnsureSdkScript — o chat acompanha a versão d
   });
 
   it("Claude Code do terminal sem SDK par publicada ainda: o chat segue na versão instalada", async () => {
-    const { npmInstalls } = await runEnsureSdk({ terminalClaudeVersion: "2.1.359", chatClaudeVersion: "2.1.358" });
-    expect(npmInstalls).toEqual([]);
+    const { installedPackages } = await runEnsureSdk({ terminalClaudeVersion: "2.1.359", chatClaudeVersion: "2.1.358" });
+    expect(installedPackages).toEqual([]);
   });
 
   it("registro do npm fora do ar: o chat abre na versão instalada", async () => {
-    const { npmInstalls } = await runEnsureSdk({ terminalClaudeVersion: "2.1.358", chatClaudeVersion: "2.1.300", offline: true });
-    expect(npmInstalls).toEqual([]);
+    const { installedPackages } = await runEnsureSdk({ terminalClaudeVersion: "2.1.358", chatClaudeVersion: "2.1.300", offline: true });
+    expect(installedPackages).toEqual([]);
   });
 
   it.each([
     { scenario: "runner sem o Claude Code global", terminalClaudeVersion: undefined },
     { scenario: "Claude Code do terminal sem SDK par", terminalClaudeVersion: "2.1.359" },
   ])("chat nunca instalado e $scenario: instala a versão mínima provada", async ({ terminalClaudeVersion }) => {
-    const { npmInstalls } = await runEnsureSdk({ terminalClaudeVersion });
-    expect(npmInstalls).toEqual([expect.stringMatching(new RegExp(` @anthropic-ai/claude-agent-sdk@${SDK_MINIMUM_VERSION.replaceAll(".", "\\.")}$`))]);
+    const { installedPackages } = await runEnsureSdk({ terminalClaudeVersion });
+    expect(installedPackages).toEqual([`@anthropic-ai/claude-agent-sdk@${SDK_MINIMUM_VERSION}`]);
   });
 
   it("never touches the container itself — only /root/.vibehub-sdk", () => {
