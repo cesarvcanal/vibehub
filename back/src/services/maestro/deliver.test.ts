@@ -113,21 +113,21 @@ async function writeFakeGhLoggingTo(prefix: string, caseLines: string[]): Promis
 describe("buildPushAndPrScript", () => {
   it("carries the token over stdin, NEVER in a docker exec argv line", async () => {
     const { deliver } = await load();
-    const s = deliver.deliverService.buildPushAndPrScript("vibehub-runner", TOKEN, "/work/scratch/x", "card/fix-1", "dev");
-    const dockerLine = s.split("\n").find((l) => l.startsWith("docker exec")) ?? "";
+    const script = deliver.deliverService.buildPushAndPrScript("vibehub-runner", TOKEN, "/work/scratch/x", "card/fix-1", "dev");
+    const dockerLine = script.split("\n").find((line) => line.startsWith("docker exec")) ?? "";
     expect(dockerLine).toContain("docker exec -i");
     expect(dockerLine).not.toContain(TOKEN);
     // the token only ever appears in an `export` (a bash builtin — no argv), inside the heredoc body
-    const tokenLines = s.split("\n").filter((l) => l.includes(TOKEN));
+    const tokenLines = script.split("\n").filter((line) => line.includes(TOKEN));
     expect(tokenLines.length).toBe(1);
     expect(tokenLines[0]).toContain("export GH_TOKEN=");
     // and the CARD's token file is not touched: rewriting it here raced the card's own author
     // switch and could leave the next author's commits pushing with this delivery's token
-    expect(s).not.toContain("/root/.vibehub/gh/");
+    expect(script).not.toContain("/root/.vibehub/gh/");
     // git push is force-with-lease (and if-includes: another card may have pushed onto it), and the PR targets the given branch
-    expect(s).toContain("git push --force-with-lease --force-if-includes origin 'card/fix-1'");
+    expect(script).toContain("git push --force-with-lease --force-if-includes origin 'card/fix-1'");
     // never --fill: its body is the list of commits, the undocumented PR the team rule forbids
-    expect(s).not.toContain("--fill");
+    expect(script).not.toContain("--fill");
   });
 });
 
@@ -206,8 +206,8 @@ describe("forgetDeletedRemoteBranch — a branch the merge deleted on GitHub doe
   it("runs before the push, on the quoted branch", async () => {
     const { deliver } = await load();
     const lines = deliver.deliverService.buildPushAndPrScript("vibehub-runner", TOKEN, "/work/scratch/x", "card/fix-1", "dev").split("\n");
-    const guard = lines.findIndex((l) => l.includes("git ls-remote --exit-code origin 'refs/heads/card/fix-1'"));
-    const push = lines.findIndex((l) => l.includes("git push --force-with-lease --force-if-includes origin 'card/fix-1'"));
+    const guard = lines.findIndex((line) => line.includes("git ls-remote --exit-code origin 'refs/heads/card/fix-1'"));
+    const push = lines.findIndex((line) => line.includes("git push --force-with-lease --force-if-includes origin 'card/fix-1'"));
     expect(guard).toBeGreaterThan(-1);
     expect(guard).toBeLessThan(push);
     expect(lines[guard]).toContain("git update-ref -d 'refs/remotes/origin/card/fix-1'");
@@ -217,11 +217,11 @@ describe("forgetDeletedRemoteBranch — a branch the merge deleted on GitHub doe
 describe("buildPushAndPrScript de um card de análise (push na branch da PR)", () => {
   it("empurra o HEAD da branch local para a branch da PR, sem force: commit alheio na PR nunca é sobrescrito", async () => {
     const { deliver } = await load();
-    const s = deliver.deliverService.buildPushAndPrScript("vibehub-runner", TOKEN, "/work/scratch/x", "feat-7", "main", {}, { pushHeadOnto: true });
-    expect(s).toContain("git push origin 'HEAD:refs/heads/feat-7'");
-    expect(s).not.toContain("--force-with-lease");
+    const script = deliver.deliverService.buildPushAndPrScript("vibehub-runner", TOKEN, "/work/scratch/x", "feat-7", "main", {}, { pushHeadOnto: true });
+    expect(script).toContain("git push origin 'HEAD:refs/heads/feat-7'");
+    expect(script).not.toContain("--force-with-lease");
     // the PR is found by the PR's branch, the remote one
-    expect(s).toContain("gh pr list --head 'feat-7' --base 'main'");
+    expect(script).toContain("gh pr list --head 'feat-7' --base 'main'");
   });
 });
 
@@ -246,7 +246,7 @@ describe("push do card do autor depois da análise (git de verdade, um repositó
     const commit = (m: string) => `git -c user.name=t -c user.email=t@t commit -q --allow-empty -m ${m}`;
     const pushLine = (opts: { pushHeadOnto?: boolean }) =>
       deliver.deliverService.buildPushAndPrScript("vibehub-runner", TOKEN, "/work/scratch/x", "card/x", "main", {}, opts)
-        .split("\n").find((l) => l.startsWith("if ! git push"))!.replace(/echo "[^"]*error push"/, "echo refused");
+        .split("\n").find((line) => line.startsWith("if ! git push"))!.replace(/echo "[^"]*error push"/, "echo refused");
     sh(root, "git init -q --bare remote.git && git clone -q remote.git repo 2>/dev/null");
     const repo = join(root, "repo");
     sh(repo, `${commit("base")} && git push -q origin HEAD:main && git checkout -q -b card/x && ${commit("pr")} && git push -q origin card/x`);
@@ -285,7 +285,7 @@ describe("push do card de análise numa PR que já foi mergeada (git de verdade)
     sh(root, "git --git-dir=remote.git update-ref -d refs/heads/feat-7");
     const body = deliver.deliverService.buildPushAndPrScript("vibehub-runner", TOKEN, "/work/scratch/x", "feat-7", "main", {}, { pushHeadOnto: true })
       .split("\n");
-    const steps = body.filter((l) => l.includes("ls-remote") || l.startsWith("if ! git push")).join("\n");
+    const steps = body.filter((line) => line.includes("ls-remote") || line.startsWith("if ! git push")).join("\n");
     expect(sh(repo, `${steps}\necho continued`)).toContain("__VIBEHUB_DELIVER__ error push");
     expect(sh(root, "git --git-dir=remote.git rev-parse --verify -q refs/heads/feat-7 || echo gone").trim()).toBe("gone");
   });
@@ -1986,7 +1986,7 @@ describe("entrega de um card cujo trabalho já está todo na base (git de verdad
   const MERGED_REMOTELY = "git --git-dir=remote.git update-ref refs/heads/main refs/heads/card/x";
   const BRANCH_DELETED_REMOTELY = "git --git-dir=remote.git update-ref -d refs/heads/card/x";
 
-  async function pushedCard() {
+  async function createPushedCard() {
     const { deliver } = await load();
     const { root, sh, commit } = await createGitSandbox("vibehub-nothing-to-deliver-");
     const fakeGh = await writeFakeGhLoggingTo("vibehub-nothing-to-deliver-gh-", [
@@ -2005,7 +2005,7 @@ describe("entrega de um card cujo trabalho já está todo na base (git de verdad
   }
 
   it("PR mergeado e branch apagada no GitHub: para sem recriar a branch nem pedir PR ao GitHub", async () => {
-    const card = await pushedCard();
+    const card = await createPushedCard();
     card.sh(`${MERGED_REMOTELY} && ${BRANCH_DELETED_REMOTELY}`);
     const stdout = card.deliverCardBranch("main");
     expect(stdout).toContain("__VIBEHUB_DELIVER__ error nothing_to_deliver");
@@ -2015,21 +2015,21 @@ describe("entrega de um card cujo trabalho já está todo na base (git de verdad
   });
 
   it("card de análise com a PR já mergeada: para pelo HEAD dele, mesmo com a branch da PR ainda no GitHub", async () => {
-    const card = await pushedCard();
+    const card = await createPushedCard();
     card.sh(`${MERGED_REMOTELY} && cd repo && git checkout -q -b analysis/a && git branch -q -D card/x`);
     expect(card.deliverCardBranch("main", { pushHeadOnto: true })).toContain("__VIBEHUB_DELIVER__ error nothing_to_deliver");
     expect(card.ghWasCalled()).toBe(false);
   });
 
   it("commit novo depois do merge: a branch sobe de novo e o PR abre", async () => {
-    const card = await pushedCard();
+    const card = await createPushedCard();
     card.sh(`${MERGED_REMOTELY} && ${BRANCH_DELETED_REMOTELY} && cd repo && ${card.commit("more")}`);
     expect(card.deliverCardBranch("main")).toContain(`__VIBEHUB_DELIVER__ pr ${PR}`);
     expect(card.remoteCardBranch()).toBe(card.sh("git -C repo rev-parse card/x").trim());
   });
 
   it("base que não existe no GitHub: para à vista antes do push", async () => {
-    const card = await pushedCard();
+    const card = await createPushedCard();
     card.sh(BRANCH_DELETED_REMOTELY);
     expect(card.deliverCardBranch("nope")).toContain("__VIBEHUB_DELIVER__ error base_check");
     expect(card.remoteCardBranch()).toBe("");
