@@ -139,27 +139,21 @@ describe("GET /api/cards/:id/branch-pr", () => {
     expect(findPullByHead).not.toHaveBeenCalled();
   });
 
-  it("card que anexou o PR da própria branch segue consultando o GitHub, mas a faixa não repete o PR que o bloco do card já mostra", async () => {
-    const world = await createWorld();
-    const cardId = await world.createCard();
-    const { getCardWithProject, attachCardPrs } = await import("../services/board/registry.js");
-    const { card } = await getCardWithProject(cardId);
-    await attachCardPrs(cardId, [{ number: 46, url: OPEN_PR.url, base: "dev", branch: `card/${card.worktreeSlug}` }]);
-    const res = await readBranchPr(world.owner, cardId);
-    expect(res.json()).toEqual({ kind: "workBranch", pr: null });
-    expect(findPullByHead).toHaveBeenCalledOnce();
-  });
+  const REPLACEMENT_PR: BranchPr = { ...OPEN_PR, number: 50, url: "https://github.com/acme/erp/pull/50" };
 
-  it("PR anexado da própria branch fechado e substituído por outro: a faixa mostra o PR novo sem esperar um novo anexo", async () => {
+  it.each([
+    { scenario: "o PR anexado segue aberto: a faixa não repete o PR que o bloco do card já mostra", foundPr: OPEN_PR, shownPr: null },
+    { scenario: "o PR anexado foi fechado e substituído por outro: a faixa mostra o PR novo sem esperar um novo anexo", foundPr: REPLACEMENT_PR, shownPr: REPLACEMENT_PR },
+  ])("card que anexou o PR da própria branch segue consultando o GitHub; $scenario", async ({ foundPr, shownPr }) => {
     const world = await createWorld();
     const cardId = await world.createCard();
     const { getCardWithProject, attachCardPrs } = await import("../services/board/registry.js");
     const { card } = await getCardWithProject(cardId);
     await attachCardPrs(cardId, [{ number: 46, url: OPEN_PR.url, base: "dev", branch: `card/${card.worktreeSlug}` }]);
-    const replacementPr: BranchPr = { ...OPEN_PR, number: 50, url: "https://github.com/acme/erp/pull/50" };
-    findPullByHead.mockResolvedValue(replacementPr);
+    findPullByHead.mockResolvedValue(foundPr);
     const res = await readBranchPr(world.owner, cardId);
-    expect(res.json()).toEqual({ kind: "workBranch", pr: replacementPr });
+    expect(res.json()).toEqual({ kind: "workBranch", pr: shownPr });
+    expect(findPullByHead).toHaveBeenCalledOnce();
   });
 
   it("card cortado de uma branch cujo PR o card anexou: a faixa não repete o PR que o bloco do card já mostra", async () => {
