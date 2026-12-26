@@ -143,80 +143,6 @@ export function forgetDeletedRemoteBranch(branch: string): string {
   return `git ls-remote --exit-code origin ${remote} >/dev/null 2>&1; if [ $? -eq 2 ]; then git update-ref -d ${tracking}; fi`;
 }
 
-/**
- * Script for steps (a)+(b): push the branch, then reuse an open PR or create one. Emits
- * `__VIBEHUB_DELIVER__ pr <url>` on success, or `__VIBEHUB_DELIVER__ error <stage>` with the
- * command output above it. Branch names are validated by the caller and shell-quoted here.
- *
- * The PR's text comes from `docs` (already validated, prDocs.ts) — never `--fill`, whose body is the
- * list of commits. No open PR and not enough to open a documented one: `error undocumented`, after the
- * push. An open PR is reused; given a title or body, it is rewritten with them (`gh pr edit`). PURE.
- *
- * `pushHeadOnto`: the card works on a local branch of its own and `branch` is SOMEBODY ELSE's (the PR an
- * analysis card fixes, `Card.pushBranch`): its HEAD goes onto that branch WITHOUT force, so a commit the
- * author pushed meanwhile makes the push fail visibly instead of being overwritten, and a branch that is
- * gone from GitHub is never recreated.
- */
-export function buildPushAndPrScript(
-  containerName: string, token: string, cwd: string, branch: string, target: string,
-  docs: CleanPrDocs = {}, opts: { pushHeadOnto?: boolean; offBaseOf?: string } = {},
-): string {
-  assertSafeRemotePath(cwd);
-  const pushCommand = opts.pushHeadOnto
-    ? `git push origin ${shQuote(`HEAD:refs/heads/${branch}`)}`
-    // `--force-if-includes`: every card of a project shares one clone, so another card's push onto this
-    // branch (an analysis card fixing the PR) moves the `origin/<branch>` this lease compares against.
-    // Without it the lease passes and the force wipes those commits; with it, a remote tip this branch
-    // never had is refused (git >= 2.30).
-    : `git push --force-with-lease --force-if-includes origin ${shQuote(branch)}`;
-  const textFlags = [
-    docs.title !== undefined ? `--title "$TITLE"` : "",
-    docs.body !== undefined ? `--body-file "$BODY"` : "",
-  ].filter(Boolean).join(" ");
-  const open = canOpenPr(docs)
-    ? [
-      `  if ! CREATE=$(gh pr create --base ${shQuote(target)} --head ${shQuote(branch)} ${textFlags} 2>&1); then`,
-      `    printf '%s\\n' "$CREATE"; echo "${MARKER} error create"; exit 0;`,
-      `  fi`,
-      `  URL=$(printf '%s\\n' "$CREATE" | grep -Eo 'https://github.com/[^[:space:]]+/pull/[0-9]+' | tail -1)`,
-    ]
-    : [`  echo "${MARKER} error undocumented"; exit 0`];
-  const edit = textFlags
-    ? [
-      `else`,
-      `  if ! EDIT=$(gh pr edit "$URL" ${textFlags} 2>&1); then`,
-      // The PR is open: the marker names it, so the delivery still records it and answers with its url.
-      `    printf '%s\\n' "$EDIT"; echo "${MARKER} error edit $URL"; exit 0;`,
-      `  fi`,
-    ]
-    : [];
-  const body = [
-    ...ghTokenPreamble(token),
-    `cd ${shQuote(cwd)} || { echo "${MARKER} error cwd"; exit 0; }`,
-    ...(opts.offBaseOf !== undefined ? buildBaseDivergenceStop(branch, target, opts.offBaseOf) : []),
-    forgetDeletedRemoteBranch(branch),
-    // The PR's branch gone from GitHub = the PR was merged or closed meanwhile: pushing would recreate it
-    // as an orphan carrying the fixes. A card's own branch is recreated on purpose (a new delivery).
-    ...(opts.pushHeadOnto
-      ? [`if ! git ls-remote --exit-code origin ${shQuote(`refs/heads/${branch}`)} >/dev/null 2>&1; then ` +
-        `echo "a branch da PR não existe mais no GitHub (mergeada ou fechada)"; echo "${MARKER} error push"; exit 0; fi`]
-      : []),
-    `if ! ${pushCommand}; then echo "${MARKER} error push"; exit 0; fi`,
-    ...(docs.title !== undefined ? [`TITLE=$(${buildDecodeCommand(docs.title)})`] : []),
-    ...(docs.body !== undefined ? [`BODY=$(mktemp)`, `trap 'rm -f "$BODY"' EXIT`, `${buildDecodeCommand(docs.body)} > "$BODY"`] : []),
-    `exec 3>&1`,
-    `if ! URL=$(gh pr list --head ${shQuote(branch)} --base ${shQuote(target)} --state open --json url --jq '.[0].url // empty' 2>&3); then`,
-    `  echo "${MARKER} error list"; exit 0;`,
-    `fi`,
-    `if [ -z "$URL" ]; then`,
-    ...open,
-    ...edit,
-    `fi`,
-    `echo "${MARKER} pr $URL"`,
-  ];
-  return dockerBashScript(containerName, body);
-}
-
 export function buildBaseDivergenceStop(branch: string, target: string, base: string): string[] {
   const remoteTarget = `refs/remotes/origin/${target}`;
   const range = shQuote(`${remoteTarget}..refs/heads/${branch}`);
@@ -336,16 +262,6 @@ export function parseMerge(stdout: string): { merged: boolean; output: string; m
   const conflict = new RegExp(`${MARKER} error conflict`).test(stdout);
   const output = stdout.replace(new RegExp(`${MARKER} (merged|error).*`, "g"), "").trimEnd();
   return { merged, output, ...(moved ? { movedTo: moved.toLowerCase() } : {}), ...(conflict ? { conflict: true as const } : {}) };
-}
-
-/** Which git stage failed maps to the reason a maestro reads. PURE. */
-function reasonForStage(stage: string): DeliverReason {
-  switch (stage) {
-    case "push": return "push_failed";
-    case "undocumented": return "undocumented";
-    case "base_divergente": return "base_divergente";
-    default: return "pr_failed";
-  }
 }
 
 export async function cardConnectionToken(card: Card, project: Project): Promise<string> {
@@ -827,6 +743,68 @@ async function rememberPr(card: Card, prUrl: string, base: string, branch: strin
 }
 
 export const deliverService = {
+  buildPushAndPrScript(
+    containerName: string, token: string, cwd: string, branch: string, target: string,
+    docs: CleanPrDocs = {}, opts: { pushHeadOnto?: boolean; offBaseOf?: string } = {},
+  ): string {
+    assertSafeRemotePath(cwd);
+    const pushCommand = opts.pushHeadOnto
+      ? `git push origin ${shQuote(`HEAD:refs/heads/${branch}`)}`
+      : `git push --force-with-lease --force-if-includes origin ${shQuote(branch)}`;
+    const textFlags = [
+      docs.title !== undefined ? `--title "$TITLE"` : "",
+      docs.body !== undefined ? `--body-file "$BODY"` : "",
+    ].filter(Boolean).join(" ");
+    const open = canOpenPr(docs)
+      ? [
+        `  if ! CREATE=$(gh pr create --base ${shQuote(target)} --head ${shQuote(branch)} ${textFlags} 2>&1); then`,
+        `    printf '%s\\n' "$CREATE"; echo "${MARKER} error create"; exit 0;`,
+        `  fi`,
+        `  URL=$(printf '%s\\n' "$CREATE" | grep -Eo 'https://github.com/[^[:space:]]+/pull/[0-9]+' | tail -1)`,
+      ]
+      : [`  echo "${MARKER} error undocumented"; exit 0`];
+    const edit = textFlags
+      ? [
+        `else`,
+        `  if ! EDIT=$(gh pr edit "$URL" ${textFlags} 2>&1); then`,
+        `    printf '%s\\n' "$EDIT"; echo "${MARKER} error edit $URL"; exit 0;`,
+        `  fi`,
+      ]
+      : [];
+    const body = [
+      ...ghTokenPreamble(token),
+      `cd ${shQuote(cwd)} || { echo "${MARKER} error cwd"; exit 0; }`,
+      ...(opts.offBaseOf !== undefined ? buildBaseDivergenceStop(branch, target, opts.offBaseOf) : []),
+      forgetDeletedRemoteBranch(branch),
+      ...(opts.pushHeadOnto
+        ? [`if ! git ls-remote --exit-code origin ${shQuote(`refs/heads/${branch}`)} >/dev/null 2>&1; then ` +
+          `echo "a branch da PR não existe mais no GitHub (mergeada ou fechada)"; echo "${MARKER} error push"; exit 0; fi`]
+        : []),
+      `if ! ${pushCommand}; then echo "${MARKER} error push"; exit 0; fi`,
+      ...(docs.title !== undefined ? [`TITLE=$(${buildDecodeCommand(docs.title)})`] : []),
+      ...(docs.body !== undefined ? [`BODY=$(mktemp)`, `trap 'rm -f "$BODY"' EXIT`, `${buildDecodeCommand(docs.body)} > "$BODY"`] : []),
+      `exec 3>&1`,
+      `if ! URL=$(gh pr list --head ${shQuote(branch)} --base ${shQuote(target)} --state open --json url --jq '.[0].url // empty' 2>&3); then`,
+      `  echo "${MARKER} error list"; exit 0;`,
+      `fi`,
+      `if [ -z "$URL" ]; then`,
+      ...open,
+      ...edit,
+      `fi`,
+      `echo "${MARKER} pr $URL"`,
+    ];
+    return dockerBashScript(containerName, body);
+  },
+
+  reasonForStage(stage: string): DeliverReason {
+    switch (stage) {
+      case "push": return "push_failed";
+      case "undocumented": return "undocumented";
+      case "base_divergente": return "base_divergente";
+      default: return "pr_failed";
+    }
+  },
+
   async startOrAwaitGate(target: VerifyTarget, opts: { awaitVerdict: boolean; rerunFailed: boolean }): Promise<GateResult> {
     const repo = parsePrUrl(target.prUrl)?.repo;
     if (!repo) throw new Error(`the PR url names no GitHub repository: '${target.prUrl}'`);
@@ -1047,7 +1025,7 @@ async function runDelivery(cardId: string, opts: DeliverOpts): Promise<DeliverRe
   } else {
     // (a)+(b) push and resolve the PR.
     const prOut = await hostExecutor().runScript(
-      buildPushAndPrScript(container, token, cwd, source, target, docs, {
+      deliverService.buildPushAndPrScript(container, token, cwd, source, target, docs, {
         pushHeadOnto: card.pushBranch !== undefined, offBaseOf: offBase ? card.base : undefined,
       }),
       { timeoutMs: 120_000 },
@@ -1062,7 +1040,7 @@ async function runDelivery(cardId: string, opts: DeliverOpts): Promise<DeliverRe
       // A failed rewrite of an OPEN PR: the PR exists, so the card still learns of it and the answer names it.
       if (pr.prUrl) await rememberPr(card, pr.prUrl, target, source);
       const open = pr.prUrl ? { prUrl: pr.prUrl } : {};
-      return { ...open, merged: false, reason: reasonForStage(pr.stage), branch: target, cardBranch: source, ...lock, output };
+      return { ...open, merged: false, reason: deliverService.reasonForStage(pr.stage), branch: target, cardBranch: source, ...lock, output };
     }
     prUrl = pr.prUrl;
     await rememberPr(card, prUrl, target, source);

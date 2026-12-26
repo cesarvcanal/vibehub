@@ -112,7 +112,7 @@ async function writeFakeGhLoggingTo(prefix: string, caseLines: string[]): Promis
 describe("buildPushAndPrScript", () => {
   it("carries the token over stdin, NEVER in a docker exec argv line", async () => {
     const { deliver } = await load();
-    const s = deliver.buildPushAndPrScript("vibehub-runner", TOKEN, "/work/scratch/x", "card/fix-1", "dev");
+    const s = deliver.deliverService.buildPushAndPrScript("vibehub-runner", TOKEN, "/work/scratch/x", "card/fix-1", "dev");
     const dockerLine = s.split("\n").find((l) => l.startsWith("docker exec")) ?? "";
     expect(dockerLine).toContain("docker exec -i");
     expect(dockerLine).not.toContain(TOKEN);
@@ -204,7 +204,7 @@ describe("forgetDeletedRemoteBranch — a branch the merge deleted on GitHub doe
 
   it("runs before the push, on the quoted branch", async () => {
     const { deliver } = await load();
-    const lines = deliver.buildPushAndPrScript("vibehub-runner", TOKEN, "/work/scratch/x", "card/fix-1", "dev").split("\n");
+    const lines = deliver.deliverService.buildPushAndPrScript("vibehub-runner", TOKEN, "/work/scratch/x", "card/fix-1", "dev").split("\n");
     const guard = lines.findIndex((l) => l.includes("git ls-remote --exit-code origin 'refs/heads/card/fix-1'"));
     const push = lines.findIndex((l) => l.includes("git push --force-with-lease --force-if-includes origin 'card/fix-1'"));
     expect(guard).toBeGreaterThan(-1);
@@ -216,7 +216,7 @@ describe("forgetDeletedRemoteBranch — a branch the merge deleted on GitHub doe
 describe("buildPushAndPrScript de um card de análise (push na branch da PR)", () => {
   it("empurra o HEAD da branch local para a branch da PR, sem force: commit alheio na PR nunca é sobrescrito", async () => {
     const { deliver } = await load();
-    const s = deliver.buildPushAndPrScript("vibehub-runner", TOKEN, "/work/scratch/x", "feat-7", "main", {}, { pushHeadOnto: true });
+    const s = deliver.deliverService.buildPushAndPrScript("vibehub-runner", TOKEN, "/work/scratch/x", "feat-7", "main", {}, { pushHeadOnto: true });
     expect(s).toContain("git push origin 'HEAD:refs/heads/feat-7'");
     expect(s).not.toContain("--force-with-lease");
     // the PR is found by the PR's branch, the remote one
@@ -244,7 +244,7 @@ describe("push do card do autor depois da análise (git de verdade, um repositó
     const sh = (cwd: string, script: string) => execFileSync("bash", ["-c", script], { cwd, encoding: "utf8", env: gitEnv });
     const commit = (m: string) => `git -c user.name=t -c user.email=t@t commit -q --allow-empty -m ${m}`;
     const pushLine = (opts: { pushHeadOnto?: boolean }) =>
-      deliver.buildPushAndPrScript("vibehub-runner", TOKEN, "/work/scratch/x", "card/x", "main", {}, opts)
+      deliver.deliverService.buildPushAndPrScript("vibehub-runner", TOKEN, "/work/scratch/x", "card/x", "main", {}, opts)
         .split("\n").find((l) => l.startsWith("if ! git push"))!.replace(/echo "[^"]*error push"/, "echo refused");
     sh(root, "git init -q --bare remote.git && git clone -q remote.git repo 2>/dev/null");
     const repo = join(root, "repo");
@@ -282,7 +282,7 @@ describe("push do card de análise numa PR que já foi mergeada (git de verdade)
     sh(repo, `git checkout -q -b card/a origin/feat-7 && ${commit("fix")}`);
     // the PR was merged meanwhile and GitHub deleted its branch
     sh(root, "git --git-dir=remote.git update-ref -d refs/heads/feat-7");
-    const body = deliver.buildPushAndPrScript("vibehub-runner", TOKEN, "/work/scratch/x", "feat-7", "main", {}, { pushHeadOnto: true })
+    const body = deliver.deliverService.buildPushAndPrScript("vibehub-runner", TOKEN, "/work/scratch/x", "feat-7", "main", {}, { pushHeadOnto: true })
       .split("\n");
     const steps = body.filter((l) => l.includes("ls-remote") || l.startsWith("if ! git push")).join("\n");
     expect(sh(repo, `${steps}\necho continued`)).toContain("__VIBEHUB_DELIVER__ error push");
@@ -1990,7 +1990,7 @@ describe("buildPushAndPrScript executado de verdade (gh e git falsos): PR novo s
   /** Runs the script's runner-side body (what `docker exec … bash -s` receives) with fake gh/git on PATH. */
   type FakeGhAnswers = { existing?: string; editResult?: string; listFailure?: string; listWarning?: string };
 
-  async function run(docs: Parameters<typeof import("./deliver.js").buildPushAndPrScript>[6], fakeGh: FakeGhAnswers = {}) {
+  async function run(docs: Parameters<typeof import("./deliver.js").deliverService.buildPushAndPrScript>[6], fakeGh: FakeGhAnswers = {}) {
     const { deliver } = await load();
     const root = await mkdtemp(join(tmpdir(), "vibehub-prdocs-"));
     roots.push(root);
@@ -2014,7 +2014,7 @@ describe("buildPushAndPrScript executado de verdade (gh e git falsos): PR novo s
       '    echo "https://github.com/acme/repo/pull/9"; exit 0 ;;',
       "esac",
     ].join("\n"));
-    const script = deliver.buildPushAndPrScript("vibehub-runner", TOKEN, root, "card/x", "dev", docs);
+    const script = deliver.deliverService.buildPushAndPrScript("vibehub-runner", TOKEN, root, "card/x", "dev", docs);
     const lines = script.split("\n");
     const inner = lines.slice(lines.findIndex((l) => l.startsWith("docker exec")) + 1, -1).join("\n");
     const env = { PATH: `${bin}:${process.env.PATH}`, ROOT: root,
