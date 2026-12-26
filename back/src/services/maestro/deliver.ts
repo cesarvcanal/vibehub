@@ -73,6 +73,7 @@ export type DeliverReason =
   // legacy-name: reason of the author's diff comments, no longer produced; analysis timelines saved before still carry it
   | "comments_failed"
   | "base_divergente"
+  | "base_unreadable"
   | "nothing_to_deliver"
   | "no_verify_script"
   | "merge_queued";
@@ -803,8 +804,8 @@ export const deliverService = {
       `if ! git fetch --quiet --refmap= origin ${shQuote(`refs/heads/${target}`)}; then ` +
         `printf 'não deu para ler origin/%s do GitHub para saber se há commit novo a entregar\\n' ${shQuote(target)}; echo "${MARKER} error base_check"; exit 0; fi`,
       `if [ "$(git rev-list --count ${shQuote(`FETCH_HEAD..${sourceRef}`)})" = 0 ]; then`,
-      `  printf 'A branch do card não tem commit que origin/%s já não tenha: o trabalho commitado já foi mergeado, ou o novo ainda não foi commitado. ` +
-        `Nada foi enviado. Havendo mudança na worktree, commite e entregue de novo.\\n' ${shQuote(target)}`,
+      `  printf '%s não tem commit que origin/%s já não tenha: o trabalho já foi mergeado, ainda não foi commitado ou foi commitado em outra branch. ` +
+        `Nada foi enviado. Havendo trabalho novo, deixe o commit nessa branch e entregue de novo.\\n' ${shQuote(sourceRef)} ${shQuote(target)}`,
       `  echo "${MARKER} error nothing_to_deliver"; exit 0`,
       `fi`,
     ];
@@ -815,6 +816,7 @@ export const deliverService = {
       case "push": return "push_failed";
       case "undocumented": return "undocumented";
       case "base_divergente": return "base_divergente";
+      case "base_check": return "base_unreadable";
       case "nothing_to_deliver": return "nothing_to_deliver";
       default: return "pr_failed";
     }
@@ -918,7 +920,7 @@ export const deliverService = {
   },
 };
 
-const FAILED_DELIVER_REASONS: readonly DeliverReason[] = ["push_failed", "pr_failed", "merge_failed"];
+const FAILED_DELIVER_REASONS: readonly DeliverReason[] = ["push_failed", "pr_failed", "merge_failed", "base_unreadable"];
 // external: git 2.39 push prints a ref the remote has ahead as " ! [rejected] <src> -> <dst> (<why>)", with why "fetch first" or "non-fast-forward", and "stale info" or "remote ref updated since checkout" for --force-with-lease/--force-if-includes (git transport.c, print_ok_ref_status)
 const PUSH_REFUSED_FOR_REMOTE_AHEAD = /^ ! \[rejected\] .+ \((fetch first|non-fast-forward|stale info|remote ref updated since checkout)\)$/m;
 

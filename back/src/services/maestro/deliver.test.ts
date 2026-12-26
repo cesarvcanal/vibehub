@@ -2009,7 +2009,8 @@ describe("entrega de um card cujo trabalho já está todo na base (git de verdad
     card.sh(`${MERGED_REMOTELY} && ${BRANCH_DELETED_REMOTELY}`);
     const stdout = card.deliverCardBranch("main");
     expect(stdout).toContain("__VIBEHUB_DELIVER__ error nothing_to_deliver");
-    expect(stdout).toContain("origin/main");
+    expect(stdout).toContain("refs/heads/card/x não tem commit que origin/main já não tenha");
+    expect(stdout).toContain("em outra branch");
     expect(card.remoteCardBranch()).toBe("");
     expect(card.ghWasCalled()).toBe(false);
   });
@@ -2218,6 +2219,7 @@ describe("recusa do deliver vira aviso de erro no log, que o detector de falhas 
 
   it.each([
     ["push recusado", { push: "fatal: rejected\n__VIBEHUB_DELIVER__ error push" }, "push_failed", "fatal: rejected"],
+    ["base que o GitHub não deixou ler", { push: "fatal: could not read from remote\n__VIBEHUB_DELIVER__ error base_check" }, "base_unreadable", "could not read from remote"],
     ["merge que o GitHub recusou", { merge: "GraphQL: Base branch was modified\n__VIBEHUB_DELIVER__ error merge\n" }, "merge_failed", "Base branch was modified"],
   ])("%s vira falha capturada, com o motivo e a saída", async (_case, over, reason, outputExcerpt) => {
     const { result, capturedFailures } = await deliverAndReadCapturedFailures(over, true);

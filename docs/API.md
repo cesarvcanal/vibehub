@@ -216,7 +216,8 @@ own branch) and locked cards (always their base) never stop here.
 
 A delivery with no commit that `origin/<target>` lacks (the work was already merged, or the new work is not
 committed yet) stops before the push with `{ reason: "nothing_to_deliver" }`: a branch the merge deleted on
-GitHub is not recreated and no PR is requested.
+GitHub is not recreated and no PR is requested. When the target cannot be read from GitHub, it stops before
+the push with `{ reason: "base_unreadable" }`.
 
 ### Locked cards — deliver only as a pull request
 
