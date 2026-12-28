@@ -91,6 +91,7 @@ export interface SdkEvent {
     | "btw_answer"
     | "compaction"
     | "background_tasks"
+    | "agent_working"
     | "rate_limit"
     | AccountAccessLoss
     | "login_restored"
@@ -117,6 +118,8 @@ export interface SdkEvent {
   sessionId?: string;
   resume?: string;
   turnActive?: boolean;
+  agentWorking?: boolean;
+  working?: boolean;
   id?: string;
   name?: string;
   tool?: string;
@@ -581,6 +584,7 @@ export interface SdkChatState {
   /** A DRIVER turn is running (something arrived since the last `result`). Replayed history and
    *  terminal-mirrored events never set it: the spinner only claims work the driver is doing. */
   turnActive: boolean;
+  agentWorking: boolean;
   /** The conversation's tail is coming from the TERMINAL mirror (one "atividade no terminal" note
    *  is drawn when a burst starts; the flag keeps the burst from noting every line). */
   terminalBurst: boolean;
@@ -671,6 +675,7 @@ export const INITIAL_SDK_STATE: SdkChatState = {
   contextUsage: null,
   ready: false,
   turnActive: false,
+  agentWorking: false,
   terminalBurst: false,
   awaiting: false,
   commands: [],
@@ -1446,6 +1451,10 @@ export function applySdkEvent(state: SdkChatState, event: SdkEvent): SdkChatStat
       if (!Array.isArray(event.commands)) return state;
       return { ...state, commands: event.commands };
     }
+    case "agent_working": {
+      const agentWorking = event.working === true;
+      return { ...state, agentWorking, interruptRequested: state.interruptRequested && !agentWorking };
+    }
     case "background_tasks": {
       // LEVEL signal: the whole set, to REPLACE. It does not light the turn's spinner — the
       // task is not a turn, and the turn that started it may already be over.
@@ -1661,6 +1670,7 @@ export function applySdkEvent(state: SdkChatState, event: SdkEvent): SdkChatStat
         ...state,
         ready: true,
         turnActive: event.turnActive === true,
+        agentWorking: event.agentWorking === true,
         // A (re)connect: whatever this view interrupted belongs to a turn that is already over —
         // the flag must not outlive it and swallow a later, REAL error result.
         interruptRequested: false,
@@ -1987,7 +1997,7 @@ export function applySdkEvent(state: SdkChatState, event: SdkEvent): SdkChatStat
     case "error": {
       const text = (event.message ?? "").trim();
       return appendErrorRow(
-        { ...state, turnActive: false, awaiting: false },
+        { ...state, turnActive: false, agentWorking: false, awaiting: false },
         dropProvisionalTools(settleStreaming(state.rows)),
         text !== "" ? text : SDK_ERROR_NO_DETAIL,
       );
