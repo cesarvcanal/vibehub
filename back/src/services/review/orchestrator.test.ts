@@ -1504,7 +1504,7 @@ describe("decisão humana", () => {
   describe("segunda ordem de correção na última rodada", () => {
     const FIRST_ANSWER = { id: "f1", status: "fixed", commit: "abc1234", reply: "teto de 500" } as const;
 
-    async function orderedTwiceInLastRound(loaded: Loaded, orderedAgain: "f1" | "f2" = "f2") {
+    async function orderedTwiceInLastRound(loaded: Loaded, orderedAgain: "f1" | "f2" = "f2", checkedSha = SHA2) {
       const { author, review } = await started(loaded);
       await loaded.store.mutateReview(review.id, (stored) => {
         stored.round = 3;
@@ -1515,7 +1515,7 @@ describe("decisão humana", () => {
       await loaded.orch.decideQuestion(review.id, "f1", "keep", "u-revisor", "Corrija com o teto de 500");
       await loaded.orch.submitAuthorResponse(author.id, { round: 3, items: [FIRST_ANSWER], headSha: SHA2 });
       await loaded.orch.submitReviewerRound(review.reviewerCardId, {
-        round: 3, headSha: SHA2, summary: "ainda bloqueia",
+        round: 3, headSha: checkedSha, summary: "ainda bloqueia",
         findings: orderedAgain === "f2" ? [{ ...BLOCKER, title: "teto sem teste", introducedInRound: 3 }] : [],
         verdicts: [{ id: "f1", status: orderedAgain === "f1" ? "open" : "fixed" }],
       });
@@ -1546,11 +1546,12 @@ describe("decisão humana", () => {
     });
 
     it.each([
-      { orderedAgain: "f2", reason: "not_awaiting_author", where: "em outro item" },
-      { orderedAgain: "f1", reason: "repeated_answer", where: "no mesmo item" },
-    ] as const)("a resposta antiga reenviada não encerra a vez do autor quando a ordem nova é $where", async ({ orderedAgain, reason }) => {
+      { orderedAgain: "f2", reason: "not_awaiting_author", checkedSha: SHA2, when: "a ordem nova é em outro item" },
+      { orderedAgain: "f1", reason: "repeated_answer", checkedSha: SHA2, when: "a ordem nova é no mesmo item" },
+      { orderedAgain: "f1", reason: "repeated_answer", checkedSha: SHA3, when: "o revisor já conferiu um push posterior a ela" },
+    ] as const)("a resposta antiga reenviada não encerra a vez do autor quando $when", async ({ orderedAgain, reason, checkedSha }) => {
       const loaded = await load();
-      const { author, review } = await orderedTwiceInLastRound(loaded, orderedAgain);
+      const { author, review } = await orderedTwiceInLastRound(loaded, orderedAgain, checkedSha);
 
       const repeated = await loaded.orch.submitAuthorResponse(author.id, { round: 3, items: [FIRST_ANSWER], headSha: SHA2 });
       expect(repeated).toMatchObject({ phase: "fixing", round: 3 });

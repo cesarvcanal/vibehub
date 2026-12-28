@@ -119,6 +119,7 @@ export interface ReviewEvent {
   /** The findings the message is about. Absent in system messages and in those recorded before this field. */
   items?: ReviewEventItem[];
   ignored?: IgnoredAnswer[];
+  headSha?: string;
   /** Who did it, in human messages (the username). */
   by?: string;
 }
@@ -292,22 +293,22 @@ export const reviewModel = {
     return finding.authorReply === answer.reply && (answer.commit === undefined || finding.commit === answer.commit);
   },
 
-  readLastAnsweredStatus(review: Review, findingId: string): FindingStatus | undefined {
-    const authorItems = review.log.flatMap((event) => (event.who === "author" ? event.items ?? [] : []));
-    return authorItems.filter((item) => item.id === findingId).at(-1)?.status;
+  repeatsLastAnswer(review: Review, finding: Finding, answer: AuthorAnswer, headSha: string): boolean {
+    const readAnswered = (event: ReviewEvent) => event.items?.find((item) => item.id === finding.id);
+    const lastAnswer = review.log.findLast((event) => event.who === "author" && readAnswered(event) !== undefined);
+    if (!lastAnswer) return false;
+    return lastAnswer.headSha === headSha &&
+      readAnswered(lastAnswer)?.status === answer.status &&
+      reviewModel.repeatsRecordedAnswer(finding, answer);
   },
 
   repeatsAnsweredTurn(review: Review, response: AuthorResponse): boolean {
     if (review.lastRespondRound !== review.round) return false;
     const awaitingAuthor = review.findings.filter(actionableForAuthor);
-    const bringsUnreviewedCode = response.headSha !== review.reviewedSha;
-    const isNewAnswer = (finding: Finding, answer: AuthorAnswer) =>
-      bringsUnreviewedCode ||
-      answer.status !== reviewModel.readLastAnsweredStatus(review, finding.id) ||
-      !reviewModel.repeatsRecordedAnswer(finding, answer);
-    const hasNewAnswer = awaitingAuthor.some((finding) =>
-      response.items.some((answer) => answer.id === finding.id && isNewAnswer(finding, answer)));
-    return awaitingAuthor.length > 0 && !hasNewAnswer;
+    return awaitingAuthor.length > 0 && awaitingAuthor.every((finding) =>
+      response.items
+        .filter((answer) => answer.id === finding.id)
+        .every((answer) => reviewModel.repeatsLastAnswer(review, finding, answer, response.headSha)));
   },
 
   readHeldTurnReason(review: Review, response: AuthorResponse): HeldTurnReason | undefined {

@@ -99,7 +99,7 @@ const REPLY_MAX = 600;
  * moment (it is what the AIs' conversation shows round by round); `by`, who did it, in a human message.
  */
 function note(
-  r: Review, who: ReviewEvent["who"], text: string, extra: { items?: ReviewEventItem[]; ignored?: IgnoredAnswer[]; by?: string } = {},
+  r: Review, who: ReviewEvent["who"], text: string, extra: Pick<ReviewEvent, "items" | "ignored" | "headSha" | "by"> = {},
 ): void {
   const event: ReviewEvent = { at: Date.now(), round: r.round, who, text: clipLine(text, 400) };
   const items = (extra.items ?? []).map((it) => {
@@ -111,6 +111,7 @@ function note(
   });
   if (items.length) event.items = items;
   if (extra.ignored?.length) event.ignored = extra.ignored;
+  if (extra.headSha) event.headSha = extra.headSha;
   if (extra.by) event.by = extra.by;
   r.log.push(event);
 }
@@ -1216,7 +1217,7 @@ export async function submitAuthorResponse(
       r.findings = applyAuthorResponses(r, allowed);
       r.prHeadSha = headSha;
       const what = inFixingRound ? "" : doubts ? "Dúvidas e sugestões respondidas: " : "Sugestões respondidas: ";
-      note(r, "author", `${what}${answerCounts(allowed)}; head ${headSha.slice(0, 7)}.`, { items: allowed });
+      note(r, "author", `${what}${answerCounts(allowed)}; head ${headSha.slice(0, 7)}.`, { items: allowed, headSha });
     }
     if (ignored.length) {
       const ignoredIds = ignored.map((it) => it.id).join(", ");
