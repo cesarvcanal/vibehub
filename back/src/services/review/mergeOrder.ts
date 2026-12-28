@@ -1,8 +1,9 @@
 import {
-  cardRegistry, claimMergeOrder, deleteMergeOrderAt, getCard, getGithubConnection, getProject, listCardsWithMergeOrder, releaseMergeOrder,
-  saveMergeOrder, updateCard, type Card, type MergeOrder,
+  cardRegistry, claimMergeOrder, getCard, getGithubConnection, getProject, listCardsWithMergeOrder, releaseMergeOrder,
+  saveMergeOrder, updateCard, type Card, type MergeOrder, type MergeOrderEnding,
 } from "../board/registry.js";
 import { ciGateService } from "../maestro/ciGate.service.js";
+import { cleanOutput } from "../maestro/runnerScript.js";
 import { cardConnectionId, deliver, parsePrUrl, type DeliverOpts, type DeliverResult } from "../maestro/deliver.js";
 import { githubClient, tokenFor } from "../github/client.js";
 import { recordMessage } from "../events/cardEvents.js";
@@ -17,6 +18,8 @@ export const STALLED_NOTICE_MS = 30 * 60_000;
 export const CI_START_GRACE_MS = 10 * 60_000;
 const MERGE_ORDER_TICK_MS = 60_000;
 const MERGE_ORDER_ORIGIN: MessageOrigin = { kind: "system", name: "ordem de merge" };
+
+type MergeOrderStep = { kind: "wait"; reason: string } | { kind: "follow_head"; sha: string } | { kind: "end"; ending: MergeOrderEnding };
 
 export function startMergeOrders(): void {
   const timer = setInterval(() => {
@@ -42,84 +45,98 @@ export const mergeOrderService = {
     if (!order) return;
     const card = await getCard(cardId);
     if (!card) return;
-    const waitReason = await mergeOrderService.advanceMergeOrder(card, order, now).catch((err: unknown) => {
-      const detail = (err as Error).message;
-      logger.warn({ card: card.worktreeSlug, sha: order.sha, detail }, "merge order step failed — trying again next tick");
-      return detail;
+    if (order.ending) {
+      await mergeOrderService.publishEnding(card, order, order.ending);
+      return;
+    }
+    const step = await mergeOrderService.runVerificationStep(card, order, now).catch((err: unknown): MergeOrderStep => {
+      const reason = cleanOutput((err as Error).message);
+      logger.warn({ card: card.worktreeSlug, sha: order.sha, detail: reason }, "merge order step failed — trying again next tick");
+      return { kind: "wait", reason };
     });
-    if (waitReason === null) return;
+    if (step.kind === "end") {
+      await mergeOrderService.endMergeOrder(card, order, step.ending);
+      return;
+    }
+    if (step.kind === "follow_head") {
+      await cardRegistry.repinMergeOrder(card.id, order.sha, step.sha, now);
+      logger.info(
+        { audit: true, action: "maestro.merge_order", card: card.worktreeSlug, sha: order.sha, movedTo: step.sha, outcome: "repinned", by: order.orderedBy },
+        "merge order follows the PR's new head: the CI decides on the new commit",
+      );
+      return;
+    }
     await releaseMergeOrder(cardId, order.sha);
-    await mergeOrderService.notifyIfStalled(card, order, waitReason, now);
+    await mergeOrderService.notifyIfStalled(card, order, step.reason, now);
   },
 
-  async advanceMergeOrder(card: Card, order: MergeOrder, now: number): Promise<string | null> {
+  async runVerificationStep(card: Card, order: MergeOrder, now: number): Promise<MergeOrderStep> {
     const shortSha = order.sha.slice(0, 7);
     if (card.column === "done") {
-      await mergeOrderService.dropMergeOrder(card, order, "card_done", `O card foi concluído: a ordem de merge guardada do commit ${shortSha} caiu sem merge.`);
-      return null;
+      return mergeOrderService.buildDropStep("card_done", `O card foi concluído: a ordem de merge guardada do commit ${shortSha} caiu sem merge.`);
     }
     if (now - order.orderedAt >= MERGE_ORDER_TTL_MS) {
-      await mergeOrderService.dropMergeOrder(card, order, "expired",
+      return mergeOrderService.buildDropStep("expired",
         `A ordem de merge guardada caiu: passaram ${MERGE_ORDER_TTL_MS / 3_600_000} h sem merge do commit ${shortSha}. A verificação (o CI do GitHub ou o verify:changed) não terminou ` +
         "verde a tempo, ou a leitura do PR no GitHub falhou em todas as tentativas. Nada foi mergeado; entregue de novo.");
-      return null;
     }
     if (!(await getGithubConnection(order.connectionId))) {
-      await mergeOrderService.dropMergeOrder(card, order, "connection_gone",
+      return mergeOrderService.buildDropStep("connection_gone",
         `A ordem de merge guardada caiu: a conexão GitHub de quem mandou foi removida do vibehub. Nada foi mergeado; entregue de ` +
         "novo com uma conta GitHub conectada.");
-      return null;
     }
     if (card.pushBranch === undefined && (await activeReviewFor(card.id))) {
-      await mergeOrderService.dropMergeOrder(card, order, "review_active",
+      return mergeOrderService.buildDropStep("review_active",
         "A ordem de merge guardada caiu: o PR entrou em revisão, e o merge agora é do responsável pela revisão, no painel dela.");
-      return null;
     }
     const result = await deliverMergeOrder(card, order);
     if (result.reason === "merge_queued") {
-      if (!(await mergeOrderService.readCiNeverStarted(order, now))) return result.output ?? "a verificação ainda não terminou";
-      await mergeOrderService.dropMergeOrder(card, order, "ci_not_started",
+      if (!(await mergeOrderService.readCiNeverStarted(order, now))) {
+        return { kind: "wait", reason: result.output ?? "a verificação ainda não terminou" };
+      }
+      return mergeOrderService.buildDropStep("ci_not_started",
         `A ordem de merge guardada caiu: o CI do GitHub não começou no commit ${shortSha} em ${CI_START_GRACE_MS / 60_000} min. O GitHub dispara o CI ` +
         "num evento do PR (abrir, receber commit), nunca quando só a base muda nem com conflito: o workflow pode ter entrado em " +
         `${order.target} depois do último push, o PR pode estar em conflito, ou o workflow pode não valer para os arquivos deste PR. ` +
         `Nada foi mergeado; traga a ${order.target} para a branch, empurre e entregue de novo.`);
-      return null;
     }
     if (result.reason === "head_moved" && result.movedToSha && (await mergeOrderService.readRepoHasCi(order))) {
-      await cardRegistry.repinMergeOrder(card.id, order.sha, result.movedToSha, now);
-      logger.info(
-        { audit: true, action: "maestro.merge_order", card: card.worktreeSlug, sha: order.sha, movedTo: result.movedToSha, outcome: "repinned", by: order.orderedBy },
-        "merge order follows the PR's new head: the CI decides on the new commit",
-      );
-      return null;
+      return { kind: "follow_head", sha: result.movedToSha };
     }
     if (result.merged) {
-      await deleteMergeOrderAt(card.id, order.sha);
-      const concluded = await concludeMergedCard(card.id);
-      const mergedText = result.alreadyMerged
+      const text = result.alreadyMerged
         ? `O PR já estava mergeado em ${order.target} no commit ${shortSha}, fora desta ordem: a ordem de merge guardada terminou sem merge novo.`
         : `Mergeado: a verificação ficou verde e a ordem de merge guardada saiu em ${order.target} (commit ${shortSha}).`;
-      await mergeOrderService.notifyOrderEnded(card, order, "merged", "done", `${mergedText} ${concluded}`.trim());
-      return null;
+      return { kind: "end", ending: { outcome: "merged", type: "done", text } };
     }
-    await mergeOrderService.dropMergeOrder(card, order, result.reason, `A ordem de merge guardada caiu sem merge do commit ${shortSha}. ${describeDroppedOrder(result)}`);
-    return null;
+    return mergeOrderService.buildDropStep(result.reason, `A ordem de merge guardada caiu sem merge do commit ${shortSha}. ${describeDroppedOrder(result)}`);
   },
 
-  async dropMergeOrder(card: Card, order: MergeOrder, outcome: string, text: string): Promise<void> {
-    await mergeOrderService.notifyOrderEnded(card, order, outcome, "error", text);
-    await deleteMergeOrderAt(card.id, order.sha);
-    if (card.column !== "done") await mergeOrderService.sendNoticeToAgent(card, order, text);
+  buildDropStep(outcome: string, text: string): MergeOrderStep {
+    return { kind: "end", ending: { outcome, type: "error", text } };
   },
 
-  async notifyOrderEnded(card: Card, order: MergeOrder, outcome: string, type: "done" | "error", text: string): Promise<void> {
-    logger.info({ audit: true, action: "maestro.merge_order", card: card.worktreeSlug, sha: order.sha, outcome, by: order.orderedBy }, "merge order ended");
-    await mergeOrderService.recordOrderNotice(card, order, outcome, type, text);
+  async endMergeOrder(card: Card, order: MergeOrder, ending: MergeOrderEnding): Promise<void> {
+    const saved = await cardRegistry.saveMergeOrderEnding(card.id, order, ending);
+    if (!saved && (ending.outcome !== "merged" || (await getCard(card.id))?.mergeOrder)) return;
+    await mergeOrderService.publishEnding(card, order, ending);
+  },
+
+  async publishEnding(card: Card, order: MergeOrder, ending: MergeOrderEnding): Promise<void> {
+    const concluded = ending.outcome === "merged" ? await concludeMergedCard(card.id) : "";
+    await mergeOrderService.recordOrderNotice(card, order, ending.outcome, ending.type, `${ending.text} ${concluded}`.trim());
+    await cardRegistry.deleteEndedMergeOrder(card.id, order);
+    logger.info(
+      { audit: true, action: "maestro.merge_order", card: card.worktreeSlug, sha: order.sha, outcome: ending.outcome, by: order.orderedBy },
+      "merge order ended",
+    );
+    if (ending.type === "error" && card.column !== "done") await mergeOrderService.sendNoticeToAgent(card, order, ending.text);
   },
 
   async notifyIfStalled(card: Card, order: MergeOrder, waitReason: string, now: number): Promise<void> {
     const waitedMs = now - mergeOrderService.waitingSince(order);
     if (waitedMs < STALLED_NOTICE_MS || order.stalledNoticeAt !== undefined) return;
+    if (!cardRegistry.isSameMergeOrder((await getCard(card.id))?.mergeOrder, order)) return;
     logger.warn(
       { audit: true, action: "maestro.merge_order", card: card.worktreeSlug, sha: order.sha, outcome: "stalled", detail: waitReason, by: order.orderedBy },
       "merge order is taking too long",
@@ -128,7 +145,7 @@ export const mergeOrderService = {
       `Motivo na última conferência: ${waitReason}. Ela segue guardada, e o servidor tenta de novo a cada ${MERGE_ORDER_TICK_MS / 60_000} min até ` +
       `${MERGE_ORDER_TTL_MS / 3_600_000} h depois da ordem. Conte ao usuário; se o motivo não se resolve sozinho (falta de permissão, CI travado), resolva-o.`;
     await mergeOrderService.recordOrderNotice(card, order, "stalled", "info", text);
-    if (!(await cardRegistry.markMergeOrderStalled(card.id, order.sha, now))) return;
+    if (!(await cardRegistry.markMergeOrderStalled(card.id, order, now))) return;
     await mergeOrderService.sendNoticeToAgent(card, order, text);
   },
 
@@ -173,9 +190,10 @@ export const mergeOrderService = {
 
   async readCiNeverStarted(order: MergeOrder, now: number): Promise<boolean> {
     if (now - mergeOrderService.waitingSince(order) < CI_START_GRACE_MS) return false;
+    if (!(await mergeOrderService.readRepoHasCi(order))) return false;
     const repo = mergeOrderService.parseOrderRepo(order);
     const runs = await githubClient.listWorkflowRuns(await tokenFor(order.connectionId), repo, order.sha);
-    return !ciGateService.hasPullRequestRun(runs) && (await mergeOrderService.readRepoHasCi(order));
+    return !ciGateService.hasPullRequestRun(runs);
   },
 };
 

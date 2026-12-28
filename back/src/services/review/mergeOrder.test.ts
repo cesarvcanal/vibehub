@@ -62,11 +62,12 @@ async function cardWithOrder(over: { analysis?: boolean } = {}) {
 const CI_WORKFLOW = "on:\n  pull_request:\n";
 const RUNNING_CI = { id: 1, name: "CI", status: "in_progress", conclusion: null, run_attempt: 1, event: "pull_request", html_url: "https://github.com/acme/widgets/actions/runs/1" };
 
-async function cardWithOrderInRepo(repo: { workflowText: string | null; runs: (typeof RUNNING_CI)[] }) {
+async function cardWithOrderInRepo(repo: { workflowText: string | null; runs: (typeof RUNNING_CI)[] | "forbidden" }) {
   const modules = await cardWithOrder();
   const vault = await import("../../secrets/vault.js");
   await vault.secretSet("GITHUB_TOKEN_CONN_MUSSA", "ghp_" + "M".repeat(36));
   vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url.includes("/actions/runs?") && repo.runs === "forbidden") return new Response(JSON.stringify({ message: "Forbidden" }), { status: 403 });
     if (url.includes("/actions/runs?")) return new Response(JSON.stringify({ workflow_runs: repo.runs }), { status: 200 });
     if (repo.workflowText === null) return new Response(JSON.stringify({ message: "Not Found" }), { status: 404 });
     if (url.includes("/contents/.github/workflows?")) {
@@ -274,6 +275,49 @@ describe("servidor cumpre a ordem de merge guardada", { timeout: 30_000 }, () =>
       expect(sendToTerminal).toHaveBeenCalledTimes(1);
     });
 
+    it("merge que saiu e não conseguiu gravar o aviso: o card nunca lê que a ordem está parada, e o aviso do merge sai no ciclo seguinte", async () => {
+      const { mergeOrder, registry, events, card } = await cardWithOrder();
+      deliverAnswers.push(answer({ merged: true, reason: "merged" }));
+      vi.spyOn(events, "recordMessage").mockRejectedValueOnce(new Error("store cheio"));
+      onTestFinished(() => { vi.restoreAllMocks(); });
+      await mergeOrder.runMergeOrders(ORDERED_AT + mergeOrder.STALLED_NOTICE_MS);
+      await mergeOrder.runMergeOrders(ORDERED_AT + mergeOrder.STALLED_NOTICE_MS + 60_000);
+      expect(await messagesOf(events, card.id)).toEqual([expect.objectContaining({ messageType: "done", text: expect.stringContaining("Mergeado") })]);
+      expect((await registry.getCard(card.id))?.mergeOrder).toBeUndefined();
+      expect(sendToTerminal).not.toHaveBeenCalled();
+    });
+
+    it("ordem cancelada enquanto o servidor conferia o PR: nenhum aviso de ordem parada", async () => {
+      const { mergeOrder, registry, events, card } = await cardWithOrder();
+      deliver.mockImplementationOnce(async () => {
+        await registry.saveMergeOrder(card.id, undefined);
+        throw new Error("runner fora do ar");
+      });
+      await mergeOrder.runMergeOrders(ORDERED_AT + mergeOrder.STALLED_NOTICE_MS);
+      expect(await messagesOf(events, card.id)).toEqual([]);
+      expect(sendToTerminal).not.toHaveBeenCalled();
+    });
+
+    it("repositório sem CI e conta sem permissão de ler as execuções: o motivo é a verificação na fila, não a permissão", async () => {
+      const { mergeOrder, events, card } = await cardWithOrderInRepo({ workflowText: null, runs: "forbidden" });
+      deliverAnswers.push({ ...queued(), output: "a verificação está na fila" });
+      await mergeOrder.runMergeOrders(ORDERED_AT + mergeOrder.STALLED_NOTICE_MS);
+      const [notice] = await messagesOf(events, card.id);
+      expect(notice?.text).toContain("a verificação está na fila");
+      expect(notice?.text).not.toContain("403");
+    });
+
+    it("erro com credencial e texto longo: o aviso esconde a credencial e corta o texto", async () => {
+      const { mergeOrder, events, card } = await cardWithOrder();
+      const token = "ghp_" + "S".repeat(36);
+      deliverAnswers.push(new Error(`${"x".repeat(20_000)} falhou com ${token}`));
+      await mergeOrder.runMergeOrders(ORDERED_AT + mergeOrder.STALLED_NOTICE_MS);
+      const [notice] = await messagesOf(events, card.id);
+      expect(notice?.text).toContain("falhou com");
+      expect(notice?.text).not.toContain(token);
+      expect(notice?.text?.length).toBeLessThan(5_000);
+    });
+
     it("avisa uma vez só por commit, mesmo depois de o servidor reiniciar", async () => {
       const { mergeOrder } = await cardWithOrderInRepo({ workflowText: CI_WORKFLOW, runs: [RUNNING_CI] });
       await mergeOrder.runMergeOrders(ORDERED_AT + mergeOrder.STALLED_NOTICE_MS);
@@ -295,16 +339,39 @@ describe("servidor cumpre a ordem de merge guardada", { timeout: 30_000 }, () =>
     });
   });
 
-  it("aviso da queda que não pôde ser gravado: a ordem não some calada, e o ciclo seguinte avisa", async () => {
+  it("aviso da queda que não pôde ser gravado sai no ciclo seguinte, sem o PR ser conferido nem mergeado de novo", async () => {
     const { mergeOrder, registry, events, card } = await cardWithOrder();
-    deliverAnswers.push(answer({ output: "FAIL back/x.test.ts" }), answer({ output: "FAIL back/x.test.ts" }));
+    deliverAnswers.push(answer({ output: "FAIL back/x.test.ts" }), answer({ merged: true, reason: "merged" }));
     vi.spyOn(events, "recordMessage").mockRejectedValueOnce(new Error("store cheio"));
     onTestFinished(() => { vi.restoreAllMocks(); });
     await mergeOrder.runMergeOrders(ORDERED_AT + 60_000);
     expect((await registry.getCard(card.id))?.mergeOrder).toMatchObject({ sha: SHA });
     await mergeOrder.runMergeOrders(ORDERED_AT + 120_000);
+    expect(deliver).toHaveBeenCalledTimes(1);
     expect((await registry.getCard(card.id))?.mergeOrder).toBeUndefined();
     expect(await messagesOf(events, card.id)).toEqual([expect.objectContaining({ text: expect.stringContaining("FAIL back/x.test.ts") })]);
+  });
+
+  it("ordem dada de novo no mesmo commit enquanto o servidor encerrava a antiga sobrevive a ela", async () => {
+    const { mergeOrder, registry, card } = await cardWithOrder();
+    const sameCommitOrder = { sha: SHA, target: "main", prUrl: PR, orderedBy: "mussa", connectionId: "CONN_MUSSA", orderedAt: ORDERED_AT + 30_000 };
+    deliver.mockImplementationOnce(async () => {
+      await registry.saveMergeOrder(card.id, sameCommitOrder);
+      return answer({ output: "FAIL back/x.test.ts" });
+    });
+    await mergeOrder.runMergeOrders(ORDERED_AT + 60_000);
+    expect((await registry.getCard(card.id))?.mergeOrder).toEqual(sameCommitOrder);
+  });
+
+  it("merge que saiu enquanto a ordem era cancelada: o card é avisado do merge e vai para Concluído", async () => {
+    const { mergeOrder, registry, events, card } = await cardWithOrder();
+    deliver.mockImplementationOnce(async () => {
+      await registry.saveMergeOrder(card.id, undefined);
+      return answer({ merged: true, reason: "merged" });
+    });
+    await mergeOrder.runMergeOrders(ORDERED_AT + 60_000);
+    expect(await messagesOf(events, card.id)).toEqual([expect.objectContaining({ messageType: "done", text: expect.stringContaining("Mergeado") })]);
+    expect((await registry.getCard(card.id))?.column).toBe("done");
   });
 
   it("ordem dada de novo no mesmo commit que cai pelo mesmo motivo avisa no card outra vez", async () => {

@@ -73,6 +73,12 @@ describe("ordem de merge guardada no card", () => {
     await expect(registry.saveMergeOrder(card.id, { ...order, [field]: "ontem" })).rejects.toThrow("invalid merge order");
   });
 
+  it("encerramento sem o texto do aviso é recusado ao gravar", async () => {
+    const { registry, card, order } = await cardWithOrder();
+    const endedOrder = { ...order, ending: { outcome: "gate", type: "error" } } as unknown as typeof order;
+    await expect(registry.saveMergeOrder(card.id, endedOrder)).rejects.toThrow("invalid merge order");
+  });
+
   it("ordem malformada no board.json (edição à mão) é lida como ausente", async () => {
     const { card, dataDir } = await cardWithOrder();
     const boardPath = join(dataDir, "board.json");

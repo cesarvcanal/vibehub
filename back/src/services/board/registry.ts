@@ -1838,6 +1838,12 @@ export async function recordCardPr(cardId: string, pr: Omit<CardPr, "openedAt">)
   });
 }
 
+export interface MergeOrderEnding {
+  outcome: string;
+  type: "done" | "error";
+  text: string;
+}
+
 export interface MergeOrder {
   sha: string;
   target: string;
@@ -1847,6 +1853,7 @@ export interface MergeOrder {
   orderedAt: number;
   repinnedAt?: number;
   stalledNoticeAt?: number;
+  ending?: MergeOrderEnding;
   claimedAt?: number;
 }
 
@@ -1869,13 +1876,6 @@ export async function claimMergeOrder(cardId: string, now: number): Promise<Merg
     if (!order || claimAlive) return null;
     order.claimedAt = now;
     return { ...order };
-  });
-}
-
-export async function deleteMergeOrderAt(cardId: string, sha: string): Promise<void> {
-  await store.mutate((doc) => {
-    const card = doc.cards.find((candidate) => candidate.id === cardId);
-    if (card?.mergeOrder?.sha === sha) delete card.mergeOrder;
   });
 }
 
@@ -2013,7 +2013,33 @@ export const cardRegistry = {
     const optionalInstants = [order?.repinnedAt, order?.stalledNoticeAt, order?.claimedAt];
     return textFields.every((field) => typeof field === "string" && field.length > 0) &&
       typeof order?.orderedAt === "number" &&
-      optionalInstants.every((instant) => instant === undefined || typeof instant === "number");
+      optionalInstants.every((instant) => instant === undefined || typeof instant === "number") &&
+      (order.ending === undefined || cardRegistry.isMergeOrderEnding(order.ending));
+  },
+
+  isMergeOrderEnding(value: unknown): value is MergeOrderEnding {
+    const ending = value as Partial<MergeOrderEnding> | null;
+    return typeof ending?.outcome === "string" && typeof ending.text === "string" && (ending.type === "done" || ending.type === "error");
+  },
+
+  isSameMergeOrder(stored: MergeOrder | undefined, order: MergeOrder): boolean {
+    return stored?.sha === order.sha && stored.orderedAt === order.orderedAt;
+  },
+
+  async saveMergeOrderEnding(cardId: string, order: MergeOrder, ending: MergeOrderEnding): Promise<boolean> {
+    return await store.mutate((doc) => {
+      const stored = doc.cards.find((candidate) => candidate.id === cardId)?.mergeOrder;
+      if (!stored || !cardRegistry.isSameMergeOrder(stored, order)) return false;
+      stored.ending = ending;
+      return true;
+    });
+  },
+
+  async deleteEndedMergeOrder(cardId: string, order: MergeOrder): Promise<void> {
+    await store.mutate((doc) => {
+      const card = doc.cards.find((candidate) => candidate.id === cardId);
+      if (card && cardRegistry.isSameMergeOrder(card.mergeOrder, order)) delete card.mergeOrder;
+    });
   },
 
   async repinMergeOrder(cardId: string, fromSha: string, toSha: string, now: number): Promise<void> {
@@ -2027,11 +2053,11 @@ export const cardRegistry = {
     });
   },
 
-  async markMergeOrderStalled(cardId: string, sha: string, now: number): Promise<boolean> {
+  async markMergeOrderStalled(cardId: string, order: MergeOrder, now: number): Promise<boolean> {
     return await store.mutate((doc) => {
-      const order = doc.cards.find((candidate) => candidate.id === cardId)?.mergeOrder;
-      if (order?.sha !== sha || order.stalledNoticeAt !== undefined) return false;
-      order.stalledNoticeAt = now;
+      const stored = doc.cards.find((candidate) => candidate.id === cardId)?.mergeOrder;
+      if (!stored || !cardRegistry.isSameMergeOrder(stored, order) || stored.stalledNoticeAt !== undefined) return false;
+      stored.stalledNoticeAt = now;
       return true;
     });
   },
