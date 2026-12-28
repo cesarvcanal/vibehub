@@ -226,6 +226,7 @@ const PANEL_PATH_SOURCE = `${UPLOAD_SOURCE}|${PREVIEW_SOURCE}`;
 export interface PanelImage {
   src: string;
   displayName: string;
+  canChange: boolean;
 }
 
 interface HastNode {
@@ -250,12 +251,17 @@ export const answerMarkdown = {
     const upload = parseUploadPath(url);
     if (upload) {
       if (!isUploadImage(upload.file)) return null;
-      return { src: uploadImageUrl(upload.cardId, upload.file), displayName: uploadDisplayName(upload.file) };
+      return { src: uploadImageUrl(upload.cardId, upload.file), displayName: uploadDisplayName(upload.file), canChange: false };
     }
     if (!WHOLE_PREVIEW_PATH.test(url)) return null;
     const pathname = url.replace(/[?#].*$/, "");
     const fileName = pathname.slice(pathname.lastIndexOf("/") + 1);
-    return isUploadImage(fileName.toLowerCase()) ? { src: url, displayName: fileName } : null;
+    return isUploadImage(fileName.toLowerCase()) ? { src: url, displayName: fileName, canChange: true } : null;
+  },
+
+  imageUrlReadAt(src: string, readAt: number): string {
+    const address = src.replace(/#.*$/, "");
+    return `${address}${address.includes("?") ? "&" : "?"}vibehub-read=${readAt}`;
   },
 
   remarkPanelPaths() {

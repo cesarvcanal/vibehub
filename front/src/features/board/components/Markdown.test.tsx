@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import ReactMarkdown from "react-markdown";
 import { toast } from "sonner";
@@ -191,6 +191,18 @@ describe("Markdown — imagem que o agente manda", () => {
     expect([...container.querySelectorAll("a")].map((link) => [link.textContent, link.getAttribute("href")])).toEqual([
       [name, "https://github.com/o/r/actions"],
     ]);
+  });
+
+  it("print refeito no mesmo endereço de preview é buscado de novo na mensagem nova", () => {
+    const clock = vi.spyOn(Date, "now");
+    onTestFinished(() => clock.mockRestore());
+    clock.mockReturnValue(1_000);
+    renderAnswer("![antes](/preview/4793/tela.png?v=2)");
+    clock.mockReturnValue(2_000);
+    renderAnswer("![depois](/preview/4793/tela.png?v=2)");
+    const [before, after] = screen.getAllByTestId("chat-image").map((image) => image.getAttribute("src"));
+    expect(before).toBe("/preview/4793/tela.png?v=2&vibehub-read=1000");
+    expect(after).toBe("/preview/4793/tela.png?v=2&vibehub-read=2000");
   });
 
   it("página de preview continua link", () => {

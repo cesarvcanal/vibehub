@@ -44,6 +44,7 @@ import {
   uploadImageUrl,
   uploadKind,
   type MdToken,
+  type PanelImage,
   type UploadKind,
 } from "@/features/board/lib/markdown";
 import { AudioAttachment } from "@/features/board/components/AudioAttachment";
@@ -1090,6 +1091,25 @@ function AnswerLink({ href, children }: { href: string; children: React.ReactNod
   );
 }
 
+interface AnswerImageProps {
+  image: PanelImage;
+  imagePath: string;
+  caption?: string;
+  fallback: React.ReactNode;
+}
+
+function AnswerImage({ image, imagePath, caption, fallback }: AnswerImageProps) {
+  const [shownAt] = React.useState(() => Date.now());
+  return (
+    <ChatImage
+      src={image.canChange ? answerMarkdown.imageUrlReadAt(image.src, shownAt) : image.src}
+      imagePath={imagePath}
+      displayName={caption || image.displayName}
+      fallback={fallback}
+    />
+  );
+}
+
 /**
  * The element map. Headings stay visually modest on purpose — an `#` inside a chat bubble is a
  * section of an answer, not a page title, and rendering it at document scale shouts.
@@ -1135,27 +1155,18 @@ const MD_COMPONENTS: React.ComponentProps<typeof ReactMarkdown>["components"] = 
   a: ({ href, children }) => {
     if (!href) return <>{children}</>;
     const image = answerMarkdown.readPanelImage(href);
-    if (!image) return <AnswerLink href={href}>{children}</AnswerLink>;
     return (
       <>
-        <AnswerLink href={image.src}>{children}</AnswerLink>
-        <ChatImage key={href} src={image.src} imagePath={href} displayName={image.displayName} fallback={null} />
+        <AnswerLink href={image ? image.src : href}>{children}</AnswerLink>
+        {image ? <AnswerImage key={href} image={image} imagePath={href} fallback={null} /> : null}
       </>
     );
   },
   img: ({ src, alt }) => {
     if (!src) return <>{alt}</>;
     const image = answerMarkdown.readPanelImage(src);
-    if (!image) return <AnswerLink href={src}>{alt || src}</AnswerLink>;
-    return (
-      <ChatImage
-        key={src}
-        src={image.src}
-        imagePath={src}
-        displayName={alt || image.displayName}
-        fallback={<AnswerLink href={image.src}>{alt || src}</AnswerLink>}
-      />
-    );
+    const link = <AnswerLink href={image ? image.src : src}>{alt || src}</AnswerLink>;
+    return image ? <AnswerImage key={src} image={image} imagePath={src} caption={alt} fallback={link} /> : link;
   },
   /* GFM tables. The wrapper is the important part: a table wider than the bubble scrolls on its
      own, instead of stretching the whole transcript sideways on a phone. */
