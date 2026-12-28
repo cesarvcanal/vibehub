@@ -170,6 +170,29 @@ describe("Markdown — imagem que o agente manda", () => {
     expect(screen.getByRole("link", { name })).toHaveAttribute("href", href);
   });
 
+  it.each([
+    ["miniatura do painel", "[![tela](/preview/4793/thumb.png)](/preview/4793/pagina.html)", "/preview/4793/pagina.html"],
+    ["miniatura do painel que leva a um site", `[![tela](${UPLOAD})](https://fora.dev/pagina)`, "https://fora.dev/pagina"],
+  ])("%s que leva a outra página mostra a imagem e o endereço da página", (_shape, text, href) => {
+    renderAnswer(text);
+    expect(screen.getAllByTestId("chat-image")).toHaveLength(1);
+    expect(screen.getByTestId("chat-image").closest("a")).toBeNull();
+    expect(screen.getAllByRole("link").map((link) => [link.textContent, link.getAttribute("href")])).toEqual([[href, href]]);
+  });
+
+  it.each([
+    ["selo", "[![build](https://img.dev/x.svg)](https://github.com/o/r/actions)", "build"],
+    ["selo sem legenda", "[![](https://img.dev/x.svg)](https://github.com/o/r/actions)", "https://img.dev/x.svg"],
+    ["selo por referência", "[![build][figura]][pagina]\n\n[figura]: https://img.dev/x.svg\n[pagina]: https://github.com/o/r/actions", "build"],
+    ["selo em negrito com texto", "[veja **![build](https://img.dev/x.svg)**](https://github.com/o/r/actions)", "veja build"],
+  ])("%s de site externo é um link só, para a página de destino", (_shape, text, name) => {
+    const { container } = renderAnswer(text);
+    expect(container.querySelector("img")).toBeNull();
+    expect([...container.querySelectorAll("a")].map((link) => [link.textContent, link.getAttribute("href")])).toEqual([
+      [name, "https://github.com/o/r/actions"],
+    ]);
+  });
+
   it("página de preview continua link", () => {
     renderAnswer("[abrir](/preview/4793/cadastro.html)");
     expect(screen.getByRole("link", { name: "abrir" })).toBeInTheDocument();

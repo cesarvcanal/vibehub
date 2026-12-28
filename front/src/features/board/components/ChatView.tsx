@@ -921,6 +921,7 @@ function AttachmentPreviewBody({ cardId, file }: { cardId: string; file: string 
    right for a document and wrong for a chat: an agent listing three paths on three lines would come
    back as one run-on sentence, and that is how the hand-rolled renderer used to behave. */
 const MD_PLUGINS = [remarkGfm, remarkBreaks, remarkEscapeHtml, answerMarkdown.remarkPanelPaths];
+const MD_REHYPE_PLUGINS = [answerMarkdown.rehypeLinkedImages];
 
 /**
  * One answer, rendered as markdown.
@@ -943,7 +944,7 @@ export const Markdown = React.memo(function Markdown({ text, variant = "chat" }:
   const isDocument = variant === "document";
   return (
     <div className={isDocument ? "space-y-2.5 leading-relaxed" : "space-y-2"} data-testid="chat-markdown">
-      <ReactMarkdown remarkPlugins={MD_PLUGINS} urlTransform={answerMarkdown.safeUrl} components={isDocument ? MD_DOCUMENT_COMPONENTS : MD_COMPONENTS}>
+      <ReactMarkdown remarkPlugins={MD_PLUGINS} rehypePlugins={MD_REHYPE_PLUGINS} urlTransform={answerMarkdown.safeUrl} components={isDocument ? MD_DOCUMENT_COMPONENTS : MD_COMPONENTS}>
         {String(text ?? "")}
       </ReactMarkdown>
     </div>

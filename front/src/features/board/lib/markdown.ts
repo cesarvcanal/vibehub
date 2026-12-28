@@ -221,9 +221,19 @@ function escapeHtml(node: MdNode): void {
   }
 }
 
+const PANEL_PATH_SOURCE = `${UPLOAD_SOURCE}|${PREVIEW_SOURCE}`;
+
 export interface PanelImage {
   src: string;
   displayName: string;
+}
+
+interface HastNode {
+  type: string;
+  tagName?: string;
+  value?: string;
+  properties?: { href?: string; src?: string; alt?: string };
+  children?: HastNode[];
 }
 
 export const answerMarkdown = {
@@ -259,22 +269,14 @@ export const answerMarkdown = {
     node.children = children.flatMap((child) => {
       if (child.type === "text") return answerMarkdown.splitPanelPaths(child.value ?? "");
       if (child.type === "inlineCode") return [answerMarkdown.panelPathNode(child.value ?? "", child) ?? child];
-      const linkedImage = answerMarkdown.linkedPanelImage(child);
-      if (linkedImage) return [linkedImage];
       answerMarkdown.linkPanelPaths(child);
       return [child];
     });
   },
 
-  linkedPanelImage(node: MdNode): MdNode | null {
-    if (node.type !== "link" || node.children?.length !== 1) return null;
-    const [child] = node.children;
-    return child?.type === "image" && answerMarkdown.readPanelImage(child.url ?? "") ? child : null;
-  },
-
   splitPanelPaths(value: string): MdNode[] {
     return value
-      .split(new RegExp(`(${UPLOAD_SOURCE}|${PREVIEW_SOURCE})`, "g"))
+      .split(new RegExp(`(${PANEL_PATH_SOURCE})`, "g"))
       .filter((piece) => piece !== "")
       .map((piece) => {
         const text: MdNode = { type: "text", value: piece };
@@ -285,5 +287,53 @@ export const answerMarkdown = {
   panelPathNode(path: string, label: MdNode): MdNode | null {
     if (answerMarkdown.readPanelImage(path)) return { type: "image", url: path };
     return WHOLE_PREVIEW_PATH.test(path) ? { type: "link", url: path, children: [label] } : null;
+  },
+
+  rehypeLinkedImages() {
+    return (tree: HastNode): void => answerMarkdown.separateLinkedImages(tree);
+  },
+
+  separateLinkedImages(node: HastNode): void {
+    if (!node.children) return;
+    node.children = node.children.flatMap((child) => {
+      if (child.tagName === "a") return answerMarkdown.splitLinkedImages(child);
+      answerMarkdown.separateLinkedImages(child);
+      return [child];
+    });
+  },
+
+  splitLinkedImages(link: HastNode): HastNode[] {
+    const images = answerMarkdown.findImages(link);
+    if (images.length === 0) return [link];
+    const href = link.properties?.href ?? "";
+    const panelImages = images.filter(answerMarkdown.isPanelImageNode);
+    const otherImages = panelImages.filter((image) => image.properties?.src !== href);
+    const words = answerMarkdown.withoutImages(link);
+    if (answerMarkdown.textOf(words).trim() !== "") return [words, ...otherImages];
+    if (otherImages.length < panelImages.length) return panelImages;
+    return [{ ...link, children: [{ type: "text", value: href }] }, ...panelImages];
+  },
+
+  findImages(node: HastNode): HastNode[] {
+    if (node.tagName === "img") return [node];
+    return (node.children ?? []).flatMap(answerMarkdown.findImages);
+  },
+
+  isPanelImageNode(image: HastNode): boolean {
+    return answerMarkdown.readPanelImage(image.properties?.src ?? "") !== null;
+  },
+
+  withoutImages(node: HastNode): HastNode {
+    if (!node.children) return node;
+    const children = node.children.flatMap((child) => {
+      if (child.tagName !== "img") return [answerMarkdown.withoutImages(child)];
+      if (answerMarkdown.isPanelImageNode(child)) return [];
+      return [{ type: "text", value: child.properties?.alt || child.properties?.src }];
+    });
+    return { ...node, children };
+  },
+
+  textOf(node: HastNode): string {
+    return node.value ?? (node.children ?? []).map(answerMarkdown.textOf).join("");
   },
 };
