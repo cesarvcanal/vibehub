@@ -270,13 +270,14 @@ export function buildMergeScript(
     `cd ${shQuote(cwd)} || { echo "${MARKER} error cwd"; exit 0; }`,
     // stderr is not captured: it already goes to the output (`exec 2>&1`), and a warning there must not
     // read as the PR having moved.
-    `if ! PR_VIEW=$(gh pr view ${shQuote(prUrl)} --json headRefOid,number,mergeable,title --jq '.headRefOid, .number, .mergeable, .title'); then`,
+    `if ! PR_VIEW=$(gh pr view ${shQuote(prUrl)} --json headRefOid,number,mergeable,isDraft,title --jq '.headRefOid, .number, .mergeable, .isDraft, .title'); then`,
     `  echo "${MARKER} error merge"; exit 0;`,
     `fi`,
-    `{ read -r PR_HEAD; read -r PR_NUMBER; read -r PR_MERGEABLE; read -r PR_TITLE; } <<<"$PR_VIEW"`,
+    `{ read -r PR_HEAD; read -r PR_NUMBER; read -r PR_MERGEABLE; read -r PR_IS_DRAFT; read -r PR_TITLE; } <<<"$PR_VIEW"`,
     `if [ -z "$PR_HEAD" ]; then echo "${MARKER} error merge"; exit 0; fi`,
     `if [ "$PR_HEAD" != ${pin} ]; then echo "${MARKER} error head_moved $PR_HEAD"; exit 0; fi`,
     `if [ "$PR_MERGEABLE" = CONFLICTING ]; then echo "${MARKER} error conflict"; exit 0; fi`,
+    `if [ "$PR_IS_DRAFT" = true ] && ! gh pr ready ${shQuote(prUrl)}; then echo "${MARKER} error merge"; exit 0; fi`,
     `SUBJECT="🔀 merge: $(printf '%s' "$PR_TITLE" | sed -E 's/^[a-z]+(\\([^)]*\\))?!?: *//') (#$PR_NUMBER)"`,
     `for MERGE_ATTEMPT in {1..${MERGE_ATTEMPTS}}; do`,
     `  if MERGE_OUT=$(gh pr merge ${shQuote(prUrl)} --merge --match-head-commit ${pin} --subject "$SUBJECT" 2>&1); then`,

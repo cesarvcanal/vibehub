@@ -311,7 +311,7 @@ describe("buildMergeScript", () => {
   /** Runs the merge body (what `docker exec … bash -s` receives) with a fake gh whose PR head is `prHead`. */
   async function runMerge(
     prHead: string, pin: string,
-    { prTitle = "fix(deliver): título qualquer", viewError = "", mergeable = "MERGEABLE", mergeErrors = [] as readonly string[] } = {},
+    { prTitle = "fix(deliver): título qualquer", viewError = "", mergeable = "MERGEABLE", isDraft = false, readyError = "", mergeErrors = [] as readonly string[] } = {},
   ) {
     const { deliver } = await load();
     const root = await mkdtemp(join(tmpdir(), "vibehub-merge-"));
@@ -321,12 +321,14 @@ describe("buildMergeScript", () => {
         "#!/bin/bash",
         'echo "gh $*" >> "$ROOT/log"',
         'case "$1 $2" in',
-        `  "pr view") [ "$*" = "pr view ${PR} --json headRefOid,number,mergeable,title --jq .headRefOid, .number, .mergeable, .title" ] || exit 1`,
+        `  "pr view") [ "$*" = "pr view ${PR} --json headRefOid,number,mergeable,isDraft,title --jq .headRefOid, .number, .mergeable, .isDraft, .title" ] || exit 1`,
         `    [ -z "$FAKE_VIEW_ERROR" ] || { echo "$FAKE_VIEW_ERROR" >&2; exit 1; }`,
-        `    printf '%s\\n' "$FAKE_HEAD" 7 "$FAKE_MERGEABLE" "$FAKE_TITLE" ;;`,
+        `    printf '%s\\n' "$FAKE_HEAD" 7 "$FAKE_MERGEABLE" "$FAKE_IS_DRAFT" "$FAKE_TITLE" ;;`,
+        `  "pr ready") [ -z "$FAKE_READY_ERROR" ] || { echo "$FAKE_READY_ERROR" >&2; exit 1; } ;;`,
         `  "pr merge") while [ $# -gt 0 ]; do [ "$1" = --subject ] && printf 'subject=[%s]\\n' "$2" >> "$ROOT/log"; shift; done`,
         `    ATTEMPT=$(grep -c "^gh pr merge" "$ROOT/log")`,
         `    MERGE_ERROR=$(sed -n "\${ATTEMPT}p" "$ROOT/merge-errors")`,
+        `    if [ "$FAKE_IS_DRAFT" = true ] && ! grep -q "^gh pr ready" "$ROOT/log"; then echo "GraphQL: Pull Request is still a draft (mergePullRequest)" >&2; exit 1; fi`,
         `    [ -z "$MERGE_ERROR" ] || { echo "$MERGE_ERROR" >&2; exit 1; }`,
         `    echo "Merged" ;;`,
         "esac",
@@ -335,7 +337,7 @@ describe("buildMergeScript", () => {
       await writeFile(join(root, "merge-errors"), mergeErrors.map((error) => `${error}\n`).join(""));
       const lines = deliver.buildMergeScript("vibehub-runner", TOKEN, root, PR, pin).split("\n");
       const inner = lines.slice(lines.findIndex((l) => l.startsWith("docker exec")) + 1, -1).join("\n");
-      const env = { PATH: `${join(root, "bin")}:${process.env.PATH}`, ROOT: root, FAKE_HEAD: prHead, FAKE_TITLE: prTitle, FAKE_VIEW_ERROR: viewError, FAKE_MERGEABLE: mergeable };
+      const env = { PATH: `${join(root, "bin")}:${process.env.PATH}`, ROOT: root, FAKE_HEAD: prHead, FAKE_TITLE: prTitle, FAKE_VIEW_ERROR: viewError, FAKE_MERGEABLE: mergeable, FAKE_IS_DRAFT: String(isDraft), FAKE_READY_ERROR: readyError };
       const stdout = execFileSync("bash", ["-s"], { input: inner, env, encoding: "utf8" });
       const log = execFileSync("bash", ["-c", `cat '${join(root, "log")}'`], { encoding: "utf8" });
       return { stdout, log, parsed: deliver.parseMerge(stdout) };
@@ -385,6 +387,33 @@ describe("buildMergeScript", () => {
     const r = await runMerge(HEAD_SHA, HEAD_SHA, { mergeable: "UNKNOWN" });
     expect(r.parsed).toMatchObject({ merged: true });
     expect(r.parsed).not.toHaveProperty("conflict");
+  });
+
+  it("executado de verdade: o PR em rascunho com ordem de merge sai do rascunho antes do merge", async () => {
+    const { parsed, log } = await runMerge(HEAD_SHA, HEAD_SHA, { isDraft: true });
+    expect(parsed).toMatchObject({ merged: true });
+    expect(log.indexOf(`gh pr ready ${PR}`)).toBeGreaterThan(-1);
+    expect(log.indexOf(`gh pr ready ${PR}`)).toBeLessThan(log.indexOf("gh pr merge"));
+  });
+
+  it("executado de verdade: o rascunho que o GitHub não deixa tirar NÃO é mergeado e devolve o erro do gh", async () => {
+    const { parsed, log } = await runMerge(HEAD_SHA, HEAD_SHA, { isDraft: true, readyError: "GraphQL: Resource not accessible (markPullRequestReadyForReview)" });
+    expect(parsed).toMatchObject({ merged: false, output: expect.stringContaining("markPullRequestReadyForReview") });
+    expect(log).not.toContain("pr merge");
+  });
+
+  it.each([
+    ["já em outro commit", "e".repeat(40), "MERGEABLE"],
+    ["em conflito com a base", HEAD_SHA, "CONFLICTING"],
+  ])("executado de verdade: o rascunho %s continua rascunho, porque o merge não vai sair", async (_case, prHead, mergeable) => {
+    const { parsed, log } = await runMerge(prHead, HEAD_SHA, { isDraft: true, mergeable });
+    expect(parsed).toMatchObject({ merged: false });
+    expect(log).not.toContain("pr ready");
+  });
+
+  it("executado de verdade: o PR que não é rascunho vai direto ao merge", async () => {
+    const { log } = await runMerge(HEAD_SHA, HEAD_SHA);
+    expect(log).not.toContain("pr ready");
   });
 
   const BASE_MODIFIED = "GraphQL: Base branch was modified. Review and try the merge again. (mergePullRequest)";
