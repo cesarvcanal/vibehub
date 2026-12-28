@@ -10,7 +10,7 @@ export const ciGateService = {
   async readCiVerdict(token: string, repoFullName: string, sha: string): Promise<GateResult> {
     const commit = sha.slice(0, 7);
     const runs = await githubClient.listWorkflowRuns(token, repoFullName, sha);
-    if (runs.length === 0) {
+    if (!ciGateService.hasPullRequestRun(runs)) {
       return { passed: false, pending: true, output: `o CI do GitHub ainda não começou no commit ${commit}` };
     }
     const runningRuns = runs.filter((run) => run.status !== "completed");
@@ -53,6 +53,10 @@ export const ciGateService = {
       if (failure !== null) return failure;
     }
     return null;
+  },
+
+  hasPullRequestRun(runs: WorkflowRun[]): boolean {
+    return runs.some((run) => run.event === "pull_request");
   },
 
   listRunNames(runs: WorkflowRun[]): string {

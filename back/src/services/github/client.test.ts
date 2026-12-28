@@ -727,12 +727,12 @@ describe("githubClient.listWorkflowRuns", () => {
   it("lê as execuções do commit com a tentativa de cada uma", async () => {
     const { gh } = await fresh();
     const fetchMock = vi.fn(async () => jsonResponse({
-      workflow_runs: [{ id: 7, name: "CI", status: "completed", conclusion: "failure", run_attempt: 2, html_url: "https://github.com/octocat/hello/actions/runs/7" }],
+      workflow_runs: [{ id: 7, name: "CI", status: "completed", conclusion: "failure", run_attempt: 2, event: "pull_request", html_url: "https://github.com/octocat/hello/actions/runs/7" }],
     }));
     vi.stubGlobal("fetch", fetchMock);
     const sha = "a".repeat(40);
     expect(await gh.githubClient.listWorkflowRuns("tok", "octocat/hello", sha)).toEqual([
-      { id: 7, name: "CI", status: "completed", conclusion: "failure", runAttempt: 2, url: "https://github.com/octocat/hello/actions/runs/7" },
+      { id: 7, name: "CI", status: "completed", conclusion: "failure", runAttempt: 2, event: "pull_request", url: "https://github.com/octocat/hello/actions/runs/7" },
     ]);
     expect(fetchMock.mock.calls[0]?.[0]).toBe(`https://api.github.com/repos/octocat/hello/actions/runs?head_sha=${sha}&per_page=100`);
   });

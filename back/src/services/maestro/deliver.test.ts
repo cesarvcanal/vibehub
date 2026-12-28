@@ -491,7 +491,7 @@ describe("parsePushAndPr / parseMerge", () => {
 
 describe("repositório com CI no GitHub: o merge espera o GitHub Actions, não o verify:changed", () => {
   const ciRun = (conclusion: string | null, status = "completed"): WorkflowRun => ({
-    id: 11, name: "CI", status, conclusion, runAttempt: 2, url: "https://github.com/acme/repo/actions/runs/11",
+    id: 11, name: "CI", status, conclusion, runAttempt: 2, event: "pull_request", url: "https://github.com/acme/repo/actions/runs/11",
   });
   const verifyRan = () => scripts().some((s) => s.includes("__VIBEHUB_VERIFY__"));
 

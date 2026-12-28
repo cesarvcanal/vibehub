@@ -661,10 +661,10 @@ export const githubClient = {
       throw new Error(`GitHub returned ${res.status} while reading the commit's workflow runs`);
     }
     const { workflow_runs: rows } = (await res.json()) as {
-      workflow_runs: { id: number; name: string; status: string; conclusion: string | null; run_attempt: number; html_url: string }[];
+      workflow_runs: { id: number; name: string; status: string; conclusion: string | null; run_attempt: number; event: string; html_url: string }[];
     };
     return rows.map((row) => ({
-      id: row.id, name: row.name, status: row.status, conclusion: row.conclusion, runAttempt: row.run_attempt, url: row.html_url,
+      id: row.id, name: row.name, status: row.status, conclusion: row.conclusion, runAttempt: row.run_attempt, event: row.event, url: row.html_url,
     }));
   },
 
