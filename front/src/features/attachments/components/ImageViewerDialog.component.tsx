@@ -65,6 +65,13 @@ function ImageCommentForm({ imagePath, sendChatMessage, onSent }: ImageCommentFo
   const t = useT();
   const [comment, setComment] = React.useState("");
   const [sending, setSending] = React.useState(false);
+  const formOnScreen = React.useRef(false);
+  React.useEffect(() => {
+    formOnScreen.current = true;
+    return () => {
+      formOnScreen.current = false;
+    };
+  }, []);
   const canSend = comment.trim() !== "" && !sending;
 
   const send = async (): Promise<void> => {
@@ -72,7 +79,7 @@ function ImageCommentForm({ imagePath, sendChatMessage, onSent }: ImageCommentFo
     setSending(true);
     try {
       await sendChatMessage(appendPathsToMessage(comment, [imagePath]));
-      onSent();
+      if (formOnScreen.current) onSent();
     } catch {
       setSending(false);
     }
