@@ -884,7 +884,7 @@ export function CardTerminalView({
                 else if (e.key === "Escape") setEditingTitle(null);
               }}
               onBlur={saveTitle}
-              className="h-7 min-w-0 flex-1 rounded-md border border-input bg-background px-2 text-base font-semibold focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+              className="h-7 w-32 min-w-0 grow rounded-md border border-input bg-background px-2 text-base font-semibold focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
             />
           ) : (
             <button
@@ -1211,7 +1211,7 @@ export function CardTerminalView({
           data-testid="card-bar"
           className="flex min-h-[2.25rem] min-w-0 shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-border/60 pb-1.5"
         >
-          <div className="flex min-w-min max-w-full flex-1 items-center gap-2">{identity}</div>
+          <div className="flex min-w-min flex-1 items-center gap-2">{identity}</div>
           {actions}
         </div>
       )}
