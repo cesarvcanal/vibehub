@@ -100,7 +100,7 @@ import {
   decisionSummary,
   parseDecisionReply,
   pendingDecisions,
-  proseOptions,
+  proseChoices,
   splitProseQuestion,
   type PendingDecision,
 } from "@/features/board/lib/pendingDecisions";
@@ -2714,7 +2714,7 @@ const SdkChatRow = React.memo(function SdkChatRow({
       summary: decisionSummary(prose.question),
       answerable: true,
     };
-    const choices = answered === undefined && onPickOption ? proseOptions(prose.question) : null;
+    const choices = answered === undefined && onPickOption ? proseChoices.readOptions(prose.question) : null;
     const stackedChoices = choices !== null && hasDescriptions(choices.options);
     return (
       <div data-testid="sdk-assistant" className="max-w-full select-text text-sm leading-relaxed">

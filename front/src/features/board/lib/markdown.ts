@@ -222,6 +222,7 @@ function escapeHtml(node: MdNode): void {
 }
 
 const PANEL_PATH_SOURCE = `${UPLOAD_SOURCE}|${PREVIEW_SOURCE}`;
+const MARKDOWN_IMAGE = /!\[[^\]]*\]/;
 
 export interface PanelImage {
   src: string;
@@ -262,6 +263,11 @@ export const answerMarkdown = {
   imageUrlReadAt(src: string, readAt: number): string {
     const address = src.replace(/#.*$/, "");
     return `${address}${address.includes("?") ? "&" : "?"}vibehub-read=${readAt}`;
+  },
+
+  mentionsImage(text: string): boolean {
+    const paths = text.match(new RegExp(PANEL_PATH_SOURCE, "g")) ?? [];
+    return MARKDOWN_IMAGE.test(text) || paths.some((path) => answerMarkdown.readPanelImage(path) !== null);
   },
 
   remarkPanelPaths() {

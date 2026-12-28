@@ -1,4 +1,5 @@
 import { normalizeMessage } from "@/features/board/lib/chat";
+import { answerMarkdown } from "@/features/board/lib/markdown";
 import type { SdkRow } from "@/features/board/lib/sdkChat";
 
 /**
@@ -135,12 +136,15 @@ function toProseOption([firstLine, ...continuation]: string[]): ProseOption {
   return description === "" ? { label } : { label, description };
 }
 
-export function proseOptions(question: string): { lead: string; options: ProseOption[] } | null {
-  const list = optionList(question);
-  if (!list || !asksUser(list.lead)) return null;
-  const options = list.items.map(toProseOption).filter((option) => !FREE_ANSWER_OPTION.test(option.label));
-  return options.length < 2 ? null : { lead: list.lead, options };
-}
+export const proseChoices = {
+  readOptions(question: string): { lead: string; options: ProseOption[] } | null {
+    const list = optionList(question);
+    if (!list || !asksUser(list.lead)) return null;
+    if (list.items.flat().some(answerMarkdown.mentionsImage)) return null;
+    const options = list.items.map(toProseOption).filter((option) => !FREE_ANSWER_OPTION.test(option.label));
+    return options.length < 2 ? null : { lead: list.lead, options };
+  },
+};
 
 type AssistantRow = Extract<SdkRow, { kind: "assistant" }>;
 
