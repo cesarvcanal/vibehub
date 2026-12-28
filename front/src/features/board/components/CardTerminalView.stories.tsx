@@ -88,4 +88,4 @@ export const EmChamadaDeVoz: StoryObj<typeof CardTerminalView> = {
 /** Click "PR #218" above the composer: on a phone the panel takes the whole card; X brings the chat back. */
 export const PrEmRevisao: StoryObj<typeof CardTerminalView> = { parameters: { card: reviewed } };
 
-export const BarraComMergeNaFilaEPreview: StoryObj<typeof CardTerminalView> = { parameters: { card: crowdedBar } };
+export const CrowdedBar: StoryObj<typeof CardTerminalView> = { parameters: { card: crowdedBar } };
