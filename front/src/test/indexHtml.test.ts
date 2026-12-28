@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import postcss, { type AtRule, type Rule } from "postcss";
 import { describe, expect, it } from "vitest";
@@ -35,23 +35,35 @@ describe("index.html viewport", () => {
 describe("index.css com \"reduzir movimento\" ligado no sistema", () => {
   const stylesheet = postcss.parse(readFileSync(path.resolve(__dirname, "../index.css"), "utf8"));
 
-  function readReducedMotionRule(selector: string): Record<string, string> {
+  function readReducedMotionDeclarations(selector: string): string[] {
     const reducedMotion = stylesheet.nodes.find(
       (node): node is AtRule => node.type === "atrule" && node.name === "media" && node.params === "(prefers-reduced-motion: reduce)",
     );
     const rule = reducedMotion?.nodes?.find((node): node is Rule => node.type === "rule" && node.selectors.includes(selector));
-    const declarations = rule?.nodes.filter((node) => node.type === "decl") ?? [];
-    return Object.fromEntries(declarations.map((declaration) => [declaration.prop, `${declaration.value}${declaration.important ? " !important" : ""}`]));
+    return rule?.nodes.map((declaration) => declaration.toString()) ?? [];
   }
 
   it("o ícone de carregamento continua girando, para não parecer que o agente travou", () => {
-    expect(readReducedMotionRule(".animate-spin")).toEqual({
-      "animation-duration": "1s !important",
-      "animation-iteration-count": "infinite !important",
-    });
+    expect(readReducedMotionDeclarations(".animate-spin")).toEqual([
+      "animation-duration: 1s !important",
+      "animation-iteration-count: infinite !important",
+    ]);
   });
 
-  it("as outras animações seguem paradas", () => {
-    expect(readReducedMotionRule("*")).toMatchObject({ "animation-iteration-count": "1 !important" });
+  it("nenhum ícone de carregamento desliga o próprio giro", () => {
+    const sourceDir = path.resolve(__dirname, "..");
+    const componentFiles = readdirSync(sourceDir, { recursive: true, encoding: "utf8" }).filter((file) => file.endsWith(".tsx"));
+    const classNames = componentFiles.flatMap((file) => readFileSync(path.join(sourceDir, file), "utf8").match(/"[^"\n]*\banimate-spin\b[^"\n]*"/g) ?? []);
+
+    expect(classNames).not.toHaveLength(0);
+    expect(classNames.filter((className) => className.includes("motion-reduce:animate-none"))).toEqual([]);
+  });
+
+  it("as outras animações e as transições seguem reduzidas", () => {
+    expect(readReducedMotionDeclarations("*")).toEqual([
+      "animation-duration: 0.01ms !important",
+      "animation-iteration-count: 1 !important",
+      "transition-duration: 0.01ms !important",
+    ]);
   });
 });

@@ -2549,7 +2549,7 @@ const SdkChatRow = React.memo(function SdkChatRow({
           ) : row.error !== undefined ? (
             <div className="text-xs leading-5 text-destructive">{t("sdk.btwError", { error: row.error })}</div>
           ) : (
-            <Loader2 aria-label={t("sdk.btwPending")} className="my-0.5 h-3.5 w-3.5 animate-spin text-blue-500/70 motion-reduce:animate-none" />
+            <Loader2 aria-label={t("sdk.btwPending")} className="my-0.5 h-3.5 w-3.5 animate-spin text-blue-500/70" />
           )}
         </div>
       </div>
