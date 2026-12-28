@@ -491,6 +491,17 @@ describe("servidor cumpre a ordem de merge guardada", { timeout: 30_000 }, () =>
     expect(sendToTerminal).not.toHaveBeenCalled();
   });
 
+  it("card concluído à mão durante a conferência: a recusa fica no card e não acorda o agente", async () => {
+    const { mergeOrder, registry, events, card } = await cardWithOrder();
+    deliver.mockImplementationOnce(async () => {
+      await registry.updateCard(card.id, { column: "done" });
+      return answer({ output: "FAIL back/x.test.ts" });
+    });
+    await mergeOrder.runMergeOrders(ORDERED_AT + 60_000);
+    expect(await messagesOf(events, card.id)).toHaveLength(1);
+    expect(sendToTerminal).not.toHaveBeenCalled();
+  });
+
   it("ordem apagada por outra entrega enquanto o servidor conferia o PR: a recusa é avisada no card e ao agente", async () => {
     const { mergeOrder, registry, events, card } = await cardWithOrder();
     deliver.mockImplementationOnce(async () => {

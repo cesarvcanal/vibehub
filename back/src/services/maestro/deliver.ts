@@ -790,13 +790,17 @@ async function rememberPr(card: Card, prUrl: string, base: string, branch: strin
 }
 
 export const deliverService = {
+  buildCiTarget({ token, prUrl, base, sha }: Pick<VerifyTarget, "token" | "prUrl" | "base" | "sha">): CiTarget {
+    const pr = parsePrUrl(prUrl);
+    if (!pr) throw new Error(`the PR url names no GitHub repository: '${prUrl}'`);
+    return { token, repo: pr.repo, prNumber: pr.number, base, sha };
+  },
+
   async startOrAwaitGate(target: VerifyTarget, opts: { awaitVerdict: boolean; rerunFailed: boolean }): Promise<GateResult> {
-    const pr = parsePrUrl(target.prUrl);
-    if (!pr) throw new Error(`the PR url names no GitHub repository: '${target.prUrl}'`);
-    if (!(await githubClient.readHasPullRequestWorkflow(target.token, pr.repo, target.base))) {
+    const ciTarget = deliverService.buildCiTarget(target);
+    if (!(await githubClient.readHasPullRequestWorkflow(ciTarget.token, ciTarget.repo, ciTarget.base))) {
       return await startOrAwaitVerification(target, opts);
     }
-    const ciTarget: CiTarget = { token: target.token, repo: pr.repo, prNumber: pr.number, base: target.base, sha: target.sha };
     return opts.awaitVerdict
       ? await ciGateService.awaitCiVerdict(ciTarget, Date.now() + VERIFY_TIMEOUT_MS)
       : await ciGateService.readCiVerdict(ciTarget);

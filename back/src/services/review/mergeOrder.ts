@@ -4,7 +4,7 @@ import {
 } from "../board/registry.js";
 import { ciGateService, type CiTarget } from "../maestro/ciGate.service.js";
 import { cleanOutput } from "../maestro/runnerScript.js";
-import { cardConnectionId, deliver, parsePrUrl, type DeliverOpts, type DeliverResult } from "../maestro/deliver.js";
+import { cardConnectionId, deliver, deliverService, type DeliverOpts, type DeliverResult } from "../maestro/deliver.js";
 import { githubClient, tokenFor } from "../github/client.js";
 import { recordMessage } from "../events/cardEvents.js";
 import { SEND_READY_WAIT_MS, sendToTerminal } from "../maestro/maestro.js";
@@ -141,25 +141,25 @@ export const mergeOrderService = {
   },
 
   async publishEnding(card: Card, order: MergeOrder, ending: MergeOrderEnding): Promise<void> {
-    const merged = ending.outcome === "merged";
-    const currentCard = await getCard(card.id);
-    const storedOrder = currentCard?.mergeOrder;
-    const concludedByAnotherDelivery = !merged && !storedOrder && currentCard?.column === "done";
-    if (!concludedByAnotherDelivery) {
-      const replacedByNewOrder = storedOrder !== undefined && !cardRegistry.isSameMergeOrder(storedOrder, order);
-      const concluded = merged && !replacedByNewOrder ? await concludeMergedCard(card.id) : "";
-      const followUp = replacedByNewOrder
-        ? "Este card já tem uma ordem de merge mais nova guardada, que segue valendo: não entregue de novo por causa desta."
-        : concluded || ending.nextStep;
-      const text = followUp ? `${ending.cause}\n\n${followUp}` : ending.cause;
-      await mergeOrderService.recordOrderNotice(card, order, ending.outcome, merged ? "done" : "error", text);
-      await cardRegistry.deleteEndedMergeOrder(card.id, order);
-      if (!merged && card.column !== "done") await mergeOrderService.sendNoticeToAgent(card, order, text);
-    }
     logger.info(
       { audit: true, action: "maestro.merge_order", card: card.worktreeSlug, sha: order.sha, outcome: ending.outcome, by: order.orderedBy },
       "merge order ended",
     );
+    const merged = ending.outcome === "merged";
+    const currentCard = await getCard(card.id);
+    const storedOrder = currentCard?.mergeOrder;
+    const isCardDone = currentCard?.column === "done";
+    const concludedByAnotherDelivery = !merged && !storedOrder && isCardDone;
+    if (concludedByAnotherDelivery) return;
+    const replacedByNewOrder = storedOrder !== undefined && !cardRegistry.isSameMergeOrder(storedOrder, order);
+    const concluded = merged && !replacedByNewOrder ? await concludeMergedCard(card.id) : "";
+    const followUp = replacedByNewOrder
+      ? "Este card já tem uma ordem de merge mais nova guardada, que segue valendo: não entregue de novo por causa desta."
+      : concluded || ending.nextStep;
+    const text = followUp ? `${ending.cause}\n\n${followUp}` : ending.cause;
+    await mergeOrderService.recordOrderNotice(card, order, ending.outcome, merged ? "done" : "error", text);
+    await cardRegistry.deleteEndedMergeOrder(card.id, order);
+    if (!merged && !isCardDone) await mergeOrderService.sendNoticeToAgent(card, order, text);
   },
 
   async notifyIfStalled(card: Card, order: MergeOrder, waitReason: string, now: number): Promise<void> {
@@ -207,9 +207,8 @@ export const mergeOrderService = {
   },
 
   async readCiTarget(order: MergeOrder): Promise<CiTarget> {
-    const pr = parsePrUrl(order.prUrl);
-    if (!pr) throw new Error(`the merge order's PR url names no GitHub repository: '${order.prUrl}'`);
-    return { token: await tokenFor(order.connectionId), repo: pr.repo, prNumber: pr.number, base: order.target, sha: order.sha };
+    const token = await tokenFor(order.connectionId);
+    return deliverService.buildCiTarget({ token, prUrl: order.prUrl, base: order.target, sha: order.sha });
   },
 
   async readRepoHasCi(order: MergeOrder): Promise<boolean> {

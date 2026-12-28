@@ -68,6 +68,17 @@ describe("ciGateService.readCiVerdict", () => {
     expect(await ciGateService.readCiVerdict(TARGET)).toMatchObject({ passed: false, pending: true });
   });
 
+  it("workflow de PR que não vale e só uma execução disparada à mão: não conta como verificação do envio", async () => {
+    stubGithub([{ ...PUSH_RUN, event: "workflow_dispatch" }], { workflowText: "on:\n  pull_request:\n    types: [opened]\n" });
+    expect(await ciGateService.readCiVerdict(TARGET)).toMatchObject({ passed: false, pending: true });
+  });
+
+  it("verificação do envio ainda rodando: espera sem reler os workflows do repositório", async () => {
+    const fetchMock = stubGithub([{ ...PUSH_RUN, status: "in_progress", conclusion: null }]);
+    expect(await ciGateService.readCiVerdict(TARGET)).toMatchObject({ passed: false, pending: true });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it("verificação do envio vermelha continua recusando, mesmo com o workflow de PR sem valer", async () => {
     stubGithub([{ ...PUSH_RUN, conclusion: "failure", run_attempt: 2 }], { workflowText: "on:\n  pull_request:\n    types: [opened]\n" });
     const verdict = await ciGateService.readCiVerdict(TARGET);

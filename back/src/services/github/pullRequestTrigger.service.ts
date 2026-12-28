@@ -15,11 +15,11 @@ const PUSH_TO_PULL_REQUEST_TYPE = "synchronize";
 
 export const pullRequestTriggerService = {
   parsePullRequestTrigger(workflowText: string): PullRequestTrigger | null {
-    const workflow = parse(workflowText) as { on?: FilterValue | Record<string, PullRequestTrigger | null> } | null;
+    const workflow = parse(workflowText, { schema: "failsafe" }) as { on?: FilterValue | Record<string, PullRequestTrigger | ""> } | null;
     if (!workflow?.on) return null;
     const { on } = workflow;
     if (typeof on === "string" || Array.isArray(on)) return [on].flat().includes(PULL_REQUEST_EVENT) ? {} : null;
-    return PULL_REQUEST_EVENT in on ? on[PULL_REQUEST_EVENT] ?? {} : null;
+    return PULL_REQUEST_EVENT in on ? on[PULL_REQUEST_EVENT] || {} : null;
   },
 
   runsOnPushToPullRequest(trigger: PullRequestTrigger, base: string): boolean {
@@ -46,8 +46,9 @@ export const pullRequestTriggerService = {
   },
 
   buildPatternRegExp(pattern: string): RegExp {
-    // external: GitHub filter patterns, where ? and + repeat the preceding character (docs.github.com, Workflow syntax, "Filter pattern cheat sheet")
-    const source = pattern.replace(/\*\*\/|\*\*|\*|[.^$(){}|\\]/g, (token) => {
+    // external: GitHub filter patterns, where ? and + repeat the preceding character and \ makes the next one literal (docs.github.com, Workflow syntax, "Filter pattern cheat sheet")
+    const source = pattern.replace(/\\.|\*\*\/|\*\*|\*|[.^$(){}|]/g, (token) => {
+      if (token.startsWith("\\")) return token.slice(1).replace(/\W/, "\\$&");
       if (token === "**/") return "(?:.*/)?";
       if (token === "**") return ".*";
       return token === "*" ? "[^/]*" : `\\${token}`;

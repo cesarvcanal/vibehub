@@ -35,6 +35,7 @@ describe("pullRequestTriggerService.runsOnPushToPullRequest", () => {
     ["outra branch de destino", "on:\n  pull_request:\n    branches: ['release/**']\n", false],
     ["branch de destino excluída depois de incluída", "on:\n  pull_request:\n    branches: ['**', '!main']\n", false],
     ["branch de destino ignorada", "on:\n  pull_request:\n    branches-ignore: [main]\n", false],
+    ["branch com nome de número na lista", "on:\n  pull_request:\n    branches: [main, 2.0]\n", true],
     ["outra branch ignorada", "on:\n  pull_request:\n    branches-ignore: [dev]\n", true],
   ])("%s, num PR para a main", (_case, workflowText, expected) => {
     expect(pullRequestTriggerService.runsOnPushToPullRequest(parseTrigger(workflowText), "main")).toBe(expected);
@@ -50,6 +51,7 @@ describe("pullRequestTriggerService.matchesChangedFiles", () => {
     ["interrogação torna opcional a letra anterior", "paths: ['*.jsx?']", ["page.js"], true],
     ["dois asteriscos e barra valem também na raiz", "paths: ['**/README.md']", ["README.md"], true],
     ["ponto do padrão é ponto, não qualquer letra", "paths: ['a.md']", ["axmd"], false],
+    ["barra invertida deixa literal o caractere especial", "paths: ['app/\\[id\\]/**']", ["app/[id]/page.tsx"], true],
     ["todos os arquivos ignorados", "paths-ignore: ['docs/**']", ["docs/a.md", "docs/b.md"], false],
     ["um arquivo fora dos ignorados", "paths-ignore: ['docs/**']", ["docs/a.md", "src/a.ts"], true],
   ])("%s", (_case, filter, changedFiles, expected) => {

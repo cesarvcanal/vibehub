@@ -65,8 +65,8 @@ export const ciGateService = {
   },
 
   async hasCiStarted(target: CiTarget, runs: WorkflowRun[]): Promise<boolean> {
-    if (runs.length === 0) return false;
-    return runs.some((run) => run.event === "pull_request") || !(await ciGateService.isPullRequestCiExpected(target));
+    if (runs.some((run) => run.event === "pull_request" || run.status !== "completed")) return true;
+    return runs.some((run) => run.event === "push") && !(await ciGateService.isPullRequestCiExpected(target));
   },
 
   async isPullRequestCiExpected(target: CiTarget): Promise<boolean> {
