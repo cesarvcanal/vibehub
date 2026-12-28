@@ -328,7 +328,8 @@ export interface UsageLimitedEvent { type: "usage_limited"; rateLimit?: unknown 
  *  every `ready` it sends (real or synthesized on reattach) with the manager's live turn count, so
  *  a view mounting mid-turn knows work is running (reattach mid-turn: Terminal↔Chat during a turn
  *  remounted the view and the "Trabalhando…" spinner never lit). */
-export interface ReadyEvent { type: "ready"; resume?: string; turnActive?: boolean }
+export interface ReadyEvent { type: "ready"; resume?: string; turnActive?: boolean; agentWorking?: boolean }
+export interface AgentWorkingEvent { type: "agent_working"; working: boolean }
 /** The driver hit an error (SDK threw, auth missing, etc.). */
 export interface DriverErrorEvent { type: "error"; message: string }
 /** A line that was NOT valid JSON, or an unknown event — surfaced rather than swallowed. */
