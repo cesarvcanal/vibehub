@@ -884,7 +884,7 @@ export function CardTerminalView({
                 else if (e.key === "Escape") setEditingTitle(null);
               }}
               onBlur={saveTitle}
-              className="h-7 min-w-0 flex-1 rounded-md border border-input bg-background px-2 text-base font-semibold focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+              className="h-7 w-32 min-w-0 grow rounded-md border border-input bg-background px-2 text-base font-semibold focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
             />
           ) : (
             <button
@@ -894,7 +894,10 @@ export function CardTerminalView({
               }
               disabled={!card}
               onClick={() => card && setEditingTitle(card.title)}
-              className="min-w-0 truncate rounded px-1 text-left hover:bg-card/60 disabled:cursor-default disabled:hover:bg-transparent"
+              className={cn(
+                "min-w-0 truncate rounded px-1 text-left hover:bg-card/60 disabled:cursor-default disabled:hover:bg-transparent",
+                !isMobile && "w-32 max-w-max grow",
+              )}
             >
               <h2 className="truncate text-base font-semibold tracking-tight">
                 {card?.title ?? t("cardView.opening")}
@@ -938,10 +941,6 @@ export function CardTerminalView({
 
   /**
    * ACTIONS and CONFIGURATION: what you can DO to this card, then what it is talking to.
-   *
-   * One row on a desktop, and on a phone the second row — a strip that scrolls sideways. Nothing
-   * wraps and nothing is absolutely positioned, which is the whole fix: the old single row put
-   * Pause, Board, Restart and the project name on top of each other at 390px.
    */
   const actions = (
     <>
@@ -978,7 +977,7 @@ export function CardTerminalView({
           </div>
         ) : null}
 
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div data-testid="card-bar-settings" className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1.5">
           {/* The two extra panes of THIS card. They were a footer row; a footer row costs a line of
               terminal, and these are configuration-weight controls that belong beside the pills. */}
           {canShare ? (
@@ -1197,7 +1196,6 @@ export function CardTerminalView({
 
   return (
     <div className="flex h-full min-w-0 flex-1 flex-col">
-      {/* The card bar. One row from `md` up; two rows on a phone, where one row overlapped itself. */}
       {isMobile ? (
         <div
           data-testid="card-bar"
@@ -1211,9 +1209,9 @@ export function CardTerminalView({
       ) : (
         <div
           data-testid="card-bar"
-          className="flex min-h-[2.25rem] min-w-0 shrink-0 items-center gap-3 border-b border-border/60 pb-1.5"
+          className="flex min-h-[2.25rem] min-w-0 shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-border/60 pb-1.5"
         >
-          <div className="flex min-w-0 flex-1 items-center gap-2">{identity}</div>
+          <div className="flex min-w-min flex-1 items-center gap-2">{identity}</div>
           {actions}
         </div>
       )}
