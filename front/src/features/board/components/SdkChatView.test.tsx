@@ -6504,6 +6504,23 @@ describe("SdkChatView — o agente segue trabalhando entre dois turnos", () => {
     act(() => ws.onclose?.());
 
     expect(screen.queryByTestId("sdk-chat-working")).toBeNull();
+    expect(screen.queryByTestId("sdk-interrupt")).toBeNull();
+  });
+
+  it("o relógio do turno mandado por outra pessoa segue contando quando o agente começa a responder", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    onTestFinished(() => { vi.useRealTimers(); });
+    renderSdkChat();
+    const ws = await socket();
+    ws.accept();
+    ws.deliver({ type: "ready" });
+    ws.deliver({ type: "user", text: "roda a suíte" });
+    ws.deliver({ type: "agent_working", working: true });
+    act(() => { vi.advanceTimersByTime(125_000); });
+
+    ws.deliver({ type: "assistant_text", text: "Rodando." });
+
+    expect(screen.getByTestId("sdk-activity-elapsed")).toHaveTextContent("2m");
   });
 
   it("o selo de esforço alto some quando a resposta que o pediu termina, mesmo com o agente na espera", async () => {

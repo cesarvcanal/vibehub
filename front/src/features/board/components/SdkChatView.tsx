@@ -1581,13 +1581,15 @@ export function SdkChatView({
    * second, for the whole turn. Adjusted in render (not in an effect), so the turn's first frame
    * already comes out with the right clock.
    */
-  const [workClock, setWorkClock] = React.useState<{ startedAt: number; turnInView: boolean } | null>(null);
+  const [workClock, setWorkClock] = React.useState<{ startedAt: number; turnInView: boolean; lastMessageId: string | undefined } | null>(null);
   const workStartedAt = workClock?.startedAt ?? null;
+  const lastMessageId = commandRows.lastUser;
   if (!working) {
     if (workClock !== null) setWorkClock(null);
-  } else if (workClock?.turnInView !== turnInView) {
-    const answerJustEnded = workClock !== null && !turnInView;
-    setWorkClock({ startedAt: answerJustEnded ? workClock.startedAt : Date.now(), turnInView });
+  } else if (workClock === null || workClock.turnInView !== turnInView || workClock.lastMessageId !== lastMessageId) {
+    const messageArrivedBetweenTurns = workClock?.turnInView === false && workClock.lastMessageId !== lastMessageId;
+    const keepsCounting = workClock !== null && !messageArrivedBetweenTurns;
+    setWorkClock({ startedAt: keepsCounting ? workClock.startedAt : Date.now(), turnInView, lastMessageId });
   }
   const workingKind = workingKindOf(activity, state.awaiting, state.ready);
   /*
@@ -1833,7 +1835,7 @@ export function SdkChatView({
         onUploadImage={onUploadImage}
         placeholder={replyTo ? t("sdk.replyPlaceholder") : undefined}
         commands={state.commands}
-        interrupt={{ active: state.turnActive || state.agentWorking, onInterrupt: interrupt, testId: "sdk-interrupt" }}
+        interrupt={{ active: state.turnActive || (connected && state.agentWorking), onInterrupt: interrupt, testId: "sdk-interrupt" }}
         editing={
           editing
             ? { text: editing.original }
