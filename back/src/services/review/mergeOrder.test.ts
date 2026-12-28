@@ -352,17 +352,6 @@ describe("servidor cumpre a ordem de merge guardada", { timeout: 30_000 }, () =>
     expect(await messagesOf(events, card.id)).toEqual([expect.objectContaining({ text: expect.stringContaining("FAIL back/x.test.ts") })]);
   });
 
-  it("ordem dada de novo no mesmo commit enquanto o servidor encerrava a antiga sobrevive a ela", async () => {
-    const { mergeOrder, registry, card } = await cardWithOrder();
-    const sameCommitOrder = { sha: SHA, target: "main", prUrl: PR, orderedBy: "mussa", connectionId: "CONN_MUSSA", orderedAt: ORDERED_AT + 30_000 };
-    deliver.mockImplementationOnce(async () => {
-      await registry.saveMergeOrder(card.id, sameCommitOrder);
-      return answer({ output: "FAIL back/x.test.ts" });
-    });
-    await mergeOrder.runMergeOrders(ORDERED_AT + 60_000);
-    expect((await registry.getCard(card.id))?.mergeOrder).toEqual(sameCommitOrder);
-  });
-
   it("merge que saiu enquanto a ordem era cancelada: o card é avisado do merge e vai para Concluído", async () => {
     const { mergeOrder, registry, events, card } = await cardWithOrder();
     deliver.mockImplementationOnce(async () => {
@@ -463,12 +452,15 @@ describe("servidor cumpre a ordem de merge guardada", { timeout: 30_000 }, () =>
     expect(await messagesOf(events, card.id)).toEqual([]);
   });
 
-  it("ordem nova gravada enquanto o servidor lia a antiga sobrevive ao fim da antiga", async () => {
+  it.each([
+    ["de outro commit", "d".repeat(40), answer({ reason: "head_moved", output: "o PR está em ddddddd" })],
+    ["do mesmo commit", SHA, answer({ output: "FAIL back/x.test.ts" })],
+  ])("ordem nova %s, gravada enquanto o servidor lia a antiga, sobrevive ao fim da antiga", async (_case, newerSha, oldOrderAnswer) => {
     const { mergeOrder, registry, card } = await cardWithOrder();
-    const newerOrder = { sha: "d".repeat(40), target: "main", prUrl: PR, orderedBy: "mussa", connectionId: "CONN_MUSSA", orderedAt: ORDERED_AT + 30_000 };
+    const newerOrder = { sha: newerSha, target: "main", prUrl: PR, orderedBy: "mussa", connectionId: "CONN_MUSSA", orderedAt: ORDERED_AT + 30_000 };
     deliver.mockImplementationOnce(async () => {
       await registry.saveMergeOrder(card.id, newerOrder);
-      return answer({ reason: "head_moved", output: "o PR está em ddddddd" });
+      return oldOrderAnswer;
     });
     await mergeOrder.runMergeOrders(ORDERED_AT + 60_000);
     expect((await registry.getCard(card.id))?.mergeOrder).toEqual(newerOrder);

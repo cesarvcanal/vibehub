@@ -107,30 +107,34 @@ export const mergeOrderService = {
       const text = result.alreadyMerged
         ? `O PR já estava mergeado em ${order.target} no commit ${shortSha}, fora desta ordem: a ordem de merge guardada terminou sem merge novo.`
         : `Mergeado: a verificação ficou verde e a ordem de merge guardada saiu em ${order.target} (commit ${shortSha}).`;
-      return { kind: "end", ending: { outcome: "merged", type: "done", text } };
+      return { kind: "end", ending: { outcome: "merged", text } };
     }
     return mergeOrderService.buildDropStep(result.reason, `A ordem de merge guardada caiu sem merge do commit ${shortSha}. ${describeDroppedOrder(result)}`);
   },
 
   buildDropStep(outcome: string, text: string): MergeOrderStep {
-    return { kind: "end", ending: { outcome, type: "error", text } };
+    return { kind: "end", ending: { outcome, text } };
   },
 
   async endMergeOrder(card: Card, order: MergeOrder, ending: MergeOrderEnding): Promise<void> {
     const saved = await cardRegistry.saveMergeOrderEnding(card.id, order, ending);
-    if (!saved && (ending.outcome !== "merged" || (await getCard(card.id))?.mergeOrder)) return;
+    if (!saved) {
+      const replacedByNewOrder = (await getCard(card.id))?.mergeOrder !== undefined;
+      if (ending.outcome !== "merged" || replacedByNewOrder) return;
+    }
     await mergeOrderService.publishEnding(card, order, ending);
   },
 
   async publishEnding(card: Card, order: MergeOrder, ending: MergeOrderEnding): Promise<void> {
-    const concluded = ending.outcome === "merged" ? await concludeMergedCard(card.id) : "";
-    await mergeOrderService.recordOrderNotice(card, order, ending.outcome, ending.type, `${ending.text} ${concluded}`.trim());
+    const merged = ending.outcome === "merged";
+    const concluded = merged ? await concludeMergedCard(card.id) : "";
+    await mergeOrderService.recordOrderNotice(card, order, ending.outcome, merged ? "done" : "error", `${ending.text} ${concluded}`.trim());
     await cardRegistry.deleteEndedMergeOrder(card.id, order);
     logger.info(
       { audit: true, action: "maestro.merge_order", card: card.worktreeSlug, sha: order.sha, outcome: ending.outcome, by: order.orderedBy },
       "merge order ended",
     );
-    if (ending.type === "error" && card.column !== "done") await mergeOrderService.sendNoticeToAgent(card, order, ending.text);
+    if (!merged && card.column !== "done") await mergeOrderService.sendNoticeToAgent(card, order, ending.text);
   },
 
   async notifyIfStalled(card: Card, order: MergeOrder, waitReason: string, now: number): Promise<void> {
