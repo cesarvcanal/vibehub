@@ -1,5 +1,5 @@
 import { githubClient } from "../github/client.js";
-import { pullRequestTriggerService, type PullRequestTrigger } from "../github/pullRequestTrigger.service.js";
+import { pullRequestTriggerService, type PullRequestActivity } from "../github/pullRequestTrigger.service.js";
 import type { WorkflowRun } from "../github/workflowRun.types.js";
 import type { GateResult } from "./verify.service.js";
 
@@ -72,22 +72,20 @@ export const ciGateService = {
     return pushRanTests && !(await ciGateService.isPullRequestCiExpected(target));
   },
 
-  async isPullRequestCiExpected(target: CiTarget): Promise<boolean> {
-    const workflowTexts = await githubClient.readWorkflowTexts(target.token, target.repo, target.base);
-    const triggers = workflowTexts.map(pullRequestTriggerService.parsePullRequestTrigger).filter((trigger) => trigger !== null);
-    const triggersOnPush = triggers.filter((trigger) => pullRequestTriggerService.runsOnActivity(trigger, "synchronize", target.base));
-    if (await ciGateService.matchesPullRequestFiles(target, triggersOnPush)) return true;
-    const triggersOnOpening = triggers.filter((trigger) => pullRequestTriggerService.runsOnActivity(trigger, "opened", target.base));
-    if (!(await ciGateService.matchesPullRequestFiles(target, triggersOnOpening))) return false;
-    const openedAt = await githubClient.readPullRequestOpenedAt(target.token, target.repo, target.prNumber);
-    return Date.now() - openedAt < CI_START_GRACE_MS;
-  },
-
-  async matchesPullRequestFiles(target: CiTarget, triggers: PullRequestTrigger[]): Promise<boolean> {
-    if (triggers.length === 0) return false;
-    if (triggers.some((trigger) => !pullRequestTriggerService.hasFileFilter(trigger))) return true;
-    const changedFiles = await githubClient.listPullRequestFiles(target.token, target.repo, target.prNumber);
-    return triggers.some((trigger) => pullRequestTriggerService.matchesChangedFiles(trigger, changedFiles));
+  async isPullRequestCiExpected({ token, repo, prNumber, base }: CiTarget): Promise<boolean> {
+    const [workflowTexts, openedAt] = await Promise.all([
+      githubClient.readPullRequestWorkflowTexts(token, repo, prNumber),
+      githubClient.readPullRequestOpenedAt(token, repo, prNumber),
+    ]);
+    const isRecentlyOpened = Date.now() - openedAt < CI_START_GRACE_MS;
+    const expectedActivities: PullRequestActivity[] = isRecentlyOpened ? ["synchronize", "opened"] : ["synchronize"];
+    const expectedTriggers = workflowTexts.map(pullRequestTriggerService.parsePullRequestTrigger)
+      .filter((trigger) => trigger !== null)
+      .filter((trigger) => expectedActivities.some((activity) => pullRequestTriggerService.runsOnActivity(trigger, activity, base)));
+    if (expectedTriggers.length === 0) return false;
+    if (expectedTriggers.some((trigger) => !pullRequestTriggerService.hasFileFilter(trigger))) return true;
+    const changedFiles = await githubClient.listPullRequestFiles(token, repo, prNumber);
+    return expectedTriggers.some((trigger) => pullRequestTriggerService.matchesChangedFiles(trigger, changedFiles));
   },
 
   listRunNames(runs: WorkflowRun[]): string {

@@ -71,6 +71,7 @@ async function cardWithOrderInRepo(repo: { workflowText: string | null; runs: (t
     if (url.includes("/actions/runs?") && repo.runs === "forbidden") return new Response(JSON.stringify({ message: "Forbidden" }), { status: 403 });
     if (url.includes("/actions/runs?")) return new Response(JSON.stringify({ workflow_runs: repo.runs }), { status: 200 });
     if (repo.workflowText === null) return new Response(JSON.stringify({ message: "Not Found" }), { status: 404 });
+    if (url.includes("/actions/workflows?")) return new Response(JSON.stringify({ workflows: [] }), { status: 200 });
     if (url.endsWith("/pulls/7")) return new Response(JSON.stringify({ created_at: "2026-01-01T00:00:00Z" }), { status: 200 });
     if (url.includes("/contents/.github/workflows?")) {
       return new Response(JSON.stringify([{ type: "file", name: "ci.yml", path: ".github/workflows/ci.yml" }]), { status: 200 });

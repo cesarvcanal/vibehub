@@ -6,13 +6,19 @@ const TARGET: CiTarget = { token: "tok", repo: "octocat/hello", prNumber: 7, bas
 
 interface RunRow { id: number; name: string; status: string; conclusion: string | null; run_attempt: number; event: string }
 
-interface RepoStub { rerunStatus?: number; workflowText?: string; changedFiles?: string[]; prOpenedAt?: number }
+const BASE_WORKFLOW_TEXT = "on: [push, pull_request]\n";
 
-function stubGithub(rows: RunRow[], { rerunStatus = 201, workflowText = "on: pull_request\n", changedFiles = [], prOpenedAt = 0 }: RepoStub = {}) {
+interface RepoStub { rerunStatus?: number; workflowText?: string; changedFiles?: string[]; prOpenedAt?: number; workflowState?: string }
+
+function stubGithub(rows: RunRow[], { rerunStatus = 201, workflowText = "on: pull_request\n", changedFiles = [], prOpenedAt = 0, workflowState = "active" }: RepoStub = {}) {
   const fetchMock = vi.fn(async (url: string) => {
     if (url.includes("/rerun-failed-jobs")) return new Response(null, { status: rerunStatus });
     if (url.includes("/contents/.github/workflows?")) return Response.json([{ type: "file", name: "ci.yml", path: ".github/workflows/ci.yml" }]);
-    if (url.includes("/contents/.github/workflows/ci.yml?")) return Response.json({ content: Buffer.from(workflowText).toString("base64") });
+    if (url.includes("/contents/.github/workflows/ci.yml?")) {
+      const textAtRef = url.endsWith(`?ref=${encodeURIComponent("refs/pull/7/merge")}`) ? workflowText : BASE_WORKFLOW_TEXT;
+      return Response.json({ content: Buffer.from(textAtRef).toString("base64") });
+    }
+    if (url.includes("/actions/workflows?")) return Response.json({ workflows: [{ path: ".github/workflows/ci.yml", state: workflowState }] });
     if (url.endsWith("/pulls/7")) return Response.json({ created_at: new Date(prOpenedAt).toISOString() });
     if (url.includes("/pulls/7/files?")) return Response.json(changedFiles.map((filename) => ({ filename })));
     return Response.json({ workflow_runs: rows.map((row) => ({ ...row, html_url: `https://github.com/octocat/hello/actions/runs/${row.id}` })) });
@@ -86,6 +92,16 @@ describe("ciGateService.readCiVerdict", () => {
       stubGithub([PUSH_RUN], { workflowText, prOpenedAt: Date.now() - CI_START_GRACE_MS });
       expect(await ciGateService.readCiVerdict(TARGET)).toMatchObject({ passed: true });
     });
+  });
+
+  it("PR que tira o gatilho de pull_request do workflow: vale o PR combinado com a base, não a base", async () => {
+    stubGithub([PUSH_RUN], { workflowText: "on: push\n" });
+    expect(await ciGateService.readCiVerdict(TARGET)).toMatchObject({ passed: true });
+  });
+
+  it.each(["disabled_manually", "disabled_inactivity"])("workflow de PR desativado no GitHub (%s) não é exigido", async (workflowState) => {
+    stubGithub([PUSH_RUN], { workflowState });
+    expect(await ciGateService.readCiVerdict(TARGET)).toMatchObject({ passed: true });
   });
 
   it("workflow de PR que não vale e só uma execução disparada à mão: não conta como verificação do envio", async () => {

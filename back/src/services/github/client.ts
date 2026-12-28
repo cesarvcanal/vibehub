@@ -663,9 +663,25 @@ export const githubClient = {
     return false;
   },
 
-  async readWorkflowTexts(token: string, repoFullName: string, ref: string): Promise<string[]> {
-    const paths = await githubClient.listWorkflowPaths(token, repoFullName, ref);
-    return await Promise.all(paths.map((path) => githubClient.readWorkflowText(token, repoFullName, ref, path)));
+  async listDisabledWorkflowPaths(token: string, repoFullName: string): Promise<string[]> {
+    const { owner, repo } = splitRepo(repoFullName);
+    const res = await githubFetch(`/repos/${owner}/${repo}/actions/workflows?per_page=100`, token);
+    if (!res.ok) {
+      await res.body?.cancel();
+      throw new Error(`GitHub returned ${res.status} while reading which workflows are enabled`);
+    }
+    const { workflows } = (await res.json()) as { workflows: { path: string; state: string }[] };
+    return workflows.filter((workflow) => workflow.state.startsWith("disabled")).map((workflow) => workflow.path);
+  },
+
+  async readPullRequestWorkflowTexts(token: string, repoFullName: string, prNumber: number): Promise<string[]> {
+    const mergeRef = `refs/pull/${prNumber}/merge`;
+    const [paths, disabledPaths] = await Promise.all([
+      githubClient.listWorkflowPaths(token, repoFullName, mergeRef),
+      githubClient.listDisabledWorkflowPaths(token, repoFullName),
+    ]);
+    const enabledPaths = paths.filter((path) => !disabledPaths.includes(path));
+    return await Promise.all(enabledPaths.map((path) => githubClient.readWorkflowText(token, repoFullName, mergeRef, path)));
   },
 
   async readPullRequestOpenedAt(token: string, repoFullName: string, prNumber: number): Promise<number> {
