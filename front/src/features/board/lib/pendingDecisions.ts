@@ -108,7 +108,7 @@ function optionList(block: string): { lead: string; items: string[][] } | null {
 
 function plainInline(text: string): string {
   return text
-    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/\*\*|__|`/g, "")
     .replace(/(^|\s)[*_]([^*_\s][^*_]*)[*_](?=\s|$|[.,;:!?])/g, "$1$2")
     .trim();
@@ -140,7 +140,7 @@ export const proseChoices = {
   readOptions(question: string): { lead: string; options: ProseOption[] } | null {
     const list = optionList(question);
     if (!list || !asksUser(list.lead)) return null;
-    if (list.items.flat().some(answerMarkdown.mentionsImage)) return null;
+    if (list.items.flat().some(answerMarkdown.mentionsPanelImage)) return null;
     const options = list.items.map(toProseOption).filter((option) => !FREE_ANSWER_OPTION.test(option.label));
     return options.length < 2 ? null : { lead: list.lead, options };
   },

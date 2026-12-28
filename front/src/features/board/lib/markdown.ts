@@ -221,19 +221,20 @@ function escapeHtml(node: MdNode): void {
   }
 }
 
-const PANEL_PATH_SOURCE = `${UPLOAD_SOURCE}|${PREVIEW_SOURCE}`;
-const MARKDOWN_IMAGE = /!\[[^\]]*\]/;
-
 export interface PanelImage {
   src: string;
   displayName: string;
   canChange: boolean;
 }
 
-interface HastNode {
+export interface HastText {
+  value?: string;
+  children?: HastText[];
+}
+
+interface HastNode extends HastText {
   type: string;
   tagName?: string;
-  value?: string;
   properties?: { href?: string; src?: string; alt?: string };
   children?: HastNode[];
 }
@@ -265,9 +266,8 @@ export const answerMarkdown = {
     return `${address}${address.includes("?") ? "&" : "?"}vibehub-read=${readAt}`;
   },
 
-  mentionsImage(text: string): boolean {
-    const paths = text.match(new RegExp(PANEL_PATH_SOURCE, "g")) ?? [];
-    return MARKDOWN_IMAGE.test(text) || paths.some((path) => answerMarkdown.readPanelImage(path) !== null);
+  mentionsPanelImage(text: string): boolean {
+    return answerMarkdown.splitPanelPaths(text).some((node) => node.type === "image");
   },
 
   remarkPanelPaths() {
@@ -288,7 +288,7 @@ export const answerMarkdown = {
 
   splitPanelPaths(value: string): MdNode[] {
     return value
-      .split(new RegExp(`(${PANEL_PATH_SOURCE})`, "g"))
+      .split(new RegExp(`(${UPLOAD_SOURCE}|${PREVIEW_SOURCE})`, "g"))
       .filter((piece) => piece !== "")
       .map((piece) => {
         const text: MdNode = { type: "text", value: piece };
@@ -319,11 +319,12 @@ export const answerMarkdown = {
     if (images.length === 0) return [link];
     const href = link.properties?.href ?? "";
     const panelImages = images.filter(answerMarkdown.isPanelImageNode);
-    const otherImages = panelImages.filter((image) => image.properties?.src !== href);
     const words = answerMarkdown.withoutImages(link);
-    if (answerMarkdown.textOf(words).trim() !== "") return [words, ...otherImages];
-    if (otherImages.length < panelImages.length) return panelImages;
-    return [{ ...link, children: [{ type: "text", value: href }] }, ...panelImages];
+    const hasWords = answerMarkdown.textOf(words).trim() !== "";
+    const opensItsOwnImage = panelImages.some((image) => image.properties?.src === href);
+    if (!hasWords && opensItsOwnImage) return panelImages;
+    const pageLink = hasWords ? words : { ...link, children: [{ type: "text", value: href }] };
+    return [pageLink, ...panelImages.filter((image) => image.properties?.src !== href)];
   },
 
   findImages(node: HastNode): HastNode[] {
@@ -345,7 +346,7 @@ export const answerMarkdown = {
     return { ...node, children };
   },
 
-  textOf(node: HastNode): string {
+  textOf(node: HastText): string {
     return node.value ?? (node.children ?? []).map(answerMarkdown.textOf).join("");
   },
 };

@@ -43,6 +43,7 @@ import {
   uploadDisplayName,
   uploadImageUrl,
   uploadKind,
+  type HastText,
   type MdToken,
   type PanelImage,
   type UploadKind,
@@ -963,22 +964,14 @@ export const Markdown = React.memo(function Markdown({ text, variant = "chat", s
   );
 });
 
-/** The slice of hast a `pre` hands us — only `value`/`children` are read. */
-interface HastNode {
-  value?: unknown;
-  children?: HastNode[];
-}
-
 /**
  * A fenced block's text exactly as the agent wrote it, read off the hast node rather than the DOM:
  * indentation and blank lines intact, no fences. mdast-util-to-hast appends one `\n` to every
  * non-empty code value (it is not in the source); that one is stripped. The "copia SÓ o conteúdo
  * do bloco" test pins this, so an upgrade that stops appending it fails loudly. PURE, TOTAL.
  */
-function codeBlockSource(node: HastNode | undefined): string {
-  const text = (n: HastNode | undefined): string =>
-    !n ? "" : typeof n.value === "string" ? n.value : (n.children ?? []).map(text).join("");
-  return text(node).replace(/\n$/, "");
+function codeBlockSource(node: HastText | undefined): string {
+  return node ? answerMarkdown.textOf(node).replace(/\n$/, "") : "";
 }
 
 /**

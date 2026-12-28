@@ -1,12 +1,10 @@
 import * as React from "react";
+import type { ViewedImage } from "@/features/attachments/components/ImageViewerDialog.component";
 import { useImageViewer } from "@/features/attachments/providers/ImageViewer.provider";
 import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 
-interface ChatImageProps {
-  src: string;
-  imagePath: string;
-  displayName: string;
+interface ChatImageProps extends ViewedImage {
   fallback: React.ReactNode;
   compact?: boolean;
 }

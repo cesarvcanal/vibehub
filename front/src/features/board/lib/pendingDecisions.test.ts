@@ -82,6 +82,13 @@ describe("proseChoices.readOptions — opção com imagem", () => {
     expect(proseChoices.readOptions(question)).toBeNull();
   });
 
+  it("imagem de site externo, que o chat não mostra, continua virando botão, só com a legenda", () => {
+    expect(proseChoices.readOptions("Qual você prefere?\n1. ![A](https://fora.dev/a.png)\n2. ![B](https://fora.dev/b.png)")?.options).toEqual([
+      { label: "A" },
+      { label: "B" },
+    ]);
+  });
+
   it("link comum na opção continua virando botão", () => {
     expect(proseChoices.readOptions("Qual você prefere?\n1. [A](/preview/4793/a.html)\n2. B")?.options).toEqual([{ label: "A" }, { label: "B" }]);
   });
