@@ -78,12 +78,12 @@ export const mergeOrderService = {
     if (now - order.orderedAt >= MERGE_ORDER_TTL_MS) {
       return mergeOrderService.buildDropStep("expired",
         `A ordem de merge guardada caiu: passaram ${MERGE_ORDER_TTL_MS / 3_600_000} h sem merge do commit ${shortSha}. A verificação (o CI do GitHub ou o verify:changed) não terminou ` +
-        "verde a tempo, ou a leitura do PR no GitHub falhou em todas as tentativas. Nada foi mergeado; entregue de novo.");
+        "verde a tempo, ou a leitura do PR no GitHub falhou em todas as tentativas. Nada foi mergeado.", "Entregue de novo.");
     }
     if (!(await getGithubConnection(order.connectionId))) {
       return mergeOrderService.buildDropStep("connection_gone",
-        `A ordem de merge guardada caiu: a conexão GitHub de quem mandou foi removida do vibehub. Nada foi mergeado; entregue de ` +
-        "novo com uma conta GitHub conectada.");
+        `A ordem de merge guardada caiu: a conexão GitHub de quem mandou foi removida do vibehub. Nada foi mergeado.`,
+        "Entregue de novo com uma conta GitHub conectada.");
     }
     if (card.pushBranch === undefined && (await activeReviewFor(card.id))) {
       return mergeOrderService.buildDropStep("review_active",
@@ -98,22 +98,41 @@ export const mergeOrderService = {
         `A ordem de merge guardada caiu: o CI do GitHub não começou no commit ${shortSha} em ${CI_START_GRACE_MS / 60_000} min. O GitHub dispara o CI ` +
         "num evento do PR (abrir, receber commit), nunca quando só a base muda nem com conflito: o workflow pode ter entrado em " +
         `${order.target} depois do último push, o PR pode estar em conflito, ou o workflow pode não valer para os arquivos deste PR. ` +
-        `Nada foi mergeado; traga a ${order.target} para a branch, empurre e entregue de novo.`);
+        "Nada foi mergeado.", `Para mergear, traga a ${order.target} para a branch, empurre e entregue de novo.`);
     }
     if (result.reason === "head_moved" && result.movedToSha && (await mergeOrderService.readRepoHasCi(order))) {
       return { kind: "follow_head", sha: result.movedToSha };
     }
     if (result.merged) {
-      const text = result.alreadyMerged
+      const cause = result.alreadyMerged
         ? `O PR já estava mergeado em ${order.target} no commit ${shortSha}, fora desta ordem: a ordem de merge guardada terminou sem merge novo.`
         : `Mergeado: a verificação ficou verde e a ordem de merge guardada saiu em ${order.target} (commit ${shortSha}).`;
-      return { kind: "end", ending: { outcome: "merged", text } };
+      return { kind: "end", ending: { outcome: "merged", cause } };
     }
-    return mergeOrderService.buildDropStep(result.reason, `A ordem de merge guardada caiu sem merge do commit ${shortSha}. ${describeDroppedOrder(result)}`);
+    const { cause, nextStep } = mergeOrderService.describeRefusal(result);
+    return mergeOrderService.buildDropStep(result.reason, `A ordem de merge guardada caiu sem merge do commit ${shortSha}. ${cause}`, nextStep);
   },
 
-  buildDropStep(outcome: string, text: string): MergeOrderStep {
-    return { kind: "end", ending: { outcome, text } };
+  describeRefusal(result: DeliverResult): Pick<MergeOrderEnding, "cause" | "nextStep"> {
+    if (result.reason === "head_moved") {
+      return {
+        cause: `O PR recebeu commit novo depois da ordem (${result.output ?? "outro commit"}).`,
+        nextStep: "A ordem voltou para você: entregue de novo para mergear o commit novo.",
+      };
+    }
+    const detail = result.output ?? "sem detalhe";
+    if (result.reason === "gate") {
+      return {
+        cause: `A verificação não deixou o merge sair. Resultado:\n\n${detail}`,
+        nextStep: "Leia o resultado acima. Se aponta erro no código, corrija, rode de novo o que falhou e entregue o commit novo; " +
+          "se diz que ela não chegou a rodar, resolva o motivo dito e entregue de novo.",
+      };
+    }
+    return { cause: `${result.reason}: ${detail}` };
+  },
+
+  buildDropStep(outcome: string, cause: string, nextStep?: string): MergeOrderStep {
+    return { kind: "end", ending: { outcome, cause, ...(nextStep ? { nextStep } : {}) } };
   },
 
   async endMergeOrder(card: Card, order: MergeOrder, ending: MergeOrderEnding): Promise<void> {
@@ -123,19 +142,24 @@ export const mergeOrderService = {
 
   async publishEnding(card: Card, order: MergeOrder, ending: MergeOrderEnding): Promise<void> {
     const merged = ending.outcome === "merged";
-    const storedOrder = (await getCard(card.id))?.mergeOrder;
-    const replacedByNewOrder = storedOrder !== undefined && !cardRegistry.isSameMergeOrder(storedOrder, order);
-    const concluded = merged && !replacedByNewOrder ? await concludeMergedCard(card.id) : "";
-    const text = replacedByNewOrder
-      ? `Este card já tem uma ordem de merge mais nova guardada, que segue valendo: não entregue de novo por causa da anterior, que terminou assim: ${ending.text}`
-      : `${ending.text} ${concluded}`.trim();
-    await mergeOrderService.recordOrderNotice(card, order, ending.outcome, merged ? "done" : "error", text);
-    await cardRegistry.deleteEndedMergeOrder(card.id, order);
+    const currentCard = await getCard(card.id);
+    const storedOrder = currentCard?.mergeOrder;
+    const concludedByAnotherDelivery = !merged && !storedOrder && currentCard?.column === "done";
+    if (!concludedByAnotherDelivery) {
+      const replacedByNewOrder = storedOrder !== undefined && !cardRegistry.isSameMergeOrder(storedOrder, order);
+      const concluded = merged && !replacedByNewOrder ? await concludeMergedCard(card.id) : "";
+      const followUp = replacedByNewOrder
+        ? "Este card já tem uma ordem de merge mais nova guardada, que segue valendo: não entregue de novo por causa desta."
+        : concluded || ending.nextStep;
+      const text = followUp ? `${ending.cause}\n\n${followUp}` : ending.cause;
+      await mergeOrderService.recordOrderNotice(card, order, ending.outcome, merged ? "done" : "error", text);
+      await cardRegistry.deleteEndedMergeOrder(card.id, order);
+      if (!merged && card.column !== "done") await mergeOrderService.sendNoticeToAgent(card, order, text);
+    }
     logger.info(
       { audit: true, action: "maestro.merge_order", card: card.worktreeSlug, sha: order.sha, outcome: ending.outcome, by: order.orderedBy },
       "merge order ended",
     );
-    if (!merged && card.column !== "done") await mergeOrderService.sendNoticeToAgent(card, order, text);
   },
 
   async notifyIfStalled(card: Card, order: MergeOrder, waitReason: string, now: number): Promise<void> {
@@ -201,18 +225,6 @@ export const mergeOrderService = {
     return !ciGateService.hasPullRequestRun(runs);
   },
 };
-
-function describeDroppedOrder(result: DeliverResult): string {
-  if (result.reason === "head_moved") {
-    return `o PR recebeu commit novo depois da ordem (${result.output ?? "outro commit"}). A ordem voltou para você: entregue de novo para mergear o commit novo.`;
-  }
-  if (result.reason === "gate") {
-    return "A verificação não deixou o merge sair: leia o resultado abaixo. Se aponta erro no código, corrija, rode de novo o que " +
-      "falhou e entregue o commit novo; se diz que ela não chegou a rodar, resolva o motivo dito e entregue de novo." +
-      `\n\n${result.output ?? "sem detalhe"}`;
-  }
-  return `${result.reason}: ${result.output ?? "sem detalhe"}`;
-}
 
 function deliverMergeOrder(card: Card, order: MergeOrder): Promise<DeliverResult> {
   const opts: DeliverOpts & { by: string } = {

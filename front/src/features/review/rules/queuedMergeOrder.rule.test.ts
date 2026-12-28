@@ -14,7 +14,7 @@ describe("queuedMergeOrderRule.findQueuedMergeOrder — o merge pedido que esper
   it.each([
     ["sem ordem de merge guardada", {}],
     ["com o merge da ordem já rodando: a fila dá lugar ao 'mergeando'", { mergeOrder: order, analysisMerging: true as const }],
-    ["com a ordem já encerrada, à espera só do aviso", { mergeOrder: { ...order, ending: { outcome: "merged", text: "Mergeado" } } }],
+    ["com a ordem já encerrada, à espera só do aviso", { mergeOrder: { ...order, ending: { outcome: "merged", cause: "Mergeado" } } }],
   ])("card %s não tem merge na fila", (_case, card) => {
     expect(queuedMergeOrderRule.findQueuedMergeOrder(card)).toBeUndefined();
   });

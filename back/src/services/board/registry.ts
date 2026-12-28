@@ -1840,7 +1840,8 @@ export async function recordCardPr(cardId: string, pr: Omit<CardPr, "openedAt">)
 
 export interface MergeOrderEnding {
   outcome: string;
-  text: string;
+  cause: string;
+  nextStep?: string;
 }
 
 export interface MergeOrder {
@@ -2018,7 +2019,8 @@ export const cardRegistry = {
 
   isMergeOrderEnding(value: unknown): value is MergeOrderEnding {
     const ending = value as Partial<MergeOrderEnding> | null;
-    return typeof ending?.outcome === "string" && typeof ending.text === "string";
+    return typeof ending?.outcome === "string" && typeof ending.cause === "string" &&
+      (ending.nextStep === undefined || typeof ending.nextStep === "string");
   },
 
   isSameMergeOrder(stored: MergeOrder | undefined, order: MergeOrder): stored is MergeOrder {

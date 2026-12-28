@@ -453,7 +453,7 @@ describe("servidor cumpre a ordem de merge guardada", { timeout: 30_000 }, () =>
   });
 
   it.each([
-    ["de outro commit, com a antiga recusada", "d".repeat(40), answer({ reason: "head_moved", output: "o PR está em ddddddd" }), "voltou para você"],
+    ["de outro commit, com a antiga recusada", "d".repeat(40), answer({ reason: "head_moved", output: "o PR está em ddddddd" }), "commit novo depois da ordem"],
     ["do mesmo commit, com a antiga recusada", SHA, answer({ output: "FAIL back/x.test.ts" }), "FAIL back/x.test.ts"],
     ["de outro commit, com a antiga mergeada", "d".repeat(40), answer({ merged: true, reason: "merged" }), "Mergeado"],
   ])("ordem nova %s: a nova segue guardada, o card não é concluído e o fim da antiga é avisado", async (_case, newerSha, oldOrderAnswer, expectedNotice) => {
@@ -469,8 +469,21 @@ describe("servidor cumpre a ordem de merge guardada", { timeout: 30_000 }, () =>
     expect(after?.column).not.toBe("done");
     const [notice, ...otherNotices] = await messagesOf(events, card.id);
     expect(otherNotices).toEqual([]);
-    expect(notice?.text).toMatch(/^Este card já tem uma ordem de merge mais nova guardada.*não entregue de novo/);
+    expect(notice?.text).toMatch(/ordem de merge mais nova guardada, que segue valendo: não entregue de novo por causa desta\.$/);
+    expect(notice?.text?.match(/entregue/g)).toHaveLength(1);
     expect(notice?.text).toContain(expectedNotice);
+  });
+
+  it("outra entrega do card já mergeou e o concluiu durante a conferência: a recusa da ordem apagada não vira aviso de erro", async () => {
+    const { mergeOrder, registry, events, card } = await cardWithOrder();
+    deliver.mockImplementationOnce(async () => {
+      await registry.saveMergeOrder(card.id, undefined);
+      await registry.updateCard(card.id, { column: "done" });
+      return answer({ reason: "head_moved", output: "o PR está em ddddddd" });
+    });
+    await mergeOrder.runMergeOrders(ORDERED_AT + 60_000);
+    expect(await messagesOf(events, card.id)).toEqual([]);
+    expect(sendToTerminal).not.toHaveBeenCalled();
   });
 
   it("ordem apagada por outra entrega enquanto o servidor conferia o PR: a recusa é avisada no card e ao agente", async () => {

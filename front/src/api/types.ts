@@ -1067,7 +1067,7 @@ export interface MergeOrder {
   orderedAt: number;
   repinnedAt?: number;
   stalledNoticeAt?: number;
-  ending?: { outcome: string; text: string };
+  ending?: { outcome: string; cause: string; nextStep?: string };
   claimedAt?: number;
 }
 
