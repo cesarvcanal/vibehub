@@ -833,17 +833,9 @@ function readReviewFields(cards: Card[]): Card[] {
     }
     if (card.reviewOf !== undefined && (typeof card.reviewOf !== "string" || !card.reviewOf)) card.reviewOf = undefined;
     if (card.pushBranch !== undefined && !isBranchName(card.pushBranch)) card.pushBranch = undefined;
-    if (card.mergeOrder !== undefined && !isMergeOrder(card.mergeOrder)) card.mergeOrder = undefined;
+    if (card.mergeOrder !== undefined && !cardRegistry.isMergeOrder(card.mergeOrder)) card.mergeOrder = undefined;
   }
   return cards;
-}
-
-function isMergeOrder(value: unknown): value is MergeOrder {
-  const order = value as Partial<MergeOrder> | null;
-  const textFields = [order?.sha, order?.target, order?.prUrl, order?.orderedBy, order?.connectionId];
-  return textFields.every((field) => typeof field === "string" && field.length > 0) &&
-    typeof order?.orderedAt === "number" &&
-    (order.claimedAt === undefined || typeof order.claimedAt === "number");
 }
 
 function readCardWaits(cards: Card[]): Card[] {
@@ -1861,7 +1853,7 @@ export interface MergeOrder {
 export const MERGE_ORDER_CLAIM_MS = 20 * 60_000;
 
 export async function saveMergeOrder(cardId: string, order: MergeOrder | undefined): Promise<void> {
-  if (order !== undefined && !isMergeOrder(order)) throw new Error("invalid merge order");
+  if (order !== undefined && !cardRegistry.isMergeOrder(order)) throw new Error("invalid merge order");
   await store.mutate((doc) => {
     const card = doc.cards.find((candidate) => candidate.id === cardId);
     if (!card) return;
@@ -2015,6 +2007,15 @@ export type CentralRefusedAction =
   | "put on a Claude account by hand";
 
 export const cardRegistry = {
+  isMergeOrder(value: unknown): value is MergeOrder {
+    const order = value as Partial<MergeOrder> | null;
+    const textFields = [order?.sha, order?.target, order?.prUrl, order?.orderedBy, order?.connectionId];
+    const optionalInstants = [order?.repinnedAt, order?.stalledNoticeAt, order?.claimedAt];
+    return textFields.every((field) => typeof field === "string" && field.length > 0) &&
+      typeof order?.orderedAt === "number" &&
+      optionalInstants.every((instant) => instant === undefined || typeof instant === "number");
+  },
+
   async repinMergeOrder(cardId: string, fromSha: string, toSha: string, now: number): Promise<void> {
     await store.mutate((doc) => {
       const order = doc.cards.find((candidate) => candidate.id === cardId)?.mergeOrder;

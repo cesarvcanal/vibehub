@@ -2,12 +2,12 @@ import {
   cardRegistry, claimMergeOrder, deleteMergeOrderAt, getCard, getGithubConnection, getProject, listCardsWithMergeOrder, releaseMergeOrder,
   saveMergeOrder, updateCard, type Card, type MergeOrder,
 } from "../board/registry.js";
+import { ciGateService } from "../maestro/ciGate.service.js";
 import { cardConnectionId, deliver, parsePrUrl, type DeliverOpts, type DeliverResult } from "../maestro/deliver.js";
 import { githubClient, tokenFor } from "../github/client.js";
 import { recordMessage } from "../events/cardEvents.js";
 import { SEND_READY_WAIT_MS, sendToTerminal } from "../maestro/maestro.js";
 import type { MessageOrigin } from "../chat/provenance.js";
-import { ciGateService } from "../maestro/ciGate.service.js";
 import { logger } from "../../utils/logger.js";
 import { deliverOwnAnalysis } from "./analysisMerge.js";
 import { activeReviewFor } from "./store.js";
@@ -80,8 +80,9 @@ export const mergeOrderService = {
       if (!(await mergeOrderService.readCiNeverStarted(order, now))) return result.output ?? "a verificação ainda não terminou";
       await mergeOrderService.dropMergeOrder(card, order, "ci_not_started",
         `A ordem de merge guardada caiu: o CI do GitHub não começou no commit ${shortSha} em ${CI_START_GRACE_MS / 60_000} min. O GitHub dispara o CI ` +
-        `num evento do PR (abrir, receber commit), nunca quando só a base muda nem com conflito: o workflow pode ter entrado em ${order.target} depois do último push, o PR pode estar em ` +
-        `conflito, ou o workflow pode não valer para os arquivos deste PR. Nada foi mergeado; traga a ${order.target} para a branch, empurre e entregue de novo.`);
+        "num evento do PR (abrir, receber commit), nunca quando só a base muda nem com conflito: o workflow pode ter entrado em " +
+        `${order.target} depois do último push, o PR pode estar em conflito, ou o workflow pode não valer para os arquivos deste PR. ` +
+        `Nada foi mergeado; traga a ${order.target} para a branch, empurre e entregue de novo.`);
       return null;
     }
     if (result.reason === "head_moved" && result.movedToSha && (await mergeOrderService.readRepoHasCi(order))) {
@@ -119,7 +120,6 @@ export const mergeOrderService = {
   async notifyIfStalled(card: Card, order: MergeOrder, waitReason: string, now: number): Promise<void> {
     const waitedMs = now - mergeOrderService.waitingSince(order);
     if (waitedMs < STALLED_NOTICE_MS || order.stalledNoticeAt !== undefined) return;
-    if (!(await cardRegistry.markMergeOrderStalled(card.id, order.sha, now))) return;
     logger.warn(
       { audit: true, action: "maestro.merge_order", card: card.worktreeSlug, sha: order.sha, outcome: "stalled", detail: waitReason, by: order.orderedBy },
       "merge order is taking too long",
@@ -128,6 +128,7 @@ export const mergeOrderService = {
       `Motivo na última conferência: ${waitReason}. Ela segue guardada, e o servidor tenta de novo a cada ${MERGE_ORDER_TICK_MS / 60_000} min até ` +
       `${MERGE_ORDER_TTL_MS / 3_600_000} h depois da ordem. Conte ao usuário; se o motivo não se resolve sozinho (falta de permissão, CI travado), resolva-o.`;
     await mergeOrderService.recordOrderNotice(card, order, "stalled", "info", text);
+    if (!(await cardRegistry.markMergeOrderStalled(card.id, order.sha, now))) return;
     await mergeOrderService.sendNoticeToAgent(card, order, text);
   },
 

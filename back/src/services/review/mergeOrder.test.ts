@@ -7,6 +7,7 @@ import type { SendResult } from "../maestro/maestro.js";
 
 const PR = "https://github.com/acme/widgets/pull/7";
 const SHA = "c".repeat(40);
+const NEW_HEAD = "e".repeat(40);
 const ORDERED_AT = 1_000_000;
 const deliverAnswers: Array<DeliverResult | Error> = [];
 const deliver = vi.fn<(cardId: string, opts?: DeliverOpts) => Promise<DeliverResult>>(async () => {
@@ -161,8 +162,6 @@ describe("servidor cumpre a ordem de merge guardada", { timeout: 30_000 }, () =>
   });
 
   describe("commit novo no PR depois da ordem (de quem for)", () => {
-    const NEW_HEAD = "e".repeat(40);
-
     async function cardWithMovedHead(workflowText: string | null) {
       const modules = await cardWithOrderInRepo({ workflowText, runs: [] });
       deliverAnswers.push(answer({ reason: "head_moved", output: "o PR está em eeeeeee", movedToSha: NEW_HEAD }));
@@ -238,12 +237,11 @@ describe("servidor cumpre a ordem de merge guardada", { timeout: 30_000 }, () =>
 
     it("commit novo no PR recomeça o prazo de início do CI, sem renovar o prazo da ordem", async () => {
       const { mergeOrder, registry, card } = await cardWithOrderInRepo({ workflowText: CI_WORKFLOW, runs: [] });
-      const newHead = "e".repeat(40);
       const movedAt = ORDERED_AT + mergeOrder.CI_START_GRACE_MS;
-      deliverAnswers.push(answer({ reason: "head_moved", movedToSha: newHead }));
+      deliverAnswers.push(answer({ reason: "head_moved", movedToSha: NEW_HEAD }));
       await mergeOrder.runMergeOrders(movedAt);
       await mergeOrder.runMergeOrders(movedAt + mergeOrder.CI_START_GRACE_MS - 1);
-      expect((await registry.getCard(card.id))?.mergeOrder).toMatchObject({ sha: newHead, orderedAt: ORDERED_AT });
+      expect((await registry.getCard(card.id))?.mergeOrder).toMatchObject({ sha: NEW_HEAD, orderedAt: ORDERED_AT });
       await mergeOrder.runMergeOrders(movedAt + mergeOrder.CI_START_GRACE_MS);
       expect((await registry.getCard(card.id))?.mergeOrder).toBeUndefined();
     });
@@ -266,6 +264,16 @@ describe("servidor cumpre a ordem de merge guardada", { timeout: 30_000 }, () =>
       expect(sendToTerminal).toHaveBeenCalledWith(card.id, expect.stringContaining("segue guardada"), expect.objectContaining({ wake: true }));
     });
 
+    it("aviso que não pôde ser gravado sai no ciclo seguinte", async () => {
+      const { mergeOrder, events, card } = await cardWithOrderInRepo({ workflowText: CI_WORKFLOW, runs: [RUNNING_CI] });
+      vi.spyOn(events, "recordMessage").mockRejectedValueOnce(new Error("store cheio"));
+      onTestFinished(() => { vi.restoreAllMocks(); });
+      await mergeOrder.runMergeOrders(ORDERED_AT + mergeOrder.STALLED_NOTICE_MS);
+      await mergeOrder.runMergeOrders(ORDERED_AT + mergeOrder.STALLED_NOTICE_MS + 60_000);
+      expect(await messagesOf(events, card.id)).toHaveLength(1);
+      expect(sendToTerminal).toHaveBeenCalledTimes(1);
+    });
+
     it("avisa uma vez só por commit, mesmo depois de o servidor reiniciar", async () => {
       const { mergeOrder } = await cardWithOrderInRepo({ workflowText: CI_WORKFLOW, runs: [RUNNING_CI] });
       await mergeOrder.runMergeOrders(ORDERED_AT + mergeOrder.STALLED_NOTICE_MS);
@@ -278,7 +286,7 @@ describe("servidor cumpre a ordem de merge guardada", { timeout: 30_000 }, () =>
       const { mergeOrder } = await cardWithOrderInRepo({ workflowText: CI_WORKFLOW, runs: [RUNNING_CI] });
       const movedAt = ORDERED_AT + mergeOrder.STALLED_NOTICE_MS + 60_000;
       await mergeOrder.runMergeOrders(ORDERED_AT + mergeOrder.STALLED_NOTICE_MS);
-      deliverAnswers.push(answer({ reason: "head_moved", movedToSha: "e".repeat(40) }));
+      deliverAnswers.push(answer({ reason: "head_moved", movedToSha: NEW_HEAD }));
       await mergeOrder.runMergeOrders(movedAt);
       await mergeOrder.runMergeOrders(movedAt + mergeOrder.STALLED_NOTICE_MS - 1);
       expect(sendToTerminal).toHaveBeenCalledTimes(1);

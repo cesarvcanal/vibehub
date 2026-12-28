@@ -68,6 +68,11 @@ describe("ordem de merge guardada no card", () => {
     expect(await registry.claimMergeOrder(card.id, 5_000)).toBeNull();
   });
 
+  it.each(["claimedAt", "repinnedAt", "stalledNoticeAt"])("instante opcional %s que não é número é recusado ao gravar", async (field) => {
+    const { registry, card, order } = await cardWithOrder();
+    await expect(registry.saveMergeOrder(card.id, { ...order, [field]: "ontem" })).rejects.toThrow("invalid merge order");
+  });
+
   it("ordem malformada no board.json (edição à mão) é lida como ausente", async () => {
     const { card, dataDir } = await cardWithOrder();
     const boardPath = join(dataDir, "board.json");
