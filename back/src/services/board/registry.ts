@@ -2025,12 +2025,10 @@ export const cardRegistry = {
     return stored?.sha === order.sha && stored.orderedAt === order.orderedAt;
   },
 
-  async saveMergeOrderEnding(cardId: string, order: MergeOrder, ending: MergeOrderEnding): Promise<boolean> {
-    return await store.mutate((doc) => {
+  async saveMergeOrderEnding(cardId: string, order: MergeOrder, ending: MergeOrderEnding): Promise<void> {
+    await store.mutate((doc) => {
       const stored = doc.cards.find((candidate) => candidate.id === cardId)?.mergeOrder;
-      if (!cardRegistry.isSameMergeOrder(stored, order)) return false;
-      stored.ending = ending;
-      return true;
+      if (cardRegistry.isSameMergeOrder(stored, order)) stored.ending = ending;
     });
   },
 

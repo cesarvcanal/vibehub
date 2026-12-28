@@ -117,24 +117,24 @@ export const mergeOrderService = {
   },
 
   async endMergeOrder(card: Card, order: MergeOrder, ending: MergeOrderEnding): Promise<void> {
-    const saved = await cardRegistry.saveMergeOrderEnding(card.id, order, ending);
-    if (!saved) {
-      const replacedByNewOrder = (await getCard(card.id))?.mergeOrder !== undefined;
-      if (ending.outcome !== "merged" || replacedByNewOrder) return;
-    }
+    await cardRegistry.saveMergeOrderEnding(card.id, order, ending);
     await mergeOrderService.publishEnding(card, order, ending);
   },
 
   async publishEnding(card: Card, order: MergeOrder, ending: MergeOrderEnding): Promise<void> {
     const merged = ending.outcome === "merged";
-    const concluded = merged ? await concludeMergedCard(card.id) : "";
-    await mergeOrderService.recordOrderNotice(card, order, ending.outcome, merged ? "done" : "error", `${ending.text} ${concluded}`.trim());
+    const storedOrder = (await getCard(card.id))?.mergeOrder;
+    const replacedByNewOrder = storedOrder !== undefined && !cardRegistry.isSameMergeOrder(storedOrder, order);
+    const concluded = merged && !replacedByNewOrder ? await concludeMergedCard(card.id) : "";
+    const newOrderNote = replacedByNewOrder ? "A ordem de merge mais nova deste card segue guardada." : "";
+    const text = [ending.text, concluded, newOrderNote].filter(Boolean).join(" ");
+    await mergeOrderService.recordOrderNotice(card, order, ending.outcome, merged ? "done" : "error", text);
     await cardRegistry.deleteEndedMergeOrder(card.id, order);
     logger.info(
       { audit: true, action: "maestro.merge_order", card: card.worktreeSlug, sha: order.sha, outcome: ending.outcome, by: order.orderedBy },
       "merge order ended",
     );
-    if (!merged && card.column !== "done") await mergeOrderService.sendNoticeToAgent(card, order, ending.text);
+    if (!merged && card.column !== "done") await mergeOrderService.sendNoticeToAgent(card, order, text);
   },
 
   async notifyIfStalled(card: Card, order: MergeOrder, waitReason: string, now: number): Promise<void> {

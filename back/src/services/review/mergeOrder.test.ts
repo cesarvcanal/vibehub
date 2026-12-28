@@ -453,17 +453,32 @@ describe("servidor cumpre a ordem de merge guardada", { timeout: 30_000 }, () =>
   });
 
   it.each([
-    ["de outro commit", "d".repeat(40), answer({ reason: "head_moved", output: "o PR está em ddddddd" })],
-    ["do mesmo commit", SHA, answer({ output: "FAIL back/x.test.ts" })],
-  ])("ordem nova %s, gravada enquanto o servidor lia a antiga, sobrevive ao fim da antiga", async (_case, newerSha, oldOrderAnswer) => {
-    const { mergeOrder, registry, card } = await cardWithOrder();
+    ["de outro commit, com a antiga recusada", "d".repeat(40), answer({ reason: "head_moved", output: "o PR está em ddddddd" }), "voltou para você"],
+    ["do mesmo commit, com a antiga recusada", SHA, answer({ output: "FAIL back/x.test.ts" }), "FAIL back/x.test.ts"],
+    ["de outro commit, com a antiga mergeada", "d".repeat(40), answer({ merged: true, reason: "merged" }), "Mergeado"],
+  ])("ordem nova %s: a nova segue guardada, o card não é concluído e o fim da antiga é avisado", async (_case, newerSha, oldOrderAnswer, expectedNotice) => {
+    const { mergeOrder, registry, events, card } = await cardWithOrder();
     const newerOrder = { sha: newerSha, target: "main", prUrl: PR, orderedBy: "mussa", connectionId: "CONN_MUSSA", orderedAt: ORDERED_AT + 30_000 };
     deliver.mockImplementationOnce(async () => {
       await registry.saveMergeOrder(card.id, newerOrder);
       return oldOrderAnswer;
     });
     await mergeOrder.runMergeOrders(ORDERED_AT + 60_000);
-    expect((await registry.getCard(card.id))?.mergeOrder).toEqual(newerOrder);
+    const after = await registry.getCard(card.id);
+    expect(after?.mergeOrder).toEqual(newerOrder);
+    expect(after?.column).not.toBe("done");
+    expect(await messagesOf(events, card.id)).toEqual([expect.objectContaining({ text: expect.stringContaining(expectedNotice) })]);
+  });
+
+  it("ordem apagada por outra entrega enquanto o servidor conferia o PR: a recusa é avisada no card e ao agente", async () => {
+    const { mergeOrder, registry, events, card } = await cardWithOrder();
+    deliver.mockImplementationOnce(async () => {
+      await registry.saveMergeOrder(card.id, undefined);
+      return answer({ output: "FAIL back/x.test.ts" });
+    });
+    await mergeOrder.runMergeOrders(ORDERED_AT + 60_000);
+    expect(await messagesOf(events, card.id)).toEqual([expect.objectContaining({ messageType: "error", text: expect.stringContaining("FAIL back/x.test.ts") })]);
+    expect(sendToTerminal).toHaveBeenCalledWith(card.id, expect.stringContaining("FAIL back/x.test.ts"), expect.objectContaining({ wake: true }));
   });
 
   it("falha ao encerrar a ordem de um card não impede as ordens dos outros cards no mesmo ciclo", async () => {
