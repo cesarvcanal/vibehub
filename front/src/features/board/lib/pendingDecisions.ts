@@ -140,7 +140,7 @@ export const proseChoices = {
   readOptions(question: string): { lead: string; options: ProseOption[] } | null {
     const list = optionList(question);
     if (!list || !asksUser(list.lead)) return null;
-    if (list.items.flat().some(answerMarkdown.mentionsPanelImage)) return null;
+    if (list.items.flat().some(answerMarkdown.showsPanelImage)) return null;
     const options = list.items.map(toProseOption).filter((option) => !FREE_ANSWER_OPTION.test(option.label));
     return options.length < 2 ? null : { lead: list.lead, options };
   },

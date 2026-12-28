@@ -1,3 +1,8 @@
+import remarkBreaks from "remark-breaks";
+import remarkGfm from "remark-gfm";
+import remarkParse from "remark-parse";
+import { unified } from "unified";
+
 /**
  * The markdown layer of a chat message.
  *
@@ -266,8 +271,12 @@ export const answerMarkdown = {
     return `${address}${address.includes("?") ? "&" : "?"}vibehub-read=${readAt}`;
   },
 
-  mentionsPanelImage(text: string): boolean {
-    return answerMarkdown.splitPanelPaths(text).some((node) => node.type === "image");
+  showsPanelImage(text: string): boolean {
+    return answerMarkdown.hasPanelImage(answerParser.runSync(answerParser.parse(text)));
+  },
+
+  hasPanelImage(node: MdNode): boolean {
+    return answerMarkdown.readPanelImage(node.url ?? "") !== null || (node.children ?? []).some(answerMarkdown.hasPanelImage);
   },
 
   remarkPanelPaths() {
@@ -350,3 +359,7 @@ export const answerMarkdown = {
     return node.value ?? (node.children ?? []).map(answerMarkdown.textOf).join("");
   },
 };
+
+export const ANSWER_REMARK_PLUGINS = [remarkGfm, remarkBreaks, remarkEscapeHtml, answerMarkdown.remarkPanelPaths];
+
+const answerParser = unified().use(remarkParse).use(ANSWER_REMARK_PLUGINS);

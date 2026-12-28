@@ -75,6 +75,8 @@ describe("proseChoices.readOptions — opção com imagem", () => {
   it.each([
     ["imagem em markdown", `1. ![Opção A](${UPLOAD}/1-a.png)\n2. ![Opção B](${UPLOAD}/2-b.png)`],
     ["link para a imagem", "1. [Opção A](/preview/4793/a.png)\n2. [Opção B](/preview/4793/b.png)"],
+    ["caminho entre crases", "1. Opção A: `/preview/4793/a.png`\n2. Opção B: `/preview/4793/b.png`"],
+    ["caminho em negrito", "1. Opção A **/preview/4793/a.png**\n2. Opção B"],
     ["caminho solto na linha de baixo", `1. Opção A\n   ${UPLOAD}/1-a.png\n2. Opção B`],
   ])("a lista continua texto, para a imagem aparecer: %s", (_, list) => {
     const question = `Qual tela você prefere?\n${list}`;
@@ -87,6 +89,20 @@ describe("proseChoices.readOptions — opção com imagem", () => {
       { label: "A" },
       { label: "B" },
     ]);
+  });
+
+  it("caminho no meio de um comando entre crases, que o chat mostra como código, continua virando botão", () => {
+    expect(proseChoices.readOptions("Qual você prefere?\n1. `curl /preview/4793/a.png`\n2. B")?.options).toEqual([
+      { label: "curl /preview/4793/a.png" },
+      { label: "B" },
+    ]);
+  });
+
+  it.each([
+    ["solto", "1. A https://dev.multi/preview/4793/a.png\n2. B", [{ label: "A https://dev.multi/preview/4793/a.png" }, { label: "B" }]],
+    ["em link", "1. [A](https://dev.multi/preview/4793/a.png)\n2. B", [{ label: "A" }, { label: "B" }]],
+  ])("endereço completo de um print, que o chat mostra só como link, continua virando botão: %s", (_, list, options) => {
+    expect(proseChoices.readOptions(`Qual você prefere?\n${list}`)?.options).toEqual(options);
   });
 
   it("link comum na opção continua virando botão", () => {

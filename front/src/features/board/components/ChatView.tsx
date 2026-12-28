@@ -7,8 +7,6 @@ import {
   Presentation, TerminalSquare, UserRound, Wrench, type LucideIcon,
 } from "lucide-react";
 import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
-import remarkBreaks from "remark-breaks";
 import { cn } from "@/lib/utils";
 import { wsUrl } from "@/lib/ws";
 import { apiErrorMessage } from "@/lib/apiError";
@@ -35,9 +33,9 @@ import {
   userEventIdsSaying,
 } from "@/features/board/lib/chat";
 import {
+  ANSWER_REMARK_PLUGINS,
   answerMarkdown,
   linkifyTokens,
-  remarkEscapeHtml,
   hasAttachmentPreview,
   splitAttachments,
   uploadDisplayName,
@@ -919,10 +917,6 @@ function AttachmentPreviewBody({ cardId, file }: { cardId: string; file: string 
   );
 }
 
-/* `remark-breaks` keeps a single newline a line break. CommonMark folds it into a space, which is
-   right for a document and wrong for a chat: an agent listing three paths on three lines would come
-   back as one run-on sentence, and that is how the hand-rolled renderer used to behave. */
-const MD_PLUGINS = [remarkGfm, remarkBreaks, remarkEscapeHtml, answerMarkdown.remarkPanelPaths];
 const MD_REHYPE_PLUGINS = [answerMarkdown.rehypeLinkedImages];
 
 const AnswerShownAtContext = React.createContext<number | null>(null);
@@ -956,7 +950,7 @@ export const Markdown = React.memo(function Markdown({ text, variant = "chat", s
   return (
     <div className={isDocument ? "space-y-2.5 leading-relaxed" : "space-y-2"} data-testid="chat-markdown">
       <AnswerShownAtContext.Provider value={shownAt ?? mountedAt}>
-        <ReactMarkdown remarkPlugins={MD_PLUGINS} rehypePlugins={MD_REHYPE_PLUGINS} urlTransform={answerMarkdown.safeUrl} components={isDocument ? MD_DOCUMENT_COMPONENTS : MD_COMPONENTS}>
+        <ReactMarkdown remarkPlugins={ANSWER_REMARK_PLUGINS} rehypePlugins={MD_REHYPE_PLUGINS} urlTransform={answerMarkdown.safeUrl} components={isDocument ? MD_DOCUMENT_COMPONENTS : MD_COMPONENTS}>
           {String(text ?? "")}
         </ReactMarkdown>
       </AnswerShownAtContext.Provider>
