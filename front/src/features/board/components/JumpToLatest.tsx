@@ -22,6 +22,7 @@ export interface StickToBottom {
   scrollerRef: React.MutableRefObject<HTMLDivElement | null>;
   /** Wire to the scroller's onScroll. */
   onScroll: () => void;
+  onContentLoad: () => void;
   /** The reader is at (or near) the end. */
   atBottom: boolean;
   /** New content landed while the reader was scrolled up. */
@@ -64,6 +65,12 @@ export function useStickToBottom(content: unknown, { smooth = false }: { smooth?
     cancelGlide.current = null;
   }, []);
 
+  const onContentLoad = React.useCallback((): void => {
+    const el = scrollerRef.current;
+    if (!el || !stickRef.current || cancelGlide.current) return;
+    el.scrollTop = el.scrollHeight;
+  }, []);
+
   const scrollToBottom = React.useCallback((): void => {
     const el = scrollerRef.current;
     if (el) {
@@ -100,7 +107,7 @@ export function useStickToBottom(content: unknown, { smooth = false }: { smooth?
     return () => cancelGlide.current?.();
   }, []);
 
-  return { scrollerRef, onScroll, atBottom, newSince, scrollToBottom };
+  return { scrollerRef, onScroll, onContentLoad, atBottom, newSince, scrollToBottom };
 }
 
 /**

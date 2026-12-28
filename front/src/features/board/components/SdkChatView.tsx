@@ -1616,6 +1616,7 @@ export function SdkChatView({
       <div
         ref={stick.scrollerRef}
         onScroll={stick.onScroll}
+        onLoadCapture={stick.onContentLoad}
         role="log"
         aria-label={ariaLabel ?? t("sdk.aria")}
         aria-busy={streaming || undefined}

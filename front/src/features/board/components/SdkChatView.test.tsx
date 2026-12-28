@@ -1034,6 +1034,30 @@ describe("SdkChatView — a conversa não estica a página", () => {
   });
 });
 
+describe("SdkChatView — imagem que carrega depois da resposta", () => {
+  it.each([
+    ["quem está no fim continua no fim, com a imagem à vista", 800, 1_250],
+    ["quem rolou para cima não é puxado", 100, 100],
+  ])("%s", async (_reader, readerTop, expectedTop) => {
+    renderSdkChat();
+    const ws = await socket();
+    ws.accept();
+    ws.deliver({ type: "ready" });
+    ws.deliver({ type: "assistant_text", text: "Ficou assim: ![tela](/preview/4793/longo.png)" });
+    const image = await screen.findByTestId("chat-image");
+    const scroller = screen.getByTestId("sdk-chat-scroller");
+    Object.defineProperty(scroller, "clientHeight", { configurable: true, value: 200 });
+    Object.defineProperty(scroller, "scrollHeight", { configurable: true, value: 1_000 });
+    scroller.scrollTop = readerTop;
+    fireEvent.scroll(scroller);
+
+    Object.defineProperty(scroller, "scrollHeight", { configurable: true, value: 1_250 });
+    fireEvent.load(image);
+
+    expect(scroller.scrollTop).toBe(expectedTop);
+  });
+});
+
 describe("SdkChatView — 'ir pro fim' flutuante", () => {
   function fakeScrollMetrics(el: HTMLElement, { scrollTop = 0 } = {}) {
     Object.defineProperty(el, "scrollHeight", { configurable: true, value: 1000 });

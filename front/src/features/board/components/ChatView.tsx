@@ -338,6 +338,7 @@ export function ChatView({
       <div
         ref={stick.scrollerRef}
         onScroll={stick.onScroll}
+        onLoadCapture={stick.onContentLoad}
         role="log"
         aria-label={ariaLabel ?? t("chat.aria")}
         aria-live="polite"
