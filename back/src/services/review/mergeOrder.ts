@@ -12,6 +12,7 @@ import { deliverOwnAnalysis } from "./analysisMerge.js";
 import { activeReviewFor } from "./store.js";
 
 export const MERGE_ORDER_TTL_MS = 6 * 60 * 60_000;
+export const CI_START_GRACE_MS = 10 * 60_000;
 const MERGE_ORDER_TICK_MS = 60_000;
 const MERGE_ORDER_ORIGIN: MessageOrigin = { kind: "system", name: "ordem de merge" };
 
@@ -65,12 +66,19 @@ export const mergeOrderService = {
       logger.warn({ card: card.worktreeSlug, sha: order.sha, detail: (err as Error).message }, "merge order could not read the PR — trying again next tick");
       return null;
     });
+    if (result?.reason === "merge_queued" && (await mergeOrderService.readCiNeverStarted(order, now))) {
+      await dropMergeOrder(card, order, "ci_not_started",
+        `A ordem de merge guardada caiu: o CI do GitHub não começou no commit ${shortSha} em ${CI_START_GRACE_MS / 60_000} min. O GitHub dispara o CI ` +
+        `num evento do PR (abrir, receber commit), nunca quando só a base muda nem com conflito: o workflow pode ter entrado em ${order.target} depois do último push, o PR pode estar em ` +
+        `conflito, ou o workflow pode não valer para os arquivos deste PR. Nada foi mergeado; traga a ${order.target} para a branch, empurre e entregue de novo.`);
+      return;
+    }
     if (!result || result.reason === "merge_queued") {
       await releaseMergeOrder(cardId, order.sha);
       return;
     }
     if (result.reason === "head_moved" && result.movedToSha && (await mergeOrderService.readRepoHasCi(order))) {
-      await cardRegistry.repinMergeOrder(cardId, order.sha, result.movedToSha);
+      await cardRegistry.repinMergeOrder(cardId, order.sha, result.movedToSha, now);
       logger.info(
         { audit: true, action: "maestro.merge_order", card: card.worktreeSlug, sha: order.sha, movedTo: result.movedToSha, outcome: "repinned", by: order.orderedBy },
         "merge order follows the PR's new head: the CI decides on the new commit",
@@ -89,10 +97,23 @@ export const mergeOrderService = {
     await dropMergeOrder(card, order, result.reason, `A ordem de merge guardada caiu sem merge do commit ${shortSha}. ${describeDroppedOrder(result)}`);
   },
 
-  async readRepoHasCi(order: MergeOrder): Promise<boolean> {
+  parseOrderRepo(order: MergeOrder): string {
     const repo = parsePrUrl(order.prUrl)?.repo;
     if (!repo) throw new Error(`the merge order's PR url names no GitHub repository: '${order.prUrl}'`);
+    return repo;
+  },
+
+  async readRepoHasCi(order: MergeOrder): Promise<boolean> {
+    const repo = mergeOrderService.parseOrderRepo(order);
     return await githubClient.readHasPullRequestWorkflow(await tokenFor(order.connectionId), repo, order.target);
+  },
+
+  async readCiNeverStarted(order: MergeOrder, now: number): Promise<boolean> {
+    const waitingSince = order.repinnedAt ?? order.orderedAt;
+    if (now - waitingSince < CI_START_GRACE_MS) return false;
+    const repo = mergeOrderService.parseOrderRepo(order);
+    const runs = await githubClient.listWorkflowRuns(await tokenFor(order.connectionId), repo, order.sha);
+    return runs.length === 0 && (await mergeOrderService.readRepoHasCi(order));
   },
 };
 

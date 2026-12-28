@@ -1853,6 +1853,7 @@ export interface MergeOrder {
   orderedBy: string;
   connectionId: string;
   orderedAt: number;
+  repinnedAt?: number;
   claimedAt?: number;
 }
 
@@ -2013,11 +2014,12 @@ export type CentralRefusedAction =
   | "put on a Claude account by hand";
 
 export const cardRegistry = {
-  async repinMergeOrder(cardId: string, fromSha: string, toSha: string): Promise<void> {
+  async repinMergeOrder(cardId: string, fromSha: string, toSha: string, now: number): Promise<void> {
     await store.mutate((doc) => {
       const order = doc.cards.find((candidate) => candidate.id === cardId)?.mergeOrder;
       if (order?.sha !== fromSha) return;
       order.sha = toSha;
+      order.repinnedAt = now;
       delete order.claimedAt;
     });
   },

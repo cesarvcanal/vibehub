@@ -1065,6 +1065,7 @@ export interface MergeOrder {
   orderedBy: string;
   connectionId: string;
   orderedAt: number;
+  repinnedAt?: number;
   claimedAt?: number;
 }
 

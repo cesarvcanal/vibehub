@@ -58,6 +58,25 @@ async function cardWithOrder(over: { analysis?: boolean } = {}) {
   return { ...modules, card };
 }
 
+const CI_WORKFLOW = "on:\n  pull_request:\n";
+const RUNNING_CI = { id: 1, name: "CI", status: "in_progress", conclusion: null, run_attempt: 1, html_url: "https://github.com/acme/widgets/actions/runs/1" };
+
+async function cardWithOrderInRepo(repo: { workflowText: string | null; runs: (typeof RUNNING_CI)[] }) {
+  const modules = await cardWithOrder();
+  const vault = await import("../../secrets/vault.js");
+  await vault.secretSet("GITHUB_TOKEN_CONN_MUSSA", "ghp_" + "M".repeat(36));
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url.includes("/actions/runs?")) return new Response(JSON.stringify({ workflow_runs: repo.runs }), { status: 200 });
+    if (repo.workflowText === null) return new Response(JSON.stringify({ message: "Not Found" }), { status: 404 });
+    if (url.includes("/contents/.github/workflows?")) {
+      return new Response(JSON.stringify([{ type: "file", name: "ci.yml", path: ".github/workflows/ci.yml" }]), { status: 200 });
+    }
+    return new Response(JSON.stringify({ content: Buffer.from(repo.workflowText).toString("base64") }), { status: 200 });
+  }));
+  onTestFinished(() => { vi.unstubAllGlobals(); });
+  return modules;
+}
+
 async function messagesOf(events: Awaited<ReturnType<typeof load>>["events"], cardId: string) {
   await events.cardEventsSettled();
   return (await events.eventsAfter(0)).events.filter((event) => event.cardId === cardId && event.kind === "message");
@@ -144,24 +163,14 @@ describe("servidor cumpre a ordem de merge guardada", { timeout: 30_000 }, () =>
   describe("commit novo no PR depois da ordem (de quem for)", () => {
     const NEW_HEAD = "e".repeat(40);
 
-    async function cardWithOrderInRepo(workflowText: string | null) {
-      const modules = await cardWithOrder();
-      const vault = await import("../../secrets/vault.js");
-      await vault.secretSet("GITHUB_TOKEN_CONN_MUSSA", "ghp_" + "M".repeat(36));
-      vi.stubGlobal("fetch", vi.fn(async (url: string) => {
-        if (workflowText === null) return new Response(JSON.stringify({ message: "Not Found" }), { status: 404 });
-        if (url.includes("/contents/.github/workflows?")) {
-          return new Response(JSON.stringify([{ type: "file", name: "ci.yml", path: ".github/workflows/ci.yml" }]), { status: 200 });
-        }
-        return new Response(JSON.stringify({ content: Buffer.from(workflowText).toString("base64") }), { status: 200 });
-      }));
-      onTestFinished(() => { vi.unstubAllGlobals(); });
+    async function cardWithMovedHead(workflowText: string | null) {
+      const modules = await cardWithOrderInRepo({ workflowText, runs: [] });
       deliverAnswers.push(answer({ reason: "head_moved", output: "o PR está em eeeeeee", movedToSha: NEW_HEAD }));
       return modules;
     }
 
     it("repositório com CI: a ordem passa para o commit novo e segue guardada, sem aviso de queda", async () => {
-      const { mergeOrder, registry, events, card } = await cardWithOrderInRepo("on:\n  pull_request:\n");
+      const { mergeOrder, registry, events, card } = await cardWithMovedHead(CI_WORKFLOW);
       await mergeOrder.runMergeOrders(ORDERED_AT + 60_000);
       const order = (await registry.getCard(card.id))?.mergeOrder;
       expect(order).toMatchObject({ sha: NEW_HEAD, orderedBy: "mussa", orderedAt: ORDERED_AT });
@@ -171,14 +180,14 @@ describe("servidor cumpre a ordem de merge guardada", { timeout: 30_000 }, () =>
     });
 
     it("repositório com CI: o ciclo seguinte relê o PR preso ao commit novo", async () => {
-      const { mergeOrder, card } = await cardWithOrderInRepo("on:\n  pull_request:\n");
+      const { mergeOrder, card } = await cardWithMovedHead(CI_WORKFLOW);
       await mergeOrder.runMergeOrders(ORDERED_AT + 60_000);
       await mergeOrder.runMergeOrders(ORDERED_AT + 120_000);
       expect(deliver).toHaveBeenLastCalledWith(card.id, expect.objectContaining({ expectedHeadSha: NEW_HEAD }));
     });
 
     it("GitHub falhando ao ler se o repositório tem CI: a ordem fica no commit antigo, solta para o próximo ciclo, sem aviso", async () => {
-      const { mergeOrder, registry, events, card } = await cardWithOrderInRepo("on:\n  pull_request:\n");
+      const { mergeOrder, registry, events, card } = await cardWithMovedHead(CI_WORKFLOW);
       vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ message: "boom" }), { status: 502 })));
       await mergeOrder.runMergeOrders(ORDERED_AT + 60_000);
       const order = (await registry.getCard(card.id))?.mergeOrder;
@@ -188,10 +197,47 @@ describe("servidor cumpre a ordem de merge guardada", { timeout: 30_000 }, () =>
     });
 
     it("repositório sem CI: a ordem cai como antes, porque o verify:changed roda no commit da worktree do card", async () => {
-      const { mergeOrder, registry, card } = await cardWithOrderInRepo(null);
+      const { mergeOrder, registry, card } = await cardWithMovedHead(null);
       await mergeOrder.runMergeOrders(ORDERED_AT + 60_000);
       expect((await registry.getCard(card.id))?.mergeOrder).toBeUndefined();
       expect(sendToTerminal).toHaveBeenCalledWith(card.id, expect.stringContaining("voltou para você"), expect.anything());
+    });
+  });
+
+  describe("CI do GitHub que não começa no commit da ordem", () => {
+    it("base que ganhou CI depois do último push do PR: passado o prazo de início, a ordem cai e o card é avisado do motivo", async () => {
+      const { mergeOrder, registry, events, card } = await cardWithOrderInRepo({ workflowText: CI_WORKFLOW, runs: [] });
+      await mergeOrder.runMergeOrders(ORDERED_AT + mergeOrder.CI_START_GRACE_MS);
+      expect((await registry.getCard(card.id))?.mergeOrder).toBeUndefined();
+      expect(await messagesOf(events, card.id)).toEqual([
+        expect.objectContaining({ messageType: "error", severity: "warning", text: expect.stringContaining("não começou") }),
+      ]);
+      expect(sendToTerminal).toHaveBeenCalledWith(card.id, expect.stringContaining("traga a main"), expect.objectContaining({ wake: true }));
+    });
+
+    it.each([
+      ["antes do prazo de início", { workflowText: CI_WORKFLOW, runs: [] }, -1],
+      ["com o CI já rodando", { workflowText: CI_WORKFLOW, runs: [RUNNING_CI] }, 0],
+      ["em repositório sem CI, com o verify:changed ainda rodando", { workflowText: null, runs: [] }, 0],
+    ])("%s, a ordem segue guardada e sem aviso", async (_case, repo, offsetMs) => {
+      const { mergeOrder, registry, events, card } = await cardWithOrderInRepo(repo);
+      await mergeOrder.runMergeOrders(ORDERED_AT + mergeOrder.CI_START_GRACE_MS + offsetMs);
+      const order = (await registry.getCard(card.id))?.mergeOrder;
+      expect(order).toMatchObject({ sha: SHA });
+      expect(order).not.toHaveProperty("claimedAt");
+      expect(await messagesOf(events, card.id)).toEqual([]);
+    });
+
+    it("commit novo no PR recomeça o prazo de início do CI, sem renovar o prazo da ordem", async () => {
+      const { mergeOrder, registry, card } = await cardWithOrderInRepo({ workflowText: CI_WORKFLOW, runs: [] });
+      const newHead = "e".repeat(40);
+      const movedAt = ORDERED_AT + mergeOrder.CI_START_GRACE_MS;
+      deliverAnswers.push(answer({ reason: "head_moved", movedToSha: newHead }));
+      await mergeOrder.runMergeOrders(movedAt);
+      await mergeOrder.runMergeOrders(movedAt + mergeOrder.CI_START_GRACE_MS - 1);
+      expect((await registry.getCard(card.id))?.mergeOrder).toMatchObject({ sha: newHead, orderedAt: ORDERED_AT });
+      await mergeOrder.runMergeOrders(movedAt + mergeOrder.CI_START_GRACE_MS);
+      expect((await registry.getCard(card.id))?.mergeOrder).toBeUndefined();
     });
   });
 
