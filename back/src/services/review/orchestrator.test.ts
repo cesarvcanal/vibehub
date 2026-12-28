@@ -1501,6 +1501,68 @@ describe("decisão humana", () => {
     expect(checked.phase).toBe("ready");
   });
 
+  describe("segunda ordem de correção na última rodada", () => {
+    async function orderedTwiceInLastRound(loaded: Loaded) {
+      const { author, review } = await started(loaded);
+      await loaded.store.mutateReview(review.id, (stored) => {
+        stored.round = 3;
+      });
+      await loaded.orch.submitReviewerRound(review.reviewerCardId, {
+        round: 3, findings: [{ ...BLOCKER, introducedInRound: 3 }], headSha: SHA1, summary: "bloqueante",
+      });
+      await loaded.orch.decideQuestion(review.id, "f1", "keep", "u-revisor", "Corrija com o teto de 500");
+      await loaded.orch.submitAuthorResponse(author.id, {
+        round: 3, items: [{ id: "f1", status: "fixed", commit: "abc1234", reply: "teto de 500" }], headSha: SHA2,
+      });
+      await loaded.orch.submitReviewerRound(review.reviewerCardId, {
+        round: 3, findings: [{ ...BLOCKER, title: "teto sem teste", introducedInRound: 3 }],
+        verdicts: [{ id: "f1", status: "fixed" }], headSha: SHA2, summary: "bloqueante novo",
+      });
+      const ordered = await loaded.orch.decideQuestion(review.id, "f2", "keep", "u-revisor", "Cubra o teto com teste");
+      expect(ordered).toMatchObject({ phase: "fixing", round: 3 });
+      send.mockClear();
+      return { author, review: ordered };
+    }
+
+    it("a resposta do autor vale e o revisor é chamado de volta", async () => {
+      const loaded = await load();
+      const { author, review } = await orderedTwiceInLastRound(loaded);
+      expect(await loaded.orch.listStandingFindingsForAuthor(author.id)).toMatchObject({
+        inFixingRound: true, findings: [{ id: "f2", acceptsAnswerNow: true }],
+      });
+
+      const answered = await loaded.orch.submitAuthorResponse(author.id, {
+        round: 3, items: [{ id: "f2", status: "fixed", commit: "def5678", reply: "teste do teto" }], headSha: SHA3,
+      });
+      expect(answered).toMatchObject({ phase: "reviewing", round: 3 });
+      expect(answered.findings[1]).toMatchObject({ id: "f2", status: "fixed", commit: "def5678" });
+      expect(readTextsSentTo(review.reviewerCardId)).toHaveLength(1);
+
+      const checked = await loaded.orch.submitReviewerRound(review.reviewerCardId, {
+        round: 3, findings: [], verdicts: [{ id: "f2", status: "fixed" }], headSha: SHA3, summary: "ok",
+      });
+      expect(checked.phase).toBe("ready");
+    });
+
+    it("o autor que termina o turno sem responder recebe o lembrete", async () => {
+      const loaded = await load();
+      const { author, review } = await orderedTwiceInLastRound(loaded);
+      const stopOrchestrator = loaded.orch.startReviewOrchestrator({ graceMs: 0 });
+      onTestFinished(stopOrchestrator);
+      await loaded.events.observeCardStatus(author.id, "waiting", "working");
+      await loaded.events.observeCardStatus(author.id, "working", "waiting");
+      await vi.waitFor(() => expect(readTextsSentTo(author.id)).toEqual([expect.stringMatching(/sem chamar/)]));
+      expect((await loaded.store.getReview(review.id))?.nudges).toBe(1);
+    });
+
+    it("'Tentar de novo' reenvia a correção ao autor", async () => {
+      const loaded = await load();
+      const { author, review } = await orderedTwiceInLastRound(loaded);
+      expect(await loaded.orch.retryReview(review.id, "u-revisor")).toMatchObject({ phase: "fixing", round: 3 });
+      expect(readTextsSentTo(author.id)).toEqual([expect.stringContaining("Cubra o teto com teste")]);
+    });
+  });
+
   it("decidir item em impasse por falha, com a rodada do revisor entregue, recalcula a fase", async () => {
     const o = await load();
     const { review } = await started(o);
