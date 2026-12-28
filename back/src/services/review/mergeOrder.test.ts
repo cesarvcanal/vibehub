@@ -59,7 +59,7 @@ async function cardWithOrder(over: { analysis?: boolean } = {}) {
 }
 
 const CI_WORKFLOW = "on:\n  pull_request:\n";
-const RUNNING_CI = { id: 1, name: "CI", status: "in_progress", conclusion: null, run_attempt: 1, html_url: "https://github.com/acme/widgets/actions/runs/1" };
+const RUNNING_CI = { id: 1, name: "CI", status: "in_progress", conclusion: null, run_attempt: 1, event: "pull_request", html_url: "https://github.com/acme/widgets/actions/runs/1" };
 
 async function cardWithOrderInRepo(repo: { workflowText: string | null; runs: (typeof RUNNING_CI)[] }) {
   const modules = await cardWithOrder();
@@ -218,6 +218,7 @@ describe("servidor cumpre a ordem de merge guardada", { timeout: 30_000 }, () =>
     it.each([
       ["antes do prazo de início", { workflowText: CI_WORKFLOW, runs: [] }, -1],
       ["com o CI já rodando", { workflowText: CI_WORKFLOW, runs: [RUNNING_CI] }, 0],
+      ["com o CI do PR rodando ao lado de um de push", { workflowText: CI_WORKFLOW, runs: [{ ...RUNNING_CI, event: "push" }, RUNNING_CI] }, 0],
       ["em repositório sem CI, com o verify:changed ainda rodando", { workflowText: null, runs: [] }, 0],
     ])("%s, a ordem segue guardada e sem aviso", async (_case, repo, offsetMs) => {
       const { mergeOrder, registry, events, card } = await cardWithOrderInRepo(repo);
@@ -226,6 +227,13 @@ describe("servidor cumpre a ordem de merge guardada", { timeout: 30_000 }, () =>
       expect(order).toMatchObject({ sha: SHA });
       expect(order).not.toHaveProperty("claimedAt");
       expect(await messagesOf(events, card.id)).toEqual([]);
+    });
+
+    it("CI de push verde não conta como o CI do PR: a ordem cai do mesmo jeito", async () => {
+      const pushRun = { ...RUNNING_CI, event: "push", status: "completed" };
+      const { mergeOrder, registry, card } = await cardWithOrderInRepo({ workflowText: CI_WORKFLOW, runs: [pushRun] });
+      await mergeOrder.runMergeOrders(ORDERED_AT + mergeOrder.CI_START_GRACE_MS);
+      expect((await registry.getCard(card.id))?.mergeOrder).toBeUndefined();
     });
 
     it("commit novo no PR recomeça o prazo de início do CI, sem renovar o prazo da ordem", async () => {
@@ -239,6 +247,67 @@ describe("servidor cumpre a ordem de merge guardada", { timeout: 30_000 }, () =>
       await mergeOrder.runMergeOrders(movedAt + mergeOrder.CI_START_GRACE_MS);
       expect((await registry.getCard(card.id))?.mergeOrder).toBeUndefined();
     });
+  });
+
+  describe("ordem parada: 30 min sem sair", () => {
+    it.each([
+      ["a verificação que não termina", { ...queued(), output: "o CI do GitHub está rodando: CI" }, "o CI do GitHub está rodando: CI"],
+      ["o erro que se repete ao ler o GitHub", new Error("GitHub returned 403 while reading the commit's workflow runs"), "GitHub returned 403"],
+    ])("avisa no card e o agente dele com o motivo (%s), e segue tentando", async (_case, lastAnswer, expectedReason) => {
+      const { mergeOrder, registry, events, card } = await cardWithOrderInRepo({ workflowText: CI_WORKFLOW, runs: [RUNNING_CI] });
+      deliverAnswers.push(lastAnswer);
+      await mergeOrder.runMergeOrders(ORDERED_AT + mergeOrder.STALLED_NOTICE_MS);
+      const order = (await registry.getCard(card.id))?.mergeOrder;
+      expect(order).toMatchObject({ sha: SHA });
+      expect(order).not.toHaveProperty("claimedAt");
+      expect(await messagesOf(events, card.id)).toEqual([
+        expect.objectContaining({ messageType: "info", severity: "warning", text: expect.stringContaining(expectedReason) }),
+      ]);
+      expect(sendToTerminal).toHaveBeenCalledWith(card.id, expect.stringContaining("segue guardada"), expect.objectContaining({ wake: true }));
+    });
+
+    it("avisa uma vez só por commit, mesmo depois de o servidor reiniciar", async () => {
+      const { mergeOrder } = await cardWithOrderInRepo({ workflowText: CI_WORKFLOW, runs: [RUNNING_CI] });
+      await mergeOrder.runMergeOrders(ORDERED_AT + mergeOrder.STALLED_NOTICE_MS);
+      const restarted = await load();
+      await restarted.mergeOrder.runMergeOrders(ORDERED_AT + mergeOrder.STALLED_NOTICE_MS + 60_000);
+      expect(sendToTerminal).toHaveBeenCalledTimes(1);
+    });
+
+    it("commit novo no PR conta os 30 min de novo e volta a avisar", async () => {
+      const { mergeOrder } = await cardWithOrderInRepo({ workflowText: CI_WORKFLOW, runs: [RUNNING_CI] });
+      const movedAt = ORDERED_AT + mergeOrder.STALLED_NOTICE_MS + 60_000;
+      await mergeOrder.runMergeOrders(ORDERED_AT + mergeOrder.STALLED_NOTICE_MS);
+      deliverAnswers.push(answer({ reason: "head_moved", movedToSha: "e".repeat(40) }));
+      await mergeOrder.runMergeOrders(movedAt);
+      await mergeOrder.runMergeOrders(movedAt + mergeOrder.STALLED_NOTICE_MS - 1);
+      expect(sendToTerminal).toHaveBeenCalledTimes(1);
+      await mergeOrder.runMergeOrders(movedAt + mergeOrder.STALLED_NOTICE_MS);
+      expect(sendToTerminal).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  it("aviso da queda que não pôde ser gravado: a ordem não some calada, e o ciclo seguinte avisa", async () => {
+    const { mergeOrder, registry, events, card } = await cardWithOrder();
+    deliverAnswers.push(answer({ output: "FAIL back/x.test.ts" }), answer({ output: "FAIL back/x.test.ts" }));
+    vi.spyOn(events, "recordMessage").mockRejectedValueOnce(new Error("store cheio"));
+    onTestFinished(() => { vi.restoreAllMocks(); });
+    await mergeOrder.runMergeOrders(ORDERED_AT + 60_000);
+    expect((await registry.getCard(card.id))?.mergeOrder).toMatchObject({ sha: SHA });
+    await mergeOrder.runMergeOrders(ORDERED_AT + 120_000);
+    expect((await registry.getCard(card.id))?.mergeOrder).toBeUndefined();
+    expect(await messagesOf(events, card.id)).toEqual([expect.objectContaining({ text: expect.stringContaining("FAIL back/x.test.ts") })]);
+  });
+
+  it("ordem dada de novo no mesmo commit que cai pelo mesmo motivo avisa no card outra vez", async () => {
+    const { mergeOrder, registry, events, card } = await cardWithOrder();
+    const firstOrder = { ...(await registry.getCard(card.id))!.mergeOrder! };
+    const secondOrderedAt = ORDERED_AT + 120_000;
+    deliverAnswers.push(answer({ output: "FAIL 1" }), answer({ output: "FAIL 2" }));
+    await mergeOrder.runMergeOrders(ORDERED_AT + 60_000);
+    await registry.saveMergeOrder(card.id, { ...firstOrder, orderedAt: secondOrderedAt });
+    await mergeOrder.runMergeOrders(secondOrderedAt + 60_000);
+    expect(await messagesOf(events, card.id)).toHaveLength(2);
   });
 
   it("verificação na fila e merge que saiu: nada é digitado no card, que acompanha o PR sozinho", async () => {

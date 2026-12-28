@@ -1854,6 +1854,7 @@ export interface MergeOrder {
   connectionId: string;
   orderedAt: number;
   repinnedAt?: number;
+  stalledNoticeAt?: number;
   claimedAt?: number;
 }
 
@@ -2020,7 +2021,17 @@ export const cardRegistry = {
       if (order?.sha !== fromSha) return;
       order.sha = toSha;
       order.repinnedAt = now;
+      delete order.stalledNoticeAt;
       delete order.claimedAt;
+    });
+  },
+
+  async markMergeOrderStalled(cardId: string, sha: string, now: number): Promise<boolean> {
+    return await store.mutate((doc) => {
+      const order = doc.cards.find((candidate) => candidate.id === cardId)?.mergeOrder;
+      if (order?.sha !== sha || order.stalledNoticeAt !== undefined) return false;
+      order.stalledNoticeAt = now;
+      return true;
     });
   },
 
