@@ -301,7 +301,7 @@ export interface BackgroundTaskInfo { id: string; type: string; description: str
  * (`background_tasks_changed`): each event REPLACES the previous one; empty = nothing running. Session
  * state, like the catalog: it never goes into the history.
  */
-export interface BackgroundTasksEvent { type: "background_tasks"; tasks: BackgroundTaskInfo[] }
+export interface BackgroundTasksEvent { type: "background_tasks"; tasks: BackgroundTaskInfo[]; processEnded?: boolean }
 /**
  * The CLI RESET the conversation (`/clear`, or another new-session flow): the model goes on in a NEW session,
  * without the previous context. The card's screen and log have to forget the old conversation too — otherwise the

@@ -767,6 +767,12 @@ function announceBackgroundTasks(tasks, owner) {
   emit({ type: "background_tasks", tasks });
 }
 
+function announceBackgroundTasksDiedWithProcess() {
+  backgroundTasksOwner = null;
+  announcedBackgroundTasks.tasks = [];
+  emit({ type: "background_tasks", tasks: [], processEnded: true });
+}
+
 /* ------------------------------------------------- what each tool RETURNED */
 // The chat only saw the CALL (name + input): the result came in a `user` message the driver
 // discarded — no "deu certo", "7 linhas", "erro: …". Here the result goes out CAPPED: enough
@@ -1369,7 +1375,7 @@ async function runStream() {
     if (stillOurs) closeTurnAborted();
     // This stream's CLI process ended, and its background tasks with it: the set
     // the screen shows goes back to empty — otherwise the "rodando em segundo plano" stayed lit forever.
-    if (backgroundTasksOwner !== null && backgroundTasksOwner === myQuery) announceBackgroundTasks([], null);
+    if (backgroundTasksOwner !== null && backgroundTasksOwner === myQuery) announceBackgroundTasksDiedWithProcess();
     if (channel === myChannel) channel = null;
     if (closingQuery === myQuery) closingQuery = null;
     if (stillOurs) {
@@ -2016,7 +2022,7 @@ async function endStream() {
     // Its background tasks also stop being ours: whatever it still announces is only
     // drained (including the `[]` from when they end), and its `finally` may never run — a
     // hanging process left the strip lit and the driver "busy" forever.
-    if (backgroundTasksOwner === dying) announceBackgroundTasks([], null);
+    if (backgroundTasksOwner === dying) announceBackgroundTasksDiedWithProcess();
     if (closingQuery === dying) closingQuery = null;
     trace("stream did not let go within the teardown window — disowned, its errors are news again");
   }

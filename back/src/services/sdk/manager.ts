@@ -457,7 +457,7 @@ export const sdkManager = {
     }).catch(() => undefined);
   },
 
-  syncBackgroundStatus(session: DriverSession, hadTasks: boolean): void {
+  syncBackgroundStatus(session: DriverSession, hadTasks: boolean, processEnded: boolean): void {
     const hasTasks = session.backgroundTasks.length > 0;
     if (hasTasks === hadTasks) return;
     sdkManager.cancelBackgroundSettle(session);
@@ -466,8 +466,10 @@ export const sdkManager = {
       return;
     }
     session.boardStatus = undefined;
-    session.backgroundSettleTimer = setTimeout(() => sdkManager.settleBackground(session), BACKGROUND_SETTLE_MS);
-    session.backgroundSettleTimer.unref?.();
+    if (!processEnded) {
+      session.backgroundSettleTimer = setTimeout(() => sdkManager.settleBackground(session), BACKGROUND_SETTLE_MS);
+      session.backgroundSettleTimer.unref?.();
+    }
   },
 
   cancelBackgroundSettle(session: DriverSession): void {
@@ -844,6 +846,7 @@ function applyDriverEvent(session: DriverSession, event: DriverEvent): void {
     // Normalised HERE, on the side that talks to the browser (like the catalog): what goes out is only what the
     // screen draws, and a crooked item from the driver does not knock down anybody's tab.
     const raw = (event as { tasks?: unknown }).tasks;
+    const processEnded = event.processEnded === true;
     const tasks: BackgroundTaskInfo[] = Array.isArray(raw)
       ? raw
         .filter((t): t is Record<string, unknown> => typeof t === "object" && t !== null && typeof (t as { id?: unknown }).id === "string")
@@ -870,7 +873,7 @@ function applyDriverEvent(session: DriverSession, event: DriverEvent): void {
     if (tasks.length === 0) session.backgroundSince = undefined;
     else if (!hadTasks) session.backgroundSince = Date.now();
     session.backgroundTasks = tasks;
-    sdkManager.syncBackgroundStatus(session, hadTasks);
+    sdkManager.syncBackgroundStatus(session, hadTasks, processEnded);
     syncInflightMarker(session);
     // The idle clock is redone on every change: with a live task it waits for that task's cap; when the
     // last one ends with no turn in flight and nobody watching, NOW the 15 min start — the same

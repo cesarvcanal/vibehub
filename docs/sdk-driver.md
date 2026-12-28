@@ -177,7 +177,7 @@ line that is not JSON, becomes `parse_error`.
 { "type": "local_output", "text": "…" }
 { "type": "btw_answer", "id": "…", "question": "…", "text"?: "…", "error"?: "…" }
 { "type": "compaction", "phase": "started"|"done"|"failed", "trigger"?: "manual"|"auto", "preTokens"?: n, "postTokens"?: n, "durationMs"?: n, "error"?: "…", "startedAt"?: ms }
-{ "type": "background_tasks", "tasks": [ { "id": "…", "type": "…", "description": "…", "toolUseId"?: "…" } ] }
+{ "type": "background_tasks", "tasks": [ { "id": "…", "type": "…", "description": "…", "toolUseId"?: "…" } ], "processEnded"?: true }   // processEnded: the CLI process died and its tasks with it
 { "type": "rate_limit", "status": "allowed"|"allowed_warning"|"rejected", "window": "…", "utilization"?: n, "resetsAt"?: ms }
 { "type": "login_failed" }
 { "type": "usage_limited", "rateLimit"?: … }
@@ -254,7 +254,7 @@ frame of the connection, before the replay), `agent_working { working }` (below)
 `agent_working` goes out when the answer to "is the agent still working?" changes, and `ready` carries the
 same answer in `agentWorking`. It is the rule of the card's status dot: a turn in flight, a retry scheduled
 after a transient API failure, a resume after a deploy that has not taken yet, or the
-`BACKGROUND_SETTLE_MS` after the last background task ends.
+`BACKGROUND_SETTLE_MS` after the last background task ends (not when it died with the CLI process, `processEnded`).
 That last wait only holds a dot that is already lit, it never lights one. `turnActive` stays narrower, only a turn in
 flight, because the composer holds messages while it is true.
 

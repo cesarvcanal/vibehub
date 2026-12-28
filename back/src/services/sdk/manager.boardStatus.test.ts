@@ -215,6 +215,23 @@ describe("sdk manager — a bolinha do card segue o driver", () => {
 
     expect(applied).toEqual([]);
   });
+
+  it("o agente caiu com uma tarefa em segundo plano viva: o card vai para aguardando na hora", async () => {
+    const session = ensure();
+    const emit = (event: object): void => { spawned[0]!.stdout.emit("data", line(event)); };
+    dispatchClientFrame(session, `{"type":"user","text":"entrega"}`);
+    emit({ type: "background_tasks", tasks: [{ id: "b1", type: "local_bash", description: "Aguarda o deploy" }] });
+    emit({ type: "error", message: "stream error" });
+    emit({ type: "result", subtype: "aborted", isError: false });
+    await flush();
+    cards.get(CARD)!.status = "working";
+    applied.length = 0;
+
+    emit({ type: "background_tasks", tasks: [], processEnded: true });
+    await flush();
+
+    expect(applied.map((report) => report.status)).toEqual(["waiting"]);
+  });
 });
 
 /**

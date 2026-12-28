@@ -902,7 +902,7 @@ describe("sdk-driver.mjs — tarefas em segundo plano", () => {
     driver.send({ type: "user", text: "bg-die" });
     await driver.waitFor((e) => e.type === "background_tasks" && Array.isArray(e.tasks) && e.tasks.length === 1);
     const off = await driver.waitFor((e) => e.type === "background_tasks" && Array.isArray(e.tasks) && e.tasks.length === 0);
-    expect(off.tasks).toEqual([]);
+    expect(off).toEqual({ type: "background_tasks", tasks: [], processEnded: true });
   });
 });
 
