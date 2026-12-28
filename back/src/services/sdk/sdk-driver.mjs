@@ -761,16 +761,14 @@ let announcedSessionId = null; // last session id emitted as a `session` event (
 let backgroundTasksOwner = null;
 const announcedBackgroundTasks = { tasks: [] };
 
-function announceBackgroundTasks(tasks, owner) {
+function announceBackgroundTasks(tasks, owner, processEnded) {
   backgroundTasksOwner = tasks.length > 0 ? owner : null;
   announcedBackgroundTasks.tasks = tasks;
-  emit({ type: "background_tasks", tasks });
+  emit({ type: "background_tasks", tasks, processEnded });
 }
 
 function announceBackgroundTasksDiedWithProcess() {
-  backgroundTasksOwner = null;
-  announcedBackgroundTasks.tasks = [];
-  emit({ type: "background_tasks", tasks: [], processEnded: true });
+  announceBackgroundTasks([], null, true);
 }
 
 /* ------------------------------------------------- what each tool RETURNED */

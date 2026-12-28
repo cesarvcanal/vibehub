@@ -526,13 +526,6 @@ function isTurnInFlight(session: Pick<DriverSession, "activeTurns" | "autonomous
   return session.activeTurns > 0 || session.autonomousTurn;
 }
 
-/** A live task, within the cap, holds the card at `working` (see services/board/status.ts). */
-function driverHoldsBackgroundWork(cardId: string): boolean {
-  const session = sessions.get(cardId);
-  if (!session || session.closed) return false;
-  return backgroundHoldLeft(session) > 0;
-}
-
 /** How much is left of the cap during which background tasks hold the driver (0 = they do not). */
 function backgroundHoldLeft(session: Pick<DriverSession, "backgroundTasks" | "backgroundSince">): number {
   if (session.backgroundTasks.length === 0 || session.backgroundSince === undefined) return 0;
@@ -2735,10 +2728,9 @@ onCardDefaultEffortProbe((cardId) => driverDefaultEffort(cardId));
 
 // …and the fourth: a live background task is work — the `Stop` of the turn that fired it must not
 // put the card in "aguardando" (see services/board/status.ts).
-// The same holds for a turn in flight: the `waiting` that arrives with it open is a late hook.
 onCardBackgroundProbe((cardId) => {
   const session = liveDriverSession(cardId);
-  return session !== null && (driverHoldsBackgroundWork(cardId) || sdkManager.isAgentWorking(session));
+  return session !== null && (backgroundHoldLeft(session) > 0 || sdkManager.isAgentWorking(session));
 });
 onCardUsageLimitProbe((cardId) => {
   const session = sessions.get(cardId);

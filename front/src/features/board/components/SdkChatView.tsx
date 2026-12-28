@@ -1583,11 +1583,12 @@ export function SdkChatView({
    */
   const [workClock, setWorkClock] = React.useState<{ startedAt: number; turnInView: boolean } | null>(null);
   const workStartedAt = workClock?.startedAt ?? null;
-  const answerJustStarted = turnInView && workClock?.turnInView === false;
-  const answerJustEnded = !turnInView && workClock?.turnInView === true;
-  if (!working && workClock !== null) setWorkClock(null);
-  else if (working && (workClock === null || answerJustStarted)) setWorkClock({ startedAt: Date.now(), turnInView });
-  else if (working && workClock !== null && answerJustEnded) setWorkClock({ ...workClock, turnInView });
+  if (!working) {
+    if (workClock !== null) setWorkClock(null);
+  } else if (workClock?.turnInView !== turnInView) {
+    const answerJustEnded = workClock !== null && !turnInView;
+    setWorkClock({ startedAt: answerJustEnded ? workClock.startedAt : Date.now(), turnInView });
+  }
   const workingKind = workingKindOf(activity, state.awaiting, state.ready);
   /*
    * THE SCREEN READER. The conversation is a `role="log"` (live region): everything that changes inside it is

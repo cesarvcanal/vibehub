@@ -102,6 +102,10 @@ function ensure() {
 }
 
 describe("sdk manager — a bolinha do card segue o driver", () => {
+  const DEPLOY_WAIT = { type: "background_tasks", tasks: [{ id: "b1", type: "local_bash", description: "Aguarda o deploy" }] };
+  const NO_BACKGROUND = { type: "background_tasks", tasks: [] };
+  const emit = (event: object): void => { spawned[0]!.stdout.emit("data", line(event)); };
+
   it("grava working quando o turno abre e waiting quando o result fecha", async () => {
     const session = ensure();
     spawned[0]!.stdout.emit("data", line({ type: "ready" }));
@@ -161,16 +165,15 @@ describe("sdk manager — a bolinha do card segue o driver", () => {
 
   it("a tarefa em segundo plano terminou e o agente fechou o turno sem dizer nada: volta para aguardando", async () => {
     const session = ensure();
-    const emit = (event: object): void => { spawned[0]!.stdout.emit("data", line(event)); };
     dispatchClientFrame(session, `{"type":"user","text":"entrega"}`);
-    emit({ type: "background_tasks", tasks: [{ id: "b1", type: "local_bash", description: "Aguarda o deploy" }] });
+    emit(DEPLOY_WAIT);
     emit({ type: "result", isError: false });
     await flush();
     const cardHeldByLiveTask = cards.get(CARD)!;
     cardHeldByLiveTask.status = "working";
     applied.length = 0;
 
-    emit({ type: "background_tasks", tasks: [] });
+    emit(NO_BACKGROUND);
     emit({ type: "assistant_text", text: "No response requested." });
     emit({ type: "result", isError: false });
     await flush();
@@ -180,18 +183,16 @@ describe("sdk manager — a bolinha do card segue o driver", () => {
 
   it("o aviso atrasado de aguardando é segurado enquanto se espera o turno que conta o resultado da tarefa", async () => {
     ensure();
-    const emit = (event: object): void => { spawned[0]!.stdout.emit("data", line(event)); };
-    emit({ type: "background_tasks", tasks: [{ id: "b1", type: "local_bash", description: "Aguarda o deploy" }] });
-    emit({ type: "background_tasks", tasks: [] });
+    emit(DEPLOY_WAIT);
+    emit(NO_BACKGROUND);
 
     expect(cardHoldsBackgroundWork(CARD)).toBe(true);
   });
 
   it("o turno que conta o resultado da tarefa acende o card que ficou em aguardando na espera", async () => {
     ensure();
-    const emit = (event: object): void => { spawned[0]!.stdout.emit("data", line(event)); };
-    emit({ type: "background_tasks", tasks: [{ id: "b1", type: "local_bash", description: "Aguarda o deploy" }] });
-    emit({ type: "background_tasks", tasks: [] });
+    emit(DEPLOY_WAIT);
+    emit(NO_BACKGROUND);
     await flush();
     cards.get(CARD)!.status = "waiting";
     applied.length = 0;
@@ -204,13 +205,12 @@ describe("sdk manager — a bolinha do card segue o driver", () => {
 
   it("o fim de uma tarefa antiga não acende um card que já estava parado", async () => {
     ensure();
-    const emit = (event: object): void => { spawned[0]!.stdout.emit("data", line(event)); };
-    emit({ type: "background_tasks", tasks: [{ id: "b1", type: "local_bash", description: "Aguarda o deploy" }] });
+    emit(DEPLOY_WAIT);
     await flush();
     cards.get(CARD)!.status = "waiting";
     applied.length = 0;
 
-    emit({ type: "background_tasks", tasks: [] });
+    emit(NO_BACKGROUND);
     await flush();
 
     expect(applied).toEqual([]);
@@ -218,16 +218,15 @@ describe("sdk manager — a bolinha do card segue o driver", () => {
 
   it("o agente caiu com uma tarefa em segundo plano viva: o card vai para aguardando na hora", async () => {
     const session = ensure();
-    const emit = (event: object): void => { spawned[0]!.stdout.emit("data", line(event)); };
     dispatchClientFrame(session, `{"type":"user","text":"entrega"}`);
-    emit({ type: "background_tasks", tasks: [{ id: "b1", type: "local_bash", description: "Aguarda o deploy" }] });
+    emit(DEPLOY_WAIT);
     emit({ type: "error", message: "stream error" });
     emit({ type: "result", subtype: "aborted", isError: false });
     await flush();
     cards.get(CARD)!.status = "working";
     applied.length = 0;
 
-    emit({ type: "background_tasks", tasks: [], processEnded: true });
+    emit({ ...NO_BACKGROUND, processEnded: true });
     await flush();
 
     expect(applied.map((report) => report.status)).toEqual(["waiting"]);
