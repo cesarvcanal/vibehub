@@ -164,6 +164,20 @@ describe("o chat sabe que o agente segue trabalhando, como o ícone do card", ()
     expect(listWorkingStates(tab)).toEqual([false, true, false]);
   });
 
+  it("o agente caiu logo depois de a tarefa em segundo plano terminar: apaga na hora", async () => {
+    const { openTab, emit } = await boot();
+    emit({ type: "ready" });
+    const tab = openTab();
+    emit(DEPLOY_WAIT);
+    emit(NO_BACKGROUND);
+    expect(isShownWorking(tab)).toBe(true);
+
+    emit({ type: "error", message: "stream error" });
+    emit({ ...NO_BACKGROUND, processEnded: true });
+
+    expect(isShownWorking(tab)).toBe(false);
+  });
+
   it.each([
     ["a espera da nova tentativa", [NETWORK_FAILURE]],
     ["a espera do resultado da tarefa em segundo plano", [DEPLOY_WAIT, TURN_END, NO_BACKGROUND]],

@@ -1373,7 +1373,7 @@ async function runStream() {
     if (stillOurs) closeTurnAborted();
     // This stream's CLI process ended, and its background tasks with it: the set
     // the screen shows goes back to empty — otherwise the "rodando em segundo plano" stayed lit forever.
-    if (backgroundTasksOwner !== null && backgroundTasksOwner === myQuery) announceBackgroundTasksDiedWithProcess();
+    if (stillOurs || backgroundTasksOwner === myQuery) announceBackgroundTasksDiedWithProcess();
     if (channel === myChannel) channel = null;
     if (closingQuery === myQuery) closingQuery = null;
     if (stillOurs) {

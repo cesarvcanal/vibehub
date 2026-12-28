@@ -459,6 +459,7 @@ export const sdkManager = {
 
   syncBackgroundStatus(session: DriverSession, hadTasks: boolean, processEnded: boolean): void {
     const hasTasks = session.backgroundTasks.length > 0;
+    if (processEnded && session.backgroundSettleTimer) sdkManager.settleBackground(session);
     if (hasTasks === hadTasks) return;
     sdkManager.cancelBackgroundSettle(session);
     if (hasTasks) {
