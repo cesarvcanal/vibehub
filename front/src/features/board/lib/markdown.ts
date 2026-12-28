@@ -207,7 +207,7 @@ interface MdNode {
  * would watch it vanish mid-sentence). Turning the node into a text node shows exactly what was
  * written, escaped by React on the way out, which is both honest and inert.
  */
-export function remarkEscapeHtml() {
+function remarkEscapeHtml() {
   return (tree: MdNode): void => escapeHtml(tree);
 }
 
