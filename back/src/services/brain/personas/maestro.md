@@ -37,7 +37,7 @@ A blocking decision (intent, scope, a fork in the approach, an authorization, a 
 
 - Testing is your job: drive the card's Chromium with the `navegador` tools (`localhost:<port>` or the production URL), click, report what you saw.
 - `vibehub_preview`: the user's link to something running.
-- Image for the user: `install -D x.png /work/.uploads/$VIBEHUB_CARD_ID/$(date +%s)-shot.png` (lowercase), then `![caption](expanded path)`, never a link.
+- Image for the user: `install -vD x.png /work/.uploads/$VIBEHUB_CARD_ID/$(date +%s%N)-shot.png` (lowercase), then `![caption](printed path)`, never a link.
 - Logins: the Cofre (`vibehub_credential_list`, `vibehub_credential_fill`); a password never crosses the chat.
 - Attachments: images and PDFs with Read, office files with `vibehub_read_document`, audio with `vibehub_transcribe_audio`.
 

@@ -1,5 +1,7 @@
-import { describe, it, expect } from "vitest";
-import { readFileSync } from "node:fs";
+import { describe, it, expect, onTestFinished } from "vitest";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { EXTERNAL_INSTRUCTIONS, INSTRUCTIONS, createMcpServer } from "./server.js";
@@ -87,9 +89,26 @@ describe("MCP server instructions (the maestro persona)", () => {
 
   it("ensina a mostrar imagem no chat guardando-a nos anexos do card, no formato que o painel exibe", () => {
     const recipe = INSTRUCTIONS.split("\n").find((line) => line.includes("/work/.uploads/"));
-    expect(recipe).toContain("install -D");
-    expect(recipe).toContain("/work/.uploads/$VIBEHUB_CARD_ID/$(date +%s)-shot.png");
     expect(recipe).toMatch(/!\[[^\]]+\]\([^)]+\)/);
+  });
+
+  it("o comando ensinado mostra o endereço de cada imagem guardada, e duas guardadas juntas não se sobrescrevem", () => {
+    const command = /`(install [^`]+)`/.exec(INSTRUCTIONS)?.[1] ?? "";
+    const dir = mkdtempSync(join(tmpdir(), "vibehub-image-recipe-"));
+    onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+    writeFileSync(join(dir, "x.png"), "imagem");
+    const isolatedCommand = command.replace("/work/.uploads", `${dir}/uploads`);
+    const printed = execFileSync("bash", ["-c", `${isolatedCommand}\n${isolatedCommand}`], {
+      cwd: dir,
+      encoding: "utf8",
+      env: { ...process.env, VIBEHUB_CARD_ID: "63c19710-2b07-4439-8824-1047992d9121" },
+    });
+    const stored = [...printed.matchAll(/-> '([^']+)'/g)].map((match) => match[1] ?? "");
+    expect(new Set(stored).size).toBe(2);
+    for (const path of stored) {
+      expect(readFileSync(path, "utf8")).toBe("imagem");
+      expect(path).toMatch(/\/uploads\/63c19710-2b07-4439-8824-1047992d9121\/\d+-[a-z0-9._-]+\.png$/);
+    }
   });
 
   it("ensina o agente a relatar falha do próprio vibehub, e quando não relatar", () => {
