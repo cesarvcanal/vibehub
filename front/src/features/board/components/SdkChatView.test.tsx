@@ -6487,12 +6487,52 @@ describe("SdkChatView — o agente segue trabalhando entre dois turnos", () => {
     expect(screen.queryByTestId("sdk-chat-working")).toBeNull();
   });
 
-  it("o agente que morre com erro apaga o indicador", async () => {
+  it("um erro sem relação com a espera aparece sem apagar o indicador nem o Parar", async () => {
     const ws = await chatWaitingForNextTurn();
 
-    ws.deliver({ type: "error", message: "driver process error" });
+    ws.deliver({ type: "error", message: "no pending question with id q1" });
+
+    expect(screen.getAllByTestId("sdk-error").at(-1)).toHaveTextContent("no pending question with id q1");
+    expect(screen.getByTestId("sdk-chat-working")).toBeInTheDocument();
+    expect(screen.getByTestId("sdk-interrupt")).toBeInTheDocument();
+  });
+
+  it("o agente que morre com erro apaga o indicador quando a conexão cai", async () => {
+    const ws = await chatWaitingForNextTurn();
+
+    ws.deliver({ type: "error", message: "driver exited (code 1)" });
+    act(() => ws.onclose?.());
 
     expect(screen.queryByTestId("sdk-chat-working")).toBeNull();
+  });
+
+  it("o selo de esforço alto some quando a resposta que o pediu termina, mesmo com o agente na espera", async () => {
+    renderSdkChat();
+    const ws = await socket();
+    ws.accept();
+    ws.deliver({ type: "ready" });
+    await userEvent.type(screen.getByRole("textbox"), "ultrathink revisa o pdv{Enter}");
+    ws.deliver({ type: "agent_working", working: true });
+    expect(await screen.findByTestId("sdk-activity-effort")).toBeInTheDocument();
+
+    ws.deliver(API_FAILURE);
+
+    expect(screen.getByTestId("sdk-activity-bar")).toBeInTheDocument();
+    expect(screen.queryByTestId("sdk-activity-effort")).toBeNull();
+  });
+
+  it("o relógio recomeça do zero na mensagem enviada durante a espera", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    onTestFinished(() => { vi.useRealTimers(); });
+    await chatWaitingForNextTurn();
+    act(() => { vi.advanceTimersByTime(540_000); });
+    expect(screen.getByTestId("sdk-activity-elapsed")).toHaveTextContent("9m");
+
+    const field = screen.getByRole("textbox");
+    fireEvent.change(field, { target: { value: "e aí?" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+
+    await waitFor(() => expect(screen.getByTestId("sdk-activity-elapsed")).not.toHaveTextContent("9m"));
   });
 
   it("a mensagem escrita na espera sai na hora, sem ir para a fila", async () => {

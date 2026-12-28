@@ -1581,9 +1581,13 @@ export function SdkChatView({
    * second, for the whole turn. Adjusted in render (not in an effect), so the turn's first frame
    * already comes out with the right clock.
    */
-  const [workStartedAt, setWorkStartedAt] = React.useState<number | null>(null);
-  if (working && workStartedAt === null) setWorkStartedAt(Date.now());
-  if (!working && workStartedAt !== null) setWorkStartedAt(null);
+  const [workClock, setWorkClock] = React.useState<{ startedAt: number; turnInView: boolean } | null>(null);
+  const workStartedAt = workClock?.startedAt ?? null;
+  const answerJustStarted = turnInView && workClock?.turnInView === false;
+  const answerJustEnded = !turnInView && workClock?.turnInView === true;
+  if (!working && workClock !== null) setWorkClock(null);
+  else if (working && (workClock === null || answerJustStarted)) setWorkClock({ startedAt: Date.now(), turnInView });
+  else if (working && workClock !== null && answerJustEnded) setWorkClock({ ...workClock, turnInView });
   const workingKind = workingKindOf(activity, state.awaiting, state.ready);
   /*
    * THE SCREEN READER. The conversation is a `role="log"` (live region): everything that changes inside it is
@@ -1595,8 +1599,8 @@ export function SdkChatView({
   const lastRow = state.rows[state.rows.length - 1];
   const streaming = lastRow !== undefined && (lastRow.kind === "assistant" || lastRow.kind === "thinking") && lastRow.streaming;
   React.useEffect(() => {
-    if (!working) setEscalation(null);
-  }, [working]);
+    if (!turnInView) setEscalation(null);
+  }, [turnInView]);
 
   // THE CONTEXT METER closes the line at the end of the log, on the right. If it is the closed answer, it
   // goes INTO the copiar/ouvir row (same height, nothing floating). With "Trabalhando…" (which truncates

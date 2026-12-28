@@ -1997,7 +1997,7 @@ export function applySdkEvent(state: SdkChatState, event: SdkEvent): SdkChatStat
     case "error": {
       const text = (event.message ?? "").trim();
       return appendErrorRow(
-        { ...state, turnActive: false, agentWorking: false, awaiting: false },
+        { ...state, turnActive: false, awaiting: false },
         dropProvisionalTools(settleStreaming(state.rows)),
         text !== "" ? text : SDK_ERROR_NO_DETAIL,
       );
