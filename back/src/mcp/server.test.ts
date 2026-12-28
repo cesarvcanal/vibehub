@@ -85,6 +85,13 @@ describe("MCP server instructions (the maestro persona)", () => {
     expect(INSTRUCTIONS).toContain("vibehub_report");
   });
 
+  it("ensina a mostrar imagem no chat guardando-a nos anexos do card, no formato que o painel exibe", () => {
+    const recipe = INSTRUCTIONS.split("\n").find((line) => line.includes("/work/.uploads/"));
+    expect(recipe).toContain("install -D");
+    expect(recipe).toContain("/work/.uploads/$VIBEHUB_CARD_ID/$(date +%s)-shot.png");
+    expect(recipe).toMatch(/!\[[^\]]+\]\([^)]+\)/);
+  });
+
   it("ensina o agente a relatar falha do próprio vibehub, e quando não relatar", () => {
     expect(INSTRUCTIONS).toContain("vibehub_report_platform_failure");
     expect(cardToolDescription("vibehub_report_platform_failure")).toMatch(/ended cleanly[^.]*errors of the project's own code/);
