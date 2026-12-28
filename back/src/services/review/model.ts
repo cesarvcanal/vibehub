@@ -33,6 +33,19 @@ export type FindingStatus = "open" | "fixed" | "contested" | "accepted_risk" | "
 /** What the author answers about a finding: fixed, disputed (with proof) or, for a suggestion only, will not apply. */
 export type AuthorAnswerStatus = "fixed" | "contested" | "wontfix";
 
+export interface AuthorAnswer {
+  id: string;
+  status: AuthorAnswerStatus;
+  commit?: string;
+  reply: string;
+}
+
+export interface AuthorResponse {
+  round: number;
+  items: AuthorAnswer[];
+  headSha: string;
+}
+
 export interface FindingProof {
   kind: "failing_test" | "rule" | "scenario";
   ref: string;
@@ -90,7 +103,8 @@ export interface ReviewEventItem {
   isNew?: boolean;
 }
 
-export type IgnoredAnswerReason = "unknown" | "outside_fixing_round" | "stale_round" | "not_awaiting_author";
+export type HeldTurnReason = "outside_fixing_round" | "stale_round" | "repeated_answer";
+export type IgnoredAnswerReason = HeldTurnReason | "unknown" | "not_awaiting_author";
 
 export interface IgnoredAnswer {
   id: string;
@@ -105,6 +119,7 @@ export interface ReviewEvent {
   /** The findings the message is about. Absent in system messages and in those recorded before this field. */
   items?: ReviewEventItem[];
   ignored?: IgnoredAnswer[];
+  headSha?: string;
   /** Who did it, in human messages (the username). */
   by?: string;
 }
@@ -270,8 +285,36 @@ function hasProof(p: FindingProof | undefined): boolean {
 }
 
 export const reviewModel = {
-  isInFixingRound(review: Pick<Review, "phase" | "lastRespondRound" | "round">): boolean {
-    return review.phase === "fixing" && review.lastRespondRound !== review.round;
+  isInFixingRound(review: Pick<Review, "phase">): boolean {
+    return review.phase === "fixing";
+  },
+
+  repeatsRecordedAnswer(finding: Finding, answer: AuthorAnswer): boolean {
+    return finding.authorReply === answer.reply && (answer.commit === undefined || finding.commit === answer.commit);
+  },
+
+  repeatsLastAnswer(review: Review, finding: Finding, answer: AuthorAnswer, headSha: string): boolean {
+    const readAnswered = (event: ReviewEvent) => event.items?.find((item) => item.id === finding.id);
+    const lastAnswer = review.log.findLast((event) => event.who === "author" && readAnswered(event) !== undefined);
+    if (!lastAnswer) return false;
+    return lastAnswer.headSha === headSha &&
+      readAnswered(lastAnswer)?.status === answer.status &&
+      reviewModel.repeatsRecordedAnswer(finding, answer);
+  },
+
+  repeatsAnsweredTurn(review: Review, response: AuthorResponse): boolean {
+    if (review.lastRespondRound !== review.round) return false;
+    const awaitingAuthor = review.findings.filter(actionableForAuthor);
+    return awaitingAuthor.length > 0 && awaitingAuthor.every((finding) =>
+      response.items
+        .filter((answer) => answer.id === finding.id)
+        .every((answer) => reviewModel.repeatsLastAnswer(review, finding, answer, response.headSha)));
+  },
+
+  readHeldTurnReason(review: Review, response: AuthorResponse): HeldTurnReason | undefined {
+    if (!reviewModel.isInFixingRound(review)) return "outside_fixing_round";
+    if (response.round !== review.round) return "stale_round";
+    return reviewModel.repeatsAnsweredTurn(review, response) ? "repeated_answer" : undefined;
   },
 
   isOutsideActedOnByAi(item: { scope?: FindingScope; severity: string }): boolean {
@@ -354,7 +397,7 @@ export function applyReviewerVerdicts(
  */
 export function applyAuthorResponses(
   review: Review,
-  items: { id: string; status: AuthorAnswerStatus; commit?: string; reply: string }[],
+  items: AuthorAnswer[],
 ): Finding[] {
   const out = review.findings.map((f) => ({ ...f }));
   for (const it of items) {
