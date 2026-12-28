@@ -23,7 +23,7 @@ describe("pullRequestTriggerService.parsePullRequestTrigger", () => {
   });
 });
 
-describe("pullRequestTriggerService.runsOnPushToPullRequest", () => {
+describe("pullRequestTriggerService.runsOnActivity (envio de código)", () => {
   it.each([
     ["evento sozinho", "on: pull_request\n", true],
     ["evento numa lista", "on: [push, pull_request]\n", true],
@@ -38,7 +38,7 @@ describe("pullRequestTriggerService.runsOnPushToPullRequest", () => {
     ["branch com nome de número na lista", "on:\n  pull_request:\n    branches: [main, 2.0]\n", true],
     ["outra branch ignorada", "on:\n  pull_request:\n    branches-ignore: [dev]\n", true],
   ])("%s, num PR para a main", (_case, workflowText, expected) => {
-    expect(pullRequestTriggerService.runsOnPushToPullRequest(parseTrigger(workflowText), "main")).toBe(expected);
+    expect(pullRequestTriggerService.runsOnActivity(parseTrigger(workflowText), "synchronize", "main")).toBe(expected);
   });
 });
 

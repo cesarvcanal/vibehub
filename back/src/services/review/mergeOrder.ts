@@ -2,7 +2,7 @@ import {
   cardRegistry, claimMergeOrder, getCard, getGithubConnection, getProject, listCardsWithMergeOrder, releaseMergeOrder,
   saveMergeOrder, updateCard, type Card, type MergeOrder, type MergeOrderEnding,
 } from "../board/registry.js";
-import { ciGateService, type CiTarget } from "../maestro/ciGate.service.js";
+import { CI_START_GRACE_MS, ciGateService, type CiTarget } from "../maestro/ciGate.service.js";
 import { cleanOutput } from "../maestro/runnerScript.js";
 import { cardConnectionId, deliver, deliverService, type DeliverOpts, type DeliverResult } from "../maestro/deliver.js";
 import { githubClient, tokenFor } from "../github/client.js";
@@ -15,7 +15,6 @@ import { activeReviewFor } from "./store.js";
 
 export const MERGE_ORDER_TTL_MS = 6 * 60 * 60_000;
 export const STALLED_NOTICE_MS = 30 * 60_000;
-export const CI_START_GRACE_MS = 10 * 60_000;
 const MERGE_ORDER_TICK_MS = 60_000;
 const MERGE_ORDER_ORIGIN: MessageOrigin = { kind: "system", name: "ordem de merge" };
 

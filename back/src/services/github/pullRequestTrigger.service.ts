@@ -11,7 +11,9 @@ export interface PullRequestTrigger {
 }
 
 const PULL_REQUEST_EVENT = "pull_request";
-const PUSH_TO_PULL_REQUEST_TYPE = "synchronize";
+const DEFAULT_ACTIVITY_TYPES = ["opened", "synchronize", "reopened"];
+
+export type PullRequestActivity = "opened" | "synchronize";
 
 export const pullRequestTriggerService = {
   parsePullRequestTrigger(workflowText: string): PullRequestTrigger | null {
@@ -22,9 +24,9 @@ export const pullRequestTriggerService = {
     return PULL_REQUEST_EVENT in on ? on[PULL_REQUEST_EVENT] || {} : null;
   },
 
-  runsOnPushToPullRequest(trigger: PullRequestTrigger, base: string): boolean {
-    const runsOnPush = trigger.types === undefined || [trigger.types].flat().includes(PUSH_TO_PULL_REQUEST_TYPE);
-    return runsOnPush && pullRequestTriggerService.passesFilter(base, trigger.branches, trigger["branches-ignore"]);
+  runsOnActivity(trigger: PullRequestTrigger, activity: PullRequestActivity, base: string): boolean {
+    const activityTypes = [trigger.types ?? DEFAULT_ACTIVITY_TYPES].flat();
+    return activityTypes.includes(activity) && pullRequestTriggerService.passesFilter(base, trigger.branches, trigger["branches-ignore"]);
   },
 
   hasFileFilter(trigger: PullRequestTrigger): boolean {

@@ -723,6 +723,22 @@ describe("githubClient.readHasPullRequestWorkflow", () => {
   });
 });
 
+describe("githubClient.readPullRequestOpenedAt", () => {
+  it("lê quando o PR foi aberto", async () => {
+    const { gh } = await fresh();
+    const fetchMock = vi.fn(async () => jsonResponse({ created_at: "2026-12-28T20:00:00Z" }));
+    vi.stubGlobal("fetch", fetchMock);
+    expect(await gh.githubClient.readPullRequestOpenedAt("tok", "octocat/hello", 7)).toBe(Date.UTC(2026, 11, 28, 20));
+    expect(fetchMock.mock.calls[0]?.[0]).toBe("https://api.github.com/repos/octocat/hello/pulls/7");
+  });
+
+  it("falha do GitHub falha à vista", async () => {
+    const { gh } = await fresh();
+    vi.stubGlobal("fetch", vi.fn(async () => jsonResponse({ message: "boom" }, { status: 500 })));
+    await expect(gh.githubClient.readPullRequestOpenedAt("tok", "octocat/hello", 7)).rejects.toThrow(/500/);
+  });
+});
+
 describe("githubClient.listPullRequestFiles", () => {
   it("lê todas as páginas dos arquivos do PR", async () => {
     const { gh } = await fresh();

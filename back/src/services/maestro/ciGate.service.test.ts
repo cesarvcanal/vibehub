@@ -1,18 +1,19 @@
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import { CI_POLL_MS, ciGateService, type CiTarget } from "./ciGate.service.js";
+import { CI_POLL_MS, CI_START_GRACE_MS, ciGateService, type CiTarget } from "./ciGate.service.js";
 
 const SHA = "abcdef1".padEnd(40, "0");
 const TARGET: CiTarget = { token: "tok", repo: "octocat/hello", prNumber: 7, base: "main", sha: SHA };
 
 interface RunRow { id: number; name: string; status: string; conclusion: string | null; run_attempt: number; event: string }
 
-interface RepoStub { rerunStatus?: number; workflowText?: string; changedFiles?: string[] }
+interface RepoStub { rerunStatus?: number; workflowText?: string; changedFiles?: string[]; prOpenedAt?: number }
 
-function stubGithub(rows: RunRow[], { rerunStatus = 201, workflowText = "on: pull_request\n", changedFiles = [] }: RepoStub = {}) {
+function stubGithub(rows: RunRow[], { rerunStatus = 201, workflowText = "on: pull_request\n", changedFiles = [], prOpenedAt = 0 }: RepoStub = {}) {
   const fetchMock = vi.fn(async (url: string) => {
     if (url.includes("/rerun-failed-jobs")) return new Response(null, { status: rerunStatus });
     if (url.includes("/contents/.github/workflows?")) return Response.json([{ type: "file", name: "ci.yml", path: ".github/workflows/ci.yml" }]);
     if (url.includes("/contents/.github/workflows/ci.yml?")) return Response.json({ content: Buffer.from(workflowText).toString("base64") });
+    if (url.endsWith("/pulls/7")) return Response.json({ created_at: new Date(prOpenedAt).toISOString() });
     if (url.includes("/pulls/7/files?")) return Response.json(changedFiles.map((filename) => ({ filename })));
     return Response.json({ workflow_runs: rows.map((row) => ({ ...row, html_url: `https://github.com/octocat/hello/actions/runs/${row.id}` })) });
   });
@@ -66,6 +67,25 @@ describe("ciGateService.readCiVerdict", () => {
   it("workflow de PR que vale para os arquivos do PR e não rodou: o envio verde não basta", async () => {
     stubGithub([PUSH_RUN], { workflowText: "on:\n  pull_request:\n    paths: ['src/**']\n", changedFiles: ["src/a.ts"] });
     expect(await ciGateService.readCiVerdict(TARGET)).toMatchObject({ passed: false, pending: true });
+  });
+
+  it.each(["skipped", "neutral"])("workflow de PR que não vale e execução do envio que não testou nada (%s): não conta como verificação do envio", async (conclusion) => {
+    stubGithub([{ ...PUSH_RUN, conclusion }], { workflowText: "on:\n  pull_request:\n    types: [labeled]\n" });
+    expect(await ciGateService.readCiVerdict(TARGET)).toMatchObject({ passed: false, pending: true });
+  });
+
+  describe("workflow de PR que só roda na abertura", () => {
+    const workflowText = "on:\n  pull_request:\n    types: [opened, ready_for_review]\n";
+
+    it("PR recém-aberto: espera a execução da abertura, que o GitHub pode ainda não ter registrado", async () => {
+      stubGithub([PUSH_RUN], { workflowText, prOpenedAt: Date.now() - CI_START_GRACE_MS / 2 });
+      expect(await ciGateService.readCiVerdict(TARGET)).toMatchObject({ passed: false, pending: true });
+    });
+
+    it("PR aberto há mais tempo que o prazo de início: vale a verificação do envio", async () => {
+      stubGithub([PUSH_RUN], { workflowText, prOpenedAt: Date.now() - CI_START_GRACE_MS });
+      expect(await ciGateService.readCiVerdict(TARGET)).toMatchObject({ passed: true });
+    });
   });
 
   it("workflow de PR que não vale e só uma execução disparada à mão: não conta como verificação do envio", async () => {

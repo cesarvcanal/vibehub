@@ -668,6 +668,17 @@ export const githubClient = {
     return await Promise.all(paths.map((path) => githubClient.readWorkflowText(token, repoFullName, ref, path)));
   },
 
+  async readPullRequestOpenedAt(token: string, repoFullName: string, prNumber: number): Promise<number> {
+    const { owner, repo } = splitRepo(repoFullName);
+    const res = await githubFetch(`/repos/${owner}/${repo}/pulls/${prNumber}`, token);
+    if (!res.ok) {
+      await res.body?.cancel();
+      throw new Error(`GitHub returned ${res.status} while reading PR #${prNumber}`);
+    }
+    const { created_at: openedAt } = (await res.json()) as { created_at: string };
+    return Date.parse(openedAt);
+  },
+
   async listPullRequestFiles(token: string, repoFullName: string, prNumber: number, page = 1): Promise<string[]> {
     const { owner, repo } = splitRepo(repoFullName);
     const res = await githubFetch(`/repos/${owner}/${repo}/pulls/${prNumber}/files?per_page=${PULL_REQUEST_FILES_PER_PAGE}&page=${page}`, token);

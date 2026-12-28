@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, onTestFinished, vi } from 
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { CI_START_GRACE_MS } from "../maestro/ciGate.service.js";
 import type { DeliverOpts, DeliverResult } from "../maestro/deliver.js";
 import type { SendResult } from "../maestro/maestro.js";
 
@@ -70,6 +71,7 @@ async function cardWithOrderInRepo(repo: { workflowText: string | null; runs: (t
     if (url.includes("/actions/runs?") && repo.runs === "forbidden") return new Response(JSON.stringify({ message: "Forbidden" }), { status: 403 });
     if (url.includes("/actions/runs?")) return new Response(JSON.stringify({ workflow_runs: repo.runs }), { status: 200 });
     if (repo.workflowText === null) return new Response(JSON.stringify({ message: "Not Found" }), { status: 404 });
+    if (url.endsWith("/pulls/7")) return new Response(JSON.stringify({ created_at: "2026-01-01T00:00:00Z" }), { status: 200 });
     if (url.includes("/contents/.github/workflows?")) {
       return new Response(JSON.stringify([{ type: "file", name: "ci.yml", path: ".github/workflows/ci.yml" }]), { status: 200 });
     }
@@ -207,7 +209,7 @@ describe("servidor cumpre a ordem de merge guardada", { timeout: 30_000 }, () =>
   describe("CI do GitHub que não começa no commit da ordem", () => {
     it("base que ganhou CI depois do último push do PR: passado o prazo de início, a ordem cai e o card é avisado do motivo", async () => {
       const { mergeOrder, registry, events, card } = await cardWithOrderInRepo({ workflowText: CI_WORKFLOW, runs: [] });
-      await mergeOrder.runMergeOrders(ORDERED_AT + mergeOrder.CI_START_GRACE_MS);
+      await mergeOrder.runMergeOrders(ORDERED_AT + CI_START_GRACE_MS);
       expect((await registry.getCard(card.id))?.mergeOrder).toBeUndefined();
       expect(await messagesOf(events, card.id)).toEqual([
         expect.objectContaining({ messageType: "error", severity: "warning", text: expect.stringContaining("não começou") }),
@@ -227,7 +229,7 @@ describe("servidor cumpre a ordem de merge guardada", { timeout: 30_000 }, () =>
       ["em repositório sem CI, com o verify:changed ainda rodando", { workflowText: null, runs: [] }, 0],
     ])("%s, a ordem segue guardada e sem aviso", async (_case, repo, offsetMs) => {
       const { mergeOrder, registry, events, card } = await cardWithOrderInRepo(repo);
-      await mergeOrder.runMergeOrders(ORDERED_AT + mergeOrder.CI_START_GRACE_MS + offsetMs);
+      await mergeOrder.runMergeOrders(ORDERED_AT + CI_START_GRACE_MS + offsetMs);
       const order = (await registry.getCard(card.id))?.mergeOrder;
       expect(order).toMatchObject({ sha: SHA });
       expect(order).not.toHaveProperty("claimedAt");
@@ -237,18 +239,18 @@ describe("servidor cumpre a ordem de merge guardada", { timeout: 30_000 }, () =>
     it("CI de push verde não conta como o CI do PR: a ordem cai do mesmo jeito", async () => {
       const pushRun = { ...RUNNING_CI, event: "push", status: "completed" };
       const { mergeOrder, registry, card } = await cardWithOrderInRepo({ workflowText: CI_WORKFLOW, runs: [pushRun] });
-      await mergeOrder.runMergeOrders(ORDERED_AT + mergeOrder.CI_START_GRACE_MS);
+      await mergeOrder.runMergeOrders(ORDERED_AT + CI_START_GRACE_MS);
       expect((await registry.getCard(card.id))?.mergeOrder).toBeUndefined();
     });
 
     it("commit novo no PR recomeça o prazo de início do CI, sem renovar o prazo da ordem", async () => {
       const { mergeOrder, registry, card } = await cardWithOrderInRepo({ workflowText: CI_WORKFLOW, runs: [] });
-      const movedAt = ORDERED_AT + mergeOrder.CI_START_GRACE_MS;
+      const movedAt = ORDERED_AT + CI_START_GRACE_MS;
       deliverAnswers.push(answer({ reason: "head_moved", movedToSha: NEW_HEAD }));
       await mergeOrder.runMergeOrders(movedAt);
-      await mergeOrder.runMergeOrders(movedAt + mergeOrder.CI_START_GRACE_MS - 1);
+      await mergeOrder.runMergeOrders(movedAt + CI_START_GRACE_MS - 1);
       expect((await registry.getCard(card.id))?.mergeOrder).toMatchObject({ sha: NEW_HEAD, orderedAt: ORDERED_AT });
-      await mergeOrder.runMergeOrders(movedAt + mergeOrder.CI_START_GRACE_MS);
+      await mergeOrder.runMergeOrders(movedAt + CI_START_GRACE_MS);
       expect((await registry.getCard(card.id))?.mergeOrder).toBeUndefined();
     });
   });

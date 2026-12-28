@@ -1,11 +1,13 @@
 import { githubClient } from "../github/client.js";
-import { pullRequestTriggerService } from "../github/pullRequestTrigger.service.js";
+import { pullRequestTriggerService, type PullRequestTrigger } from "../github/pullRequestTrigger.service.js";
 import type { WorkflowRun } from "../github/workflowRun.types.js";
 import type { GateResult } from "./verify.service.js";
 
-const PASSED_RUN_CONCLUSIONS = new Set(["success", "skipped", "neutral"]);
+const UNTESTED_RUN_CONCLUSIONS = new Set(["skipped", "neutral"]);
+const PASSED_RUN_CONCLUSIONS = new Set(["success", ...UNTESTED_RUN_CONCLUSIONS]);
 const FIRST_ATTEMPT = 1;
 export const CI_POLL_MS = 30_000;
+export const CI_START_GRACE_MS = 10 * 60_000;
 
 export interface CiTarget {
   token: string;
@@ -66,14 +68,22 @@ export const ciGateService = {
 
   async hasCiStarted(target: CiTarget, runs: WorkflowRun[]): Promise<boolean> {
     if (runs.some((run) => run.event === "pull_request" || run.status !== "completed")) return true;
-    return runs.some((run) => run.event === "push") && !(await ciGateService.isPullRequestCiExpected(target));
+    const pushRanTests = runs.some((run) => run.event === "push" && !UNTESTED_RUN_CONCLUSIONS.has(run.conclusion ?? ""));
+    return pushRanTests && !(await ciGateService.isPullRequestCiExpected(target));
   },
 
   async isPullRequestCiExpected(target: CiTarget): Promise<boolean> {
     const workflowTexts = await githubClient.readWorkflowTexts(target.token, target.repo, target.base);
-    const triggers = workflowTexts.map(pullRequestTriggerService.parsePullRequestTrigger)
-      .filter((trigger) => trigger !== null)
-      .filter((trigger) => pullRequestTriggerService.runsOnPushToPullRequest(trigger, target.base));
+    const triggers = workflowTexts.map(pullRequestTriggerService.parsePullRequestTrigger).filter((trigger) => trigger !== null);
+    const triggersOnPush = triggers.filter((trigger) => pullRequestTriggerService.runsOnActivity(trigger, "synchronize", target.base));
+    if (await ciGateService.matchesPullRequestFiles(target, triggersOnPush)) return true;
+    const triggersOnOpening = triggers.filter((trigger) => pullRequestTriggerService.runsOnActivity(trigger, "opened", target.base));
+    if (!(await ciGateService.matchesPullRequestFiles(target, triggersOnOpening))) return false;
+    const openedAt = await githubClient.readPullRequestOpenedAt(target.token, target.repo, target.prNumber);
+    return Date.now() - openedAt < CI_START_GRACE_MS;
+  },
+
+  async matchesPullRequestFiles(target: CiTarget, triggers: PullRequestTrigger[]): Promise<boolean> {
     if (triggers.length === 0) return false;
     if (triggers.some((trigger) => !pullRequestTriggerService.hasFileFilter(trigger))) return true;
     const changedFiles = await githubClient.listPullRequestFiles(target.token, target.repo, target.prNumber);
