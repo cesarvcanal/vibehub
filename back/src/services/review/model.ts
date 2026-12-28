@@ -40,6 +40,12 @@ export interface AuthorAnswer {
   reply: string;
 }
 
+export interface AuthorResponse {
+  round: number;
+  items: AuthorAnswer[];
+  headSha: string;
+}
+
 export interface FindingProof {
   kind: "failing_test" | "rule" | "scenario";
   ref: string;
@@ -286,18 +292,28 @@ export const reviewModel = {
     return finding.authorReply === answer.reply && (answer.commit === undefined || finding.commit === answer.commit);
   },
 
-  repeatsAnsweredTurn(review: Review, answers: AuthorAnswer[]): boolean {
+  readLastAnsweredStatus(review: Review, findingId: string): FindingStatus | undefined {
+    const authorItems = review.log.flatMap((event) => (event.who === "author" ? event.items ?? [] : []));
+    return authorItems.filter((item) => item.id === findingId).at(-1)?.status;
+  },
+
+  repeatsAnsweredTurn(review: Review, response: AuthorResponse): boolean {
     if (review.lastRespondRound !== review.round) return false;
     const awaitingAuthor = review.findings.filter(actionableForAuthor);
+    const bringsUnreviewedCode = response.headSha !== review.reviewedSha;
+    const isNewAnswer = (finding: Finding, answer: AuthorAnswer) =>
+      bringsUnreviewedCode ||
+      answer.status !== reviewModel.readLastAnsweredStatus(review, finding.id) ||
+      !reviewModel.repeatsRecordedAnswer(finding, answer);
     const hasNewAnswer = awaitingAuthor.some((finding) =>
-      answers.some((answer) => answer.id === finding.id && !reviewModel.repeatsRecordedAnswer(finding, answer)));
+      response.items.some((answer) => answer.id === finding.id && isNewAnswer(finding, answer)));
     return awaitingAuthor.length > 0 && !hasNewAnswer;
   },
 
-  readHeldTurnReason(review: Review, answeredRound: number, answers: AuthorAnswer[]): HeldTurnReason | undefined {
+  readHeldTurnReason(review: Review, response: AuthorResponse): HeldTurnReason | undefined {
     if (!reviewModel.isInFixingRound(review)) return "outside_fixing_round";
-    if (answeredRound !== review.round) return "stale_round";
-    return reviewModel.repeatsAnsweredTurn(review, answers) ? "repeated_answer" : undefined;
+    if (response.round !== review.round) return "stale_round";
+    return reviewModel.repeatsAnsweredTurn(review, response) ? "repeated_answer" : undefined;
   },
 
   isOutsideActedOnByAi(item: { scope?: FindingScope; severity: string }): boolean {

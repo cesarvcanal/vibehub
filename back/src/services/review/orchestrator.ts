@@ -19,7 +19,7 @@ import { clipLine } from "../../utils/clipLine.js";
 import {
   actionableForAuthor, MAX_ROUNDS, MERGE_GATE_AUTO_RETRIES, MERGE_GATE_NOT_RUN_RETRIES, mergeGateFailedOnReviewedSha, mergeGateSelfHealing, applyAuthorResponses, applyReviewerVerdicts, autoMergeEligible, cardsToConclude, waivedText, type ReviewOrders, blockingOpen, normalizeSubmittedFindings, pendingImprovements, pendingQuestions, roundOfMaxText,
   isOpen, isReviewClosed, phaseAfterReviewerRound, reopensOnNewHead, IMPASSE_ROUNDS, type HeadMovedCause, type HeadMovedFrom,
-  type AuthorAnswer, type AuthorAnswerStatus, type Finding, type FindingStatus, type HeldTurnReason, type IgnoredAnswer, type IgnoredAnswerReason, type Review, type ReviewEvent, type ReviewEventItem,
+  type AuthorAnswer, type AuthorAnswerStatus, type AuthorResponse, type Finding, type FindingStatus, type HeldTurnReason, type IgnoredAnswer, type IgnoredAnswerReason, type Review, type ReviewEvent, type ReviewEventItem,
   type SubmittedFinding, readDistinctHubCardId, readReviewNewsSince, type ReviewNews,
   type MergeGate, type MergeGateRetry, reviewModel,
 } from "./model.js";
@@ -1148,7 +1148,7 @@ function answerCounts(items: AuthorAnswer[]): string {
  */
 export async function submitAuthorResponse(
   authorCardId: string,
-  payload: { round: number; items: AuthorAnswer[]; headSha: string; reviewId?: string },
+  payload: AuthorResponse & { reviewId?: string },
 ): Promise<Review> {
   const review = await authorReview(authorCardId, payload.reviewId);
   if (isReviewClosed(review.phase)) return review;
@@ -1167,7 +1167,7 @@ export async function submitAuthorResponse(
         "precisa de resposta nesta mesma chamada (fixed com o commit, ou wontfix com o motivo de não dar para fazer exatamente o que ela mostra)",
     );
   }
-  const readHeldTurn = (current: Review) => reviewModel.readHeldTurnReason(current, payload.round, payload.items);
+  const readHeldTurn = (current: Review) => reviewModel.readHeldTurnReason(current, { ...payload, headSha });
   const fresh = (current: Review) => readHeldTurn(current) === undefined;
   // The improvement is the author's turn: a round that closed without answering it would leave it pending,
   // and the next phase would give the turn to the author again for the same improvement. Whoever answers the round answers them all.

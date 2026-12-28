@@ -1569,6 +1569,19 @@ describe("decisão humana", () => {
       expect(readTextsSentTo(review.reviewerCardId)).toHaveLength(1);
     });
 
+    it.each([
+      { news: "há código novo no PR", status: "fixed", headSha: SHA3 },
+      { news: "o autor passa de corrigido a contestado", status: "contested", headSha: SHA2 },
+    ] as const)("a resposta com o mesmo texto da anterior encerra a vez quando $news", async ({ status, headSha }) => {
+      const loaded = await load();
+      const { author, review } = await orderedTwiceInLastRound(loaded, "f1");
+      const answered = await loaded.orch.submitAuthorResponse(author.id, {
+        round: 3, items: [{ id: "f1", status, reply: FIRST_ANSWER.reply }], headSha,
+      });
+      expect(answered).toMatchObject({ phase: "reviewing", round: 3, findings: [{ id: "f1", status }] });
+      expect(readTextsSentTo(review.reviewerCardId)).toHaveLength(1);
+    });
+
     it("a pessoa retira o item enquanto o autor corrige: a resposta dele ainda encerra a vez", async () => {
       const loaded = await load();
       const { author, review } = await orderedTwiceInLastRound(loaded);
