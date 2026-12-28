@@ -1,4 +1,5 @@
 import { githubClient } from "../github/client.js";
+import { pullRequestTriggerService } from "../github/pullRequestTrigger.service.js";
 import type { WorkflowRun } from "../github/workflowRun.types.js";
 import type { GateResult } from "./verify.service.js";
 
@@ -6,11 +7,19 @@ const PASSED_RUN_CONCLUSIONS = new Set(["success", "skipped", "neutral"]);
 const FIRST_ATTEMPT = 1;
 export const CI_POLL_MS = 30_000;
 
+export interface CiTarget {
+  token: string;
+  repo: string;
+  prNumber: number;
+  base: string;
+  sha: string;
+}
+
 export const ciGateService = {
-  async readCiVerdict(token: string, repoFullName: string, sha: string): Promise<GateResult> {
-    const commit = sha.slice(0, 7);
-    const runs = await githubClient.listWorkflowRuns(token, repoFullName, sha);
-    if (!ciGateService.hasPullRequestRun(runs)) {
+  async readCiVerdict(target: CiTarget): Promise<GateResult> {
+    const commit = target.sha.slice(0, 7);
+    const runs = await githubClient.listWorkflowRuns(target.token, target.repo, target.sha);
+    if (!(await ciGateService.hasCiStarted(target, runs))) {
       return { passed: false, pending: true, output: `o CI do GitHub ainda não começou no commit ${commit}` };
     }
     const runningRuns = runs.filter((run) => run.status !== "completed");
@@ -27,7 +36,7 @@ export const ciGateService = {
     const failedList = failedRuns.map((run) => `${run.name} (${run.url})`).join(", ");
     const alreadyRerun = failedRuns.some((run) => run.runAttempt !== FIRST_ATTEMPT);
     if (alreadyRerun) return { passed: false, output: `o CI do GitHub ficou vermelho no commit ${commit}, mesmo re-rodado: ${failedList}` };
-    const rerunFailure = await ciGateService.rerunFailedRuns(token, repoFullName, failedRuns);
+    const rerunFailure = await ciGateService.rerunFailedRuns(target.token, target.repo, failedRuns);
     if (rerunFailure !== null) {
       return { passed: false, output: `o CI do GitHub ficou vermelho no commit ${commit} (${failedList}) e não foi re-rodado: ${rerunFailure}` };
     }
@@ -37,14 +46,14 @@ export const ciGateService = {
     };
   },
 
-  async awaitCiVerdict(token: string, repoFullName: string, sha: string, deadline: number): Promise<GateResult> {
-    const verdict = await ciGateService.readCiVerdict(token, repoFullName, sha);
+  async awaitCiVerdict(target: CiTarget, deadline: number): Promise<GateResult> {
+    const verdict = await ciGateService.readCiVerdict(target);
     if (!verdict.pending) return verdict;
     if (Date.now() + CI_POLL_MS > deadline) {
       return { passed: false, notRun: true, output: `${verdict.output}; o prazo de espera pelo CI acabou antes do resultado` };
     }
     await new Promise((resolve) => setTimeout(resolve, CI_POLL_MS));
-    return await ciGateService.awaitCiVerdict(token, repoFullName, sha, deadline);
+    return await ciGateService.awaitCiVerdict(target, deadline);
   },
 
   async rerunFailedRuns(token: string, repoFullName: string, failedRuns: WorkflowRun[]): Promise<string | null> {
@@ -55,8 +64,20 @@ export const ciGateService = {
     return null;
   },
 
-  hasPullRequestRun(runs: WorkflowRun[]): boolean {
-    return runs.some((run) => run.event === "pull_request");
+  async hasCiStarted(target: CiTarget, runs: WorkflowRun[]): Promise<boolean> {
+    if (runs.length === 0) return false;
+    return runs.some((run) => run.event === "pull_request") || !(await ciGateService.isPullRequestCiExpected(target));
+  },
+
+  async isPullRequestCiExpected(target: CiTarget): Promise<boolean> {
+    const workflowTexts = await githubClient.readWorkflowTexts(target.token, target.repo, target.base);
+    const triggers = workflowTexts.map(pullRequestTriggerService.parsePullRequestTrigger)
+      .filter((trigger) => trigger !== null)
+      .filter((trigger) => pullRequestTriggerService.runsOnPushToPullRequest(trigger, target.base));
+    if (triggers.length === 0) return false;
+    if (triggers.some((trigger) => !pullRequestTriggerService.hasFileFilter(trigger))) return true;
+    const changedFiles = await githubClient.listPullRequestFiles(target.token, target.repo, target.prNumber);
+    return triggers.some((trigger) => pullRequestTriggerService.matchesChangedFiles(trigger, changedFiles));
   },
 
   listRunNames(runs: WorkflowRun[]): string {

@@ -1,0 +1,57 @@
+import { parse } from "yaml";
+
+type FilterValue = string | string[];
+
+export interface PullRequestTrigger {
+  types?: FilterValue;
+  branches?: FilterValue;
+  "branches-ignore"?: FilterValue;
+  paths?: FilterValue;
+  "paths-ignore"?: FilterValue;
+}
+
+const PULL_REQUEST_EVENT = "pull_request";
+const PUSH_TO_PULL_REQUEST_TYPE = "synchronize";
+
+export const pullRequestTriggerService = {
+  parsePullRequestTrigger(workflowText: string): PullRequestTrigger | null {
+    const workflow = parse(workflowText) as { on?: FilterValue | Record<string, PullRequestTrigger | null> } | null;
+    if (!workflow?.on) return null;
+    const { on } = workflow;
+    if (typeof on === "string" || Array.isArray(on)) return [on].flat().includes(PULL_REQUEST_EVENT) ? {} : null;
+    return PULL_REQUEST_EVENT in on ? on[PULL_REQUEST_EVENT] ?? {} : null;
+  },
+
+  runsOnPushToPullRequest(trigger: PullRequestTrigger, base: string): boolean {
+    const runsOnPush = trigger.types === undefined || [trigger.types].flat().includes(PUSH_TO_PULL_REQUEST_TYPE);
+    return runsOnPush && pullRequestTriggerService.passesFilter(base, trigger.branches, trigger["branches-ignore"]);
+  },
+
+  hasFileFilter(trigger: PullRequestTrigger): boolean {
+    return trigger.paths !== undefined || trigger["paths-ignore"] !== undefined;
+  },
+
+  matchesChangedFiles(trigger: PullRequestTrigger, changedFiles: string[]): boolean {
+    return changedFiles.some((file) => pullRequestTriggerService.passesFilter(file, trigger.paths, trigger["paths-ignore"]));
+  },
+
+  passesFilter(name: string, included: FilterValue | undefined, ignored: FilterValue | undefined): boolean {
+    if (included !== undefined) return pullRequestTriggerService.matchesPatterns(name, [included].flat());
+    return ignored === undefined || !pullRequestTriggerService.matchesPatterns(name, [ignored].flat());
+  },
+
+  matchesPatterns(name: string, patterns: string[]): boolean {
+    const lastMatch = patterns.findLast((pattern) => pullRequestTriggerService.buildPatternRegExp(pattern.replace(/^!/, "")).test(name));
+    return lastMatch !== undefined && !lastMatch.startsWith("!");
+  },
+
+  buildPatternRegExp(pattern: string): RegExp {
+    // external: GitHub filter patterns, where ? and + repeat the preceding character (docs.github.com, Workflow syntax, "Filter pattern cheat sheet")
+    const source = pattern.replace(/\*\*\/|\*\*|\*|[.^$(){}|\\]/g, (token) => {
+      if (token === "**/") return "(?:.*/)?";
+      if (token === "**") return ".*";
+      return token === "*" ? "[^/]*" : `\\${token}`;
+    });
+    return new RegExp(`^${source}$`);
+  },
+};

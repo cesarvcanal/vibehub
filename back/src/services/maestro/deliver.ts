@@ -12,7 +12,7 @@ import { getSettings } from "../settings/settings.js";
 import { redactSecrets } from "../../utils/redactSecrets.js";
 import { FULL_SHA_RE, cleanOutput, buildDecodeCommand, ghTokenPreamble } from "./runnerScript.js";
 import { VERIFY_TIMEOUT_MS, verifyCommandLine, verifyCommit, type GateResult, type VerifyTarget } from "./verify.service.js";
-import { ciGateService } from "./ciGate.service.js";
+import { ciGateService, type CiTarget } from "./ciGate.service.js";
 import { activeReviewFor, activeReviewForPr } from "../review/store.js";
 import {
   validatePrDocs, canOpenPr, undocumentedOutput, type PrDocs, type CleanPrDocs,
@@ -791,14 +791,15 @@ async function rememberPr(card: Card, prUrl: string, base: string, branch: strin
 
 export const deliverService = {
   async startOrAwaitGate(target: VerifyTarget, opts: { awaitVerdict: boolean; rerunFailed: boolean }): Promise<GateResult> {
-    const repo = parsePrUrl(target.prUrl)?.repo;
-    if (!repo) throw new Error(`the PR url names no GitHub repository: '${target.prUrl}'`);
-    if (!(await githubClient.readHasPullRequestWorkflow(target.token, repo, target.base))) {
+    const pr = parsePrUrl(target.prUrl);
+    if (!pr) throw new Error(`the PR url names no GitHub repository: '${target.prUrl}'`);
+    if (!(await githubClient.readHasPullRequestWorkflow(target.token, pr.repo, target.base))) {
       return await startOrAwaitVerification(target, opts);
     }
+    const ciTarget: CiTarget = { token: target.token, repo: pr.repo, prNumber: pr.number, base: target.base, sha: target.sha };
     return opts.awaitVerdict
-      ? await ciGateService.awaitCiVerdict(target.token, repo, target.sha, Date.now() + VERIFY_TIMEOUT_MS)
-      : await ciGateService.readCiVerdict(target.token, repo, target.sha);
+      ? await ciGateService.awaitCiVerdict(ciTarget, Date.now() + VERIFY_TIMEOUT_MS)
+      : await ciGateService.readCiVerdict(ciTarget);
   },
 
   buildMergeScript(

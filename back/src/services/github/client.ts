@@ -566,6 +566,8 @@ const CHECKS_STATE_BY_ROLLUP: Record<string, BranchPrChecksState> = {
   EXPECTED: "pending",
 };
 
+const PULL_REQUEST_FILES_PER_PAGE = 100;
+
 export const githubClient = {
   async findPullByHead(
     connectionId: string | null | undefined, owner: string, repo: string, lookup: { head: string; base?: string; openOnly?: true },
@@ -627,30 +629,55 @@ export const githubClient = {
     return { state, passed: passedContexts.length, total: rollup.contexts.totalCount };
   },
 
-  async readHasPullRequestWorkflow(token: string, repoFullName: string, ref: string): Promise<boolean> {
+  async listWorkflowPaths(token: string, repoFullName: string, ref: string): Promise<string[]> {
     const { owner, repo } = splitRepo(repoFullName);
-    const refQuery = `?ref=${encodeURIComponent(ref)}`;
-    const listing = await githubFetch(`/repos/${owner}/${repo}/contents/.github/workflows${refQuery}`, token);
+    const listing = await githubFetch(`/repos/${owner}/${repo}/contents/.github/workflows?ref=${encodeURIComponent(ref)}`, token);
     if (listing.status === 404) {
       await listing.body?.cancel();
-      return false;
+      return [];
     }
     if (!listing.ok) {
       await listing.body?.cancel();
       throw new Error(`GitHub returned ${listing.status} while listing the repository's workflows`);
     }
     const entries = (await listing.json()) as { type: string; name: string; path: string }[];
-    const workflowPaths = entries.filter((entry) => entry.type === "file" && /\.ya?ml$/.test(entry.name)).map((entry) => entry.path);
-    for (const path of workflowPaths) {
-      const file = await githubFetch(`/repos/${owner}/${repo}/contents/${path.split("/").map(encodeURIComponent).join("/")}${refQuery}`, token);
-      if (!file.ok) {
-        await file.body?.cancel();
-        throw new Error(`GitHub returned ${file.status} while reading the workflow ${path}`);
-      }
-      const { content } = (await file.json()) as { content: string };
-      if (/\bpull_request\b/.test(Buffer.from(content, "base64").toString("utf8"))) return true;
+    return entries.filter((entry) => entry.type === "file" && /\.ya?ml$/.test(entry.name)).map((entry) => entry.path);
+  },
+
+  async readWorkflowText(token: string, repoFullName: string, ref: string, path: string): Promise<string> {
+    const { owner, repo } = splitRepo(repoFullName);
+    const encodedPath = path.split("/").map(encodeURIComponent).join("/");
+    const file = await githubFetch(`/repos/${owner}/${repo}/contents/${encodedPath}?ref=${encodeURIComponent(ref)}`, token);
+    if (!file.ok) {
+      await file.body?.cancel();
+      throw new Error(`GitHub returned ${file.status} while reading the workflow ${path}`);
+    }
+    const { content } = (await file.json()) as { content: string };
+    return Buffer.from(content, "base64").toString("utf8");
+  },
+
+  async readHasPullRequestWorkflow(token: string, repoFullName: string, ref: string): Promise<boolean> {
+    for (const path of await githubClient.listWorkflowPaths(token, repoFullName, ref)) {
+      if (/\bpull_request\b/.test(await githubClient.readWorkflowText(token, repoFullName, ref, path))) return true;
     }
     return false;
+  },
+
+  async readWorkflowTexts(token: string, repoFullName: string, ref: string): Promise<string[]> {
+    const paths = await githubClient.listWorkflowPaths(token, repoFullName, ref);
+    return await Promise.all(paths.map((path) => githubClient.readWorkflowText(token, repoFullName, ref, path)));
+  },
+
+  async listPullRequestFiles(token: string, repoFullName: string, prNumber: number, page = 1): Promise<string[]> {
+    const { owner, repo } = splitRepo(repoFullName);
+    const res = await githubFetch(`/repos/${owner}/${repo}/pulls/${prNumber}/files?per_page=${PULL_REQUEST_FILES_PER_PAGE}&page=${page}`, token);
+    if (!res.ok) {
+      await res.body?.cancel();
+      throw new Error(`GitHub returned ${res.status} while listing the files of PR #${prNumber}`);
+    }
+    const files = ((await res.json()) as { filename: string }[]).map((file) => file.filename);
+    if (files.length < PULL_REQUEST_FILES_PER_PAGE) return files;
+    return [...files, ...(await githubClient.listPullRequestFiles(token, repoFullName, prNumber, page + 1))];
   },
 
   async listWorkflowRuns(token: string, repoFullName: string, sha: string): Promise<WorkflowRun[]> {

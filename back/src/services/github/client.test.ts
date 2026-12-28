@@ -723,6 +723,25 @@ describe("githubClient.readHasPullRequestWorkflow", () => {
   });
 });
 
+describe("githubClient.listPullRequestFiles", () => {
+  it("lê todas as páginas dos arquivos do PR", async () => {
+    const { gh } = await fresh();
+    const firstPage = Array.from({ length: 100 }, (_, index) => ({ filename: `src/${index}.ts` }));
+    const fetchMock = vi.fn(async (url: string) => jsonResponse(url.endsWith("&page=1") ? firstPage : [{ filename: "README.md" }]));
+    vi.stubGlobal("fetch", fetchMock);
+    const files = await gh.githubClient.listPullRequestFiles("tok", "octocat/hello", 7);
+    expect(files).toHaveLength(101);
+    expect(files.at(-1)).toBe("README.md");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("falha do GitHub falha à vista", async () => {
+    const { gh } = await fresh();
+    vi.stubGlobal("fetch", vi.fn(async () => jsonResponse({ message: "boom" }, { status: 500 })));
+    await expect(gh.githubClient.listPullRequestFiles("tok", "octocat/hello", 7)).rejects.toThrow(/500/);
+  });
+});
+
 describe("githubClient.listWorkflowRuns", () => {
   it("lê as execuções do commit com a tentativa de cada uma", async () => {
     const { gh } = await fresh();

@@ -2,7 +2,7 @@ import {
   cardRegistry, claimMergeOrder, getCard, getGithubConnection, getProject, listCardsWithMergeOrder, releaseMergeOrder,
   saveMergeOrder, updateCard, type Card, type MergeOrder, type MergeOrderEnding,
 } from "../board/registry.js";
-import { ciGateService } from "../maestro/ciGate.service.js";
+import { ciGateService, type CiTarget } from "../maestro/ciGate.service.js";
 import { cleanOutput } from "../maestro/runnerScript.js";
 import { cardConnectionId, deliver, parsePrUrl, type DeliverOpts, type DeliverResult } from "../maestro/deliver.js";
 import { githubClient, tokenFor } from "../github/client.js";
@@ -206,23 +206,23 @@ export const mergeOrderService = {
     return order.repinnedAt ?? order.orderedAt;
   },
 
-  parseOrderRepo(order: MergeOrder): string {
-    const repo = parsePrUrl(order.prUrl)?.repo;
-    if (!repo) throw new Error(`the merge order's PR url names no GitHub repository: '${order.prUrl}'`);
-    return repo;
+  async readCiTarget(order: MergeOrder): Promise<CiTarget> {
+    const pr = parsePrUrl(order.prUrl);
+    if (!pr) throw new Error(`the merge order's PR url names no GitHub repository: '${order.prUrl}'`);
+    return { token: await tokenFor(order.connectionId), repo: pr.repo, prNumber: pr.number, base: order.target, sha: order.sha };
   },
 
   async readRepoHasCi(order: MergeOrder): Promise<boolean> {
-    const repo = mergeOrderService.parseOrderRepo(order);
-    return await githubClient.readHasPullRequestWorkflow(await tokenFor(order.connectionId), repo, order.target);
+    const { token, repo, base } = await mergeOrderService.readCiTarget(order);
+    return await githubClient.readHasPullRequestWorkflow(token, repo, base);
   },
 
   async readCiNeverStarted(order: MergeOrder, now: number): Promise<boolean> {
     if (now - mergeOrderService.waitingSince(order) < CI_START_GRACE_MS) return false;
     if (!(await mergeOrderService.readRepoHasCi(order))) return false;
-    const repo = mergeOrderService.parseOrderRepo(order);
-    const runs = await githubClient.listWorkflowRuns(await tokenFor(order.connectionId), repo, order.sha);
-    return !ciGateService.hasPullRequestRun(runs);
+    const target = await mergeOrderService.readCiTarget(order);
+    const runs = await githubClient.listWorkflowRuns(target.token, target.repo, target.sha);
+    return !(await ciGateService.hasCiStarted(target, runs));
   },
 };
 

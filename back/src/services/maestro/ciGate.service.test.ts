@@ -1,16 +1,21 @@
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import { CI_POLL_MS, ciGateService } from "./ciGate.service.js";
+import { CI_POLL_MS, ciGateService, type CiTarget } from "./ciGate.service.js";
 
 const SHA = "abcdef1".padEnd(40, "0");
+const TARGET: CiTarget = { token: "tok", repo: "octocat/hello", prNumber: 7, base: "main", sha: SHA };
 
 interface RunRow { id: number; name: string; status: string; conclusion: string | null; run_attempt: number; event: string }
 
-function stubGithub(rows: RunRow[], rerunStatus = 201) {
-  const fetchMock = vi.fn(async (url: string) => url.includes("/rerun-failed-jobs")
-    ? new Response(null, { status: rerunStatus })
-    : new Response(JSON.stringify({
-      workflow_runs: rows.map((row) => ({ ...row, html_url: `https://github.com/octocat/hello/actions/runs/${row.id}` })),
-    }), { status: 200 }));
+interface RepoStub { rerunStatus?: number; workflowText?: string; changedFiles?: string[] }
+
+function stubGithub(rows: RunRow[], { rerunStatus = 201, workflowText = "on: pull_request\n", changedFiles = [] }: RepoStub = {}) {
+  const fetchMock = vi.fn(async (url: string) => {
+    if (url.includes("/rerun-failed-jobs")) return new Response(null, { status: rerunStatus });
+    if (url.includes("/contents/.github/workflows?")) return Response.json([{ type: "file", name: "ci.yml", path: ".github/workflows/ci.yml" }]);
+    if (url.includes("/contents/.github/workflows/ci.yml?")) return Response.json({ content: Buffer.from(workflowText).toString("base64") });
+    if (url.includes("/pulls/7/files?")) return Response.json(changedFiles.map((filename) => ({ filename })));
+    return Response.json({ workflow_runs: rows.map((row) => ({ ...row, html_url: `https://github.com/octocat/hello/actions/runs/${row.id}` })) });
+  });
   vi.stubGlobal("fetch", fetchMock);
   return fetchMock;
 }
@@ -32,7 +37,7 @@ describe("ciGateService.readCiVerdict", () => {
     ["um workflow ainda roda", [{ id: 1, name: "CI", status: "in_progress", conclusion: null, run_attempt: 1, event: "pull_request" }], /rodando.*CI/],
   ])("pendente quando %s, nunca verde", async (_case, rows, output) => {
     stubGithub(rows);
-    const verdict = await ciGateService.readCiVerdict("tok", "octocat/hello", SHA);
+    const verdict = await ciGateService.readCiVerdict(TARGET);
     expect(verdict).toMatchObject({ passed: false, pending: true });
     expect(verdict.output).toMatch(output);
   });
@@ -43,8 +48,31 @@ describe("ciGateService.readCiVerdict", () => {
       { id: 2, name: "Docs", status: "completed", conclusion: "skipped", run_attempt: 1, event: "pull_request" },
       { id: 3, name: "Lint", status: "completed", conclusion: "neutral", run_attempt: 2, event: "pull_request" },
     ]);
-    const verdict = await ciGateService.readCiVerdict("tok", "octocat/hello", SHA);
+    const verdict = await ciGateService.readCiVerdict(TARGET);
     expect(verdict).toEqual({ passed: true, output: "CI do GitHub verde no commit abcdef1 (CI, Docs, Lint)" });
+  });
+
+  const PUSH_RUN = { id: 1, name: "Testes", status: "completed", conclusion: "success", run_attempt: 1, event: "push" };
+
+  it.each([
+    ["só roda na abertura do PR", "on:\n  pull_request:\n    types: [opened]\n", []],
+    ["não vale para a branch de destino", "on:\n  pull_request:\n    branches: [release]\n", []],
+    ["não vale para os arquivos do PR", "on:\n  pull_request:\n    paths: ['docs/**']\n", ["src/a.ts"]],
+  ])("workflow de PR que %s: vale a verificação do envio que ficou verde", async (_case, workflowText, changedFiles) => {
+    stubGithub([PUSH_RUN], { workflowText, changedFiles });
+    expect(await ciGateService.readCiVerdict(TARGET)).toEqual({ passed: true, output: "CI do GitHub verde no commit abcdef1 (Testes)" });
+  });
+
+  it("workflow de PR que vale para os arquivos do PR e não rodou: o envio verde não basta", async () => {
+    stubGithub([PUSH_RUN], { workflowText: "on:\n  pull_request:\n    paths: ['src/**']\n", changedFiles: ["src/a.ts"] });
+    expect(await ciGateService.readCiVerdict(TARGET)).toMatchObject({ passed: false, pending: true });
+  });
+
+  it("verificação do envio vermelha continua recusando, mesmo com o workflow de PR sem valer", async () => {
+    stubGithub([{ ...PUSH_RUN, conclusion: "failure", run_attempt: 2 }], { workflowText: "on:\n  pull_request:\n    types: [opened]\n" });
+    const verdict = await ciGateService.readCiVerdict(TARGET);
+    expect(verdict.passed).toBe(false);
+    expect(verdict).not.toHaveProperty("pending");
   });
 
   it("primeira falha re-roda os jobs que falharam uma vez e espera", async () => {
@@ -52,7 +80,7 @@ describe("ciGateService.readCiVerdict", () => {
       { id: 1, name: "CI", status: "completed", conclusion: "failure", run_attempt: 1, event: "pull_request" },
       { id: 2, name: "Docs", status: "completed", conclusion: "success", run_attempt: 1, event: "pull_request" },
     ]);
-    const verdict = await ciGateService.readCiVerdict("tok", "octocat/hello", SHA);
+    const verdict = await ciGateService.readCiVerdict(TARGET);
     expect(verdict).toMatchObject({ passed: false, pending: true });
     expect(verdict.output).toMatch(/re-rodando uma vez.*CI/);
     expect(rerunCalls(fetchMock)).toEqual(["https://api.github.com/repos/octocat/hello/actions/runs/1/rerun-failed-jobs"]);
@@ -60,7 +88,7 @@ describe("ciGateService.readCiVerdict", () => {
 
   it.each(["failure", "cancelled", "timed_out"])("falha (%s) depois de já re-rodado recusa citando o workflow, sem re-rodar de novo", async (conclusion) => {
     const fetchMock = stubGithub([{ id: 9, name: "CI", status: "completed", conclusion, run_attempt: 2, event: "pull_request" }]);
-    const verdict = await ciGateService.readCiVerdict("tok", "octocat/hello", SHA);
+    const verdict = await ciGateService.readCiVerdict(TARGET);
     expect(verdict.passed).toBe(false);
     expect(verdict).not.toHaveProperty("pending");
     expect(verdict.output).toContain("CI (https://github.com/octocat/hello/actions/runs/9)");
@@ -71,7 +99,7 @@ describe("ciGateService.readCiVerdict", () => {
     vi.useFakeTimers();
     onTestFinished(() => { vi.useRealTimers(); });
     const fetchMock = stubGithub([{ id: 1, name: "CI", status: "in_progress", conclusion: null, run_attempt: 1, event: "pull_request" }]);
-    const verdict = ciGateService.awaitCiVerdict("tok", "octocat/hello", SHA, Date.now() + 10 * 60_000);
+    const verdict = ciGateService.awaitCiVerdict(TARGET, Date.now() + 10 * 60_000);
     await vi.advanceTimersByTimeAsync(CI_POLL_MS);
     stubGithub([{ id: 1, name: "CI", status: "completed", conclusion: "success", run_attempt: 1, event: "pull_request" }]);
     await vi.advanceTimersByTimeAsync(CI_POLL_MS);
@@ -83,13 +111,13 @@ describe("ciGateService.readCiVerdict", () => {
     vi.useFakeTimers();
     onTestFinished(() => { vi.useRealTimers(); });
     stubGithub([]);
-    const verdict = ciGateService.awaitCiVerdict("tok", "octocat/hello", SHA, Date.now() + CI_POLL_MS / 2);
+    const verdict = ciGateService.awaitCiVerdict(TARGET, Date.now() + CI_POLL_MS / 2);
     expect(await verdict).toMatchObject({ passed: false, notRun: true });
   });
 
   it("sem permissão para re-rodar, recusa dizendo o que falta", async () => {
-    stubGithub([{ id: 1, name: "CI", status: "completed", conclusion: "failure", run_attempt: 1, event: "pull_request" }], 403);
-    const verdict = await ciGateService.readCiVerdict("tok", "octocat/hello", SHA);
+    stubGithub([{ id: 1, name: "CI", status: "completed", conclusion: "failure", run_attempt: 1, event: "pull_request" }], { rerunStatus: 403 });
+    const verdict = await ciGateService.readCiVerdict(TARGET);
     expect(verdict.passed).toBe(false);
     expect(verdict).not.toHaveProperty("pending");
     expect(verdict.output).toMatch(/Actions/);

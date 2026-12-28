@@ -218,6 +218,11 @@ describe("servidor cumpre a ordem de merge guardada", { timeout: 30_000 }, () =>
     it.each([
       ["antes do prazo de início", { workflowText: CI_WORKFLOW, runs: [] }, -1],
       ["com o CI já rodando", { workflowText: CI_WORKFLOW, runs: [RUNNING_CI] }, 0],
+      [
+        "com o CI do envio rodando e o workflow de PR só na abertura",
+        { workflowText: "on:\n  pull_request:\n    types: [opened]\n", runs: [{ ...RUNNING_CI, event: "push" }] },
+        0,
+      ],
       ["com o CI do PR rodando ao lado de um de push", { workflowText: CI_WORKFLOW, runs: [{ ...RUNNING_CI, event: "push" }, RUNNING_CI] }, 0],
       ["em repositório sem CI, com o verify:changed ainda rodando", { workflowText: null, runs: [] }, 0],
     ])("%s, a ordem segue guardada e sem aviso", async (_case, repo, offsetMs) => {
