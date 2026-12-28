@@ -467,7 +467,10 @@ describe("servidor cumpre a ordem de merge guardada", { timeout: 30_000 }, () =>
     const after = await registry.getCard(card.id);
     expect(after?.mergeOrder).toEqual(newerOrder);
     expect(after?.column).not.toBe("done");
-    expect(await messagesOf(events, card.id)).toEqual([expect.objectContaining({ text: expect.stringContaining(expectedNotice) })]);
+    const [notice, ...otherNotices] = await messagesOf(events, card.id);
+    expect(otherNotices).toEqual([]);
+    expect(notice?.text).toMatch(/^Este card já tem uma ordem de merge mais nova guardada.*não entregue de novo/);
+    expect(notice?.text).toContain(expectedNotice);
   });
 
   it("ordem apagada por outra entrega enquanto o servidor conferia o PR: a recusa é avisada no card e ao agente", async () => {

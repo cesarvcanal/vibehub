@@ -126,8 +126,9 @@ export const mergeOrderService = {
     const storedOrder = (await getCard(card.id))?.mergeOrder;
     const replacedByNewOrder = storedOrder !== undefined && !cardRegistry.isSameMergeOrder(storedOrder, order);
     const concluded = merged && !replacedByNewOrder ? await concludeMergedCard(card.id) : "";
-    const newOrderNote = replacedByNewOrder ? "A ordem de merge mais nova deste card segue guardada." : "";
-    const text = [ending.text, concluded, newOrderNote].filter(Boolean).join(" ");
+    const text = replacedByNewOrder
+      ? `Este card já tem uma ordem de merge mais nova guardada, que segue valendo: não entregue de novo por causa da anterior, que terminou assim: ${ending.text}`
+      : `${ending.text} ${concluded}`.trim();
     await mergeOrderService.recordOrderNotice(card, order, ending.outcome, merged ? "done" : "error", text);
     await cardRegistry.deleteEndedMergeOrder(card.id, order);
     logger.info(
