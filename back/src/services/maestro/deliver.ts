@@ -259,44 +259,6 @@ export function buildResolvePrScript(
 const MERGE_ATTEMPTS = 3;
 const MERGE_RETRY_SECONDS = 5;
 
-export function buildMergeScript(
-  containerName: string, token: string, cwd: string, prUrl: string, matchHead: string,
-): string {
-  assertSafeRemotePath(cwd);
-  if (!FULL_SHA_RE.test(matchHead)) throw new Error("the merge must be pinned to the full sha the verification passed on");
-  const pin = shQuote(matchHead.toLowerCase());
-  const body = [
-    ...ghTokenPreamble(token),
-    `cd ${shQuote(cwd)} || { echo "${MARKER} error cwd"; exit 0; }`,
-    // stderr is not captured: it already goes to the output (`exec 2>&1`), and a warning there must not
-    // read as the PR having moved.
-    `if ! PR_VIEW=$(gh pr view ${shQuote(prUrl)} --json headRefOid,number,mergeable,isDraft,title --jq '.headRefOid, .number, .mergeable, .isDraft, .title'); then`,
-    `  echo "${MARKER} error merge"; exit 0;`,
-    `fi`,
-    `{ read -r PR_HEAD; read -r PR_NUMBER; read -r PR_MERGEABLE; read -r PR_IS_DRAFT; read -r PR_TITLE; } <<<"$PR_VIEW"`,
-    `if [ -z "$PR_HEAD" ]; then echo "${MARKER} error merge"; exit 0; fi`,
-    `if [ "$PR_HEAD" != ${pin} ]; then echo "${MARKER} error head_moved $PR_HEAD"; exit 0; fi`,
-    `if [ "$PR_MERGEABLE" = CONFLICTING ]; then echo "${MARKER} error conflict"; exit 0; fi`,
-    `if [ "$PR_IS_DRAFT" = true ] && ! gh pr ready ${shQuote(prUrl)}; then echo "${MARKER} error merge"; exit 0; fi`,
-    `SUBJECT="🔀 merge: $(printf '%s' "$PR_TITLE" | sed -E 's/^[a-z]+(\\([^)]*\\))?!?: *//') (#$PR_NUMBER)"`,
-    `for MERGE_ATTEMPT in {1..${MERGE_ATTEMPTS}}; do`,
-    `  if MERGE_OUT=$(gh pr merge ${shQuote(prUrl)} --merge --match-head-commit ${pin} --subject "$SUBJECT" 2>&1); then`,
-    `    printf '%s\\n' "$MERGE_OUT"; echo "${MARKER} merged"; exit 0;`,
-    `  fi`,
-    `  printf '%s\\n' "$MERGE_OUT"`,
-    // external: GitHub mergePullRequest via gh 2.100.0 refuses with "Base branch was modified. Review and try the merge again." when the base moves mid-call (seen in a deliver, 2026-11-23; not in GitHub docs)
-    // external: GitHub mergePullRequest via gh 2.100.0 refuses with "Pull Request has merge conflicts" when `mergeable` still read MERGEABLE or UNKNOWN right after the base moved (measured 2026-11-20; not in GitHub docs)
-    `  case "$MERGE_OUT" in`,
-    `    *"Base branch was modified"*) [ "$MERGE_ATTEMPT" -lt ${MERGE_ATTEMPTS} ] || break; sleep ${MERGE_RETRY_SECONDS} ;;`,
-    `    *"Pull Request has merge conflicts"*) echo "${MARKER} error conflict"; exit 0 ;;`,
-    `    *) break ;;`,
-    `  esac`,
-    `done`,
-    `echo "${MARKER} error merge"`,
-  ];
-  return dockerBashScript(containerName, body);
-}
-
 /**
  * Parses the push+PR output into a resolved PR url or a staged error. A failed `edit` happened on a PR
  * that IS open: its url rides on the marker and comes back as `prUrl`. PURE.
@@ -839,6 +801,42 @@ export const deliverService = {
       : await ciGateService.readCiVerdict(target.token, repo, target.sha);
   },
 
+  buildMergeScript(
+    containerName: string, token: string, cwd: string, prUrl: string, matchHead: string,
+  ): string {
+    assertSafeRemotePath(cwd);
+    if (!FULL_SHA_RE.test(matchHead)) throw new Error("the merge must be pinned to the full sha the verification passed on");
+    const pin = shQuote(matchHead.toLowerCase());
+    const body = [
+      ...ghTokenPreamble(token),
+      `cd ${shQuote(cwd)} || { echo "${MARKER} error cwd"; exit 0; }`,
+      `if ! PR_VIEW=$(gh pr view ${shQuote(prUrl)} --json headRefOid,number,mergeable,isDraft,title --jq '.headRefOid, .number, .mergeable, .isDraft, .title'); then`,
+      `  echo "${MARKER} error merge"; exit 0;`,
+      `fi`,
+      `{ read -r PR_HEAD; read -r PR_NUMBER; read -r PR_MERGEABLE; read -r PR_IS_DRAFT; read -r PR_TITLE; } <<<"$PR_VIEW"`,
+      `if [ -z "$PR_HEAD" ]; then echo "${MARKER} error merge"; exit 0; fi`,
+      `if [ "$PR_HEAD" != ${pin} ]; then echo "${MARKER} error head_moved $PR_HEAD"; exit 0; fi`,
+      `if [ "$PR_MERGEABLE" = CONFLICTING ]; then echo "${MARKER} error conflict"; exit 0; fi`,
+      `if [ "$PR_IS_DRAFT" = true ] && ! gh pr ready ${shQuote(prUrl)}; then echo "${MARKER} error merge"; exit 0; fi`,
+      `SUBJECT="🔀 merge: $(printf '%s' "$PR_TITLE" | sed -E 's/^[a-z]+(\\([^)]*\\))?!?: *//') (#$PR_NUMBER)"`,
+      `for MERGE_ATTEMPT in {1..${MERGE_ATTEMPTS}}; do`,
+      `  if MERGE_OUT=$(gh pr merge ${shQuote(prUrl)} --merge --match-head-commit ${pin} --subject "$SUBJECT" 2>&1); then`,
+      `    printf '%s\\n' "$MERGE_OUT"; echo "${MARKER} merged"; exit 0;`,
+      `  fi`,
+      `  printf '%s\\n' "$MERGE_OUT"`,
+      // external: GitHub mergePullRequest via gh 2.100.0 refuses with "Base branch was modified. Review and try the merge again." when the base moves mid-call (seen in a deliver, 2026-11-23; not in GitHub docs)
+      // external: GitHub mergePullRequest via gh 2.100.0 refuses with "Pull Request has merge conflicts" when `mergeable` still read MERGEABLE or UNKNOWN right after the base moved (measured 2026-11-20; not in GitHub docs)
+      `  case "$MERGE_OUT" in`,
+      `    *"Base branch was modified"*) [ "$MERGE_ATTEMPT" -lt ${MERGE_ATTEMPTS} ] || break; sleep ${MERGE_RETRY_SECONDS} ;;`,
+      `    *"Pull Request has merge conflicts"*) echo "${MARKER} error conflict"; exit 0 ;;`,
+      `    *) break ;;`,
+      `  esac`,
+      `done`,
+      `echo "${MARKER} error merge"`,
+    ];
+    return dockerBashScript(containerName, body);
+  },
+
   buildDeleteBranchScript(
     containerName: string, token: string, prUrl: string, branch: string, opts: { keepTargetOfOpenPr: boolean },
   ): string {
@@ -1154,7 +1152,7 @@ async function runDelivery(cardId: string, opts: DeliverOpts): Promise<DeliverRe
   }
 
   const mergeOut = await hostExecutor().runScript(
-    buildMergeScript(container, token, cwd, prUrl, verifiedSha),
+    deliverService.buildMergeScript(container, token, cwd, prUrl, verifiedSha),
     { timeoutMs: 120_000 },
   );
   const { merged, output, movedTo, conflict } = parseMerge(mergeOut.stdout);

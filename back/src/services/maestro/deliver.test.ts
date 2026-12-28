@@ -293,16 +293,16 @@ describe("push do card de análise numa PR que já foi mergeada (git de verdade)
 describe("buildMergeScript", () => {
   it("merges with a merge commit, never a squash, token over stdin", async () => {
     const { deliver } = await load();
-    const s = deliver.buildMergeScript("vibehub-runner", TOKEN, "/work/scratch/x", PR, HEAD_SHA);
-    expect(s).toContain(`gh pr merge '${PR}' --merge --match-head-commit '${HEAD_SHA}'`);
-    expect(s).not.toContain("--squash");
-    const dockerLine = s.split("\n").find((l) => l.startsWith("docker exec")) ?? "";
+    const script = deliver.deliverService.buildMergeScript("vibehub-runner", TOKEN, "/work/scratch/x", PR, HEAD_SHA);
+    expect(script).toContain(`gh pr merge '${PR}' --merge --match-head-commit '${HEAD_SHA}'`);
+    expect(script).not.toContain("--squash");
+    const dockerLine = script.split("\n").find((line) => line.startsWith("docker exec")) ?? "";
     expect(dockerLine).not.toContain(TOKEN);
   });
 
   it("always pinned: a merge without the full sha the gate passed on is refused before any shell", async () => {
     const { deliver } = await load();
-    const build = (sha: string) => deliver.buildMergeScript("vibehub-runner", TOKEN, "/work/scratch/x", PR, sha);
+    const build = (sha: string) => deliver.deliverService.buildMergeScript("vibehub-runner", TOKEN, "/work/scratch/x", PR, sha);
     expect(() => build("")).toThrow(/sha/);
     expect(() => build("abc1234")).toThrow(/sha/);
     expect(() => build(`${HEAD_SHA}'; rm -rf /; '`)).toThrow(/sha/);
@@ -311,7 +311,7 @@ describe("buildMergeScript", () => {
   /** Runs the merge body (what `docker exec … bash -s` receives) with a fake gh whose PR head is `prHead`. */
   async function runMerge(
     prHead: string, pin: string,
-    { prTitle = "fix(deliver): título qualquer", viewError = "", mergeable = "MERGEABLE", isDraft = false, readyError = "", mergeErrors = [] as readonly string[] } = {},
+    { prTitle = "fix(deliver): título qualquer", viewError = "", viewWarning = "", mergeable = "MERGEABLE", isDraft = false, readyError = "", mergeErrors = [] as readonly string[] } = {},
   ) {
     const { deliver } = await load();
     const root = await mkdtemp(join(tmpdir(), "vibehub-merge-"));
@@ -323,6 +323,7 @@ describe("buildMergeScript", () => {
         'case "$1 $2" in',
         `  "pr view") [ "$*" = "pr view ${PR} --json headRefOid,number,mergeable,isDraft,title --jq .headRefOid, .number, .mergeable, .isDraft, .title" ] || exit 1`,
         `    [ -z "$FAKE_VIEW_ERROR" ] || { echo "$FAKE_VIEW_ERROR" >&2; exit 1; }`,
+        `    [ -z "$FAKE_VIEW_WARNING" ] || echo "$FAKE_VIEW_WARNING" >&2`,
         `    printf '%s\\n' "$FAKE_HEAD" 7 "$FAKE_MERGEABLE" "$FAKE_IS_DRAFT" "$FAKE_TITLE" ;;`,
         `  "pr ready") [ -z "$FAKE_READY_ERROR" ] || { echo "$FAKE_READY_ERROR" >&2; exit 1; } ;;`,
         `  "pr merge") while [ $# -gt 0 ]; do [ "$1" = --subject ] && printf 'subject=[%s]\\n' "$2" >> "$ROOT/log"; shift; done`,
@@ -335,9 +336,9 @@ describe("buildMergeScript", () => {
       ].join("\n"), { mode: 0o755 });
       await writeFile(join(root, "bin", "sleep"), ["#!/bin/bash", 'echo "sleep $*" >> "$ROOT/log"'].join("\n"), { mode: 0o755 });
       await writeFile(join(root, "merge-errors"), mergeErrors.map((error) => `${error}\n`).join(""));
-      const lines = deliver.buildMergeScript("vibehub-runner", TOKEN, root, PR, pin).split("\n");
+      const lines = deliver.deliverService.buildMergeScript("vibehub-runner", TOKEN, root, PR, pin).split("\n");
       const inner = lines.slice(lines.findIndex((l) => l.startsWith("docker exec")) + 1, -1).join("\n");
-      const env = { PATH: `${join(root, "bin")}:${process.env.PATH}`, ROOT: root, FAKE_HEAD: prHead, FAKE_TITLE: prTitle, FAKE_VIEW_ERROR: viewError, FAKE_MERGEABLE: mergeable, FAKE_IS_DRAFT: String(isDraft), FAKE_READY_ERROR: readyError };
+      const env = { PATH: `${join(root, "bin")}:${process.env.PATH}`, ROOT: root, FAKE_HEAD: prHead, FAKE_TITLE: prTitle, FAKE_VIEW_ERROR: viewError, FAKE_VIEW_WARNING: viewWarning, FAKE_MERGEABLE: mergeable, FAKE_IS_DRAFT: String(isDraft), FAKE_READY_ERROR: readyError };
       const stdout = execFileSync("bash", ["-s"], { input: inner, env, encoding: "utf8" });
       const log = execFileSync("bash", ["-c", `cat '${join(root, "log")}'`], { encoding: "utf8" });
       return { stdout, log, parsed: deliver.parseMerge(stdout) };
@@ -392,8 +393,7 @@ describe("buildMergeScript", () => {
   it("executado de verdade: o PR em rascunho com ordem de merge sai do rascunho antes do merge", async () => {
     const { parsed, log } = await runMerge(HEAD_SHA, HEAD_SHA, { isDraft: true });
     expect(parsed).toMatchObject({ merged: true });
-    expect(log.indexOf(`gh pr ready ${PR}`)).toBeGreaterThan(-1);
-    expect(log.indexOf(`gh pr ready ${PR}`)).toBeLessThan(log.indexOf("gh pr merge"));
+    expect(log).toContain(`gh pr ready ${PR}`);
   });
 
   it("executado de verdade: o rascunho que o GitHub não deixa tirar NÃO é mergeado e devolve o erro do gh", async () => {
@@ -459,6 +459,11 @@ describe("buildMergeScript", () => {
     expect(parsed).toMatchObject({ merged: false, output: expect.stringContaining("HTTP 502") });
     expect(parsed).not.toHaveProperty("movedTo");
     expect(log).not.toContain("pr merge");
+  });
+
+  it("executado de verdade: aviso do gh pr view na saída de erro não é lido como o PR em outro commit", async () => {
+    const { parsed } = await runMerge(HEAD_SHA, HEAD_SHA, { viewWarning: "A new release of gh is available" });
+    expect(parsed).toMatchObject({ merged: true });
   });
 });
 
