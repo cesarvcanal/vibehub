@@ -56,7 +56,7 @@ import { ReviewPanel } from "@/features/board/components/ReviewPanel";
 import { AnalysisPanel } from "@/features/board/components/AnalysisPanel";
 import { cardState, nextPosition, wantsReviewPanel, withoutReviewFlag } from "@/features/board/lib/board";
 import { readsPerPr } from "@/features/board/lib/review";
-import { findQueuedMergeOrder } from "@/features/review/lib/queuedMergeOrder";
+import { queuedMergeOrderRule } from "@/features/review/rules/queuedMergeOrder.rule";
 import { CardStateIcon } from "@/features/board/components/CardStateIcon";
 import { boardTitle, useDocumentTitle } from "@/features/board/lib/documentTitle";
 import type { ConnectionState } from "@/features/board/lib/reconnect";
@@ -254,7 +254,7 @@ export function CardTerminalView({
 
   const card: BoardCard | null =
     cards?.find((c) => c.id === cardId) ?? fetchedCard ?? null;
-  const queuedMergeOrder = card ? findQueuedMergeOrder(card) : undefined;
+  const queuedMergeOrder = card ? queuedMergeOrderRule.findQueuedMergeOrder(card) : undefined;
 
   /**
    * The card was DELETED — from the board, the sidebar, another tab.
