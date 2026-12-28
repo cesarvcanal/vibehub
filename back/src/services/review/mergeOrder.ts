@@ -96,7 +96,8 @@ export const mergeOrderService = {
       return mergeOrderService.buildDropStep("ci_not_started",
         `A ordem de merge guardada caiu: o CI do GitHub não começou no commit ${shortSha} em ${CI_START_GRACE_MS / 60_000} min. O GitHub dispara o CI ` +
         "num evento do PR (abrir, receber commit), nunca quando só a base muda nem com conflito: o workflow pode ter entrado em " +
-        `${order.target} depois do último push, o PR pode estar em conflito, ou o workflow pode não valer para os arquivos deste PR. ` +
+        `${order.target} depois do último push, o PR pode estar em conflito, ou o workflow pode não valer para este PR. ` +
+        "Quando ele não vale, a verificação do envio só conta se rodou de verdade, não se foi toda pulada. " +
         "Nada foi mergeado.", `Para mergear, traga a ${order.target} para a branch, empurre e entregue de novo.`);
     }
     if (result.reason === "head_moved" && result.movedToSha && (await mergeOrderService.readRepoHasCi(order))) {

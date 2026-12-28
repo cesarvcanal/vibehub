@@ -61,7 +61,7 @@ async function cardWithOrder(over: { analysis?: boolean } = {}) {
 }
 
 const CI_WORKFLOW = "on:\n  pull_request:\n";
-const RUNNING_CI = { id: 1, name: "CI", status: "in_progress", conclusion: null, run_attempt: 1, event: "pull_request", html_url: "https://github.com/acme/widgets/actions/runs/1" };
+const RUNNING_CI = { id: 1, name: "CI", status: "in_progress", conclusion: null as string | null, run_attempt: 1, event: "pull_request", html_url: "https://github.com/acme/widgets/actions/runs/1" };
 
 async function cardWithOrderInRepo(repo: { workflowText: string | null; runs: (typeof RUNNING_CI)[] | "forbidden" }) {
   const modules = await cardWithOrder();
@@ -215,6 +215,16 @@ describe("servidor cumpre a ordem de merge guardada", { timeout: 30_000 }, () =>
         expect.objectContaining({ messageType: "error", severity: "warning", text: expect.stringContaining("não começou") }),
       ]);
       expect(sendToTerminal).toHaveBeenCalledWith(card.id, expect.stringContaining("traga a main"), expect.objectContaining({ wake: true }));
+    });
+
+    it("verificação do envio toda pulada, com o workflow de PR sem valer: a ordem cai e o motivo cita os testes pulados", async () => {
+      const { mergeOrder, registry, events, card } = await cardWithOrderInRepo({
+        workflowText: "on:\n  pull_request:\n    types: [labeled]\n",
+        runs: [{ ...RUNNING_CI, event: "push", status: "completed", conclusion: "skipped" }],
+      });
+      await mergeOrder.runMergeOrders(ORDERED_AT + CI_START_GRACE_MS);
+      expect((await registry.getCard(card.id))?.mergeOrder).toBeUndefined();
+      expect(await messagesOf(events, card.id)).toEqual([expect.objectContaining({ text: expect.stringContaining("foi toda pulada") })]);
     });
 
     it.each([
