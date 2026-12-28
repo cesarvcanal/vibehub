@@ -60,7 +60,7 @@ export const mergeOrderService = {
     }
     if (now - order.orderedAt >= MERGE_ORDER_TTL_MS) {
       await mergeOrderService.dropMergeOrder(card, order, "expired",
-        `A ordem de merge guardada caiu: passaram 6 h sem merge do commit ${shortSha}. A verificação (o CI do GitHub ou o verify:changed) não terminou ` +
+        `A ordem de merge guardada caiu: passaram ${MERGE_ORDER_TTL_MS / 3_600_000} h sem merge do commit ${shortSha}. A verificação (o CI do GitHub ou o verify:changed) não terminou ` +
         "verde a tempo, ou a leitura do PR no GitHub falhou em todas as tentativas. Nada foi mergeado; entregue de novo.");
       return null;
     }
