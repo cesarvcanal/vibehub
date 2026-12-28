@@ -25,7 +25,7 @@ function BusyLabel({ isBusy, idleLabel, busyLabel }: { isBusy: boolean; idleLabe
   if (!isBusy) return <>{idleLabel}</>;
   return (
     <>
-      <Loader2 className="size-3.5 animate-spin" aria-hidden />
+      <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none" aria-hidden />
       {busyLabel}
     </>
   );

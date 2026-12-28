@@ -357,8 +357,7 @@
   }
 
   .animate-spin {
-    animation-duration: 1s !important;
-    animation-iteration-count: infinite !important;
+    animation: spin 1s linear infinite !important;
   }
 }
 

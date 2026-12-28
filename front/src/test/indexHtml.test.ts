@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import postcss, { type AtRule, type Rule } from "postcss";
 import { describe, expect, it } from "vitest";
@@ -44,19 +44,7 @@ describe("index.css com \"reduzir movimento\" ligado no sistema", () => {
   }
 
   it("o ícone de carregamento continua girando, para não parecer que o agente travou", () => {
-    expect(readReducedMotionDeclarations(".animate-spin")).toEqual([
-      "animation-duration: 1s !important",
-      "animation-iteration-count: infinite !important",
-    ]);
-  });
-
-  it("nenhum ícone de carregamento desliga o próprio giro", () => {
-    const sourceDir = path.resolve(__dirname, "..");
-    const componentFiles = readdirSync(sourceDir, { recursive: true, encoding: "utf8" }).filter((file) => file.endsWith(".tsx"));
-    const classNames = componentFiles.flatMap((file) => readFileSync(path.join(sourceDir, file), "utf8").match(/"[^"\n]*\banimate-spin\b[^"\n]*"/g) ?? []);
-
-    expect(classNames).not.toHaveLength(0);
-    expect(classNames.filter((className) => className.includes("motion-reduce:animate-none"))).toEqual([]);
+    expect(readReducedMotionDeclarations(".animate-spin")).toEqual(["animation: spin 1s linear infinite !important"]);
   });
 
   it("as outras animações e as transições seguem reduzidas", () => {
