@@ -1,6 +1,7 @@
 import { secretGet, secretSet, secretDelete } from "../../secrets/vault.js";
 import { logger } from "../../utils/logger.js";
 import type { BranchPr, BranchPrChecks, BranchPrChecksState, BranchPrState } from "./branchPr.types.js";
+import type { PullRequestTestMerge } from "./pullRequestTestMerge.types.js";
 import type { WorkflowRun } from "./workflowRun.types.js";
 import {
   addGithubConnection,
@@ -674,25 +675,26 @@ export const githubClient = {
     return workflows.filter((workflow) => workflow.state.startsWith("disabled")).map((workflow) => workflow.path);
   },
 
-  async readPullRequestWorkflowTexts(token: string, repoFullName: string, prNumber: number): Promise<string[]> {
-    const mergeRef = `refs/pull/${prNumber}/merge`;
+  async readEnabledWorkflowTexts(token: string, repoFullName: string, ref: string): Promise<string[]> {
     const [paths, disabledPaths] = await Promise.all([
-      githubClient.listWorkflowPaths(token, repoFullName, mergeRef),
+      githubClient.listWorkflowPaths(token, repoFullName, ref),
       githubClient.listDisabledWorkflowPaths(token, repoFullName),
     ]);
     const enabledPaths = paths.filter((path) => !disabledPaths.includes(path));
-    return await Promise.all(enabledPaths.map((path) => githubClient.readWorkflowText(token, repoFullName, mergeRef, path)));
+    return await Promise.all(enabledPaths.map((path) => githubClient.readWorkflowText(token, repoFullName, ref, path)));
   },
 
-  async readPullRequestOpenedAt(token: string, repoFullName: string, prNumber: number): Promise<number> {
+  async readPullRequestTestMerge(token: string, repoFullName: string, prNumber: number): Promise<PullRequestTestMerge> {
     const { owner, repo } = splitRepo(repoFullName);
     const res = await githubFetch(`/repos/${owner}/${repo}/pulls/${prNumber}`, token);
     if (!res.ok) {
       await res.body?.cancel();
       throw new Error(`GitHub returned ${res.status} while reading PR #${prNumber}`);
     }
-    const { created_at: openedAt } = (await res.json()) as { created_at: string };
-    return Date.parse(openedAt);
+    // external: `mergeable` is null while GitHub computes the test merge; only with true is `merge_commit_sha` that merge (docs.github.com, REST "Get a pull request")
+    const pull = (await res.json()) as { created_at: string } & ({ mergeable: true; merge_commit_sha: string } | { mergeable: false | null });
+    const openedAt = Date.parse(pull.created_at);
+    return pull.mergeable ? { openedAt, mergeable: true, testMergeSha: pull.merge_commit_sha } : { openedAt, mergeable: pull.mergeable };
   },
 
   async listPullRequestFiles(token: string, repoFullName: string, prNumber: number, page = 1): Promise<string[]> {

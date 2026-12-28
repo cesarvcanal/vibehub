@@ -17,12 +17,19 @@ export interface CiTarget {
   sha: string;
 }
 
+export type CiStart = "started" | "not_started" | "test_merge_pending" | "only_skipped";
+
 export const ciGateService = {
   async readCiVerdict(target: CiTarget): Promise<GateResult> {
     const commit = target.sha.slice(0, 7);
     const runs = await githubClient.listWorkflowRuns(target.token, target.repo, target.sha);
-    if (!(await ciGateService.hasCiStarted(target, runs))) {
-      return { passed: false, pending: true, output: `o CI do GitHub ainda não começou no commit ${commit}` };
+    const ciStart = await ciGateService.readCiStart(target, runs);
+    if (ciStart === "not_started") return { passed: false, pending: true, output: `o CI do GitHub ainda não começou no commit ${commit}` };
+    if (ciStart === "test_merge_pending") {
+      return { passed: false, pending: true, output: `o GitHub ainda calcula o PR combinado com a base, no commit ${commit}` };
+    }
+    if (ciStart === "only_skipped") {
+      return { passed: false, output: `o CI do GitHub pulou a verificação no commit ${commit} (${ciGateService.listRunNames(runs)}): nenhum teste rodou` };
     }
     const runningRuns = runs.filter((run) => run.status !== "completed");
     if (runningRuns.length > 0) {
@@ -66,17 +73,21 @@ export const ciGateService = {
     return null;
   },
 
-  async hasCiStarted(target: CiTarget, runs: WorkflowRun[]): Promise<boolean> {
-    if (runs.some((run) => run.event === "pull_request" || run.status !== "completed")) return true;
-    const pushRanTests = runs.some((run) => run.event === "push" && !UNTESTED_RUN_CONCLUSIONS.has(run.conclusion ?? ""));
-    return pushRanTests && !(await ciGateService.isPullRequestCiExpected(target));
+  async readCiStart(target: CiTarget, runs: WorkflowRun[]): Promise<CiStart> {
+    if (runs.some((run) => run.event === "pull_request" || run.status !== "completed")) return "started";
+    const pushRuns = runs.filter((run) => run.event === "push");
+    if (pushRuns.length === 0) return "not_started";
+    const testMerge = await githubClient.readPullRequestTestMerge(target.token, target.repo, target.prNumber);
+    if (testMerge.mergeable === null) return "test_merge_pending";
+    if (!testMerge.mergeable) return "not_started";
+    if (await ciGateService.isPullRequestCiExpected(target, testMerge)) return "not_started";
+    return pushRuns.every((run) => UNTESTED_RUN_CONCLUSIONS.has(run.conclusion ?? "")) ? "only_skipped" : "started";
   },
 
-  async isPullRequestCiExpected({ token, repo, prNumber, base }: CiTarget): Promise<boolean> {
-    const [workflowTexts, openedAt] = await Promise.all([
-      githubClient.readPullRequestWorkflowTexts(token, repo, prNumber),
-      githubClient.readPullRequestOpenedAt(token, repo, prNumber),
-    ]);
+  async isPullRequestCiExpected(
+    { token, repo, prNumber, base }: CiTarget, { openedAt, testMergeSha }: { openedAt: number; testMergeSha: string },
+  ): Promise<boolean> {
+    const workflowTexts = await githubClient.readEnabledWorkflowTexts(token, repo, testMergeSha);
     const isRecentlyOpened = Date.now() - openedAt < CI_START_GRACE_MS;
     const expectedActivities: PullRequestActivity[] = isRecentlyOpened ? ["synchronize", "opened"] : ["synchronize"];
     const expectedTriggers = workflowTexts.map(pullRequestTriggerService.parsePullRequestTrigger)

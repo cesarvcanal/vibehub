@@ -8,18 +8,26 @@ interface RunRow { id: number; name: string; status: string; conclusion: string 
 
 const BASE_WORKFLOW_TEXT = "on: [push, pull_request]\n";
 
-interface RepoStub { rerunStatus?: number; workflowText?: string; changedFiles?: string[]; prOpenedAt?: number; workflowState?: string }
+const TEST_MERGE_SHA = "f".repeat(40);
 
-function stubGithub(rows: RunRow[], { rerunStatus = 201, workflowText = "on: pull_request\n", changedFiles = [], prOpenedAt = 0, workflowState = "active" }: RepoStub = {}) {
+interface RepoStub {
+  rerunStatus?: number; workflowText?: string; changedFiles?: string[]; prOpenedAt?: number; workflowState?: string; mergeable?: boolean | null;
+}
+
+function stubGithub(rows: RunRow[], {
+  rerunStatus = 201, workflowText = "on: pull_request\n", changedFiles = [], prOpenedAt = 0, workflowState = "active", mergeable = true,
+}: RepoStub = {}) {
   const fetchMock = vi.fn(async (url: string) => {
     if (url.includes("/rerun-failed-jobs")) return new Response(null, { status: rerunStatus });
     if (url.includes("/contents/.github/workflows?")) return Response.json([{ type: "file", name: "ci.yml", path: ".github/workflows/ci.yml" }]);
     if (url.includes("/contents/.github/workflows/ci.yml?")) {
-      const textAtRef = url.endsWith(`?ref=${encodeURIComponent("refs/pull/7/merge")}`) ? workflowText : BASE_WORKFLOW_TEXT;
+      const textAtRef = url.endsWith(`?ref=${TEST_MERGE_SHA}`) ? workflowText : BASE_WORKFLOW_TEXT;
       return Response.json({ content: Buffer.from(textAtRef).toString("base64") });
     }
     if (url.includes("/actions/workflows?")) return Response.json({ workflows: [{ path: ".github/workflows/ci.yml", state: workflowState }] });
-    if (url.endsWith("/pulls/7")) return Response.json({ created_at: new Date(prOpenedAt).toISOString() });
+    if (url.endsWith("/pulls/7")) {
+      return Response.json({ created_at: new Date(prOpenedAt).toISOString(), mergeable, merge_commit_sha: mergeable ? TEST_MERGE_SHA : null });
+    }
     if (url.includes("/pulls/7/files?")) return Response.json(changedFiles.map((filename) => ({ filename })));
     return Response.json({ workflow_runs: rows.map((row) => ({ ...row, html_url: `https://github.com/octocat/hello/actions/runs/${row.id}` })) });
   });
@@ -75,9 +83,25 @@ describe("ciGateService.readCiVerdict", () => {
     expect(await ciGateService.readCiVerdict(TARGET)).toMatchObject({ passed: false, pending: true });
   });
 
-  it.each(["skipped", "neutral"])("workflow de PR que não vale e execução do envio que não testou nada (%s): não conta como verificação do envio", async (conclusion) => {
+  it.each(["skipped", "neutral"])("workflow de PR que não vale e execução do envio que não testou nada (%s): recusa na hora, dizendo que os testes foram pulados", async (conclusion) => {
     stubGithub([{ ...PUSH_RUN, conclusion }], { workflowText: "on:\n  pull_request:\n    types: [labeled]\n" });
+    const verdict = await ciGateService.readCiVerdict(TARGET);
+    expect(verdict).toEqual({ passed: false, output: expect.stringMatching(/pulou.*Testes.*nenhum teste rodou/) });
+  });
+
+  it("execução do envio pulada com o workflow de PR valendo: espera o CI do PR", async () => {
+    stubGithub([{ ...PUSH_RUN, conclusion: "skipped" }]);
     expect(await ciGateService.readCiVerdict(TARGET)).toMatchObject({ passed: false, pending: true });
+  });
+
+  it.each([
+    ["o GitHub ainda calcula o PR combinado com a base", null, /ainda calcula/],
+    ["o PR está em conflito com a base", false, /ainda não começou/],
+  ])("envio verde enquanto %s: espera, porque ainda não há como saber quais workflows de PR valem", async (_case, mergeable, output) => {
+    stubGithub([PUSH_RUN], { mergeable });
+    const verdict = await ciGateService.readCiVerdict(TARGET);
+    expect(verdict).toMatchObject({ passed: false, pending: true });
+    expect(verdict.output).toMatch(output);
   });
 
   describe("workflow de PR que só roda na abertura", () => {

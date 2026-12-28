@@ -63,7 +63,9 @@ async function cardWithOrder(over: { analysis?: boolean } = {}) {
 const CI_WORKFLOW = "on:\n  pull_request:\n";
 const RUNNING_CI = { id: 1, name: "CI", status: "in_progress", conclusion: null as string | null, run_attempt: 1, event: "pull_request", html_url: "https://github.com/acme/widgets/actions/runs/1" };
 
-async function cardWithOrderInRepo(repo: { workflowText: string | null; runs: (typeof RUNNING_CI)[] | "forbidden" }) {
+interface OrderRepo { workflowText: string | null; runs: (typeof RUNNING_CI)[] | "forbidden"; mergeable?: boolean | null }
+
+async function cardWithOrderInRepo({ mergeable = true, ...repo }: OrderRepo) {
   const modules = await cardWithOrder();
   const vault = await import("../../secrets/vault.js");
   await vault.secretSet("GITHUB_TOKEN_CONN_MUSSA", "ghp_" + "M".repeat(36));
@@ -72,7 +74,9 @@ async function cardWithOrderInRepo(repo: { workflowText: string | null; runs: (t
     if (url.includes("/actions/runs?")) return new Response(JSON.stringify({ workflow_runs: repo.runs }), { status: 200 });
     if (repo.workflowText === null) return new Response(JSON.stringify({ message: "Not Found" }), { status: 404 });
     if (url.includes("/actions/workflows?")) return new Response(JSON.stringify({ workflows: [] }), { status: 200 });
-    if (url.endsWith("/pulls/7")) return new Response(JSON.stringify({ created_at: "2026-01-01T00:00:00Z" }), { status: 200 });
+    if (url.endsWith("/pulls/7")) {
+      return new Response(JSON.stringify({ created_at: "2026-01-01T00:00:00Z", mergeable, merge_commit_sha: mergeable ? "f".repeat(40) : null }), { status: 200 });
+    }
     if (url.includes("/contents/.github/workflows?")) {
       return new Response(JSON.stringify([{ type: "file", name: "ci.yml", path: ".github/workflows/ci.yml" }]), { status: 200 });
     }
@@ -218,17 +222,12 @@ describe("servidor cumpre a ordem de merge guardada", { timeout: 30_000 }, () =>
       expect(sendToTerminal).toHaveBeenCalledWith(card.id, expect.stringContaining("traga a main"), expect.objectContaining({ wake: true }));
     });
 
-    it("verificação do envio toda pulada, com o workflow de PR sem valer: a ordem cai e o motivo cita os testes pulados", async () => {
-      const { mergeOrder, registry, events, card } = await cardWithOrderInRepo({
-        workflowText: "on:\n  pull_request:\n    types: [labeled]\n",
-        runs: [{ ...RUNNING_CI, event: "push", status: "completed", conclusion: "skipped" }],
-      });
-      await mergeOrder.runMergeOrders(ORDERED_AT + CI_START_GRACE_MS);
-      expect((await registry.getCard(card.id))?.mergeOrder).toBeUndefined();
-      expect(await messagesOf(events, card.id)).toEqual([expect.objectContaining({ text: expect.stringContaining("foi toda pulada") })]);
-    });
-
-    it.each([
+    it.each<[string, OrderRepo, number]>([
+      [
+        "com o envio verde e o GitHub ainda calculando o PR combinado com a base",
+        { workflowText: CI_WORKFLOW, runs: [{ ...RUNNING_CI, event: "push", status: "completed", conclusion: "success" }], mergeable: null },
+        0,
+      ],
       ["antes do prazo de início", { workflowText: CI_WORKFLOW, runs: [] }, -1],
       ["com o CI já rodando", { workflowText: CI_WORKFLOW, runs: [RUNNING_CI] }, 0],
       [
