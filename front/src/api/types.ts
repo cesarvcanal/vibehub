@@ -1278,7 +1278,7 @@ export interface ReviewEventItem {
   isNew?: boolean;
 }
 
-export type IgnoredAnswerReason = "unknown" | "outside_fixing_round" | "stale_round" | "not_awaiting_author";
+export type IgnoredAnswerReason = "unknown" | "outside_fixing_round" | "stale_round" | "repeated_answer" | "not_awaiting_author";
 
 export interface IgnoredAnswer {
   id: string;
@@ -1293,6 +1293,7 @@ export interface ReviewEvent {
   /** The findings this line is about. Absent on system lines and on lines written before the field. */
   items?: ReviewEventItem[];
   ignored?: IgnoredAnswer[];
+  headSha?: string;
   /** Who did it, on a human line (the username). */
   by?: string;
 }
