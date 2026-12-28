@@ -764,7 +764,7 @@ function UploadedImage({
   return (
     <ChatImage
       src={uploadImageUrl(cardId, file)}
-      path={runnerPath}
+      imagePath={runnerPath}
       displayName={uploadDisplayName(file)}
       fallback={runnerPath}
       compact={compact}
@@ -1134,11 +1134,11 @@ const MD_COMPONENTS: React.ComponentProps<typeof ReactMarkdown>["components"] = 
     if (!href) return <>{children}</>;
     const image = answerMarkdown.readPanelImage(href);
     if (!image) return <AnswerLink href={href}>{children}</AnswerLink>;
-    const link = <AnswerLink href={image.src}>{children}</AnswerLink>;
     return (
-      <ChatImage key={href} src={image.src} path={href} displayName={image.displayName} fallback={link}>
-        {link}
-      </ChatImage>
+      <>
+        <AnswerLink href={image.src}>{children}</AnswerLink>
+        <ChatImage key={href} src={image.src} imagePath={href} displayName={image.displayName} fallback={null} />
+      </>
     );
   },
   img: ({ src, alt }) => {
@@ -1149,7 +1149,7 @@ const MD_COMPONENTS: React.ComponentProps<typeof ReactMarkdown>["components"] = 
       <ChatImage
         key={src}
         src={image.src}
-        path={src}
+        imagePath={src}
         displayName={alt || image.displayName}
         fallback={<AnswerLink href={image.src}>{alt || src}</AnswerLink>}
       />

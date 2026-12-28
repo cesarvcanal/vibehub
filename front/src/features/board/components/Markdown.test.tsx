@@ -120,6 +120,7 @@ describe("Markdown — imagem que o agente manda", () => {
     ["caminho de preview entre crases", "ficou assim: `/preview/4793/longo.png`", "/preview/4793/longo.png"],
     ["endereço com versão e extensão maiúscula", "[tela](/preview/4793/longo.PNG?v=2)", "/preview/4793/longo.PNG?v=2"],
     ["imagem em markdown", "![tela](/preview/4793/longo.png)", "/preview/4793/longo.png"],
+    ["miniatura que também é link", "[![tela](/preview/4793/longo.png)](/preview/4793/longo.png)", "/preview/4793/longo.png"],
     ["anexo do card em markdown", `![tela](${UPLOAD})`, UPLOAD_URL],
     ["anexo do card como link", `[tela](${UPLOAD})`, UPLOAD_URL],
     ["anexo do card solto", `ficou assim: ${UPLOAD}`, UPLOAD_URL],

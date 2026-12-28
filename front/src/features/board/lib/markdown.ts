@@ -259,9 +259,17 @@ export const answerMarkdown = {
     node.children = children.flatMap((child) => {
       if (child.type === "text") return answerMarkdown.splitPanelPaths(child.value ?? "");
       if (child.type === "inlineCode") return [answerMarkdown.panelPathNode(child.value ?? "", child) ?? child];
+      const linkedImage = answerMarkdown.linkedPanelImage(child);
+      if (linkedImage) return [linkedImage];
       answerMarkdown.linkPanelPaths(child);
       return [child];
     });
+  },
+
+  linkedPanelImage(node: MdNode): MdNode | null {
+    if (node.type !== "link" || node.children?.length !== 1) return null;
+    const [child] = node.children;
+    return child?.type === "image" && answerMarkdown.readPanelImage(child.url ?? "") ? child : null;
   },
 
   splitPanelPaths(value: string): MdNode[] {

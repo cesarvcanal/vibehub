@@ -5,21 +5,19 @@ import { cn } from "@/lib/utils";
 
 interface ChatImageProps {
   src: string;
-  path: string;
+  imagePath: string;
   displayName: string;
   fallback: React.ReactNode;
   compact?: boolean;
-  children?: React.ReactNode;
 }
 
-export function ChatImage({ src, path, displayName, fallback, compact = false, children }: ChatImageProps) {
+export function ChatImage({ src, imagePath, displayName, fallback, compact = false }: ChatImageProps) {
   const t = useT();
   const [broken, setBroken] = React.useState(false);
   const [viewerOpen, setViewerOpen] = React.useState(false);
   if (broken) return <>{fallback}</>;
   return (
     <>
-      {children}
       <button
         type="button"
         onClick={() => setViewerOpen(true)}
@@ -44,7 +42,7 @@ export function ChatImage({ src, path, displayName, fallback, compact = false, c
         onOpenChange={setViewerOpen}
         src={src}
         displayName={displayName}
-        runnerPath={path}
+        imagePath={imagePath}
       />
     </>
   );

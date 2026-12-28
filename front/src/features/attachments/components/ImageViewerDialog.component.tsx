@@ -14,10 +14,10 @@ interface ImageViewerDialogProps {
   onOpenChange: (open: boolean) => void;
   src: string;
   displayName: string;
-  runnerPath: string;
+  imagePath: string;
 }
 
-export function ImageViewerDialog({ open, onOpenChange, src, displayName, runnerPath }: ImageViewerDialogProps) {
+export function ImageViewerDialog({ open, onOpenChange, src, displayName, imagePath }: ImageViewerDialogProps) {
   const t = useT();
   const sendChatMessage = React.useContext(ImageCommentContext);
   const [broken, setBroken] = React.useState(false);
@@ -34,7 +34,7 @@ export function ImageViewerDialog({ open, onOpenChange, src, displayName, runner
           </DialogDescription>
         </DialogHeader>
         {broken ? (
-          <p className="break-all font-mono text-sm text-muted-foreground">{runnerPath}</p>
+          <p className="break-all font-mono text-sm text-muted-foreground">{imagePath}</p>
         ) : (
           <img
             src={src}
@@ -45,7 +45,7 @@ export function ImageViewerDialog({ open, onOpenChange, src, displayName, runner
           />
         )}
         {sendChatMessage ? (
-          <ImageCommentForm runnerPath={runnerPath} sendChatMessage={sendChatMessage} onSent={() => onOpenChange(false)} />
+          <ImageCommentForm imagePath={imagePath} sendChatMessage={sendChatMessage} onSent={() => onOpenChange(false)} />
         ) : null}
       </DialogContent>
     </Dialog>
@@ -53,12 +53,12 @@ export function ImageViewerDialog({ open, onOpenChange, src, displayName, runner
 }
 
 interface ImageCommentFormProps {
-  runnerPath: string;
+  imagePath: string;
   sendChatMessage: SendChatMessage;
   onSent: () => void;
 }
 
-function ImageCommentForm({ runnerPath, sendChatMessage, onSent }: ImageCommentFormProps) {
+function ImageCommentForm({ imagePath, sendChatMessage, onSent }: ImageCommentFormProps) {
   const t = useT();
   const [comment, setComment] = React.useState("");
   const [sending, setSending] = React.useState(false);
@@ -68,7 +68,7 @@ function ImageCommentForm({ runnerPath, sendChatMessage, onSent }: ImageCommentF
     if (!canSend) return;
     setSending(true);
     try {
-      await sendChatMessage(appendPathsToMessage(comment, [runnerPath]));
+      await sendChatMessage(appendPathsToMessage(comment, [imagePath]));
       onSent();
     } catch {
       setSending(false);
