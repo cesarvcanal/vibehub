@@ -1539,7 +1539,8 @@ export function SdkChatView({
   // `turnActive` — what guarantees it is still alive are the card's hooks. Without this the screen looked
   // idle with the AI working (card "POC modo de voz", 2026-10-21).
   const turnInView = connected && (state.awaiting || state.turnActive || (state.terminalBurst && terminalWorking));
-  const working = turnInView || (connected && state.agentWorking);
+  const agentWorkingInView = connected && state.agentWorking;
+  const working = turnInView || agentWorkingInView;
   const activity = React.useMemo(() => (turnInView ? currentActivity(state) : null), [turnInView, state]);
   const longToolWait = turnInView ? findLongToolWait(state) : null;
   // "Copiar" and "ouvir" only under a FINISHED answer: the current round's waits for everything to stop —
@@ -1587,9 +1588,8 @@ export function SdkChatView({
   if (!working) {
     if (workClock !== null) setWorkClock(null);
   } else if (workClock === null || workClock.turnInView !== turnInView || workClock.lastMessageId !== lastMessageId) {
-    const messageArrivedBetweenTurns = workClock?.turnInView === false && workClock.lastMessageId !== lastMessageId;
-    const keepsCounting = workClock !== null && !messageArrivedBetweenTurns;
-    setWorkClock({ startedAt: keepsCounting ? workClock.startedAt : Date.now(), turnInView, lastMessageId });
+    const restarts = workClock === null || (!workClock.turnInView && workClock.lastMessageId !== lastMessageId);
+    setWorkClock({ startedAt: restarts ? Date.now() : workClock.startedAt, turnInView, lastMessageId });
   }
   const workingKind = workingKindOf(activity, state.awaiting, state.ready);
   /*
@@ -1835,7 +1835,7 @@ export function SdkChatView({
         onUploadImage={onUploadImage}
         placeholder={replyTo ? t("sdk.replyPlaceholder") : undefined}
         commands={state.commands}
-        interrupt={{ active: state.turnActive || (connected && state.agentWorking), onInterrupt: interrupt, testId: "sdk-interrupt" }}
+        interrupt={{ active: state.turnActive || agentWorkingInView, onInterrupt: interrupt, testId: "sdk-interrupt" }}
         editing={
           editing
             ? { text: editing.original }

@@ -459,7 +459,7 @@ export const sdkManager = {
 
   syncBackgroundStatus(session: DriverSession, hadTasks: boolean, processEnded: boolean): void {
     const hasTasks = session.backgroundTasks.length > 0;
-    if (processEnded && session.backgroundSettleTimer) sdkManager.settleBackground(session);
+    if (processEnded) sdkManager.settleBackground(session);
     if (hasTasks === hadTasks) return;
     sdkManager.cancelBackgroundSettle(session);
     if (hasTasks) {
@@ -479,6 +479,7 @@ export const sdkManager = {
   },
 
   settleBackground(session: DriverSession): void {
+    if (!session.backgroundSettleTimer) return;
     sdkManager.cancelBackgroundSettle(session);
     sdkManager.syncBoardStatus(session);
   },
@@ -1716,7 +1717,7 @@ export function dispatchClientFrame(
     if (session.resumeWatch) abandonResumeWatch(session);
     // The same for the new attempt after an API failure: stopping is stopping.
     if (session.apiRetry?.timer) cancelApiRetry(session);
-    if (session.backgroundSettleTimer) sdkManager.settleBackground(session);
+    sdkManager.settleBackground(session);
     // Only a stop that actually CUT something gets narrated — a stop click with nothing running
     // would otherwise write a note claiming a turn was interrupted when none was.
     if (session.activeTurns > 0) session.pendingInterruptNote = interruptNote(control);

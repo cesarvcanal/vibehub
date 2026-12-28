@@ -615,31 +615,21 @@ describe("status callback", () => {
     }
   });
 
-  it("a late Stop leaves a stopped card in done while the native chat waits for the turn that reports a finished task", async () => {
+  it.each([
+    { card: "a stopped card in done", status: "waiting", column: "done" },
+    { card: "a lit card", status: "working", column: "working" },
+  ])("a late Stop leaves $card as it is while the native chat waits for the turn that reports a finished task", async ({ status, column }) => {
     const { onCardBackgroundProbe, onCardDriverProbe } = await import("../services/board/agentState.js");
     const card = await makeCard(await makeProject());
-    await postStatus(card, "waiting", RUNNER_TOKEN);
-    await app.inject({ method: "PATCH", url: `/api/cards/${card}`, headers: { cookie }, payload: { column: "done" } });
+    await postStatus(card, status, RUNNER_TOKEN);
+    await app.inject({ method: "PATCH", url: `/api/cards/${card}`, headers: { cookie }, payload: { column } });
     onTestFinished(onCardBackgroundProbe((id) => id === card));
     onTestFinished(onCardDriverProbe((id) => (id === card ? "idle" : "none")));
 
     await postStatus(card, "waiting", RUNNER_TOKEN);
 
     const current = (await app.inject({ method: "GET", url: `/api/cards/${card}`, headers: { cookie } })).json().card;
-    expect(current).toMatchObject({ column: "done", status: "waiting" });
-  });
-
-  it("a late Stop keeps a lit card working while the native chat waits for the turn that reports a finished task", async () => {
-    const { onCardBackgroundProbe, onCardDriverProbe } = await import("../services/board/agentState.js");
-    const card = await makeCard(await makeProject());
-    await postStatus(card, "working", RUNNER_TOKEN);
-    onTestFinished(onCardBackgroundProbe((id) => id === card));
-    onTestFinished(onCardDriverProbe((id) => (id === card ? "idle" : "none")));
-
-    await postStatus(card, "waiting", RUNNER_TOKEN);
-
-    const current = (await app.inject({ method: "GET", url: `/api/cards/${card}`, headers: { cookie } })).json().card;
-    expect(current.status).toBe("working");
+    expect(current).toMatchObject({ status, column });
   });
 
   it("never drags a card out of done on an idle report", async () => {

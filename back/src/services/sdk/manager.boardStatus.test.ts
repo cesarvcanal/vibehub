@@ -4,7 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { config } from "../../config/env.js";
-import { cardHoldsBackgroundWork, onCardStatusSink } from "../board/agentState.js";
+import { cardDriverActivity, cardHoldsBackgroundWork, onCardStatusSink } from "../board/agentState.js";
 import {
   driverTurnRunning,
   ensureDriverSession,
@@ -187,6 +187,7 @@ describe("sdk manager — a bolinha do card segue o driver", () => {
     emit(NO_BACKGROUND);
 
     expect(cardHoldsBackgroundWork(CARD)).toBe(true);
+    expect(cardDriverActivity(CARD)).toBe("idle");
   });
 
   it("o turno que conta o resultado da tarefa acende o card que ficou em aguardando na espera", async () => {
