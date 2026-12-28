@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import postcss, { type AtRule, type Rule } from "postcss";
 import { describe, expect, it } from "vitest";
 
 /**
@@ -28,5 +29,29 @@ describe("index.html viewport", () => {
     expect(viewport).toContain("initial-scale=1");
     // `viewport-fit=cover` is what `100dvh` measures against on an iPhone.
     expect(viewport).toContain("viewport-fit=cover");
+  });
+});
+
+describe("index.css com \"reduzir movimento\" ligado no sistema", () => {
+  const stylesheet = postcss.parse(readFileSync(path.resolve(__dirname, "../index.css"), "utf8"));
+
+  function readReducedMotionRule(selector: string): Record<string, string> {
+    const reducedMotion = stylesheet.nodes.find(
+      (node): node is AtRule => node.type === "atrule" && node.name === "media" && node.params === "(prefers-reduced-motion: reduce)",
+    );
+    const rule = reducedMotion?.nodes?.find((node): node is Rule => node.type === "rule" && node.selectors.includes(selector));
+    const declarations = rule?.nodes.filter((node) => node.type === "decl") ?? [];
+    return Object.fromEntries(declarations.map((declaration) => [declaration.prop, `${declaration.value}${declaration.important ? " !important" : ""}`]));
+  }
+
+  it("o ícone de carregamento continua girando, para não parecer que o agente travou", () => {
+    expect(readReducedMotionRule(".animate-spin")).toEqual({
+      "animation-duration": "1s !important",
+      "animation-iteration-count": "infinite !important",
+    });
+  });
+
+  it("as outras animações seguem paradas", () => {
+    expect(readReducedMotionRule("*")).toMatchObject({ "animation-iteration-count": "1 !important" });
   });
 });
