@@ -7,19 +7,22 @@ import { useT } from "@/i18n";
 
 export type SendChatMessage = (text: string) => Promise<void>;
 
-export const ImageCommentContext = React.createContext<SendChatMessage | null>(null);
-
-interface ImageViewerDialogProps {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
+export interface ViewedImage {
   src: string;
   displayName: string;
   imagePath: string;
 }
 
-export function ImageViewerDialog({ open, onOpenChange, src, displayName, imagePath }: ImageViewerDialogProps) {
+interface ImageViewerDialogProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  image: ViewedImage;
+  sendChatMessage?: SendChatMessage;
+}
+
+export function ImageViewerDialog({ open, onOpenChange, image, sendChatMessage }: ImageViewerDialogProps) {
+  const { src, displayName, imagePath } = image;
   const t = useT();
-  const sendChatMessage = React.useContext(ImageCommentContext);
   const [broken, setBroken] = React.useState(false);
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>

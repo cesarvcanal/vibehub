@@ -30,7 +30,7 @@ import { Button } from "@/components/ui/button";
 import { ChoiceOption } from "@/components/ChoiceOption";
 import { useAuth } from "@/providers/auth";
 import { TerminalComposer } from "@/features/board/components/TerminalComposer";
-import { ImageCommentContext } from "@/features/attachments/components/ImageViewerDialog.component";
+import { ImageViewerProvider } from "@/features/attachments/providers/ImageViewer.provider";
 import { useVoiceCall } from "@/features/voice/useVoiceCall";
 import { VoiceCallBar } from "@/features/voice/VoiceCallBar";
 import { VoiceCallContext, type VoiceCallControl } from "@/features/voice/ComposerVoiceButton";
@@ -1608,7 +1608,7 @@ export function SdkChatView({
 
   return (
     <WorkflowFeedContext.Provider value={workflowFeed}>
-    <ImageCommentContext.Provider value={sendImageComment}>
+    <ImageViewerProvider sendChatMessage={sendImageComment}>
     <DetailChannelContext.Provider value={detailChannel}>
     <SdkDetailContext.Provider value={detailApi}>
     <div ref={rootRef} className={cn("flex min-h-0 min-w-0 flex-1 flex-col", className)}>
@@ -1858,7 +1858,7 @@ export function SdkChatView({
     </div>
     </SdkDetailContext.Provider>
     </DetailChannelContext.Provider>
-    </ImageCommentContext.Provider>
+    </ImageViewerProvider>
     </WorkflowFeedContext.Provider>
   );
 }

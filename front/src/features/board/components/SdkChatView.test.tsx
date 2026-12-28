@@ -315,6 +315,25 @@ describe("SdkChatView", () => {
     expect(JSON.parse(ws.sent[0]!)).toMatchObject({ type: "user", text: "sobe o rodapé /preview/4793/longo.png" });
   });
 
+  it.each([
+    ["com uma frase", "Ficou assim: ![tela](/preview/4793/longo.png)"],
+    ["com uma pergunta", "Ficou assim: ![tela](/preview/4793/longo.png)\n\nVocê quer que eu suba?"],
+  ])("a imagem ampliada e o comentário em andamento sobrevivem ao fim da resposta %s", async (_ending, answer) => {
+    renderSdkChat();
+    const ws = await socket();
+    ws.accept();
+    ws.deliver({ type: "ready" });
+    ws.deliver({ type: "assistant_delta", text: "Ficou assim: ![tela](/preview/4793/longo.png)" });
+    await userEvent.click(await screen.findByTestId("chat-image"));
+    await userEvent.type(await screen.findByTestId("image-viewer-comment"), "sobe o rodapé");
+
+    ws.deliver({ type: "assistant_text", text: answer });
+    ws.deliver({ type: "result", isError: false });
+
+    await waitFor(() => expect(screen.getByTestId("sdk-assistant")).toHaveTextContent(answer.endsWith("?") ? "suba?" : "Ficou assim:"));
+    expect(screen.getByTestId("image-viewer-comment")).toHaveValue("sobe o rodapé");
+  });
+
   it("comentário na imagem com uma mensagem em edição no composer sai como mensagem nova, sem mexer na edição", async () => {
     renderSdkChat();
     const ws = await socket();

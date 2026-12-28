@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import ReactMarkdown from "react-markdown";
 import { toast } from "sonner";
+import { ImageViewerProvider } from "@/features/attachments/providers/ImageViewer.provider";
 import { Markdown } from "@/features/board/components/ChatView";
 
 vi.mock("sonner", () => ({
@@ -111,6 +112,9 @@ describe("Markdown — GFM", () => {
 });
 
 describe("Markdown — imagem que o agente manda", () => {
+  const renderAnswer = (text: string) => render(<ImageViewerProvider><Markdown text={text} /></ImageViewerProvider>);
+  const imageAddress = (image: HTMLElement) => (image.getAttribute("src") ?? "").replace(/[?&]vibehub-read=\d+$/, "");
+
   const UPLOAD = "/work/.uploads/63c19710-2b07-4439-8824-1047992d9121/1798496410203-tela.png";
   const UPLOAD_URL = "/api/cards/63c19710-2b07-4439-8824-1047992d9121/uploads/1798496410203-tela.png";
 
@@ -126,18 +130,18 @@ describe("Markdown — imagem que o agente manda", () => {
     ["anexo do card solto", `ficou assim: ${UPLOAD}`, UPLOAD_URL],
     ["anexo do card entre crases", `ficou assim: \`${UPLOAD}\``, UPLOAD_URL],
   ])("aparece na própria resposta: %s", (_shape, text, src) => {
-    render(<Markdown text={text} />);
-    expect(screen.getAllByTestId("chat-image").map((image) => image.getAttribute("src"))).toEqual([src]);
+    renderAnswer(text);
+    expect(screen.getAllByTestId("chat-image").map(imageAddress)).toEqual([src]);
   });
 
   it("o link com palavras continua na frase, com a imagem junto", () => {
-    render(<Markdown text="Centralizei: [ver a nova versão](/preview/4793/longo.png)" />);
+    renderAnswer("Centralizei: [ver a nova versão](/preview/4793/longo.png)");
     expect(screen.getByRole("link", { name: "ver a nova versão" })).toHaveAttribute("href", "/preview/4793/longo.png");
     expect(screen.getByTestId("chat-image")).toBeInTheDocument();
   });
 
   it("o clique abre a imagem ampliada com a legenda, sem campo de comentar onde não há conversa", async () => {
-    render(<Markdown text={`![tela centralizada](${UPLOAD})`} />);
+    renderAnswer(`![tela centralizada](${UPLOAD})`);
     fireEvent.click(screen.getByTestId("chat-image"));
     expect(await screen.findByTestId("image-viewer-image")).toHaveAttribute("src", UPLOAD_URL);
     expect(screen.getByRole("heading", { name: "tela centralizada" })).toBeInTheDocument();
@@ -150,7 +154,7 @@ describe("Markdown — imagem que o agente manda", () => {
     ["/preview/4793/longo.png", "/preview/4793/longo.png", "/preview/4793/longo.png"],
     [`![tela](${UPLOAD})`, "tela", UPLOAD_URL],
   ])("a imagem que não carrega vira um link só: %s", (text, name, href) => {
-    render(<Markdown text={text} />);
+    renderAnswer(text);
     fireEvent.error(screen.getByTestId("chat-image"));
     expect(screen.queryByTestId("chat-image")).not.toBeInTheDocument();
     expect(screen.getAllByRole("link").map((link) => [link.textContent, link.getAttribute("href")])).toEqual([[name, href]]);
@@ -161,19 +165,19 @@ describe("Markdown — imagem que o agente manda", () => {
     ["![](https://fora.dev/pixel.png)", "https://fora.dev/pixel.png", "https://fora.dev/pixel.png"],
     ["[gráfico](https://fora.dev/pixel.png)", "gráfico", "https://fora.dev/pixel.png"],
   ])("imagem de site externo é link e nunca carrega sozinha: %s", (text, name, href) => {
-    const { container } = render(<Markdown text={text} />);
+    const { container } = renderAnswer(text);
     expect(container.querySelector("img")).toBeNull();
     expect(screen.getByRole("link", { name })).toHaveAttribute("href", href);
   });
 
   it("página de preview continua link", () => {
-    render(<Markdown text="[abrir](/preview/4793/cadastro.html)" />);
+    renderAnswer("[abrir](/preview/4793/cadastro.html)");
     expect(screen.getByRole("link", { name: "abrir" })).toBeInTheDocument();
     expect(screen.queryByTestId("chat-image")).not.toBeInTheDocument();
   });
 
   it("caminho de imagem dentro de bloco de código continua código", () => {
-    render(<Markdown text={"```\ncp a.png " + UPLOAD + "\n```"} />);
+    renderAnswer("```\ncp a.png " + UPLOAD + "\n```");
     expect(screen.queryByTestId("chat-image")).not.toBeInTheDocument();
   });
 });

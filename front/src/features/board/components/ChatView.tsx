@@ -48,7 +48,7 @@ import {
 } from "@/features/board/lib/markdown";
 import { AudioAttachment } from "@/features/board/components/AudioAttachment";
 import { ChatImage } from "@/features/attachments/components/ChatImage.component";
-import { ImageCommentContext } from "@/features/attachments/components/ImageViewerDialog.component";
+import { ImageViewerProvider } from "@/features/attachments/providers/ImageViewer.provider";
 import { UltraText } from "@/features/board/components/UltraText";
 import { copyText } from "@/features/board/lib/terminalZoom";
 import { t as translate, useT } from "@/i18n";
@@ -332,7 +332,7 @@ export function ChatView({
   const rows = React.useMemo(() => groupChatRows(events), [events]);
 
   return (
-    <ImageCommentContext.Provider value={send}>
+    <ImageViewerProvider sendChatMessage={send}>
     <div className={cn("flex min-h-0 min-w-0 flex-1 flex-col", className)}>
       <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
       <div
@@ -429,7 +429,7 @@ export function ChatView({
         }}
       />
     </div>
-    </ImageCommentContext.Provider>
+    </ImageViewerProvider>
   );
 }
 
