@@ -97,7 +97,8 @@ export interface ReviewEventItem {
   isNew?: boolean;
 }
 
-export type IgnoredAnswerReason = "unknown" | "outside_fixing_round" | "stale_round" | "repeated_answer" | "not_awaiting_author";
+export type HeldTurnReason = "outside_fixing_round" | "stale_round" | "repeated_answer";
+export type IgnoredAnswerReason = HeldTurnReason | "unknown" | "not_awaiting_author";
 
 export interface IgnoredAnswer {
   id: string;
@@ -291,6 +292,12 @@ export const reviewModel = {
     const hasNewAnswer = awaitingAuthor.some((finding) =>
       answers.some((answer) => answer.id === finding.id && !reviewModel.repeatsRecordedAnswer(finding, answer)));
     return awaitingAuthor.length > 0 && !hasNewAnswer;
+  },
+
+  readHeldTurnReason(review: Review, answeredRound: number, answers: AuthorAnswer[]): HeldTurnReason | undefined {
+    if (!reviewModel.isInFixingRound(review)) return "outside_fixing_round";
+    if (answeredRound !== review.round) return "stale_round";
+    return reviewModel.repeatsAnsweredTurn(review, answers) ? "repeated_answer" : undefined;
   },
 
   isOutsideActedOnByAi(item: { scope?: FindingScope; severity: string }): boolean {

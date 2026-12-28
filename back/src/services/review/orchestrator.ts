@@ -19,7 +19,7 @@ import { clipLine } from "../../utils/clipLine.js";
 import {
   actionableForAuthor, MAX_ROUNDS, MERGE_GATE_AUTO_RETRIES, MERGE_GATE_NOT_RUN_RETRIES, mergeGateFailedOnReviewedSha, mergeGateSelfHealing, applyAuthorResponses, applyReviewerVerdicts, autoMergeEligible, cardsToConclude, waivedText, type ReviewOrders, blockingOpen, normalizeSubmittedFindings, pendingImprovements, pendingQuestions, roundOfMaxText,
   isOpen, isReviewClosed, phaseAfterReviewerRound, reopensOnNewHead, IMPASSE_ROUNDS, type HeadMovedCause, type HeadMovedFrom,
-  type AuthorAnswer, type AuthorAnswerStatus, type Finding, type FindingStatus, type IgnoredAnswer, type IgnoredAnswerReason, type Review, type ReviewEvent, type ReviewEventItem,
+  type AuthorAnswer, type AuthorAnswerStatus, type Finding, type FindingStatus, type HeldTurnReason, type IgnoredAnswer, type IgnoredAnswerReason, type Review, type ReviewEvent, type ReviewEventItem,
   type SubmittedFinding, readDistinctHubCardId, readReviewNewsSince, type ReviewNews,
   type MergeGate, type MergeGateRetry, reviewModel,
 } from "./model.js";
@@ -1086,12 +1086,16 @@ const answerableQuestion = (f: Finding): boolean => pendingQuestions([f]).length
 const acceptsAuthorAnswer = (finding: Finding, inFixingRound: boolean): boolean =>
   answerableSuggestion(finding) || answerableQuestion(finding) || (inFixingRound && actionableForAuthor(finding));
 
-function readIgnoredReason(review: Review, finding: Finding | undefined, inFixingRound: boolean, answeredRound: number): IgnoredAnswerReason {
+function readIgnoredReason(finding: Finding | undefined, heldTurn: HeldTurnReason | undefined): IgnoredAnswerReason {
   if (!finding) return "unknown";
-  if (inFixingRound || !actionableForAuthor(finding)) return "not_awaiting_author";
-  if (!reviewModel.isInFixingRound(review)) return "outside_fixing_round";
-  return answeredRound === review.round ? "repeated_answer" : "stale_round";
+  return heldTurn && actionableForAuthor(finding) ? heldTurn : "not_awaiting_author";
 }
+
+const HELD_TURN_NOTES: Record<HeldTurnReason, string> = {
+  outside_fixing_round: "Fora da rodada de correção só as respostas a sugestões valem; ignoradas",
+  stale_round: "Resposta de outra rodada, só as respostas a sugestões valem; ignoradas",
+  repeated_answer: "Nada novo sobre o que foi mandado corrigir, a vez continua com o autor; ignoradas",
+};
 
 function readAwaitingReviewerIds(review: Review): Set<string> {
   const lastMentionBy = (who: ReviewEvent["who"]) => new Map(
@@ -1163,8 +1167,8 @@ export async function submitAuthorResponse(
         "precisa de resposta nesta mesma chamada (fixed com o commit, ou wontfix com o motivo de não dar para fazer exatamente o que ela mostra)",
     );
   }
-  const answersFixingRound = (current: Review) => reviewModel.isInFixingRound(current) && payload.round === current.round;
-  const fresh = (current: Review) => answersFixingRound(current) && !reviewModel.repeatsAnsweredTurn(current, payload.items);
+  const readHeldTurn = (current: Review) => reviewModel.readHeldTurnReason(current, payload.round, payload.items);
+  const fresh = (current: Review) => readHeldTurn(current) === undefined;
   // The improvement is the author's turn: a round that closed without answering it would leave it pending,
   // and the next phase would give the turn to the author again for the same improvement. Whoever answers the round answers them all.
   const skipped = fresh(review) ? pendingImprovements(review.findings).filter((f) => !answeredIds.has(f.id)).map((f) => f.id) : [];
@@ -1190,7 +1194,8 @@ export async function submitAuthorResponse(
   let opened = false as boolean;
   const after = await mutateReview(review.id, (r) => {
     if (isReviewClosed(r.phase)) return;
-    const inFixingRound = fresh(r);
+    const heldTurn = readHeldTurn(r);
+    const inFixingRound = heldTurn === undefined;
     const known = new Map(r.findings.map((f) => [f.id, f]));
     const answerable = answerableIn(r);
     // Outside the round, the same answer again does not record another message.
@@ -1201,7 +1206,7 @@ export async function submitAuthorResponse(
     const allowed = payload.items.filter((it) => answerable(it) && (inFixingRound || changed(it)));
     const ignored = payload.items
       .filter((it) => !answerable(it))
-      .map((it): IgnoredAnswer => ({ id: it.id, reason: readIgnoredReason(r, known.get(it.id), inFixingRound, payload.round) }));
+      .map((it): IgnoredAnswer => ({ id: it.id, reason: readIgnoredReason(known.get(it.id), heldTurn) }));
     if (!inFixingRound && allowed.length === 0 && ignored.length === 0) return;
     // Outside the round, an answer to a QUESTION with the review waiting for a decision: the reviewer checks
     // (next round, or an extra check of the last one) instead of the question sitting there waiting for people.
@@ -1215,12 +1220,8 @@ export async function submitAuthorResponse(
     }
     if (ignored.length) {
       const ignoredIds = ignored.map((it) => it.id).join(", ");
-      const describeWhyIgnored = () => {
-        if (inFixingRound) return "Respostas ignoradas (id desconhecido ou item que não espera resposta do autor)";
-        if (answersFixingRound(r)) return "Nada novo sobre o que foi mandado corrigir, a vez continua com o autor; ignoradas";
-        return "Fora da rodada de correção só as respostas a sugestões valem; ignoradas";
-      };
-      note(r, "system", `${describeWhyIgnored()}: ${ignoredIds}.`, { ignored });
+      const why = heldTurn ? HELD_TURN_NOTES[heldTurn] : "Respostas ignoradas (id desconhecido ou item que não espera resposta do autor)";
+      note(r, "system", `${why}: ${ignoredIds}.`, { ignored });
     }
     if (doubts) {
       if (r.round < MAX_ROUNDS) r.round += 1;
@@ -2035,9 +2036,9 @@ export function readAuthorAnswerOutcome(review: Review, since: number, answeredI
  * instead of an "ok" that would make the AI think it delivered.
  */
 export function reviewToolAnswer(r: Review, side: Side, askedRound: number): Record<string, unknown> {
-  const awaitingAnswerAgain = side === "author" && reviewModel.isInFixingRound(r) && r.round === askedRound;
+  const awaitedAgain = awaitingTool(r, side) && r.round === askedRound;
   const lastAnsweredRound = side === "reviewer" ? r.lastSubmitRound : r.lastRespondRound;
-  const registered = lastAnsweredRound === askedRound && !awaitingAnswerAgain;
+  const registered = lastAnsweredRound === askedRound && !awaitedAgain;
   const authorPushReopens = side === "author" && r.phase === "impasse" && reopensOnNewHead(r);
   const next = authorPushReopens
     ? `${describeNextStep(r, side)}; um push seu que mude o diff do PR volta ao revisor numa conferência extra quando o seu turno terminar`
