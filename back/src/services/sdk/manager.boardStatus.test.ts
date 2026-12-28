@@ -4,7 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { config } from "../../config/env.js";
-import { onCardStatusSink } from "../board/agentState.js";
+import { cardHoldsBackgroundWork, onCardStatusSink } from "../board/agentState.js";
 import {
   driverTurnRunning,
   ensureDriverSession,
@@ -176,6 +176,44 @@ describe("sdk manager — a bolinha do card segue o driver", () => {
     await flush();
 
     expect(applied.map((report) => report.status)).toEqual(["waiting"]);
+  });
+
+  it("o aviso atrasado de aguardando é segurado enquanto se espera o turno que conta o resultado da tarefa", async () => {
+    ensure();
+    const emit = (event: object): void => { spawned[0]!.stdout.emit("data", line(event)); };
+    emit({ type: "background_tasks", tasks: [{ id: "b1", type: "local_bash", description: "Aguarda o deploy" }] });
+    emit({ type: "background_tasks", tasks: [] });
+
+    expect(cardHoldsBackgroundWork(CARD)).toBe(true);
+  });
+
+  it("o turno que conta o resultado da tarefa acende o card que ficou em aguardando na espera", async () => {
+    ensure();
+    const emit = (event: object): void => { spawned[0]!.stdout.emit("data", line(event)); };
+    emit({ type: "background_tasks", tasks: [{ id: "b1", type: "local_bash", description: "Aguarda o deploy" }] });
+    emit({ type: "background_tasks", tasks: [] });
+    await flush();
+    cards.get(CARD)!.status = "waiting";
+    applied.length = 0;
+
+    emit({ type: "assistant_text", text: "Deploy no ar." });
+    await flush();
+
+    expect(applied.map((report) => report.status)).toEqual(["working"]);
+  });
+
+  it("o fim de uma tarefa antiga não acende um card que já estava parado", async () => {
+    ensure();
+    const emit = (event: object): void => { spawned[0]!.stdout.emit("data", line(event)); };
+    emit({ type: "background_tasks", tasks: [{ id: "b1", type: "local_bash", description: "Aguarda o deploy" }] });
+    await flush();
+    cards.get(CARD)!.status = "waiting";
+    applied.length = 0;
+
+    emit({ type: "background_tasks", tasks: [] });
+    await flush();
+
+    expect(applied).toEqual([]);
   });
 });
 

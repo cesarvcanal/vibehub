@@ -229,6 +229,7 @@ export interface DriverSession {
   autonomousTurn: boolean;
   /** The status this driver last wrote to the card's dot (see `syncBoardStatus`). */
   boardStatus?: registry.CardStatus;
+  announcedWorking: boolean;
   /** A scheduled wakeup (ScheduleWakeup) still to fire: the reason, as the agent described it. */
   pendingWakeup?: string;
   /**
@@ -441,8 +442,12 @@ export const sdkManager = {
   syncBoardStatus(session: DriverSession, opts: { force?: boolean } = {}): void {
     if (session.closed && !opts.force) return;
     const working = !session.closed && sdkManager.isAgentWorking(session);
-    const wasWorking = session.boardStatus === "working";
-    if (working !== wasWorking) broadcast(session, { type: "agent_working", working } satisfies AgentWorkingEvent);
+    if (working !== session.announcedWorking) {
+      session.announcedWorking = working;
+      broadcast(session, { type: "agent_working", working } satisfies AgentWorkingEvent);
+    }
+    const awaitsTurnOfFinishedTask = working && !turnRunning(session);
+    if (awaitsTurnOfFinishedTask) return;
     const status: registry.CardStatus = working ? "working" : "waiting";
     if (session.boardStatus === status) return;
     session.boardStatus = status;
@@ -458,10 +463,11 @@ export const sdkManager = {
     sdkManager.cancelBackgroundSettle(session);
     if (hasTasks) {
       reportCardStatusFromDriver(session.cardId, "working");
-    } else {
-      session.backgroundSettleTimer = setTimeout(() => sdkManager.settleBackground(session), BACKGROUND_SETTLE_MS);
-      session.backgroundSettleTimer.unref?.();
+      return;
     }
+    session.boardStatus = undefined;
+    session.backgroundSettleTimer = setTimeout(() => sdkManager.settleBackground(session), BACKGROUND_SETTLE_MS);
+    session.backgroundSettleTimer.unref?.();
   },
 
   cancelBackgroundSettle(session: DriverSession): void {
@@ -1311,6 +1317,7 @@ export function ensureDriverSession(opts: EnsureDriverOpts): DriverSession {
     accountAccessLoss: null,
     turnAccessLoss: null,
     accountRefusedTurn: false,
+    announcedWorking: false,
     rewinds: [],
     idleTimer: null,
     stderrTail: "",
@@ -1409,7 +1416,7 @@ export function ensureDriverSession(opts: EnsureDriverOpts): DriverSession {
     // terminou" by the events hub, and 10 s later the card went back to working. The resumer sets
     // the dot right if it does not resume (resume.ts).
     const crashWithWork = !deliberate && !succeeded && session.marker !== undefined && crashListeners.size > 0;
-    if (!succeeded && session.boardStatus === "working" && !crashWithWork) sdkManager.syncBoardStatus(session, { force: true });
+    if (!succeeded && session.announcedWorking && !crashWithWork) sdkManager.syncBoardStatus(session, { force: true });
     dropPendingEffortSwitches(session);
     // Whoever was waiting for the answers died with the driver: the card no longer waits for any decision from it.
     if (!succeeded) dropOpenAsks(session);
@@ -2726,7 +2733,10 @@ onCardDefaultEffortProbe((cardId) => driverDefaultEffort(cardId));
 // …and the fourth: a live background task is work — the `Stop` of the turn that fired it must not
 // put the card in "aguardando" (see services/board/status.ts).
 // The same holds for a turn in flight: the `waiting` that arrives with it open is a late hook.
-onCardBackgroundProbe((cardId) => driverHoldsBackgroundWork(cardId) || driverTurnRunning(cardId));
+onCardBackgroundProbe((cardId) => {
+  const session = liveDriverSession(cardId);
+  return session !== null && (driverHoldsBackgroundWork(cardId) || sdkManager.isAgentWorking(session));
+});
 onCardUsageLimitProbe((cardId) => {
   const session = sessions.get(cardId);
   return session && !session.closed ? session.usageLimit ?? null : null;

@@ -254,7 +254,8 @@ frame of the connection, before the replay), `agent_working { working }` (below)
 `agent_working` goes out when the answer to "is the agent still working?" changes, and `ready` carries the
 same answer in `agentWorking`. It is the rule of the card's status dot: a turn in flight, a retry scheduled
 after a transient API failure, a resume after a deploy that has not taken yet, or the
-`BACKGROUND_SETTLE_MS` after the last background task ends. `turnActive` stays narrower, only a turn in
+`BACKGROUND_SETTLE_MS` after the last background task ends.
+That last wait only holds a dot that is already lit, it never lights one. `turnActive` stays narrower, only a turn in
 flight, because the composer holds messages while it is true.
 
 Question-draft times: `at` is when the person made the change; `sentAt` is the sender's clock when the
