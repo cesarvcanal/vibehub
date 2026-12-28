@@ -19,7 +19,7 @@ import { clipLine } from "../../utils/clipLine.js";
 import {
   actionableForAuthor, MAX_ROUNDS, MERGE_GATE_AUTO_RETRIES, MERGE_GATE_NOT_RUN_RETRIES, mergeGateFailedOnReviewedSha, mergeGateSelfHealing, applyAuthorResponses, applyReviewerVerdicts, autoMergeEligible, cardsToConclude, waivedText, type ReviewOrders, blockingOpen, normalizeSubmittedFindings, pendingImprovements, pendingQuestions, roundOfMaxText,
   isOpen, isReviewClosed, phaseAfterReviewerRound, reopensOnNewHead, IMPASSE_ROUNDS, type HeadMovedCause, type HeadMovedFrom,
-  type AuthorAnswerStatus, type Finding, type FindingStatus, type IgnoredAnswer, type IgnoredAnswerReason, type Review, type ReviewEvent, type ReviewEventItem,
+  type AuthorAnswer, type AuthorAnswerStatus, type Finding, type FindingStatus, type IgnoredAnswer, type IgnoredAnswerReason, type Review, type ReviewEvent, type ReviewEventItem,
   type SubmittedFinding, readDistinctHubCardId, readReviewNewsSince, type ReviewNews,
   type MergeGate, type MergeGateRetry, reviewModel,
 } from "./model.js";
@@ -1074,7 +1074,6 @@ async function authorReview(authorCardId: string, reviewId?: string): Promise<Re
   return fixing[0] ?? active.reduce((a, b) => (b.createdAt >= a.createdAt ? b : a));
 }
 
-type AuthorAnswer = { id: string; status: AuthorAnswerStatus; commit?: string; reply: string };
 const AUTHOR_ANSWERS: ReadonlySet<string> = new Set<AuthorAnswerStatus>(["fixed", "contested", "wontfix"]);
 
 /** A suggestion or improvement that still accepts the author's answer: nobody withdrew it or accepted it as a risk. */
@@ -1087,10 +1086,11 @@ const answerableQuestion = (f: Finding): boolean => pendingQuestions([f]).length
 const acceptsAuthorAnswer = (finding: Finding, inFixingRound: boolean): boolean =>
   answerableSuggestion(finding) || answerableQuestion(finding) || (inFixingRound && actionableForAuthor(finding));
 
-function readIgnoredReason(review: Review, finding: Finding | undefined, inFixingRound: boolean): IgnoredAnswerReason {
+function readIgnoredReason(review: Review, finding: Finding | undefined, inFixingRound: boolean, answeredRound: number): IgnoredAnswerReason {
   if (!finding) return "unknown";
   if (inFixingRound || !actionableForAuthor(finding)) return "not_awaiting_author";
-  return reviewModel.isInFixingRound(review) ? "stale_round" : "outside_fixing_round";
+  if (!reviewModel.isInFixingRound(review)) return "outside_fixing_round";
+  return answeredRound === review.round ? "repeated_answer" : "stale_round";
 }
 
 function readAwaitingReviewerIds(review: Review): Set<string> {
@@ -1163,7 +1163,8 @@ export async function submitAuthorResponse(
         "precisa de resposta nesta mesma chamada (fixed com o commit, ou wontfix com o motivo de não dar para fazer exatamente o que ela mostra)",
     );
   }
-  const fresh = (r: Review) => reviewModel.isInFixingRound(r) && payload.round === r.round;
+  const answersFixingRound = (current: Review) => reviewModel.isInFixingRound(current) && payload.round === current.round;
+  const fresh = (current: Review) => answersFixingRound(current) && !reviewModel.repeatsAnsweredTurn(current, payload.items);
   // The improvement is the author's turn: a round that closed without answering it would leave it pending,
   // and the next phase would give the turn to the author again for the same improvement. Whoever answers the round answers them all.
   const skipped = fresh(review) ? pendingImprovements(review.findings).filter((f) => !answeredIds.has(f.id)).map((f) => f.id) : [];
@@ -1195,12 +1196,12 @@ export async function submitAuthorResponse(
     // Outside the round, the same answer again does not record another message.
     const changed = (it: AuthorAnswer) => {
       const f = known.get(it.id)!;
-      return f.status !== it.status || f.authorReply !== it.reply || (it.commit !== undefined && f.commit !== it.commit);
+      return f.status !== it.status || !reviewModel.repeatsRecordedAnswer(f, it);
     };
     const allowed = payload.items.filter((it) => answerable(it) && (inFixingRound || changed(it)));
     const ignored = payload.items
       .filter((it) => !answerable(it))
-      .map((it): IgnoredAnswer => ({ id: it.id, reason: readIgnoredReason(r, known.get(it.id), inFixingRound) }));
+      .map((it): IgnoredAnswer => ({ id: it.id, reason: readIgnoredReason(r, known.get(it.id), inFixingRound, payload.round) }));
     if (!inFixingRound && allowed.length === 0 && ignored.length === 0) return;
     // Outside the round, an answer to a QUESTION with the review waiting for a decision: the reviewer checks
     // (next round, or an extra check of the last one) instead of the question sitting there waiting for people.
@@ -1214,9 +1215,12 @@ export async function submitAuthorResponse(
     }
     if (ignored.length) {
       const ignoredIds = ignored.map((it) => it.id).join(", ");
-      note(r, "system", inFixingRound
-        ? `Respostas ignoradas (id desconhecido ou item que não espera resposta do autor): ${ignoredIds}.`
-        : `Fora da rodada de correção só as respostas a sugestões valem; ignoradas: ${ignoredIds}.`, { ignored });
+      const describeWhyIgnored = () => {
+        if (inFixingRound) return "Respostas ignoradas (id desconhecido ou item que não espera resposta do autor)";
+        if (answersFixingRound(r)) return "Nada novo sobre o que foi mandado corrigir, a vez continua com o autor; ignoradas";
+        return "Fora da rodada de correção só as respostas a sugestões valem; ignoradas";
+      };
+      note(r, "system", `${describeWhyIgnored()}: ${ignoredIds}.`, { ignored });
     }
     if (doubts) {
       if (r.round < MAX_ROUNDS) r.round += 1;
@@ -2031,7 +2035,9 @@ export function readAuthorAnswerOutcome(review: Review, since: number, answeredI
  * instead of an "ok" that would make the AI think it delivered.
  */
 export function reviewToolAnswer(r: Review, side: Side, askedRound: number): Record<string, unknown> {
-  const registered = side === "reviewer" ? r.lastSubmitRound === askedRound : r.lastRespondRound === askedRound;
+  const awaitingAnswerAgain = side === "author" && reviewModel.isInFixingRound(r) && r.round === askedRound;
+  const lastAnsweredRound = side === "reviewer" ? r.lastSubmitRound : r.lastRespondRound;
+  const registered = lastAnsweredRound === askedRound && !awaitingAnswerAgain;
   const authorPushReopens = side === "author" && r.phase === "impasse" && reopensOnNewHead(r);
   const next = authorPushReopens
     ? `${describeNextStep(r, side)}; um push seu que mude o diff do PR volta ao revisor numa conferência extra quando o seu turno terminar`

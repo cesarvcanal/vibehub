@@ -881,7 +881,7 @@ export function registerMaestroTools(server: McpServer, actor: string): void {
         "(the merger's). Not sure of an id? List them first with vibehub_review_findings. Returns the review's phase, " +
         "`next`, `answered` (how many items this call recorded), `recorded` (each id recorded, with its title: check it " +
         "is the finding you meant), `ignored` (id and reason: unknown, outside_fixing_round, stale_round = the `round` you " +
-        "sent is not the current one, not_awaiting_author), " +
+        "sent is not the current one, repeated_answer = nothing new since your last answer, still your turn, not_awaiting_author), " +
         "`unchanged` (a repeated answer records nothing) and, when the reviewer or a person on the panel acted after your " +
         "last recorded answer, `reviewSinceYourLastAnswer` (GitHub review number, commit, open counts, new ids), or { error }.",
       inputSchema: {

@@ -1278,7 +1278,7 @@ export interface ReviewEventItem {
   isNew?: boolean;
 }
 
-export type IgnoredAnswerReason = "unknown" | "outside_fixing_round" | "stale_round" | "not_awaiting_author";
+export type IgnoredAnswerReason = "unknown" | "outside_fixing_round" | "stale_round" | "repeated_answer" | "not_awaiting_author";
 
 export interface IgnoredAnswer {
   id: string;

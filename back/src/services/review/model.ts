@@ -33,6 +33,13 @@ export type FindingStatus = "open" | "fixed" | "contested" | "accepted_risk" | "
 /** What the author answers about a finding: fixed, disputed (with proof) or, for a suggestion only, will not apply. */
 export type AuthorAnswerStatus = "fixed" | "contested" | "wontfix";
 
+export interface AuthorAnswer {
+  id: string;
+  status: AuthorAnswerStatus;
+  commit?: string;
+  reply: string;
+}
+
 export interface FindingProof {
   kind: "failing_test" | "rule" | "scenario";
   ref: string;
@@ -90,7 +97,7 @@ export interface ReviewEventItem {
   isNew?: boolean;
 }
 
-export type IgnoredAnswerReason = "unknown" | "outside_fixing_round" | "stale_round" | "not_awaiting_author";
+export type IgnoredAnswerReason = "unknown" | "outside_fixing_round" | "stale_round" | "repeated_answer" | "not_awaiting_author";
 
 export interface IgnoredAnswer {
   id: string;
@@ -274,6 +281,18 @@ export const reviewModel = {
     return review.phase === "fixing";
   },
 
+  repeatsRecordedAnswer(finding: Finding, answer: AuthorAnswer): boolean {
+    return finding.authorReply === answer.reply && (answer.commit === undefined || finding.commit === answer.commit);
+  },
+
+  repeatsAnsweredTurn(review: Review, answers: AuthorAnswer[]): boolean {
+    if (review.lastRespondRound !== review.round) return false;
+    const awaitingAuthor = review.findings.filter(actionableForAuthor);
+    const hasNewAnswer = awaitingAuthor.some((finding) =>
+      answers.some((answer) => answer.id === finding.id && !reviewModel.repeatsRecordedAnswer(finding, answer)));
+    return awaitingAuthor.length > 0 && !hasNewAnswer;
+  },
+
   isOutsideActedOnByAi(item: { scope?: FindingScope; severity: string }): boolean {
     return item.scope === "outside" && (item.severity === "blocking" || item.severity === "improvement");
   },
@@ -354,7 +373,7 @@ export function applyReviewerVerdicts(
  */
 export function applyAuthorResponses(
   review: Review,
-  items: { id: string; status: AuthorAnswerStatus; commit?: string; reply: string }[],
+  items: AuthorAnswer[],
 ): Finding[] {
   const out = review.findings.map((f) => ({ ...f }));
   for (const it of items) {
