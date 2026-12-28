@@ -924,6 +924,14 @@ function AttachmentPreviewBody({ cardId, file }: { cardId: string; file: string 
 const MD_PLUGINS = [remarkGfm, remarkBreaks, remarkEscapeHtml, answerMarkdown.remarkPanelPaths];
 const MD_REHYPE_PLUGINS = [answerMarkdown.rehypeLinkedImages];
 
+const AnswerShownAtContext = React.createContext<number | null>(null);
+
+interface MarkdownProps {
+  text: string;
+  variant?: "chat" | "document";
+  shownAt?: number;
+}
+
 /**
  * One answer, rendered as markdown.
  *
@@ -941,13 +949,16 @@ const MD_REHYPE_PLUGINS = [answerMarkdown.rehypeLinkedImages];
  * plus the whole plugin chain) is the expensive part of a row — a message that did not change has
  * nothing new to parse.
  */
-export const Markdown = React.memo(function Markdown({ text, variant = "chat" }: { text: string; variant?: "chat" | "document" }) {
+export const Markdown = React.memo(function Markdown({ text, variant = "chat", shownAt }: MarkdownProps) {
+  const [mountedAt] = React.useState(() => Date.now());
   const isDocument = variant === "document";
   return (
     <div className={isDocument ? "space-y-2.5 leading-relaxed" : "space-y-2"} data-testid="chat-markdown">
-      <ReactMarkdown remarkPlugins={MD_PLUGINS} rehypePlugins={MD_REHYPE_PLUGINS} urlTransform={answerMarkdown.safeUrl} components={isDocument ? MD_DOCUMENT_COMPONENTS : MD_COMPONENTS}>
-        {String(text ?? "")}
-      </ReactMarkdown>
+      <AnswerShownAtContext.Provider value={shownAt ?? mountedAt}>
+        <ReactMarkdown remarkPlugins={MD_PLUGINS} rehypePlugins={MD_REHYPE_PLUGINS} urlTransform={answerMarkdown.safeUrl} components={isDocument ? MD_DOCUMENT_COMPONENTS : MD_COMPONENTS}>
+          {String(text ?? "")}
+        </ReactMarkdown>
+      </AnswerShownAtContext.Provider>
     </div>
   );
 });
@@ -1099,7 +1110,8 @@ interface AnswerImageProps {
 }
 
 function AnswerImage({ image, imagePath, caption, fallback }: AnswerImageProps) {
-  const [shownAt] = React.useState(() => Date.now());
+  const shownAt = React.useContext(AnswerShownAtContext);
+  if (shownAt === null) throw new Error("AnswerImage needs the instant its Markdown was shown");
   return (
     <ChatImage
       src={image.canChange ? answerMarkdown.imageUrlReadAt(image.src, shownAt) : image.src}

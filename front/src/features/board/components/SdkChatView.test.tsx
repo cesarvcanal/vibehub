@@ -318,7 +318,7 @@ describe("SdkChatView", () => {
   it.each([
     ["com uma frase", "Ficou assim: ![tela](/preview/4793/longo.png)"],
     ["com uma pergunta", "Ficou assim: ![tela](/preview/4793/longo.png)\n\nVocê quer que eu suba?"],
-  ])("a imagem ampliada e o comentário em andamento sobrevivem ao fim da resposta %s", async (_ending, answer) => {
+  ])("a imagem ampliada e o comentário em andamento sobrevivem ao fim da resposta %s, sem baixar a imagem de novo", async (_ending, answer) => {
     renderSdkChat();
     const ws = await socket();
     ws.accept();
@@ -326,12 +326,14 @@ describe("SdkChatView", () => {
     ws.deliver({ type: "assistant_delta", text: "Ficou assim: ![tela](/preview/4793/longo.png)" });
     await userEvent.click(await screen.findByTestId("chat-image"));
     await userEvent.type(await screen.findByTestId("image-viewer-comment"), "sobe o rodapé");
+    const addressWhileStreaming = screen.getByTestId("chat-image").getAttribute("src");
 
     ws.deliver({ type: "assistant_text", text: answer });
     ws.deliver({ type: "result", isError: false });
 
     await waitFor(() => expect(screen.getByTestId("sdk-assistant")).toHaveTextContent(answer.endsWith("?") ? "suba?" : "Ficou assim:"));
     expect(screen.getByTestId("image-viewer-comment")).toHaveValue("sobe o rodapé");
+    expect(screen.getByTestId("chat-image")).toHaveAttribute("src", addressWhileStreaming);
   });
 
   it("comentário na imagem com uma mensagem em edição no composer sai como mensagem nova, sem mexer na edição", async () => {
@@ -1053,30 +1055,6 @@ describe("SdkChatView — a conversa não estica a página", () => {
   });
 });
 
-describe("SdkChatView — imagem que carrega depois da resposta", () => {
-  it.each([
-    ["quem está no fim continua no fim, com a imagem à vista", 800, 1_250],
-    ["quem rolou para cima não é puxado", 100, 100],
-  ])("%s", async (_reader, readerTop, expectedTop) => {
-    renderSdkChat();
-    const ws = await socket();
-    ws.accept();
-    ws.deliver({ type: "ready" });
-    ws.deliver({ type: "assistant_text", text: "Ficou assim: ![tela](/preview/4793/longo.png)" });
-    const image = await screen.findByTestId("chat-image");
-    const scroller = screen.getByTestId("sdk-chat-scroller");
-    Object.defineProperty(scroller, "clientHeight", { configurable: true, value: 200 });
-    Object.defineProperty(scroller, "scrollHeight", { configurable: true, value: 1_000 });
-    scroller.scrollTop = readerTop;
-    fireEvent.scroll(scroller);
-
-    Object.defineProperty(scroller, "scrollHeight", { configurable: true, value: 1_250 });
-    fireEvent.load(image);
-
-    expect(scroller.scrollTop).toBe(expectedTop);
-  });
-});
-
 describe("SdkChatView — 'ir pro fim' flutuante", () => {
   function fakeScrollMetrics(el: HTMLElement, { scrollTop = 0 } = {}) {
     Object.defineProperty(el, "scrollHeight", { configurable: true, value: 1000 });
@@ -1088,6 +1066,26 @@ describe("SdkChatView — 'ir pro fim' flutuante", () => {
       set: (v: number) => { top = v; },
     });
   }
+
+  it.each([
+    ["quem está no fim continua no fim, com a imagem à vista", 800, 1_250],
+    ["quem rolou para cima não é puxado", 100, 100],
+  ])("imagem que carrega depois da resposta: %s", async (_reader, readerTop, expectedTop) => {
+    renderSdkChat();
+    const ws = await socket();
+    ws.accept();
+    ws.deliver({ type: "ready" });
+    ws.deliver({ type: "assistant_text", text: "Ficou assim: ![tela](/preview/4793/longo.png)" });
+    const image = await screen.findByTestId("chat-image");
+    const scroller = screen.getByTestId("sdk-chat-scroller");
+    fakeScrollMetrics(scroller, { scrollTop: readerTop });
+    fireEvent.scroll(scroller);
+
+    Object.defineProperty(scroller, "scrollHeight", { configurable: true, value: 1_250 });
+    fireEvent.load(image);
+
+    expect(scroller.scrollTop).toBe(expectedTop);
+  });
 
   it("appears when scrolled up, badges on a NEW message (no auto-scroll), and a click returns to the end", async () => {
     renderSdkChat();

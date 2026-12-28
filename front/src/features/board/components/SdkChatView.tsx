@@ -2331,7 +2331,7 @@ const STREAMING_MARKDOWN_MS = 100;
  * answer is parsed at most once per `STREAMING_MARKDOWN_MS`; the newest text lands when the window
  * closes even if no token follows, and the settled row goes back to a plain `Markdown`.
  */
-function StreamingMarkdown({ text }: { text: string }) {
+function StreamingMarkdown({ text, shownAt }: { text: string; shownAt: number }) {
   const [shown, setShown] = React.useState(text);
   const shownAtRef = React.useRef(Date.now());
   React.useEffect(() => {
@@ -2348,7 +2348,7 @@ function StreamingMarkdown({ text }: { text: string }) {
     const timer = setTimeout(show, wait);
     return () => clearTimeout(timer);
   }, [text, shown]);
-  return <Markdown text={shown} />;
+  return <Markdown text={shown} shownAt={shownAt} />;
 }
 
 /**
@@ -2409,6 +2409,7 @@ const SdkChatRow = React.memo(function SdkChatRow({
   /** Closes this answer's copiar/ouvir row on the right: the context meter, on the last answer. */
   trailing?: React.ReactNode;
 }) {
+  const [shownAt] = React.useState(() => Date.now());
   const t = useT();
   // Whose screen this is — their own messages render unlabelled, everyone else's carry the sender.
   const viewer = useAuth().user?.username;
@@ -2546,7 +2547,7 @@ const SdkChatRow = React.memo(function SdkChatRow({
         <div className="mt-1 whitespace-pre-wrap text-foreground">{row.question}</div>
         <div className="mt-2 border-t border-blue-500/25 pt-2">
           {row.text !== undefined ? (
-            <div className="leading-relaxed text-foreground/85"><Markdown text={row.text} /></div>
+            <div className="leading-relaxed text-foreground/85"><Markdown text={row.text} shownAt={shownAt} /></div>
           ) : row.error !== undefined ? (
             <div className="text-xs leading-5 text-destructive">{t("sdk.btwError", { error: row.error })}</div>
           ) : (
@@ -2718,7 +2719,7 @@ const SdkChatRow = React.memo(function SdkChatRow({
     const stackedChoices = choices !== null && hasDescriptions(choices.options);
     return (
       <div data-testid="sdk-assistant" className="max-w-full select-text text-sm leading-relaxed">
-        {prose.body !== "" ? <Markdown text={prose.body} /> : null}
+        {prose.body !== "" ? <Markdown text={prose.body} shownAt={shownAt} /> : null}
         <div
           data-testid="sdk-prose-question"
           data-answered={answered !== undefined || undefined}
@@ -2729,7 +2730,7 @@ const SdkChatRow = React.memo(function SdkChatRow({
               : "border-amber-500/30 bg-amber-500/5",
           )}
         >
-          <Markdown text={choices ? choices.lead : prose.question} />
+          <Markdown text={choices ? choices.lead : prose.question} shownAt={shownAt} />
           {choices && onPickOption ? (
             <div className={cn("mt-1.5 flex gap-1.5", stackedChoices ? "flex-col" : "flex-wrap")}>
               {choices.options.map((option, optionIndex) => (
@@ -2767,7 +2768,7 @@ const SdkChatRow = React.memo(function SdkChatRow({
   }
   return (
     <div data-testid="sdk-assistant" className="max-w-full select-text text-sm leading-relaxed">
-      {row.streaming ? <StreamingMarkdown text={row.text} /> : <Markdown text={row.text} />}
+      {row.streaming ? <StreamingMarkdown text={row.text} shownAt={shownAt} /> : <Markdown text={row.text} shownAt={shownAt} />}
       {row.streaming ? <span className="ml-0.5 inline-block h-3 w-1.5 animate-pulse bg-foreground/60 align-baseline" /> : null}
       {actions}
     </div>
