@@ -1984,6 +1984,19 @@ describe("CardTerminalView — merge guardado esperando a verificação", () => 
     expect(screen.queryByText("merge queued")).not.toBeInTheDocument();
   });
 
+  it("sem espaço para tudo numa linha, a barra quebra em vez de espremer o título até os avisos ficarem por baixo dos botões", async () => {
+    renderWithCache([card({
+      openedAt: 10,
+      mergeOrder: { sha: "b3ca4b2", target: "main", prUrl: "https://github.com/o/r/pull/411", orderedBy: "u1", connectionId: "gh1", orderedAt: 1 },
+      previews: [{ port: 5184, label: "protótipo usuários", createdAt: 1 }],
+    })]);
+    expect(await screen.findByTestId("card-bar")).toHaveClass("flex-wrap");
+    const title = screen.getByRole("button", { name: /fix the totals/ });
+    expect(title).toHaveClass("w-32", "max-w-max", "grow");
+    expect(title.parentElement).toHaveClass("min-w-min");
+    expect(screen.getByTestId("card-bar-settings")).toHaveClass("flex-wrap");
+  });
+
   it("sem ordem de merge guardada, o cabeçalho não fala em fila", async () => {
     renderWithCache([card({ openedAt: 10 })]);
     await screen.findByTestId("xterm");

@@ -42,6 +42,14 @@ const reviewed: BoardCard = {
   review: { id: "r1", prNumber: 218, phase: "reviewing", round: 1 },
 };
 
+const crowdedBar: BoardCard = {
+  ...card,
+  title: "Protótipo da tela de usuários com permissões por filial",
+  status: "working",
+  mergeOrder: { sha: "b3ca4b2", target: "main", prUrl: "https://github.com/cesarvcanal/vibehub/pull/411", orderedBy: "u1", connectionId: "gh1", orderedAt: 1 },
+  previews: [{ port: 5184, label: "protótipo usuários — permissões", createdAt: 1 }],
+};
+
 function Seeded({ card, children }: { card: BoardCard; children: React.ReactNode }) {
   const client = useQueryClient();
   const [ready] = React.useState(() => {
@@ -79,3 +87,5 @@ export const EmChamadaDeVoz: StoryObj<typeof CardTerminalView> = {
 
 /** Click "PR #218" above the composer: on a phone the panel takes the whole card; X brings the chat back. */
 export const PrEmRevisao: StoryObj<typeof CardTerminalView> = { parameters: { card: reviewed } };
+
+export const BarraComMergeNaFilaEPreview: StoryObj<typeof CardTerminalView> = { parameters: { card: crowdedBar } };
