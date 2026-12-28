@@ -17,17 +17,23 @@ interface ImageViewerProviderProps {
 }
 
 export function ImageViewerProvider({ sendChatMessage, children }: ImageViewerProviderProps) {
-  const [image, setImage] = React.useState<ViewedImage | null>(null);
+  const [viewing, setViewing] = React.useState<{ image: ViewedImage; openingNumber: number } | null>(null);
   const [open, setOpen] = React.useState(false);
-  const openImage = React.useCallback((nextImage: ViewedImage) => {
-    setImage(nextImage);
+  const openImage = React.useCallback((image: ViewedImage) => {
+    setViewing((previous) => ({ image, openingNumber: (previous?.openingNumber ?? 0) + 1 }));
     setOpen(true);
   }, []);
   return (
     <ImageViewerContext.Provider value={openImage}>
       {children}
-      {image ? (
-        <ImageViewerDialog key={image.src} image={image} open={open} onOpenChange={setOpen} sendChatMessage={sendChatMessage} />
+      {viewing ? (
+        <ImageViewerDialog
+          key={viewing.openingNumber}
+          image={viewing.image}
+          open={open}
+          onOpenChange={setOpen}
+          sendChatMessage={sendChatMessage}
+        />
       ) : null}
     </ImageViewerContext.Provider>
   );

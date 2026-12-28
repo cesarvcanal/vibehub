@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { ChatImage } from "@/features/attachments/components/ChatImage.component";
 import { ImageViewerProvider } from "@/features/attachments/providers/ImageViewer.provider";
@@ -9,11 +9,13 @@ describe("ImageViewerProvider — comentário ainda sendo enviado", () => {
     const sent = new Promise<void>((resolve) => { pendingSend.resolve = resolve; });
     render(
       <ImageViewerProvider sendChatMessage={() => sent}>
-        <ChatImage src="/a.png" imagePath="/a.png" displayName="A" fallback={null} />
-        <ChatImage src="/b.png" imagePath="/b.png" displayName="B" fallback={null} />
+        <div data-testid="conversation">
+          <ChatImage src="/a.png" imagePath="/a.png" displayName="A" fallback={null} />
+          <ChatImage src="/b.png" imagePath="/b.png" displayName="B" fallback={null} />
+        </div>
       </ImageViewerProvider>,
     );
-    const openImage = (name: string) => fireEvent.click(screen.getByAltText(name));
+    const openImage = (name: string) => fireEvent.click(within(screen.getByTestId("conversation")).getByAltText(name));
     const commentField = () => screen.getByTestId("image-viewer-comment");
     const type = (text: string) => fireEvent.change(commentField(), { target: { value: text } });
     openImage("A");
@@ -36,6 +38,17 @@ describe("ImageViewerProvider — comentário ainda sendo enviado", () => {
       expect(commentField()).toHaveValue("segundo comentário");
     },
   );
+
+  it("a mesma imagem reaberta antes de a janela sumir da tela começa vazia e não fecha com o envio anterior", async () => {
+    const { pendingSend, openImage, commentField, type } = renderTwoImages();
+    openImage("A");
+    expect(commentField()).toHaveValue("");
+    type("segundo comentário");
+
+    await act(async () => { pendingSend.resolve(); });
+
+    expect(commentField()).toHaveValue("segundo comentário");
+  });
 
   it("o fim do envio fecha a janela da imagem comentada", async () => {
     const { pendingSend } = renderTwoImages();

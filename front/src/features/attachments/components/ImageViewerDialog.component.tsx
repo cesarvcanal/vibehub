@@ -65,13 +65,7 @@ function ImageCommentForm({ imagePath, sendChatMessage, onSent }: ImageCommentFo
   const t = useT();
   const [comment, setComment] = React.useState("");
   const [sending, setSending] = React.useState(false);
-  const formOnScreen = React.useRef(false);
-  React.useEffect(() => {
-    formOnScreen.current = true;
-    return () => {
-      formOnScreen.current = false;
-    };
-  }, []);
+  const formRef = React.useRef<HTMLDivElement>(null);
   const canSend = comment.trim() !== "" && !sending;
 
   const send = async (): Promise<void> => {
@@ -79,14 +73,15 @@ function ImageCommentForm({ imagePath, sendChatMessage, onSent }: ImageCommentFo
     setSending(true);
     try {
       await sendChatMessage(appendPathsToMessage(comment, [imagePath]));
-      if (formOnScreen.current) onSent();
+      const isStillOpen = formRef.current !== null;
+      if (isStillOpen) onSent();
     } catch {
       setSending(false);
     }
   };
 
   return (
-    <div className="flex items-end gap-2">
+    <div ref={formRef} className="flex items-end gap-2">
       <textarea
         value={comment}
         onChange={(event) => setComment(event.target.value)}
