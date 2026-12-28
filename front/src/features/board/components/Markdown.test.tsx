@@ -110,6 +110,73 @@ describe("Markdown — GFM", () => {
   });
 });
 
+describe("Markdown — imagem que o agente manda", () => {
+  const UPLOAD = "/work/.uploads/63c19710-2b07-4439-8824-1047992d9121/1798496410203-tela.png";
+  const UPLOAD_URL = "/api/cards/63c19710-2b07-4439-8824-1047992d9121/uploads/1798496410203-tela.png";
+
+  it.each([
+    ["link com palavras", "Centralizei: [ver a nova versão](/preview/4793/longo.png) (atualize).", "/preview/4793/longo.png"],
+    ["caminho de preview solto", "ficou assim: /preview/4793/longo.png", "/preview/4793/longo.png"],
+    ["caminho de preview entre crases", "ficou assim: `/preview/4793/longo.png`", "/preview/4793/longo.png"],
+    ["endereço com versão e extensão maiúscula", "[tela](/preview/4793/longo.PNG?v=2)", "/preview/4793/longo.PNG?v=2"],
+    ["imagem em markdown", "![tela](/preview/4793/longo.png)", "/preview/4793/longo.png"],
+    ["anexo do card em markdown", `![tela](${UPLOAD})`, UPLOAD_URL],
+    ["anexo do card como link", `[tela](${UPLOAD})`, UPLOAD_URL],
+    ["anexo do card solto", `ficou assim: ${UPLOAD}`, UPLOAD_URL],
+    ["anexo do card entre crases", `ficou assim: \`${UPLOAD}\``, UPLOAD_URL],
+  ])("aparece na própria resposta: %s", (_shape, text, src) => {
+    render(<Markdown text={text} />);
+    expect(screen.getAllByTestId("chat-image").map((image) => image.getAttribute("src"))).toEqual([src]);
+  });
+
+  it("o link com palavras continua na frase, com a imagem junto", () => {
+    render(<Markdown text="Centralizei: [ver a nova versão](/preview/4793/longo.png)" />);
+    expect(screen.getByRole("link", { name: "ver a nova versão" })).toHaveAttribute("href", "/preview/4793/longo.png");
+    expect(screen.getByTestId("chat-image")).toBeInTheDocument();
+  });
+
+  it("o clique abre a imagem ampliada com a legenda, sem campo de comentar onde não há conversa", async () => {
+    render(<Markdown text={`![tela centralizada](${UPLOAD})`} />);
+    fireEvent.click(screen.getByTestId("chat-image"));
+    expect(await screen.findByTestId("image-viewer-image")).toHaveAttribute("src", UPLOAD_URL);
+    expect(screen.getByRole("heading", { name: "tela centralizada" })).toBeInTheDocument();
+    expect(screen.queryByTestId("image-viewer-comment")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["![tela](/preview/4793/longo.png)", "tela", "/preview/4793/longo.png"],
+    ["[ver a tela](/preview/4793/longo.png)", "ver a tela", "/preview/4793/longo.png"],
+    ["/preview/4793/longo.png", "/preview/4793/longo.png", "/preview/4793/longo.png"],
+    [`![tela](${UPLOAD})`, "tela", UPLOAD_URL],
+  ])("a imagem que não carrega vira um link só: %s", (text, name, href) => {
+    render(<Markdown text={text} />);
+    fireEvent.error(screen.getByTestId("chat-image"));
+    expect(screen.queryByTestId("chat-image")).not.toBeInTheDocument();
+    expect(screen.getAllByRole("link").map((link) => [link.textContent, link.getAttribute("href")])).toEqual([[name, href]]);
+  });
+
+  it.each([
+    ["![gráfico](https://fora.dev/pixel.png?d=segredo)", "gráfico", "https://fora.dev/pixel.png?d=segredo"],
+    ["![](https://fora.dev/pixel.png)", "https://fora.dev/pixel.png", "https://fora.dev/pixel.png"],
+    ["[gráfico](https://fora.dev/pixel.png)", "gráfico", "https://fora.dev/pixel.png"],
+  ])("imagem de site externo é link e nunca carrega sozinha: %s", (text, name, href) => {
+    const { container } = render(<Markdown text={text} />);
+    expect(container.querySelector("img")).toBeNull();
+    expect(screen.getByRole("link", { name })).toHaveAttribute("href", href);
+  });
+
+  it("página de preview continua link", () => {
+    render(<Markdown text="[abrir](/preview/4793/cadastro.html)" />);
+    expect(screen.getByRole("link", { name: "abrir" })).toBeInTheDocument();
+    expect(screen.queryByTestId("chat-image")).not.toBeInTheDocument();
+  });
+
+  it("caminho de imagem dentro de bloco de código continua código", () => {
+    render(<Markdown text={"```\ncp a.png " + UPLOAD + "\n```"} />);
+    expect(screen.queryByTestId("chat-image")).not.toBeInTheDocument();
+  });
+});
+
 describe("Markdown — safety", () => {
   it("shows raw HTML as inert TEXT instead of running it or swallowing it", () => {
     const { container } = render(<Markdown text={'antes <img src=x onerror="alert(1)"> <b>bold</b> depois'} />);

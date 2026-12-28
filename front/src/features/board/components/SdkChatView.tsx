@@ -30,7 +30,7 @@ import { Button } from "@/components/ui/button";
 import { ChoiceOption } from "@/components/ChoiceOption";
 import { useAuth } from "@/providers/auth";
 import { TerminalComposer } from "@/features/board/components/TerminalComposer";
-import { ImageCommentContext } from "@/features/attachments/components/ImageViewerDialog";
+import { ImageCommentContext } from "@/features/attachments/components/ImageViewerDialog.component";
 import { useVoiceCall } from "@/features/voice/useVoiceCall";
 import { VoiceCallBar } from "@/features/voice/VoiceCallBar";
 import { VoiceCallContext, type VoiceCallControl } from "@/features/voice/ComposerVoiceButton";

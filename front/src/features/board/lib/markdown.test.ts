@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
+  answerMarkdown,
   formatAudioTime,
   isUploadImage,
   linkifyTokens,
   splitAttachments,
   uploadKind,
   parseUploadPath,
-  safeUrl,
   uploadDisplayName,
   uploadImageUrl,
 } from "@/features/board/lib/markdown";
@@ -67,10 +67,10 @@ describe("linkifyTokens", () => {
 
 describe("safeUrl", () => {
   it("passes http(s), mailto and the panel's own preview paths", () => {
-    expect(safeUrl("https://x.dev/a")).toBe("https://x.dev/a");
-    expect(safeUrl("http://192.0.2.10:3010/")).toBe("http://192.0.2.10:3010/");
-    expect(safeUrl("mailto:tech@multiversoatacado.com")).toBe("mailto:tech@multiversoatacado.com");
-    expect(safeUrl("/preview/3100/admin")).toBe("/preview/3100/admin");
+    expect(answerMarkdown.safeUrl("https://x.dev/a")).toBe("https://x.dev/a");
+    expect(answerMarkdown.safeUrl("http://192.0.2.10:3010/")).toBe("http://192.0.2.10:3010/");
+    expect(answerMarkdown.safeUrl("mailto:tech@multiversoatacado.com")).toBe("mailto:tech@multiversoatacado.com");
+    expect(answerMarkdown.safeUrl("/preview/3100/admin")).toBe("/preview/3100/admin");
   });
 
   it("empties EVERY other scheme — the allowlist is the sanitiser", () => {
@@ -85,13 +85,13 @@ describe("safeUrl", () => {
       "../../etc/passwd",
       "/preview/notaport/x",
     ]) {
-      expect(safeUrl(hostile)).toBe("");
+      expect(answerMarkdown.safeUrl(hostile)).toBe("");
     }
   });
 
   it("is TOTAL: empty and undefined yield an empty href", () => {
-    expect(safeUrl("")).toBe("");
-    expect(safeUrl(undefined as unknown as string)).toBe("");
+    expect(answerMarkdown.safeUrl("")).toBe("");
+    expect(answerMarkdown.safeUrl(undefined as unknown as string)).toBe("");
   });
 });
 

@@ -301,6 +301,20 @@ describe("SdkChatView", () => {
     await waitFor(() => expect(screen.queryByTestId("image-viewer")).not.toBeInTheDocument());
   });
 
+  it("a imagem que o agente mandou recebe comentário pela conversa, com o caminho dela junto", async () => {
+    renderSdkChat();
+    const ws = await socket();
+    ws.accept();
+    ws.deliver({ type: "ready" });
+    ws.deliver({ type: "assistant_text", text: "Ficou assim: [ver a nova versão](/preview/4793/longo.png)" });
+
+    await userEvent.click(await screen.findByTestId("chat-image"));
+    await userEvent.type(await screen.findByTestId("image-viewer-comment"), "sobe o rodapé{Enter}");
+
+    await waitFor(() => expect(ws.sent.length).toBe(1));
+    expect(JSON.parse(ws.sent[0]!)).toMatchObject({ type: "user", text: "sobe o rodapé /preview/4793/longo.png" });
+  });
+
   it("comentário na imagem com uma mensagem em edição no composer sai como mensagem nova, sem mexer na edição", async () => {
     renderSdkChat();
     const ws = await socket();

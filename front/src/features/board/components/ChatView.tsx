@@ -35,10 +35,9 @@ import {
   userEventIdsSaying,
 } from "@/features/board/lib/chat";
 import {
+  answerMarkdown,
   linkifyTokens,
   remarkEscapeHtml,
-  remarkPreviewPaths,
-  safeUrl,
   hasAttachmentPreview,
   splitAttachments,
   uploadDisplayName,
@@ -48,7 +47,8 @@ import {
   type UploadKind,
 } from "@/features/board/lib/markdown";
 import { AudioAttachment } from "@/features/board/components/AudioAttachment";
-import { ImageCommentContext, ImageViewerDialog } from "@/features/attachments/components/ImageViewerDialog";
+import { ChatImage } from "@/features/attachments/components/ChatImage.component";
+import { ImageCommentContext } from "@/features/attachments/components/ImageViewerDialog.component";
 import { UltraText } from "@/features/board/components/UltraText";
 import { copyText } from "@/features/board/lib/terminalZoom";
 import { t as translate, useT } from "@/i18n";
@@ -761,40 +761,14 @@ function UploadedImage({
   runnerPath: string;
   compact?: boolean;
 }) {
-  const t = useT();
-  const [broken, setBroken] = React.useState(false);
-  const [viewerOpen, setViewerOpen] = React.useState(false);
-  const src = uploadImageUrl(cardId, file);
-  if (broken) return <>{runnerPath}</>;
   return (
-    <>
-      <button
-        type="button"
-        onClick={() => setViewerOpen(true)}
-        title={t("chat.viewAttachedImage")}
-        className={cn("w-fit cursor-zoom-in", compact ? "mr-1 mt-1 inline-block align-top" : "block")}
-      >
-        <img
-          src={src}
-          alt={t("chat.attachedImage")}
-          title={file}
-          data-testid="chat-image"
-          loading="lazy"
-          onError={() => setBroken(true)}
-          className={cn(
-            "max-w-full rounded-md border border-border/70 object-contain",
-            compact ? "h-16 w-auto" : "max-h-64",
-          )}
-        />
-      </button>
-      <ImageViewerDialog
-        open={viewerOpen}
-        onOpenChange={setViewerOpen}
-        src={src}
-        displayName={uploadDisplayName(file)}
-        runnerPath={runnerPath}
-      />
-    </>
+    <ChatImage
+      src={uploadImageUrl(cardId, file)}
+      path={runnerPath}
+      displayName={uploadDisplayName(file)}
+      fallback={runnerPath}
+      compact={compact}
+    />
   );
 }
 
@@ -945,7 +919,7 @@ function AttachmentPreviewBody({ cardId, file }: { cardId: string; file: string 
 /* `remark-breaks` keeps a single newline a line break. CommonMark folds it into a space, which is
    right for a document and wrong for a chat: an agent listing three paths on three lines would come
    back as one run-on sentence, and that is how the hand-rolled renderer used to behave. */
-const MD_PLUGINS = [remarkGfm, remarkBreaks, remarkEscapeHtml, remarkPreviewPaths];
+const MD_PLUGINS = [remarkGfm, remarkBreaks, remarkEscapeHtml, answerMarkdown.remarkPanelPaths];
 
 /**
  * One answer, rendered as markdown.
@@ -968,7 +942,7 @@ export const Markdown = React.memo(function Markdown({ text, variant = "chat" }:
   const isDocument = variant === "document";
   return (
     <div className={isDocument ? "space-y-2.5 leading-relaxed" : "space-y-2"} data-testid="chat-markdown">
-      <ReactMarkdown remarkPlugins={MD_PLUGINS} urlTransform={safeUrl} components={isDocument ? MD_DOCUMENT_COMPONENTS : MD_COMPONENTS}>
+      <ReactMarkdown remarkPlugins={MD_PLUGINS} urlTransform={answerMarkdown.safeUrl} components={isDocument ? MD_DOCUMENT_COMPONENTS : MD_COMPONENTS}>
         {String(text ?? "")}
       </ReactMarkdown>
     </div>
@@ -1106,6 +1080,14 @@ function CodeBlock({ source, children }: { source: string; children: React.React
   );
 }
 
+function AnswerLink({ href, children }: { href: string; children: React.ReactNode }) {
+  return (
+    <a href={href} target="_blank" rel="noreferrer noopener" className="text-primary underline underline-offset-2">
+      {children}
+    </a>
+  );
+}
+
 /**
  * The element map. Headings stay visually modest on purpose — an `#` inside a chat bubble is a
  * section of an answer, not a page title, and rendering it at document scale shouts.
@@ -1148,17 +1130,31 @@ const MD_COMPONENTS: React.ComponentProps<typeof ReactMarkdown>["components"] = 
       </code>
     );
   },
-  /* An href that `safeUrl` rejected (javascript:, data:, a stray relative path) arrives here
-     undefined. It degrades to plain text rather than a dead anchor — you can read what the agent
-     wrote, and there is nothing to click. */
-  a: ({ href, children }) =>
-    href ? (
-      <a href={href} target="_blank" rel="noreferrer noopener" className="text-primary underline underline-offset-2">
-        {children}
-      </a>
-    ) : (
-      <>{children}</>
-    ),
+  a: ({ href, children }) => {
+    if (!href) return <>{children}</>;
+    const image = answerMarkdown.readPanelImage(href);
+    if (!image) return <AnswerLink href={href}>{children}</AnswerLink>;
+    const link = <AnswerLink href={image.src}>{children}</AnswerLink>;
+    return (
+      <ChatImage key={href} src={image.src} path={href} displayName={image.displayName} fallback={link}>
+        {link}
+      </ChatImage>
+    );
+  },
+  img: ({ src, alt }) => {
+    if (!src) return <>{alt}</>;
+    const image = answerMarkdown.readPanelImage(src);
+    if (!image) return <AnswerLink href={src}>{alt || src}</AnswerLink>;
+    return (
+      <ChatImage
+        key={src}
+        src={image.src}
+        path={src}
+        displayName={alt || image.displayName}
+        fallback={<AnswerLink href={image.src}>{alt || src}</AnswerLink>}
+      />
+    );
+  },
   /* GFM tables. The wrapper is the important part: a table wider than the bubble scrolls on its
      own, instead of stretching the whole transcript sideways on a phone. */
   table: ({ children }) => (
