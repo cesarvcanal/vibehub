@@ -8,8 +8,6 @@ import type {
  * share, kept out of the components so one place decides what a phase is CALLED.
  */
 
-/** The server's ceiling (`MAX_ROUNDS`): the pill reads "rodada 2/3" against it. */
-export const REVIEW_MAX_ROUNDS = 3;
 /** How many times a red merge gate reruns on its own, after the author's AI fixes it (the server's `MERGE_GATE_AUTO_RETRIES`). */
 export const MERGE_GATE_AUTO_RETRIES = 3;
 
@@ -47,7 +45,7 @@ export const cardReviewKey = (cardId: string, pr?: number) =>
 export interface ReviewPill {
   /** i18n key of the label. */
   key: string;
-  vars?: { round: number; max?: number };
+  vars?: { round: number };
   tone: BadgeTone;
 }
 
@@ -63,16 +61,6 @@ export function awaitingDecision(review: ReviewSummary & { findings?: Finding[] 
   return waiting > 0;
 }
 
-/**
- * The pill of a PR's review. `reviewing` and `fixing` read the same — both are "the AIs are on it,
- * round N of 3"; the difference (whose turn) belongs to the panel — except a `reviewing` that waits
- * on a doubt only a person can decide ({@link awaitingDecision}): that one reads "aguardando decisão",
- * in the blue of "needs a person", or it would look like the AIs working. A `ready` whose author's AI
- * is working right now (`authorWorking`: someone sent it to touch the PR) reads "IA trabalhando", in the
- * orange of work: what it pushes sends the review back to the reviewer, so "pronto pra merge" would
- * be a lie while it works. A cancelled review is NO review: the server never sends one on a card,
- * and a stale cache must not resurrect it. PURE.
- */
 export function reviewPill(
   review: (ReviewSummary & { findings?: Finding[] }) | undefined,
   live: { authorWorking?: boolean; gate?: MergeGateStatus | "passed" } = {},
@@ -81,8 +69,8 @@ export function reviewPill(
     case "reviewing":
     case "fixing":
       if (awaitingDecision(review)) return { key: "review.pill.decision", tone: "info" };
-      if (review.round > REVIEW_MAX_ROUNDS) return { key: "review.pill.roundExtra", vars: { round: review.round }, tone: "warn" };
-      return { key: "review.pill.round", vars: { round: review.round, max: REVIEW_MAX_ROUNDS }, tone: "warn" };
+      if (review.round === 1) return { key: "review.pill.reviewing", tone: "warn" };
+      return { key: "review.pill.round", vars: { round: review.round }, tone: "warn" };
     case "ready":
       if (live.authorWorking) return { key: "review.pill.authorWorking", tone: "warn" };
       // "Pronto pra merge" only with the merge gate out of the way: running or red, the click would not merge.

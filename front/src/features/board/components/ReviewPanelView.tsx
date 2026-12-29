@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { Check, ChevronRight, ExternalLink, FileDiff, ListChecks, Loader2, SquareTerminal, X } from "lucide-react";
 import { BADGE_ACCENT, BADGE_TEXT, Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import type { Finding, FindingDecision, FindingRecommendation, FindingSeverity, Review, ReviewFleetRun, ReviewPhase, ReviewWorking, WorkStepView } from "@/api/types";
+import type { Finding, FindingDecision, FindingRecommendation, FindingSeverity, Review, ReviewFleetRun, ReviewWorking, WorkStepView } from "@/api/types";
 import type { RunAgentDetail } from "@/features/board/components/ReviewFleet";
 import type { RunConversationRead } from "@/features/board/types/reviewConversation";
 import { ReviewAgentsTab } from "@/features/review/components/ReviewAgentsTab";
@@ -11,7 +11,7 @@ import { ReviewReportTab } from "@/features/review/components/ReviewReportTab";
 import { FOLDED_TEXT_MIN_CHARS, FoldedTextToggle } from "@/components/FoldedTextToggle";
 import { cardHref } from "@/features/board/lib/board";
 import {
-  FINDING_SEVERITY_TONE, FINDING_STATUS_TONE, IMPASSE_ROUNDS, REVIEW_MAX_ROUNDS, awaitingDecision, findingIsOpen,
+  FINDING_SEVERITY_TONE, FINDING_STATUS_TONE, IMPASSE_ROUNDS, awaitingDecision, findingIsOpen,
   MERGE_GATE_AUTO_RETRIES, mergeGateOf, mergeGateStatus, requestedAtText, reviewIsOpen, reviewPill, reviewTurn, type ReviewActions,
 } from "@/features/board/lib/review";
 import { formatResetAt } from "@/features/board/lib/planUsage";
@@ -62,7 +62,6 @@ export interface ReviewPanelViewProps {
   onRerun: () => void;
   onCancel: () => void;
   onDecide: (finding: Finding, decision: FindingDecision, answer?: string) => void;
-  /** What to do with open suggestions: `apply` goes to the author's AI, `skip` leaves the list. */
   /** `done` runs only when the server took it: a refused send keeps the person's choices. */
   onDecideSuggestions: (choice: { apply: string[]; skip: string[] }, done: () => void) => void;
   onClose: () => void;
@@ -234,7 +233,6 @@ function CloseButton({ onClose }: { onClose: () => void }) {
   );
 }
 
-/** PR and base, where it stands (the pill and the rounds), what is happening right now, and the people. */
 function Header({
   review, working, nameOf, onClose,
 }: {
@@ -254,7 +252,6 @@ function Header({
       <div className="flex items-center gap-2">
         <span className="font-semibold text-amber-400">PR #{review.prNumber}</span>
         <span className="min-w-0 truncate text-xs text-muted-foreground">→ {review.base}</span>
-        <Steps round={review.round} phase={review.phase} />
         <Badge tone={pill.tone} className="ml-auto shrink-0 transition-colors duration-500">
           {t(pill.key, "vars" in pill ? pill.vars : undefined)}
         </Badge>
@@ -320,41 +317,6 @@ function Commits({ reviewed, head }: { reviewed?: string; head?: string }) {
         </span>
       ) : null}
     </p>
-  );
-}
-
-type StepState = "done" | "current" | "todo";
-
-const STEP_STYLE: Record<StepState, string> = {
-  done: "bg-emerald-500/70",
-  current: "bg-amber-400",
-  todo: "bg-border/70",
-};
-
-function stepState(step: number, round: number, over: boolean): StepState {
-  if (step < round || (over && step === round)) return "done";
-  if (step === round) return "current";
-  return "todo";
-}
-
-function Steps({ round, phase }: { round: number; phase: ReviewPhase }) {
-  const t = useT();
-  const over = phase === "ready" || phase === "merged";
-  const beyondAutomatic = round > REVIEW_MAX_ROUNDS;
-  const stepCount = Math.max(round, REVIEW_MAX_ROUNDS);
-  return (
-    <div
-      data-testid="review-steps"
-      role="img"
-      aria-label={t(beyondAutomatic ? "review.steps.ariaExtra" : "review.steps.aria", { round, max: REVIEW_MAX_ROUNDS })}
-      className="grid w-20 shrink-0 gap-1"
-      style={{ gridTemplateColumns: `repeat(${stepCount}, minmax(0, 1fr))` }}
-    >
-      {Array.from({ length: stepCount }, (_, index) => {
-        const state = stepState(index + 1, round, over);
-        return <div key={index} data-testid="review-step" data-state={state} className={cn("h-1.5 rounded-full", STEP_STYLE[state])} />;
-      })}
-    </div>
   );
 }
 
@@ -596,9 +558,10 @@ function FindingCard({
 }) {
   const t = useT();
   const [open, setOpen] = React.useState(false);
+  const returnReason = decisionChoicesRule.readReturnReason(f);
   const replies = [
     f.authorReply ? { who: "author" as const, text: f.authorReply } : null,
-    f.reviewerReply ? { who: "reviewer" as const, text: f.reviewerReply } : null,
+    f.reviewerReply && !returnReason ? { who: "reviewer" as const, text: f.reviewerReply } : null,
   ].filter((r): r is { who: "author" | "reviewer"; text: string } => r !== null);
   const refuted = f.severity === "refuted";
   const closed = !findingIsOpen(f);
@@ -660,6 +623,7 @@ function FindingCard({
       ) : null}
       {f.humanDecision === "keep" && !closed ? <p className="text-[11px] text-amber-300">{t("review.finding.kept")}</p> : null}
       {f.problem ? <FindingText label={t("review.finding.whatHappens")}>{f.problem}</FindingText> : null}
+      {returnReason ? <FindingText label={t("review.finding.askedAgain")}>{returnReason}</FindingText> : null}
       {f.fix ? <FindingText label={t("review.finding.whatAiDoes")}>{f.fix}</FindingText> : null}
       {f.recommendation ? (
         <p className="break-words text-xs leading-relaxed text-muted-foreground">{decisionChoiceTextMapper.recommendationLine(f.recommendation, t)}</p>
@@ -722,7 +686,7 @@ function FindingCard({
         </div>
       ) : null}
 
-      {deciding ? <DecisionBox findingId={f.id} choices={choices} busy={busy} onDecide={onDecide} /> : null}
+      {deciding ? <DecisionBox key={f.humanDecision ?? "undecided"} findingId={f.id} choices={choices} busy={busy} onDecide={onDecide} /> : null}
     </li>
   );
 }
@@ -812,12 +776,6 @@ function FindingText({ label, children }: { label: string; children: string }) {
   );
 }
 
-/**
- * The review waits on people: doubts no one decided, or items stuck in an impasse. Said at the top,
- * in words, because a pill reading "aguardando decisão" was not enough — nobody knew. The person who
- * can decide gets the way straight to the choices; everybody else learns who it waits for, and that
- * the AIs can settle a doubt too (the author resolves it, the reviewer checks).
- */
 function DecisionBanner({
   review, stuckWaiting, questionsWaiting, mine, reviewer, onGo,
 }: {
@@ -1064,7 +1022,7 @@ function stageText(review: Review, authorWorking: boolean, t: typeof translate):
     case "reviewing":
       if (awaitingDecision(review)) return t("review.stage.decision");
       return review.round > 1
-        ? t("review.stage.reviewing.next", { prev: review.round - 1 })
+        ? t("review.stage.reviewing.next")
         : t("review.stage.reviewing.first");
     case "fixing":
       return t("review.stage.fixing");
@@ -1090,7 +1048,7 @@ function stageText(review: Review, authorWorking: boolean, t: typeof translate):
 
 /** "rodadas" is the model's code; every other reason is already written for people and shown as it is. */
 function impasseText(reason: string | undefined, t: typeof translate): string {
-  if (reason === IMPASSE_ROUNDS) return t("review.impasse.rodadas", { max: REVIEW_MAX_ROUNDS });
+  if (reason === IMPASSE_ROUNDS) return t("review.impasse.rodadas");
   return reason?.trim() || t("review.impasse.unknown");
 }
 

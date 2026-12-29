@@ -84,7 +84,7 @@ describe("ConversationNotices — os avisos da conversa aberta, que saíram da l
 
 describe("ConversationNotices — a linha da revisão do PR", () => {
   it.each<[string, Partial<ReviewSummary>, string, string]>([
-    ["em correção", { phase: "fixing", round: 2 }, "PR #552 · round 2/3", "text-amber-400"],
+    ["em correção", { phase: "fixing", round: 2 }, "PR #552 · round 2", "text-amber-400"],
     ["pronta", { phase: "ready", round: 1 }, "PR #552 · ready to merge", "text-emerald-400"],
     ["em impasse", { phase: "impasse", round: 3 }, "PR #552 · impasse", "text-sky-400"],
     ["mergeada", { phase: "merged", round: 2 }, "PR #552 · merged", "text-muted-foreground"],
@@ -92,8 +92,8 @@ describe("ConversationNotices — a linha da revisão do PR", () => {
     ["pronta com o agente do autor trabalhando", { phase: "ready", round: 1, authorWorking: true }, "PR #552 · AI working on it", "text-amber-400"],
     ["parada porque o repositório não tem a verificação", { phase: "ready", round: 1, mergeGateState: "noVerifyScript" }, "PR #552 · Repo without verify:changed", "text-destructive"],
     ["parada porque a verificação falhou", { phase: "ready", round: 1, mergeGateState: "failed" }, "PR #552 · merge checks failed", "text-destructive"],
-    ["do card que só acompanha o PR", { phase: "reviewing", round: 1, side: "hub" }, "PR #552 · follows · round 1/3", "text-amber-400"],
-    ["do card que corrige o PR", { phase: "reviewing", round: 1, side: "author" }, "PR #552 · fixes · round 1/3", "text-amber-400"],
+    ["do card que só acompanha o PR", { phase: "reviewing", round: 1, side: "hub" }, "PR #552 · follows · reviewing", "text-amber-400"],
+    ["do card que corrige o PR", { phase: "reviewing", round: 1, side: "author" }, "PR #552 · fixes · reviewing", "text-amber-400"],
   ])("a revisão %s aparece como %s, na cor da fase", (_label, review, line, toneClass) => {
     renderNotices(createCard({ review: createReview(review) }));
     expect(screen.getByRole("link", { name: line })).toHaveClass(toneClass);
@@ -118,7 +118,7 @@ describe("ConversationNotices — a linha da revisão do PR", () => {
 
   it("a linha é um link de verdade para a conversa com o painel da revisão, e a dica diz o que ela abre", () => {
     renderNotices(createCard({ review: createReview() }));
-    const reviewLink = screen.getByRole("link", { name: "PR #552 · round 2/3" });
+    const reviewLink = screen.getByRole("link", { name: "PR #552 · round 2" });
     expect(reviewLink).toHaveAttribute("href", "?project=p1&card=c1&review=1");
     expect(reviewLink).toHaveAttribute("title", "Open the review of PR #552");
   });
@@ -130,7 +130,7 @@ describe("ConversationNotices — a linha da revisão do PR", () => {
 
   it("o clique simples abre o painel da revisão sem deixar o navegador recarregar a página", () => {
     const { onOpenReview } = renderNotices(createCard({ review: createReview() }));
-    const navigationWasLeftToTheBrowser = fireEvent.click(screen.getByRole("link", { name: "PR #552 · round 2/3" }));
+    const navigationWasLeftToTheBrowser = fireEvent.click(screen.getByRole("link", { name: "PR #552 · round 2" }));
     expect(navigationWasLeftToTheBrowser).toBe(false);
     expect(onOpenReview).toHaveBeenCalledTimes(1);
   });
@@ -139,7 +139,7 @@ describe("ConversationNotices — a linha da revisão do PR", () => {
     "o clique com %o deixa o navegador abrir outra aba",
     (modifier) => {
       const { onOpenReview } = renderNotices(createCard({ review: createReview() }));
-      expect(fireEvent.click(screen.getByRole("link", { name: "PR #552 · round 2/3" }), modifier)).toBe(true);
+      expect(fireEvent.click(screen.getByRole("link", { name: "PR #552 · round 2" }), modifier)).toBe(true);
       expect(onOpenReview).not.toHaveBeenCalled();
     },
   );
