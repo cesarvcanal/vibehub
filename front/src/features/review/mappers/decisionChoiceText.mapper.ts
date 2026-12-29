@@ -1,13 +1,10 @@
-import type { AnalysisFinding, Finding } from "@/api/types";
+import type { AnalysisFinding, Finding, FindingRecommendation } from "@/api/types";
 import type { Translate } from "@/i18n";
-import type { DecisionChoice, DecisionChoiceKey, SuggestionChoice } from "@/features/review/types/decisionChoice";
+import type { DecisionChoice, SuggestionChoice } from "@/features/review/types/decisionChoice";
 
-const CHOICE_TEXT_KEYS: Record<DecisionChoiceKey, { title: string; desc: string }> = {
+const CHOICE_TEXT_KEYS: Record<FindingRecommendation, { title: string; desc: string }> = {
   fix: { title: "review.choice.fix.title", desc: "review.choice.fix.desc" },
   leave: { title: "review.choice.leave.title", desc: "review.choice.leave.desc" },
-  keep: { title: "review.choice.keep.title", desc: "review.choice.keep.desc" },
-  accept_risk: { title: "review.choice.accept_risk.title", desc: "review.choice.accept_risk.desc" },
-  drop: { title: "review.choice.drop.title", desc: "review.choice.drop.desc" },
 };
 
 export const decisionChoiceTextMapper = {

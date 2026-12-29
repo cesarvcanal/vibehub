@@ -43,28 +43,32 @@ describe("listDecisionChoices — a caixa 'Sua decisão' no formato da pergunta 
     expect(choices.find((choice) => choice.key === "leave")).toMatchObject({ decision: "drop" });
   });
 
-  it("bloqueante travado no impasse: manter recomendado, aceitar o risco, descartar e o comentário, que mantém o bloqueio", () => {
-    expect(decisionChoicesRule.listDecisionChoices(stuckBlocking(), "stuck")).toEqual([
-      { key: "keep", kind: "decision", decision: "keep", recommended: true },
-      { key: "accept_risk", kind: "decision", decision: "accept_risk", recommended: false },
-      { key: "drop", kind: "decision", decision: "drop", recommended: false },
-      { key: "comment", kind: "comment", decision: "keep" },
-    ]);
-  });
-
   it.each([
-    ["bloqueante já mantido", stuckBlocking({ humanDecision: "keep" }), "keep"],
-    ["dúvida que a pessoa mandou bloquear", doubt({ humanDecision: "block", answerOptions: ["a", "b"] }), "block"],
-  ] as const)("%s, ainda travado: liberar ou descartar, sem recomendada, e o comentário segue a mesma decisão", (_case, finding, commentDecision) => {
-    expect(decisionChoicesRule.listDecisionChoices(finding, "held")).toEqual([
-      { key: "accept_risk", kind: "decision", decision: "accept_risk", recommended: false },
-      { key: "drop", kind: "decision", decision: "drop", recommended: false },
-      { key: "comment", kind: "comment", decision: commentDecision },
+    ["bloqueante travado, sem resposta de ninguém", stuckBlocking(), "stuck", "keep", true],
+    ["bloqueante que uma pessoa já mandou corrigir", stuckBlocking({ humanDecision: "keep" }), "held", "keep", false],
+    ["dúvida que uma pessoa já mandou corrigir", doubt({ humanDecision: "block", answerOptions: ["a", "b"] }), "held", "block", false],
+  ] as const)("%s: corrigir, deixar como está ou comentar, sem escolha que só mantém o bloqueio", (_case, finding, standing, order, fixRecommended) => {
+    expect(decisionChoicesRule.listDecisionChoices(finding, standing)).toEqual([
+      { key: "fix", kind: "decision", decision: order, recommended: fixRecommended },
+      { key: "leave", kind: "decision", decision: "accept_risk", recommended: false },
+      { key: "comment", kind: "comment", decision: order },
     ]);
   });
 
   it("quem não decide não recebe escolha nenhuma", () => {
     expect(decisionChoicesRule.listDecisionChoices(doubt({ answerOptions: ["a", "b"] }), null)).toEqual([]);
+  });
+});
+
+describe("readReturnReason — por que a dúvida respondida voltou à pessoa", () => {
+  it.each([
+    ["dúvida em aberto com a explicação da IA", doubt({ reviewerReply: "quebra o relatório" }), "quebra o relatório"],
+    ["dúvida que ninguém respondeu ainda", doubt(), undefined],
+    ["dúvida já respondida de novo", doubt({ reviewerReply: "quebra o relatório", humanDecision: "block" }), undefined],
+    ["dúvida já corrigida", doubt({ reviewerReply: "feito", status: "fixed" }), undefined],
+    ["bloqueante com fala do revisor", stuckBlocking({ reviewerReply: "ainda falha" }), undefined],
+  ] as const)("%s", (_case, finding, expected) => {
+    expect(decisionChoicesRule.readReturnReason(finding)).toBe(expected);
   });
 });
 

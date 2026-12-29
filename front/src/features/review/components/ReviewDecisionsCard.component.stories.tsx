@@ -33,7 +33,8 @@ const findings: Finding[] = [
     id: "q2", severity: "question", status: "open", introducedInRound: 1,
     title: "A nota da entrevista pode ser editada depois de enviada?",
     problem: "O PR libera editar a nota sem registro de quem mudou.",
-    answerOptions: ["Não: a nota enviada fica travada", "Sim, guardando quem editou e quando"],
+    answerOptions: ["Travar só as notas novas; as antigas seguem editáveis", "Travar todas e refazer o relatório de fevereiro"],
+    reviewerReply: "Você pediu para travar a nota enviada, mas o relatório de fevereiro edita notas antigas e pararia de funcionar.",
   },
   {
     id: "s1", severity: "suggestion", status: "open", introducedInRound: 1,
