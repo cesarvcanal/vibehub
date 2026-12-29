@@ -719,6 +719,7 @@ export const en: Record<string, string> = {
   "sdk.session": "session {id}",
   "sdk.terminalActivity": "Activity in the terminal — the conversation moved to the Terminal tab",
   "sdk.offline": "Not connected — the message was not sent. It stays in the field.",
+  "sdk.commandWaiting": "waiting for the turn to end",
   "sdk.commandRunning": "running…",
   "sdk.commandDone": "done",
   "sdk.commandSource.command": "Claude Code command",

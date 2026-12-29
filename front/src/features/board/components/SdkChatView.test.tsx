@@ -6335,6 +6335,23 @@ describe("SdkChatView — comando do catálogo", () => {
     await waitFor(() => expect(JSON.parse(ws.sent.at(-1)!)).toMatchObject({ type: "user", text: "/compact" }));
   });
 
+  it("comando que o Claude Code guardou para o fim do turno diz que está aguardando, mesmo com outra mensagem enviada depois", async () => {
+    renderSdkChat();
+    const ws = await socket();
+    ws.accept();
+    ws.deliver({ type: "ready" });
+    ws.deliver({ type: "catalog", commands: [{ name: "compact", source: "command" }] });
+    const box = (await screen.findByLabelText(/Enter/)) as HTMLTextAreaElement;
+    await userEvent.type(box, "/compact{Escape}{Enter}");
+    ws.deliver({ type: "turn_absorbed" });
+    ws.deliver({ type: "user", text: "ao terminar, mergeia", from: { kind: "user", name: "mussa" } });
+    ws.deliver({ type: "turn_absorbed" });
+
+    const chip = await screen.findByTestId("sdk-command");
+    await waitFor(() => expect(chip).toHaveTextContent("aguardando o turno terminar"));
+    expect(chip).not.toHaveTextContent("executado");
+  });
+
   it("uma frase que só cita um comando continua sendo a bolha de sempre", async () => {
     renderSdkChat();
     const ws = await socket();

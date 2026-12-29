@@ -180,7 +180,8 @@ import {
 import { getLanguage, t as translate, useT } from "@/i18n";
 import { SdkCompactionRow } from "@/features/board/components/SdkCompactionRow";
 import { SdkCommandChip } from "@/features/board/components/SdkCommandChip";
-import { invokedCommand, type InvokedCommand } from "@/features/board/lib/slashMenu";
+import { invokedCommand } from "@/features/board/lib/slashMenu";
+import { commandStatusRule, type SentCommand } from "@/features/sdk/rules/commandStatus.rule";
 import { CardFailureNotice } from "@/features/platformFailures/components/CardFailureNotice";
 import { LongToolWaitNotice } from "@/features/board/components/LongToolWaitNotice";
 
@@ -1549,20 +1550,10 @@ export function SdkChatView({
   const runningCommandAgent = connected && state.commandAgent?.status === "running" ? state.commandAgent : null;
   const conversationEntries = rendered.filter((entry) => !runningWork.pinnedFleetIds.has(entry.id));
   const finishedAnswers = React.useMemo(() => finishedAnswerIds(state.rows, settled), [state.rows, settled]);
-  // The sends that ARE catalogue commands (the chip), and which of them the current turn is running: the
-  // last one sent, while there is a turn.
-  const commandRows = React.useMemo(() => {
-    const found = new Map<string, InvokedCommand>();
-    let lastUser: string | undefined;
-    for (const row of state.rows) {
-      if (row.kind !== "user" || row.edited === true) continue;
-      lastUser = row.id;
-      const command = invokedCommand(row.text, state.commands);
-      if (command) found.set(row.id, command);
-    }
-    return { found, lastUser };
-  }, [state.rows, state.commands]);
-  const commandRunning = state.awaiting || state.turnActive;
+  const sentCommands = React.useMemo(
+    () => commandStatusRule.listSentCommands(state.rows, state.commands, turnRunning),
+    [state.rows, state.commands, turnRunning],
+  );
   // A read-aloud of this card does not survive the card being closed nor a voice call.
   React.useEffect(() => {
     setReadAloudErrorHandler((err) => toast.error(translate(readAloudError(err))));
@@ -1691,8 +1682,7 @@ export function SdkChatView({
                 onResend={resendUndelivered}
                 onDiscard={discardUndelivered}
                 retrying={entry.row.kind === "user" && entry.row.cid !== undefined && resendPlan.pending.has(entry.row.cid)}
-                command={commandRows.found.get(entry.id)}
-                commandRunning={commandRunning && commandRows.lastUser === entry.id}
+                command={sentCommands.get(entry.id)}
                 answerOf={finishedAnswers.has(entry.id) ? cardId : undefined}
                 trailing={meterInAnswer && entry === lastEntry ? <ContextMeter usage={state.contextUsage} /> : undefined}
               />
@@ -2371,7 +2361,6 @@ const SdkChatRow = React.memo(function SdkChatRow({
   onDiscard,
   retrying = false,
   command,
-  commandRunning = false,
   answerOf,
   trailing,
 }: {
@@ -2400,9 +2389,7 @@ const SdkChatRow = React.memo(function SdkChatRow({
   /** On a message the server never took: the screen will resend it by itself (see `planAutoResend`). */
   retrying?: boolean;
   /** On one's own message that IS a catalogue command: drawn as the command chip (`invokedCommand`). */
-  command?: InvokedCommand;
-  /** That command is the one the running turn is executing. */
-  commandRunning?: boolean;
+  command?: SentCommand;
   /** A FINISHED answer (`finishedAnswerIds`): the card it belongs to — it gets "copiar" and "ouvir". */
   answerOf?: string;
   /** Closes this answer's copiar/ouvir row on the right: the context meter, on the last answer. */
@@ -2664,7 +2651,7 @@ const SdkChatRow = React.memo(function SdkChatRow({
     if (command && !reply && row.state !== "undelivered") {
       return (
         <div className="group flex flex-col items-end" data-revision={row.revision || undefined}>
-          <SdkCommandChip command={command} running={commandRunning} />
+          <SdkCommandChip command={command} />
           {editedBadge}
         </div>
       );
