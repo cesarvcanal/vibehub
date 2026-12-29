@@ -855,6 +855,28 @@ describe("sdk-driver.mjs — enviar agora", () => {
     await driver.waitFor((e) => e.type === "assistant_text" && e.text === "reply:fold", from);
   }, 60_000);
 
+  it("comando de barra com `now` interrompe mesmo sem ferramenta rodando: no meio do turno o CLI só o guardaria", async () => {
+    const driver = await driverAfterOneTurn();
+    const from = driver.events.length;
+    driver.send({ type: "user", text: "slow" });
+    await driver.waitMark("slow:running");
+    driver.send({ type: "user", text: "/compact", now: true });
+    await driver.waitMark("interrupt");
+    await releaseSlowTurn();
+    await driver.waitFor((e) => e.type === "compaction" && e.phase === "done", from);
+    expect(driver.events.slice(from).filter((e) => e.type === "turn_absorbed")).toHaveLength(0);
+  }, 60_000);
+
+  it("mensagem que começa com um caminho de arquivo não é comando: `now` dobra no turno e não interrompe", async () => {
+    const driver = await driverAfterOneTurn();
+    const from = driver.events.length;
+    driver.send({ type: "user", text: "slow" });
+    await driver.waitMark("slow:running");
+    driver.send({ type: "user", text: "/work/a.png olha isso", now: true });
+    await driver.waitFor((e) => e.type === "turn_absorbed", from);
+    expect(driver.marks).not.toContain("interrupt");
+  }, 60_000);
+
   it("a ferramenta que DEVOLVEU deixa de contar: `now` depois disso não interrompe", async () => {
     const driver = await driverAfterOneTurn();
     const from = driver.events.length;

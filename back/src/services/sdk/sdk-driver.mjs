@@ -1960,7 +1960,9 @@ const SEND_NOW_TIMEOUT_MS = 10_000;
  * The wait's cap never holds the message: once it expires, it goes the normal way.
  */
 async function sendUserNow(text) {
-  if (turnActive && toolsInFlight.size > 0 && currentQuery && typeof currentQuery.interrupt === "function") {
+  const isSlashCommand = /^\/[^\s/]+(?:\s|$)/.test(text.trim());
+  const cannotJoinTurn = toolsInFlight.size > 0 || isSlashCommand;
+  if (turnActive && cannotJoinTurn && currentQuery && typeof currentQuery.interrupt === "function") {
     const closed = new Promise((resolve) => { turnEndWaiters.push(resolve); });
     // A pending question or permission belongs to the turn being cut.
     denyPendingPermissions();
