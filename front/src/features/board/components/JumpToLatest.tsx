@@ -31,6 +31,11 @@ export interface StickToBottom {
   scrollToBottom: () => void;
 }
 
+function jumpToEnd(el: HTMLDivElement, lastScrollTop: React.MutableRefObject<number>): void {
+  el.scrollTop = el.scrollHeight;
+  lastScrollTop.current = el.scrollTop;
+}
+
 /**
  * `content` is whatever changing means "the conversation gained content" (the rows array). While
  * the reader is at the bottom the effect keeps them there; while they are scrolled up it only
@@ -65,16 +70,11 @@ export function useStickToBottom(content: unknown, { smooth = false }: { smooth?
     cancelGlide.current = null;
   }, []);
 
-  const jumpToEnd = React.useCallback((el: HTMLDivElement): void => {
-    el.scrollTop = el.scrollHeight;
-    lastScrollTop.current = el.scrollTop;
-  }, []);
-
   const onContentLoad = React.useCallback((): void => {
     const el = scrollerRef.current;
     if (!el || !stickRef.current || cancelGlide.current) return;
-    jumpToEnd(el);
-  }, [jumpToEnd]);
+    jumpToEnd(el, lastScrollTop);
+  }, []);
 
   const scrollToBottom = React.useCallback((): void => {
     const el = scrollerRef.current;
@@ -100,13 +100,13 @@ export function useStickToBottom(content: unknown, { smooth = false }: { smooth?
         cancelGlide.current = cancel;
         return;
       }
-      jumpToEnd(el);
+      jumpToEnd(el, lastScrollTop);
       return;
     }
     // Scrolled up: never yank — just note that the conversation moved on (skip the mount pass,
     // which is the replay drawing what was already there).
     if (!first.current && !newSinceShown.current) setNewSince(true);
-  }, [content, smooth, jumpToEnd]);
+  }, [content, smooth]);
   React.useEffect(() => {
     first.current = false;
     return () => cancelGlide.current?.();

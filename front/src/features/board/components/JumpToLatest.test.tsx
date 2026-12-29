@@ -112,6 +112,8 @@ describe("useStickToBottom com o conteúdo crescendo entre a rolagem e o aviso d
     return { scroller, hook, bottomTop };
   }
 
+  type StickHook = ReturnType<typeof renderStickAtBottom>["hook"];
+
   it("a imagem que ganha altura antes do aviso de rolagem não solta o leitor do fim", () => {
     const { scroller, hook, bottomTop } = renderStickAtBottom();
     setConversationHeight(scroller, 1_050);
@@ -129,8 +131,8 @@ describe("useStickToBottom com o conteúdo crescendo entre a rolagem e o aviso d
   });
 
   it.each([
-    ["uma linha nova", (hook: ReturnType<typeof renderStickAtBottom>["hook"]) => hook.rerender({ content: 3 })],
-    ["uma imagem que carregou", (hook: ReturnType<typeof renderStickAtBottom>["hook"]) => act(() => hook.result.current.onContentLoad())],
+    ["uma linha nova", (hook: StickHook) => hook.rerender({ content: 3 })],
+    ["uma imagem que carregou", (hook: StickHook) => act(() => hook.result.current.onContentLoad())],
   ])("quem sobe logo depois de %s descer a conversa é solto do fim e não é puxado", (_growth, follow) => {
     const { scroller, hook } = renderStickAtBottom();
     setConversationHeight(scroller, 1_500);
