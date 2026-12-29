@@ -6,14 +6,15 @@ export type SentCommand = InvokedCommand & { status: CommandStatus };
 
 export const commandStatusRule = {
   listSentCommands(rows: readonly SdkRow[], catalog: readonly SlashCommandInfo[], turnRunning: boolean): Map<string, SentCommand> {
-    const standingRows = rows.filter((row) => row.kind === "user" && row.edited !== true);
+    const standingRows = rows.filter((row) => row.kind === "user")
+      .filter((row) => row.edited !== true && row.state !== "undelivered");
     const turnStartIndex = standingRows.findLastIndex(opensTurn);
     const readStatus = (index: number): CommandStatus => {
       if (!turnRunning || index < turnStartIndex) return "done";
       return index === turnStartIndex ? "running" : "waiting";
     };
     return new Map(standingRows.flatMap((row, index): [string, SentCommand][] => {
-      const command = row.kind === "user" ? invokedCommand(row.text, catalog) : null;
+      const command = invokedCommand(row.text, catalog);
       return command ? [[row.id, { ...command, status: readStatus(index) }]] : [];
     }));
   },

@@ -17,6 +17,8 @@ describe("listSentCommands", () => {
       [sentRow("u1", "corrija"), absorbedRow("c", "/compact")], true, "waiting"],
     ["comando encaixado continua aguardando quando outra mensagem entra no turno",
       [sentRow("u1", "corrija"), absorbedRow("c", "/compact"), absorbedRow("u2", "e mergeia")], true, "waiting"],
+    ["mensagem que não chegou ao servidor não encerra o comando em execução",
+      [sentRow("c", "/compact"), { kind: "user", id: "u2", text: "e mergeia", state: "undelivered" }], true, "running"],
     ["comando de um turno anterior está executado",
       [sentRow("c", "/compact"), sentRow("u2", "segue")], true, "done"],
     ["comando encaixado num turno anterior está executado",
