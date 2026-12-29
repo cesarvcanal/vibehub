@@ -17,7 +17,7 @@ import { moveCards, AGENT_MOVABLE_COLUMNS, MOVE_BATCH_MAX } from "./cardMove.js"
 import {
   submitReviewerRound, submitAuthorResponse, reviewToolAnswer, readAuthorAnswerOutcome, listStandingFindingsForAuthor, readReviewsSinceAuthorAnswer, HEAD_SHA_RE,
 } from "../services/review/orchestrator.js";
-import { FINDING_RECOMMENDATIONS, FINDING_SCOPES, MAX_ROUNDS, cardsToConclude, reviewModel, type SubmittedFinding } from "../services/review/model.js";
+import { FINDING_RECOMMENDATIONS, FINDING_SCOPES, cardsToConclude, reviewModel, type SubmittedFinding } from "../services/review/model.js";
 import { attachPrs } from "../services/review/attach.js";
 import { startReviewByAgent } from "../services/review/start.js";
 import { recordAnalysisReport } from "../services/review/analysisReport.js";
@@ -52,7 +52,7 @@ import { WAIT_INSTRUCTION_MAX } from "../services/board/cardWait.js";
  * Server-owned fields (status, humanDecision, commit, replies) are not in the finding schema, so zod
  * strips them if an AI sends them anyway.
  */
-const reviewRound = z.number().int().min(1).max(MAX_ROUNDS).describe("the review round you were asked for (1-3)");
+const reviewRound = z.number().int().min(1).describe("the review round you were asked for");
 const reviewHeadSha = z.string().regex(HEAD_SHA_RE, "the full sha of `git rev-parse HEAD`")
   .describe("full sha of `git rev-parse HEAD` after you finished (40 hex chars)");
 const findingProof = z.object({
@@ -60,6 +60,8 @@ const findingProof = z.object({
   ref: z.string().max(400).describe("the failing test, the written repo rule, or file:line of the scenario"),
   detail: z.string().max(2000).optional(),
 });
+
+const answerOptions = z.array(z.string().trim().min(1).max(300)).min(2).max(3);
 
 const findingFields = {
   title: z.string().min(1).max(300).describe("short label of the finding (one line)"),
@@ -141,28 +143,60 @@ function requirePlainFindingText(
   }
 }
 
+function requireFixedOrAsked(finding: SubmittedFinding, ctx: z.RefinementCtx): void {
+  const storedSeverity = reviewModel.classifySubmittedSeverity(finding);
+  const hasFix = finding.commit !== undefined || finding.prDescriptionChange !== undefined;
+  if (storedSeverity === "question" && !finding.answerOptions) {
+    ctx.addIssue({
+      code: "custom", path: ["answerOptions"],
+      message: "answerOptions is required for question and for a blocking or improvement outside the PR: 2 or 3 concrete answers, the recommended one first",
+    });
+  }
+  if (finding.scope === "outside" && hasFix) {
+    ctx.addIssue({ code: "custom", path: ["scope"], message: "outside the PR nothing is fixed without a person's order: undo that change and send it as a question" });
+  }
+  const mustComeFixed = storedSeverity === "blocking" || storedSeverity === "improvement";
+  if (mustComeFixed && !hasFix) {
+    ctx.addIssue({
+      code: "custom", path: ["commit"],
+      message: "a blocking or improvement inside the PR is not only pointed out: fix it yourself, push, and send the commit (or prDescriptionChange). " +
+        "Only when you are unsure of the fix, or it may break something that already works, send it as question with answerOptions",
+    });
+  }
+}
+
 export const reviewFinding = z.object({
   severity: z.enum(["blocking", "improvement", "suggestion", "question", "refuted"])
     .describe(
-      "blocking = a bug, only with proof (the author fixes it on its own) | improvement = a change in a file the PR " +
-        "touches that keeps rules and behavior (the author applies it on its own; needs `file`) | suggestion = optional, " +
+      "blocking = a bug, only with proof (you fix it) | improvement = a change in a file the PR " +
+        "touches that keeps rules and behavior (you apply it; needs `file`) | suggestion = optional, " +
         "a person chooses | question = fixing it needs a decision on intent or product (a person decides) | refuted",
     ),
   ...findingFields,
   // An empty ref is NOT refused here: the model downgrades that blocking to a suggestion (one rule, one place).
   proof: findingProof.optional().describe("required for blocking: without it the server downgrades the finding to a suggestion"),
-  answerOptions: z.array(z.string().trim().min(1).max(300)).min(2).max(3).optional()
+  answerOptions: answerOptions.optional()
     .describe("required for question: 2 or 3 concrete answers the person picks from, the one you recommend first"),
-  introducedInRound: z.number().int().min(1).max(MAX_ROUNDS).optional()
-    .describe("round 2+: the current round, ONLY for a bug the author's own fix created"),
+  commit: z.string().trim().min(1).max(80).optional().describe("the commit of YOUR fix, already pushed: required for blocking and improvement inside the PR"),
+  prDescriptionChange: z.string().trim().min(1).max(500).optional()
+    .describe("instead of commit, when the fix is only in the PR description: what changed in its text, in one sentence"),
 }).superRefine((finding, ctx) => {
   requireExplainedFinding(finding, ctx);
   requireScopeAndRecommendation(finding, ctx);
   requirePlainFindingText(finding, ctx);
-  if (finding.severity === "question" && !finding.answerOptions) {
-    ctx.addIssue({
-      code: "custom", path: ["answerOptions"], message: "answerOptions is required for question: 2 or 3 concrete answers, the recommended one first",
-    });
+  requireFixedOrAsked(finding, ctx);
+});
+
+export const reviewVerdict = z.object({
+  id: z.string().min(1).describe("finding id from the list (f1, f2, ...)"),
+  status: z.enum(["fixed", "open", "dropped"]),
+  commit: z.string().trim().min(1).max(80).optional().describe("fixed: the commit of your fix"),
+  reviewerReply: z.string().max(2000).optional()
+    .describe("why it needs a person, or why the contestation holds; with answerOptions a person reads it: plain Portuguese, no sha, no finding id"),
+  answerOptions: answerOptions.optional().describe("open: 2 or 3 new concrete answers for the person, the recommended one first"),
+}).superRefine((verdict, ctx) => {
+  if (verdict.answerOptions && !verdict.reviewerReply?.trim()) {
+    ctx.addIssue({ code: "custom", path: ["reviewerReply"], message: "reviewerReply is required with answerOptions: say why it needs a person" });
   }
 });
 
@@ -827,17 +861,18 @@ export function registerMaestroTools(server: McpServer, actor: string): void {
       description:
         "PR REVIEW, reviewer side: hand back the round you were asked to review, structured. Only the " +
         "reviewer card of that review may call it (`card` = YOUR OWN $VIBEHUB_CARD_ID); the round prompt " +
-        "you received names the review, the round and this card. Round 1: `findings` from the /code-review the " +
-        "round prompt runs. " +
-        "Round 2+: `verdicts` on the closed list (fixed | open | dropped — accepting the author's " +
-        "contestation is dropped; accepting a risk is a human decision) and new findings ONLY for a bug the " +
-        "fix itself created (`introducedInRound` = the round). A blocking finding needs `proof` " +
+        "you received names the review, the round and this card. You fix what you find: every blocking and improvement " +
+        "inside the PR comes with the `commit` of your fix, already pushed (or `prDescriptionChange`); what you are unsure " +
+        "of, or may break something that works, comes as `question` with 2 or 3 concrete `answerOptions`, and the person's " +
+        "answer comes back to you. Round 2+: one entry in `verdicts` per listed item — fixed (with your `commit`), dropped (the " +
+        "author's contestation holds) or open (needs a person: `reviewerReply` says why, with new `answerOptions`; what a " +
+        "person ordered takes only fixed or open). A blocking finding needs `proof` " +
         "(failing_test, rule or scenario), or the server downgrades it to a suggestion. Every finding is read " +
         "by a person deciding from the panel, without the code: `problem` (what is wrong and what happens if it " +
         "stays) is required except on refuted, and `fix` (how to solve it, concretely) on blocking, improvement and " +
         "suggestion — a finding with only a title is refused, and so is a `title` or `problem` with a commit sha or a " +
         "finding id (f12): write them in plain Portuguese, the sha goes in `fix` or `proof`. An improvement without `file` is downgraded to a " +
-        "suggestion (the author applies it on its own only inside the PR). Calling twice for " +
+        "suggestion. Calling twice for " +
         "the same round is harmless. This never merges; the merge is a human button. Returns the review's " +
         "phase and `next`, or { error }.",
       inputSchema: {
@@ -846,12 +881,8 @@ export function registerMaestroTools(server: McpServer, actor: string): void {
         round: reviewRound,
         headSha: reviewHeadSha,
         summary: z.string().min(1).max(1000).describe("one or two sentences: the outcome of this round"),
-        findings: z.array(reviewFinding).max(100).describe("new findings (round 2+: only the ones the fix introduced; [] otherwise)"),
-        verdicts: z.array(z.object({
-          id: z.string().min(1).describe("finding id from the list (f1, f2, ...)"),
-          status: z.enum(["fixed", "open", "dropped"]),
-          reviewerReply: z.string().max(2000).optional().describe("why it is still open, or why the contestation holds"),
-        })).max(100).optional().describe("round 2+: one verdict per item of the closed list"),
+        findings: z.array(reviewFinding).max(100).describe("new findings, already fixed or asked; [] when there is none"),
+        verdicts: z.array(reviewVerdict).max(100).optional().describe("round 2+: one verdict per listed item"),
       },
     },
     async (a) => {
