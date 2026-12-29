@@ -17,7 +17,7 @@ export interface CiTarget {
   sha: string;
 }
 
-export type CiStart = "started" | "not_started" | "test_merge_pending" | "only_skipped";
+export type CiStart = "started" | "not_started" | "test_merge_pending" | "conflict" | "only_skipped";
 
 export const ciGateService = {
   async readCiVerdict(target: CiTarget): Promise<GateResult> {
@@ -28,6 +28,7 @@ export const ciGateService = {
     if (ciStart === "test_merge_pending") {
       return { passed: false, pending: true, output: `o GitHub ainda calcula o PR combinado com a base, no commit ${commit}` };
     }
+    if (ciStart === "conflict") return { passed: false, conflict: true, output: ciGateService.describeConflict(target.base) };
     if (ciStart === "only_skipped") {
       return { passed: false, output: `o CI do GitHub pulou a verificação no commit ${commit} (${ciGateService.listRunNames(runs)}): nenhum teste rodou` };
     }
@@ -38,7 +39,7 @@ export const ciGateService = {
         output: `o CI do GitHub está rodando no commit ${commit}: ${ciGateService.listRunNames(runningRuns)}`,
       };
     }
-    const failedRuns = runs.filter((run) => !PASSED_RUN_CONCLUSIONS.has(run.conclusion ?? ""));
+    const failedRuns = runs.filter(ciGateService.isFailedRun);
     if (failedRuns.length === 0) {
       return { passed: true, output: `CI do GitHub verde no commit ${commit} (${ciGateService.listRunNames(runs)})` };
     }
@@ -74,13 +75,12 @@ export const ciGateService = {
   },
 
   async readCiStart(target: CiTarget, runs: WorkflowRun[]): Promise<CiStart> {
-    if (runs.some((run) => run.event === "pull_request" || run.status !== "completed")) return "started";
-    const pushRuns = runs.filter((run) => run.event === "push");
-    if (pushRuns.length === 0) return "not_started";
+    if (runs.some((run) => run.event === "pull_request" || run.status !== "completed" || ciGateService.isFailedRun(run))) return "started";
     const testMerge = await githubClient.readPullRequestTestMerge(target.token, target.repo, target.prNumber);
     if (testMerge.mergeable === null) return "test_merge_pending";
-    if (!testMerge.mergeable) return "not_started";
-    if (await ciGateService.isPullRequestCiExpected(target, testMerge)) return "not_started";
+    if (!testMerge.mergeable) return "conflict";
+    const pushRuns = runs.filter((run) => run.event === "push");
+    if (pushRuns.length === 0 || await ciGateService.isPullRequestCiExpected(target, testMerge)) return "not_started";
     return pushRuns.every((run) => UNTESTED_RUN_CONCLUSIONS.has(run.conclusion ?? "")) ? "only_skipped" : "started";
   },
 
@@ -97,6 +97,14 @@ export const ciGateService = {
     if (expectedTriggers.some((trigger) => !pullRequestTriggerService.hasFileFilter(trigger))) return true;
     const changedFiles = await githubClient.listPullRequestFiles(token, repo, prNumber);
     return expectedTriggers.some((trigger) => pullRequestTriggerService.matchesChangedFiles(trigger, changedFiles));
+  },
+
+  isFailedRun(run: WorkflowRun): boolean {
+    return run.status === "completed" && !PASSED_RUN_CONCLUSIONS.has(run.conclusion ?? "");
+  },
+
+  describeConflict(base: string): string {
+    return `o PR tem conflito com ${base}: o merge commit não sai limpo até a branch do card receber ${base}`;
   },
 
   listRunNames(runs: WorkflowRun[]): string {

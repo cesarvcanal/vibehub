@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathWithFakeDocker } from "../../testkit/fakeDocker.js";
 import { ISOLATED_GIT_CONFIG } from "../../testkit/isolatedGit.js";
+import type { PullRequestTestMerge } from "../github/pullRequestTestMerge.types.js";
 import type { WorkflowRun } from "../github/workflowRun.types.js";
 
 const runScript = vi.fn(async () => ({ stdout: "", stderr: "" }));
@@ -15,6 +16,7 @@ const tokenFor = vi.fn(async () => TOKEN);
 const githubClient = {
   readHasPullRequestWorkflow: vi.fn(async () => false),
   listWorkflowRuns: vi.fn(async (): Promise<WorkflowRun[]> => []),
+  readPullRequestTestMerge: vi.fn(async (): Promise<PullRequestTestMerge> => ({ openedAt: 0, mergeable: null })),
   rerunFailedJobs: vi.fn(async () => undefined),
 };
 
@@ -516,6 +518,20 @@ describe("repositório com CI no GitHub: o merge espera o GitHub Actions, não o
     const out = await deliver.deliver(card.id, { branch: "dev", authorized: true, queueWhileVerifying: true });
     expect(out).toMatchObject({ merged: false, reason: "gate" });
     expect(out.output).toContain("https://github.com/acme/repo/actions/runs/11");
+    expect(mergeRan()).toBe(false);
+  });
+
+  it.each([
+    ["o card que guarda a ordem", true],
+    ["quem espera o veredito", false],
+  ])("PR em conflito com a base, sem CI começado: %s recebe o conflito na hora, sem ordem guardada", async (_case, queueWhileVerifying) => {
+    const { deliver, card } = await makeCard();
+    wire();
+    githubClient.readHasPullRequestWorkflow.mockResolvedValue(true);
+    githubClient.readPullRequestTestMerge.mockResolvedValueOnce({ openedAt: 0, mergeable: false });
+    const out = await deliver.deliver(card.id, { branch: "dev", authorized: true, queueWhileVerifying });
+    expect(out).toMatchObject({ merged: false, reason: "conflict", output: expect.stringContaining("conflito com dev") });
+    expect(out).not.toHaveProperty("queuedSha");
     expect(mergeRan()).toBe(false);
   });
 

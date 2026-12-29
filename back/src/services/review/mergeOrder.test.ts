@@ -247,7 +247,7 @@ describe("servidor cumpre a ordem de merge guardada", { timeout: 30_000 }, () =>
     });
 
     it("CI de push verde não conta como o CI do PR: a ordem cai do mesmo jeito", async () => {
-      const pushRun = { ...RUNNING_CI, event: "push", status: "completed" };
+      const pushRun = { ...RUNNING_CI, event: "push", status: "completed", conclusion: "success" };
       const { mergeOrder, registry, card } = await cardWithOrderInRepo({ workflowText: CI_WORKFLOW, runs: [pushRun] });
       await mergeOrder.runMergeOrders(ORDERED_AT + CI_START_GRACE_MS);
       expect((await registry.getCard(card.id))?.mergeOrder).toBeUndefined();

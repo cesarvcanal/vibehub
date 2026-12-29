@@ -1124,7 +1124,8 @@ async function runDelivery(cardId: string, opts: DeliverOpts): Promise<DeliverRe
   );
   const queuedSha = gate.pending ? verifiedSha : undefined;
   if (!gate.passed && !queuedSha) {
-    const reason: DeliverReason = gate.noVerifyScript ? "no_verify_script" : "gate";
+    const refusal: DeliverReason = gate.conflict ? "conflict" : "gate";
+    const reason: DeliverReason = gate.noVerifyScript ? "no_verify_script" : refusal;
     logger.info(
       { audit: true, action: "maestro.deliver", card: card.worktreeSlug, merged: false, gate: "red", reason, by: opts.by },
       "deliver stopped at the verification",
@@ -1174,7 +1175,7 @@ async function runDelivery(cardId: string, opts: DeliverOpts): Promise<DeliverRe
   if (conflict) {
     return {
       prUrl, merged: false, reason: "conflict", branch: target, cardBranch: source, ...lock,
-      output: `o PR tem conflito com ${target}: o merge commit não sai limpo até a branch do card receber ${target}`,
+      output: ciGateService.describeConflict(target),
     };
   }
   if (!merged) {

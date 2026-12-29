@@ -94,14 +94,30 @@ describe("ciGateService.readCiVerdict", () => {
     expect(await ciGateService.readCiVerdict(TARGET)).toMatchObject({ passed: false, pending: true });
   });
 
-  it.each([
-    ["o GitHub ainda calcula o PR combinado com a base", null, /ainda calcula/],
-    ["o PR está em conflito com a base", false, /ainda não começou/],
-  ])("envio verde enquanto %s: espera, porque ainda não há como saber quais workflows de PR valem", async (_case, mergeable, output) => {
-    stubGithub([PUSH_RUN], { mergeable });
+  it("envio verde enquanto o GitHub ainda calcula o PR combinado com a base: espera, porque ainda não há como saber quais workflows de PR valem", async () => {
+    stubGithub([PUSH_RUN], { mergeable: null });
     const verdict = await ciGateService.readCiVerdict(TARGET);
     expect(verdict).toMatchObject({ passed: false, pending: true });
-    expect(verdict.output).toMatch(output);
+    expect(verdict.output).toMatch(/ainda calcula/);
+  });
+
+  it.each([
+    ["o envio verde", [PUSH_RUN]],
+    ["o envio pulado", [{ ...PUSH_RUN, conclusion: "skipped" }]],
+    ["nenhuma execução, que o GitHub nem dispara em conflito", []],
+  ])("PR em conflito com a base e %s: recusa na hora dizendo o conflito, sem esperar o CI", async (_case, rows) => {
+    stubGithub(rows, { mergeable: false });
+    expect(await ciGateService.readCiVerdict(TARGET)).toEqual({ passed: false, conflict: true, output: expect.stringContaining("conflito com main") });
+  });
+
+  it.each([
+    ["em conflito com a base", false],
+    ["ainda sendo combinado com a base", null],
+    ["que ainda espera o CI do PR", true],
+  ])("envio vermelho num PR %s: o vermelho aparece na hora", async (_case, mergeable) => {
+    stubGithub([{ ...PUSH_RUN, conclusion: "failure", run_attempt: 2 }], { mergeable });
+    const verdict = await ciGateService.readCiVerdict(TARGET);
+    expect(verdict).toEqual({ passed: false, output: expect.stringMatching(/vermelho.*Testes/) });
   });
 
   describe("workflow de PR que só roda na abertura", () => {
