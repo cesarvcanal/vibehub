@@ -1951,14 +1951,6 @@ function turnEnded() {
 /** How long "Enviar agora" waits for the interrupted turn to close before sending the message anyway. */
 const SEND_NOW_TIMEOUT_MS = 10_000;
 
-/**
- * The queue's "ENVIAR AGORA". With a main-agent tool running, pushing the message is not enough:
- * the CLI only reads it when the tool returns — and a stuck vibehub_deliver left the person talking
- * to themselves for 24 min. So it interrupts (what the terminal's Esc does), waits for the interrupted turn to
- * close and sends the message as a NEW turn, with its own result. With no tool running the model reads
- * the message on the next step, in seconds: it folds into the turn like any other, cutting nothing.
- * The wait's cap never holds the message: once it expires, it goes the normal way.
- */
 async function sendUserNow(text) {
   const isSlashCommand = /^\/[^\s/]+(?:\s|$)/.test(text.trim());
   const cannotJoinTurn = toolsInFlight.size > 0 || isSlashCommand;

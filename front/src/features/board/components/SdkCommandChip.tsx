@@ -3,12 +3,11 @@ import type { SentCommand } from "@/features/sdk/rules/commandStatus.rule";
 import { useT } from "@/i18n";
 
 const SOURCE_ICON = { command: SquareTerminal, skill: Sparkles, plugin: Puzzle } as const;
-const STATUS_ICON = {
-  waiting: <Clock3 className="h-3 w-3" />,
-  running: <Loader2 className="h-3 w-3 animate-spin" />,
-  done: <Check className="h-3 w-3 text-emerald-500" />,
+const STATUS_DISPLAY = {
+  waiting: { icon: <Clock3 className="h-3 w-3" />, textKey: "sdk.commandWaiting" },
+  running: { icon: <Loader2 className="h-3 w-3 animate-spin" />, textKey: "sdk.commandRunning" },
+  done: { icon: <Check className="h-3 w-3 text-emerald-500" />, textKey: "sdk.commandDone" },
 } as const;
-const STATUS_TEXT = { waiting: "sdk.commandWaiting", running: "sdk.commandRunning", done: "sdk.commandDone" } as const;
 
 /**
  * THE SEND THAT IS A COMMAND (`/context`, `/compact`, `/code-review high`): drawn as the command
@@ -18,6 +17,7 @@ const STATUS_TEXT = { waiting: "sdk.commandWaiting", running: "sdk.commandRunnin
 export function SdkCommandChip({ command }: { command: SentCommand }) {
   const t = useT();
   const Icon = SOURCE_ICON[command.source];
+  const statusDisplay = STATUS_DISPLAY[command.status];
   return (
     <div
       data-testid="sdk-command"
@@ -32,8 +32,8 @@ export function SdkCommandChip({ command }: { command: SentCommand }) {
         {command.args ? <span className="text-foreground"> {command.args}</span> : null}
       </span>
       <span className="ml-1 flex shrink-0 items-center gap-1 font-sans text-[10px] text-muted-foreground">
-        {STATUS_ICON[command.status]}
-        {t(STATUS_TEXT[command.status])}
+        {statusDisplay.icon}
+        {t(statusDisplay.textKey)}
       </span>
     </div>
   );

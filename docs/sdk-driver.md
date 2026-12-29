@@ -323,8 +323,10 @@ Each queued message has a **Send now** action (`sdk-queued-send-now`), which sen
 `now: true`. The CLI reads a pushed message only when the running tool returns (observed: 51 s
 blind behind a 60 s `Bash`). So with a main-agent tool in flight the driver (`sendUserNow`)
 denies pending permissions, abandons pending questions, interrupts, waits up to
-`SEND_NOW_TIMEOUT_MS` (10 s) for the turn to close and sends the message as a new turn. With no
-tool running it folds into the turn like any other send.
+`SEND_NOW_TIMEOUT_MS` (10 s) for the turn to close and sends the message as a new turn. A slash
+command (`/compact`) always takes this path, tool or not: pushed mid-turn, the CLI holds it until
+the whole turn ends. Any other message, with no tool running, folds into the turn like any other
+send.
 
 ### Interrupt
 
@@ -672,7 +674,8 @@ command is sent as a normal user message; a local command (`/cost`, `/usage`) an
 3. Send "create hello.txt with HELLO and read it back". Expected: streamed answer, tool rows
    (Write, Read) with result summaries, end of turn.
 4. Send a second message while a turn runs: it waits in the queue and enters at the next breathing
-   point; "Send now" interrupts a running tool and sends it as a new turn.
+   point; "Send now" interrupts a running tool and sends it as a new turn. A slash command
+   interrupts even with no tool running.
 5. Edit a sent message: the rows below it disappear and the model answers the new version.
 6. With `sdkPermissionMode` set to `ask-sensitive`, ask for `rm -rf .`: a permission card with
    Allow/Deny appears; no answer denies after 5 minutes.

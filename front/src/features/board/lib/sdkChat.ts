@@ -584,15 +584,6 @@ export interface SdkChatState {
   /** The conversation's tail is coming from the TERMINAL mirror (one "atividade no terminal" note
    *  is drawn when a burst starts; the flag keeps the burst from noting every line). */
   terminalBurst: boolean;
-  /**
-   * A message of OUR OWN went out and the driver has not reacted yet — the window the status
-   * ladder fills: "Preparando…" while `ready` is still false (cold driver booting/resuming),
-   * "Pensando…" once it is (the turn is in the engine, no token yet). Any event of the MAIN agent —
-   * a delta, a tool, the result — clears it and the plain "Trabalhando…"/nothing takes over; a
-   * subagent's events do not (the main has not reacted to OUR message yet). Set only by
-   * the view's own send (`appendUserRow` with `awaiting`), never by replay or external messages:
-   * the ladder narrates OUR send, not someone else's.
-   */
   awaiting: boolean;
   /**
    * Every skill and command this card's session can run, as the driver reported it — the "/" menu
