@@ -1941,9 +1941,9 @@ export function applySdkEvent(state: SdkChatState, event: SdkEvent): SdkChatStat
       // time the turn is history).
       const next = markUserAbsorbed(state);
       if (next === state && !state.awaiting) return state;
-      const newestUserRow = next.rows.findLast((row) => row.kind === "user");
-      const holdsCommand = event.heldCommand === true && next !== state && newestUserRow !== undefined;
-      const heldCommands = holdsCommand ? heldCommandRule.holdCommand(state.heldCommands, newestUserRow.id) : state.heldCommands;
+      const absorbedRow = next === state ? undefined : next.rows.findLast((row) => row.kind === "user");
+      const trackAbsorbedRow = event.heldCommand === true ? heldCommandRule.holdCommand : heldCommandRule.joinTurn;
+      const heldCommands = absorbedRow ? trackAbsorbedRow(state.heldCommands, absorbedRow.id) : state.heldCommands;
       return { ...next, heldCommands, turnActive: nextTurnActive(next, false), awaiting: false };
     }
     case "rewound": {

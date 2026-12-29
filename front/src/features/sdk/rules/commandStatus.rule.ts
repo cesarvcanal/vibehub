@@ -11,11 +11,11 @@ export const commandStatusRule = {
     const turnStartIndex = standingRows.findLastIndex(opensTurn);
     const heldCommandOwnsTurn = standingRows.findIndex((row) => row.id === heldCommands.runningId) > turnStartIndex;
     const messageOwnsTurn = turnRunning && !heldCommandOwnsTurn;
-    const currentTurnRows = messageOwnsTurn ? standingRows.slice(Math.max(turnStartIndex, 0)) : [];
-    const currentTurnIds = new Set(currentTurnRows.map((row) => row.id));
+    const turnOwnerId = messageOwnsTurn ? standingRows[turnStartIndex]?.id : undefined;
+    const runningIds = [turnOwnerId, heldCommands.runningId, ...heldCommands.joinedTurnIds];
     const readStatus = (rowId: string): CommandStatus => {
       if (heldCommands.waitingIds.includes(rowId)) return "waiting";
-      return rowId === heldCommands.runningId || currentTurnIds.has(rowId) ? "running" : "done";
+      return runningIds.includes(rowId) ? "running" : "done";
     };
     return new Map(standingRows.flatMap((row): [string, SentCommand][] => {
       const command = invokedCommand(row.text, commands);
