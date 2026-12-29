@@ -356,8 +356,15 @@ describe("MCP server instructions (the maestro persona)", () => {
     expect(description).toContain("`fix`");
   });
 
-  it("a vibehub_review_submit manda a rodada 1 vir do /code-review que o prompt do revisor roda", () => {
-    expect(cardToolDescription("vibehub_review_submit")).toContain("Round 1: `findings` from the /code-review the round prompt runs");
+  it("a vibehub_review_submit diz ao revisor que ele corrige o que acha", () => {
+    expect(cardToolDescription("vibehub_review_submit")).toContain("You fix what you find");
+  });
+
+  it("a vibehub_review_submit aceita a rodada que uma pessoa abriu depois da terceira", () => {
+    const server = createMcpServer("test") as unknown as {
+      _registeredTools: Record<string, { inputSchema: { shape: { round: { safeParse: (value: unknown) => { success: boolean } } } } }>;
+    };
+    expect(server._registeredTools["vibehub_review_submit"]!.inputSchema.shape.round.safeParse(4).success).toBe(true);
   });
 
   it.each(["vibehub_review_submit", "vibehub_analysis_report", "vibehub_analysis_round"])(

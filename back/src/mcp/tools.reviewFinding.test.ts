@@ -1,11 +1,41 @@
 import { describe, expect, it } from "vitest";
-import { normalizeSubmittedFindings } from "../services/review/model.js";
-import { reviewFinding } from "./tools.js";
+import { reviewModel } from "../services/review/model.js";
+import { reviewFinding, reviewVerdict } from "./tools.js";
+
+describe("reviewVerdict — o que volta à pessoa vem com o motivo", () => {
+  const returned = { id: "f1", status: "open", answerOptions: ["Bloquear o desconto", "Avisar no caixa"] };
+
+  it("respostas novas sem o motivo são recusadas", () => {
+    expect(reviewVerdict.safeParse(returned).success).toBe(false);
+    expect(reviewVerdict.safeParse({ ...returned, reviewerReply: "O preço cheio não chega ao caixa." }).success).toBe(true);
+  });
+});
 
 describe("reviewFinding — o achado chega explicado ou é recusado na porta da IA", () => {
   const base = { title: "cache sem teto", problem: "O mapa cresce sem limite.", fix: "Use um LRU.", scope: "pr" };
   const recommendation = { choice: "fix", reason: "O mapa cresce a cada pedido e derruba o servidor." };
   const proof = { kind: "scenario", ref: "src/cache.ts:3" };
+
+  it.each([
+    ["bug", { severity: "blocking", proof }],
+    ["melhoria", { severity: "improvement", file: "src/cache.ts" }],
+  ])("%s do PR sem a correção é recusado: o revisor corrige ou pergunta, nunca só aponta", (_case, over) => {
+    const parsed = reviewFinding.safeParse({ ...base, ...over });
+    expect(parsed.error?.issues.map((issue) => issue.message).join(" ")).toMatch(/fix it yourself/);
+    expect(reviewFinding.safeParse({ ...base, ...over, commit: "abc1234" }).success).toBe(true);
+    expect(reviewFinding.safeParse({ ...base, ...over, prDescriptionChange: "Os testes citados batem com o PR." }).success).toBe(true);
+  });
+
+  it("achado fora do PR com commit é recusado: ali a IA só mexe se a pessoa mandar", () => {
+    const outside = { ...base, severity: "blocking", proof, scope: "outside", recommendation, answerOptions: ["a", "b"] };
+    expect(reviewFinding.safeParse({ ...outside, commit: "abc1234" }).success).toBe(false);
+    expect(reviewFinding.safeParse(outside).success).toBe(true);
+  });
+
+  it("achado fora do PR que vira pergunta também traz as respostas concretas", () => {
+    const parsed = reviewFinding.safeParse({ ...base, severity: "blocking", proof, scope: "outside", recommendation });
+    expect(parsed.error?.issues.map((issue) => issue.path.join("."))).toContain("answerOptions");
+  });
 
   it("sugestão e bloqueante sem 'fix', ou qualquer achado sem 'problem', são recusados", () => {
     expect(reviewFinding.safeParse({ ...base, severity: "suggestion", recommendation, fix: undefined }).success).toBe(false);
@@ -42,9 +72,9 @@ describe("reviewFinding — o achado chega explicado ou é recusado na porta da 
     expect(reviewFinding.safeParse({ severity: "refuted", title: "e6cfac8da já corrigiu o f3" }).success).toBe(true);
   });
 
-  it("código de commit e número de achado continuam aceitos onde a IA do autor lê: como resolver e a prova", () => {
+  it("código de commit e número de achado continuam aceitos onde a IA lê: como resolver e a prova", () => {
     const finding = {
-      ...base, severity: "blocking",
+      ...base, severity: "blocking", commit: "ea3f6cb3e",
       fix: "Atualize o item f52 da descrição citando ea3f6cb3e.",
       proof: { kind: "rule", ref: "AGENTS.md §14", detail: "o grep por ea3f6 no corpo do PR não acha nada" },
     };
@@ -56,12 +86,12 @@ describe("reviewFinding — o achado chega explicado ou é recusado na porta da 
     ["dar F5 na tela", "A tela só mostra o pedido novo depois de apertar F5"],
     ["código de lote em maiúsculas", "Etiqueta do lote CFE2024 sai em branco"],
   ])("texto de quem usa o sistema não é confundido com código: %s", (_case, title) => {
-    expect(reviewFinding.safeParse({ ...base, severity: "blocking", proof, title }).success).toBe(true);
+    expect(reviewFinding.safeParse({ ...base, severity: "blocking", proof, commit: "abc1234", title }).success).toBe(true);
   });
 
   it("texto claro com número comum, hora e palavra com f e dígito no meio passa", () => {
     const finding = {
-      ...base, severity: "blocking", proof,
+      ...base, severity: "blocking", proof, commit: "abc1234",
       title: "A descrição do PR diz que 34 testes passaram, mas a tela de entrada de mercadoria não foi testada",
       problem: "Quem lê o PR às 10:24 acha que a tela foi conferida em 2026. O campo cpf2 e o arquivo f52a.ts não contam.",
     };
@@ -75,7 +105,7 @@ describe("reviewFinding — o achado chega explicado ou é recusado na porta da 
   });
 
   describe("scope e recomendação", () => {
-    const outside = { ...base, severity: "improvement", scope: "outside" };
+    const outside = { ...base, severity: "improvement", scope: "outside", answerOptions: ["Trocar agora", "Abrir uma tarefa"] };
 
     it.each([
       ["sem scope", { ...base, severity: "blocking", scope: undefined }, "scope"],
@@ -97,9 +127,9 @@ describe("reviewFinding — o achado chega explicado ou é recusado na porta da 
     });
 
     it.each([
-      ["bloqueante do PR sem recomendação", { ...base, severity: "blocking", proof: { kind: "rule", ref: "AGENTS.md §3" } }],
-      ["melhoria do PR com arquivo, sem recomendação", { ...base, severity: "improvement", file: "src/cache.ts" }],
-      ["achado fora do PR com recomendação", { ...outside, recommendation: { choice: "leave", reason: "O código antigo não é do PR." } }],
+      ["bloqueante do PR sem recomendação", { ...base, severity: "blocking", commit: "abc1234", proof: { kind: "rule", ref: "AGENTS.md §3" } }],
+      ["melhoria do PR com arquivo, sem recomendação", { ...base, severity: "improvement", commit: "abc1234", file: "src/cache.ts" }],
+      ["achado fora do PR com recomendação e respostas", { ...outside, recommendation: { choice: "leave", reason: "O código antigo não é do PR." } }],
       ["achado derrubado sem scope", { severity: "refuted", title: "x" }],
     ])("%s passa", (_case, finding) => {
       expect(reviewFinding.safeParse(finding).success).toBe(true);
@@ -113,11 +143,12 @@ describe("reviewFinding — o achado chega explicado ou é recusado na porta da 
     it.each([
       ["bloqueante com prova", { ...base, severity: "blocking", proof: { kind: "scenario", ref: "src/old.ts:9" } }],
       ["melhoria", { ...base, severity: "improvement", file: "src/old.ts" }],
-    ])("%s fora do PR chega ao painel como pergunta, com a recomendação, e nunca vai sozinho à IA do autor", (_case, finding) => {
+    ])("%s fora do PR chega ao painel como pergunta, com a recomendação e as respostas, e nunca é corrigido sozinho", (_case, finding) => {
+      const { answerOptions } = outside;
       const recommendationToLeave = { choice: "leave", reason: "O código antigo não é do PR." };
-      const parsed = reviewFinding.parse({ ...finding, scope: "outside", recommendation: recommendationToLeave });
-      const [stored] = normalizeSubmittedFindings([parsed], 1, []);
-      expect(stored).toMatchObject({ severity: "question", scope: "outside", recommendation: recommendationToLeave });
+      const parsed = reviewFinding.parse({ ...finding, scope: "outside", answerOptions, recommendation: recommendationToLeave });
+      const [stored] = reviewModel.normalizeSubmittedFindings([parsed], 1, []);
+      expect(stored).toMatchObject({ severity: "question", status: "open", scope: "outside", answerOptions, recommendation: recommendationToLeave });
     });
 
     it("scope e recomendação chegam intactos ao resultado", () => {

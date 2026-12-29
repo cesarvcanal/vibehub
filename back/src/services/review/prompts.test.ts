@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Finding, Review, ReviewNews } from "./model.js";
 import {
-  analysisPrompt, authorFixPrompt, authorMergeConflictPrompt, authorMergeGatePrompt, authorReviewNewsText, authorSuggestionsPrompt, phaseNoticeText, reviewerApprovePrompt, reviewerDeltaPrompt, reviewerRoundPrompt,
+  analysisPrompt, authorFixPrompt, authorMergeConflictPrompt, authorMergeGatePrompt, authorReviewNewsText, phaseNoticeText, reviewerApprovePrompt, reviewerDeltaPrompt, reviewerOrdersPrompt, reviewerRoundPrompt,
 } from "./prompts.js";
 import { RECHECK_SUBAGENT_DESCRIPTION } from "./workStep.constant.js";
 
@@ -33,6 +33,45 @@ describe("rodada 1 do revisor: o /code-review no PR inteiro", () => {
     expect(text).toContain('skill "code-review", args "high origin/main...HEAD"');
     expect(text).toMatch(/espere o resultado dela/);
     expect(text.indexOf("/code-review high")).toBeLessThan(text.indexOf("vibehub_review_submit"));
+  });
+});
+
+describe("o revisor resolve o que acha, numa passada só", () => {
+  const SHA = "a".repeat(40);
+
+  it("simplifica e commita, roda o /code-review uma vez, corrige, envia e só então entrega", () => {
+    const text = reviewerRoundPrompt(review());
+    const steps = ["skill /simplify", "skill /code-review high", "Corrija você mesmo", "git push origin HEAD:b", "vibehub_review_submit com"];
+    const positions = steps.map((step) => text.indexOf(step));
+    expect(positions).not.toContain(-1);
+    expect(positions).toEqual([...positions].sort((first, second) => first - second));
+    expect(text.match(/args "high /g)).toHaveLength(1);
+  });
+
+  it("só pergunta quando a correção é duvidosa, sai do PR ou pode afetar o que já funciona", () => {
+    const text = reviewerRoundPrompt(review());
+    expect(text).toMatch(/Bug com solução clara nunca vira pergunta/);
+    expect(text).toMatch(/pode quebrar ou mudar algo que já funciona/);
+    expect(text).not.toMatch(/Não escreva no código do autor/);
+  });
+
+  it("os commits da correção levam o crédito do coautor", () => {
+    const trailer = "Co-authored-by: Ana <ana@example.com>";
+    expect(reviewerRoundPrompt(review(), { coauthorTrailer: trailer })).toContain(trailer);
+    expect(reviewerDeltaPrompt({ ...review(), round: 2 }, { coauthorTrailer: trailer })).toContain(trailer);
+  });
+
+  it("a resposta da pessoa volta ao revisor como ordem, sem rodar as skills de novo", () => {
+    const answered: Finding = {
+      id: "f1", severity: "question", title: "Desconto em promoção", status: "open", introducedInRound: 1,
+      humanDecision: "block", humanAnswer: "Vale só no preço cheio",
+    };
+    const requested: Finding = { id: "f2", severity: "suggestion", title: "Aviso curto", status: "open", introducedInRound: 1, requested: { by: "mussa", at: 1 } };
+    const text = reviewerOrdersPrompt({ ...review([answered, requested]), round: 2, reviewedSha: SHA });
+    expect(text).toContain("resposta de quem decidiu (faça o que ela diz): Vale só no preço cheio");
+    expect(text).toContain("Aviso curto");
+    expect(text).toContain("vibehub_review_submit");
+    expect(text).not.toMatch(/skill "code-review"|skill \/simplify/);
   });
 });
 
@@ -97,20 +136,23 @@ describe("prompts da revisão: achado explicado", () => {
     expect(text).toMatch(/O que é técnico[^\n]*vai em file, line e proof \(o detalhe em proof\.detail\)/);
   });
 
-  it("o autor recebe o problema e como resolver de cada sugestão pedida", () => {
-    const f: Finding = {
-      id: "f1", severity: "suggestion", title: "cache sem teto", status: "open", introducedInRound: 1,
+  const requested = { by: "mussa", at: 1 };
+
+  it("o revisor recebe o problema e como resolver de cada sugestão pedida", () => {
+    const suggestion: Finding = {
+      id: "f1", severity: "suggestion", title: "cache sem teto", status: "open", introducedInRound: 1, requested,
       problem: "O mapa cresce sem limite.", fix: "Use um LRU de 500.",
     };
-    const text = authorSuggestionsPrompt(review([f]), [f], { by: "cesar" });
+    const text = reviewerOrdersPrompt(review([suggestion]));
     expect(text).toContain("problema: O mapa cresce sem limite.");
     expect(text).toContain("como resolver: Use um LRU de 500.");
   });
 
   it("problema e como resolver longos e em passos chegam inteiros, com as quebras indentadas sob o achado", () => {
     const fix = `1. Troque o Map por um LRU.\n2. Teste o teto.\n${"detalhe ".repeat(100)}`;
-    const f: Finding = { id: "f1", severity: "suggestion", title: "t", status: "open", introducedInRound: 1, problem: "p", fix };
-    const text = authorSuggestionsPrompt(review([f]), [f], { by: "cesar" });
+    const text = reviewerOrdersPrompt(review([
+      { id: "f1", severity: "suggestion", title: "t", status: "open", introducedInRound: 1, problem: "p", fix, requested },
+    ]));
     expect(text).toContain("como resolver: 1. Troque o Map por um LRU.\n      2. Teste o teto.");
     expect(text).toContain("detalhe ".repeat(100).trim());
   });
@@ -120,8 +162,8 @@ describe("prompts da revisão: achado explicado", () => {
   });
 
   it("achado antigo, sem problema, segue saindo sem a parte vazia", () => {
-    const f: Finding = { id: "f1", severity: "suggestion", title: "t", status: "open", introducedInRound: 1 };
-    expect(authorSuggestionsPrompt(review([f]), [f], { by: "cesar" })).not.toContain("problema:");
+    const oldFinding: Finding = { id: "f1", severity: "suggestion", title: "t", status: "open", introducedInRound: 1, requested };
+    expect(reviewerOrdersPrompt(review([oldFinding]))).not.toContain("problema:");
   });
 
   it("o revisor é instruído a dar 2 ou 3 respostas concretas a cada dúvida, a recomendada primeiro", () => {
@@ -142,11 +184,9 @@ describe("prompts da revisão: achado explicado", () => {
     expect(reviewerDeltaPrompt({ ...review([answeredDoubt]), round: 2 })).toContain(said);
   });
 
-  it("sugestão já pedida ao autor sai marcada no texto, com quem pediu", () => {
-    const f: Finding = {
-      id: "f1", severity: "suggestion", title: "t", status: "open", introducedInRound: 1, requested: { by: "mussa", at: 1 },
-    };
-    expect(authorSuggestionsPrompt(review([f]), [f], { by: "mussa" })).toContain("- f1 [suggestion, aberto, pedida ao autor por mussa] t");
+  it("sugestão pedida sai marcada no texto, com quem pediu", () => {
+    const suggestion: Finding = { id: "f1", severity: "suggestion", title: "t", status: "open", introducedInRound: 1, requested };
+    expect(reviewerOrdersPrompt(review([suggestion]))).toContain("- f1 [suggestion, aberto, pedida por mussa] t");
   });
 });
 
@@ -163,11 +203,6 @@ describe("autonomia corretiva: bug no que o PR fez se corrige, melhoria fora do 
     const text = authorFixPrompt(review([suggestion]));
     expect(text).toContain("Bug ou incongruência no que o PR fez: corrija sem perguntar");
     expect(text).toContain("dúvida sobre a intenção");
-  });
-
-  it("toda sugestão pedida precisa de resposta na mesma chamada", () => {
-    const text = authorSuggestionsPrompt(review([suggestion]), [suggestion], { by: "cesar" });
-    expect(text).toContain("Responda TODAS as sugestões pedidas");
   });
 });
 
@@ -258,7 +293,7 @@ describe("quem age em cada achado: revisor e autor leem as mesmas classes", () =
   it("o mesmo bloco de classes chega ao revisor (rodada e delta) e ao autor que corrige a rodada", () => {
     for (const text of texts) {
       expect(text).toContain("Autonomia técnica não é autonomia de produto");
-      expect(text).toMatch(/- improvement — a IA do autor aplica sozinha/);
+      expect(text).toMatch(/- improvement — a IA aplica sozinha/);
       expect(text).toMatch(/- question — espera a decisão de uma pessoa/);
     }
   });
@@ -317,7 +352,7 @@ describe("quem age em cada achado: revisor e autor leem as mesmas classes", () =
     const text = reviewerDeltaPrompt(r);
     expect(text).toMatch(/Melhorias que o autor respondeu/);
     expect(text).toContain("- f1 [improvement, aberto] tira a duplicação");
-    expect(text).toMatch(/saiu do escopo do PR ou mudou comportamento: achado novo blocking com introducedInRound: 2/);
+    expect(text).toMatch(/saiu do escopo do PR ou mudou comportamento: achado novo blocking, que você corrige/);
   });
 });
 
@@ -517,7 +552,7 @@ describe("aviso ao autor: o painel publicou revisão nova", () => {
   it("diz o número da revisão no GitHub, o commit, a contagem por severidade, os achados novos, os que seguem com o humano e a situação", () => {
     const text = authorReviewNewsText(pr, news, "impasse: o revisor humano decide cada item travado");
     for (const piece of [
-      "[vibehub · revisão de PR]", "PR #633", "rodada 3 de 3",
+      "[vibehub · revisão de PR]", "PR #633", "rodada 3.",
       "https://github.com/multiversoatacado/erp-aux/pull/633#pullrequestreview-6137233687", "commit a9c0361",
       "12 bloqueia", "2 decisão", "2 melhoria", "1 sugestão",
       "Achados novos: f139, f140", "Seguem com o humano (decide no painel): f124, f139, f140",
@@ -672,13 +707,11 @@ describe("revisão de PR pelo /code-review da Anthropic, com cada decisão em tr
     expect(text.indexOf("Antes de corrigir, guarde o commit de partida")).toBeLessThan(text.indexOf("Lista fechada"));
   });
 
-  it("quem corrige uma sugestão pedida faz exatamente o que foi mostrado e, se não der, responde wontfix com o motivo, que fecha a sugestão", () => {
-    const text = authorSuggestionsPrompt(review([suggestion]), [suggestion], { by: "cesar" });
-    expect(text).not.toContain("de outro jeito melhor");
-    expect(text).toMatch(/faça exatamente o que ela mostra em "como resolver", e nada além/);
-    expect(text).toMatch(/não improvise outra solução; responda wontfix com o motivo no reply/);
-    expect(text).toContain('items: [{ id, status: "fixed" (com commit) | "wontfix" (reply com o motivo), commit?, reply }]');
-    expect(text).not.toContain("contested");
+  it("a sugestão pedida se aplica exatamente como foi mostrada, sem /simplify e, se não der, volta com respostas novas", () => {
+    const text = reviewerOrdersPrompt(review([{ ...suggestion, requested: { by: "cesar", at: 1 } }]));
+    expect(text).toMatch(/faça exatamente a resposta de quem decidiu; sem resposta escrita, faça o que o item mostra em "como resolver"/);
+    expect(text).toContain("não improvise, devolva como open com respostas novas");
+    expect(text).not.toContain("/simplify");
   });
 
   it("a correção do autor faz exatamente a sugestão que a pessoa pediu no painel, ou responde wontfix com o motivo", () => {
@@ -747,12 +780,6 @@ describe("revisão de PR: o que foi aplicado, o que espera uma pessoa e como des
     expect(reviewerRoundPrompt(review())).toContain("Item menor (de qualidade, não bug) no que o PR mudou é improvement");
   });
 
-  it("a sugestão aprovada só recebe a ordem de fazer exatamente o fix: sem a liberdade de decidir como resolver", () => {
-    const text = authorSuggestionsPrompt(review([requested]), [requested], { by: "cesar" });
-    expect(text).not.toContain("decide COMO");
-    expect(text).not.toContain("Você decide");
-  });
-
   it("a correção do autor faz as sugestões pedidas e só lista as que ninguém pediu, sem aplicá-las", () => {
     const text = authorFixPrompt(review([requested, unrequested]));
     expect(text).not.toContain("aplique as que valem no escopo");
@@ -786,10 +813,6 @@ describe("revisão de PR: o que foi aplicado, o que espera uma pessoa e como des
     expect(analysisPrompt(analysisInput)).toContain(
       "com o motivo dela em palavras de quem usa o sistema no problem; o técnico em proof.detail",
     );
-  });
-
-  it("as sugestões pedidas não rodam o /simplify: a pessoa aprovou uma mudança exata, e nada além entra", () => {
-    expect(authorSuggestionsPrompt(review([requested]), [requested], { by: "cesar" })).not.toContain("/simplify");
   });
 
   it("o problema antigo fora do diff é scope outside, com recomendação, perguntado à pessoa", () => {
@@ -838,7 +861,6 @@ describe("frase de cada etapa pela ferramenta vibehub_step_summary", () => {
   });
 
   it.each([
-    ["sugestões pedidas", () => authorSuggestionsPrompt(review(), [], { by: "ana" })],
     ["verificação do merge vermelha", () => authorMergeGatePrompt(review())],
     ["conflito com a base", () => authorMergeConflictPrompt(review())],
   ])("o trabalho do autor fora da rodada de correção (%s) não pede a frase, porque não abre etapa", (_flow, build) => {

@@ -88,7 +88,7 @@ describe("ReviewDecisionsCard — perguntas da revisão no chat do autor", () =>
     expect(post).toHaveBeenCalledWith("/reviews/r1/decide", { findingId: "q1", decision: "block", answer: "Opção 1 de q1" });
   });
 
-  it("'Outra' com texto vira ordem ao autor", async () => {
+  it("'Outra' com texto vira ordem para a IA", async () => {
     showCard("reviewer", createReview({ findings: [question("q1")] }));
 
     await userEvent.click(await within(await screen.findByRole("group", { name: "Dúvida q1" })).findByRole("button", { name: /Outra/ }));
@@ -98,7 +98,7 @@ describe("ReviewDecisionsCard — perguntas da revisão no chat do autor", () =>
     await waitFor(() => expect(post).toHaveBeenCalledWith("/reviews/r1/decide", { findingId: "q1", decision: "block", answer: "Faça só no CD" }));
   });
 
-  it("as sugestões marcadas saem num envio só: corrigir pede ao autor, deixar como está tira da lista", async () => {
+  it("as sugestões marcadas saem num envio só: corrigir pede a correção, deixar como está tira da lista", async () => {
     showCard("author", createReview({ findings: [suggestion("s1"), suggestion("s2")] }));
 
     await userEvent.click(await within(await screen.findByRole("group", { name: "Sugestão s1" })).findByRole("button", { name: "Corrigir" }));
@@ -107,6 +107,28 @@ describe("ReviewDecisionsCard — perguntas da revisão no chat do autor", () =>
 
     await waitFor(() => expect(post).toHaveBeenCalledWith("/reviews/r1/suggestions", { apply: ["s1"], skip: ["s2"] }));
     expect(post).toHaveBeenCalledTimes(1);
+  });
+
+  it("com dúvida e sugestão respondidas juntas, a sugestão vai antes: a última dúvida chama a IA, que já recebe tudo", async () => {
+    showCard("reviewer", createReview({ findings: [question("q1"), suggestion("s1")] }));
+
+    await userEvent.click(await within(await screen.findByRole("group", { name: "Dúvida q1" })).findByRole("button", { name: /Opção 1/ }));
+    await userEvent.click(within(questionGroup("Sugestão s1")).getByRole("button", { name: "Corrigir" }));
+    await userEvent.click(screen.getByRole("button", { name: /Responder/ }));
+
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+    expect(post.mock.calls.map(([url]) => url)).toEqual(["/reviews/r1/suggestions", "/reviews/r1/decide"]);
+  });
+
+  it("dúvida que a IA devolveu depois de respondida diz por que a pergunta voltou", async () => {
+    showCard("reviewer", createReview({
+      findings: [question("q1", { reviewerReply: "Travar a nota quebra o relatório de fevereiro, que edita nota antiga." }), question("q2")],
+    }));
+
+    const returned = await screen.findByRole("group", { name: "Dúvida q1" });
+    expect(within(returned).getByText("Por que a pergunta voltou")).toBeInTheDocument();
+    expect(within(returned).getByText("Travar a nota quebra o relatório de fevereiro, que edita nota antiga.")).toBeInTheDocument();
+    expect(within(questionGroup("Dúvida q2")).queryByText("Por que a pergunta voltou")).toBeNull();
   });
 
   it("sugestão mostra o que a IA vai fazer e marca a recomendação do revisor", async () => {

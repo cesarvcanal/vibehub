@@ -81,7 +81,7 @@ describe("RequestReviewDialog", () => {
     await loaded();
 
     expect(select(/^Revisor/).value).toBe("u1");
-    expect(select(/^Quem corrige/).value).toBe("u2");
+    expect(select(/^Responsável pelo PR/).value).toBe("u2");
     expect(select(/^Co-autor/).value).toBe("");
     expect(select(/^Responsável pelo merge/).value).toBe("u1");
     expect(startButton()).toBeEnabled();
@@ -101,7 +101,7 @@ describe("RequestReviewDialog", () => {
       serve(WITH_GH);
       openAttached();
       await loaded();
-      await waitFor(() => expect(select(/^Quem corrige/).value).toBe("u2"));
+      await waitFor(() => expect(select(/^Responsável pelo PR/).value).toBe("u2"));
       expect(select(/^Revisor/).value).toBe("u1");
       expect(screen.getByTestId("review-opened-by")).toHaveTextContent("Aberto por Albert-GH no GitHub");
     });
@@ -110,7 +110,7 @@ describe("RequestReviewDialog", () => {
       serve(WITH_GH);
       openAttached();
       await loaded();
-      const kim = within(select(/^Quem corrige/)).getByRole("option", { name: /kim/ }) as HTMLOptionElement;
+      const kim = within(select(/^Responsável pelo PR/)).getByRole("option", { name: /kim/ }) as HTMLOptionElement;
       expect(kim.disabled).toBe(true);
       expect(kim.textContent).toMatch(/sem conta Claude/);
     });
@@ -119,7 +119,7 @@ describe("RequestReviewDialog", () => {
       serve(WITH_GH);
       openAttached({ ...ATTACHED, author: "estranho" });
       await loaded();
-      expect(select(/^Quem corrige/).value).toBe("");
+      expect(select(/^Responsável pelo PR/).value).toBe("");
       expect(screen.getByTestId("review-opened-by")).toHaveTextContent("Ninguém no vibehub tem a conexão GitHub estranho");
       expect(startButton()).toBeDisabled();
     });
@@ -129,9 +129,9 @@ describe("RequestReviewDialog", () => {
       post.mockImplementation(async () => { throw apiReject(400, "autor_sem_conta: o autor não tem uma conta Claude própria"); });
       openAttached();
       await loaded();
-      await waitFor(() => expect(select(/^Quem corrige/).value).toBe("u2"));
+      await waitFor(() => expect(select(/^Responsável pelo PR/).value).toBe("u2"));
       await userEvent.click(startButton());
-      expect(await screen.findByRole("alert")).toHaveTextContent("Quem corrige não tem uma conta Claude própria");
+      expect(await screen.findByRole("alert")).toHaveTextContent("O responsável pelo PR não tem uma conta Claude própria");
     });
   });
 
@@ -147,7 +147,7 @@ describe("RequestReviewDialog", () => {
     open({ actorUserId: "u1" });
     await loaded();
 
-    expect(select(/^Quem corrige/).value).toBe("u1");
+    expect(select(/^Responsável pelo PR/).value).toBe("u1");
     expect(select(/^Revisor/).value).toBe("");
     expect(startButton()).toBeDisabled();
   });
@@ -166,7 +166,7 @@ describe("RequestReviewDialog", () => {
     open();
     await loaded();
 
-    expect(select(/^Quem corrige/).value).toBe("");
+    expect(select(/^Responsável pelo PR/).value).toBe("");
     expect(startButton()).toBeDisabled();
   });
 
@@ -175,7 +175,7 @@ describe("RequestReviewDialog", () => {
     open({ actorUserId: "gone" });
     await loaded();
 
-    expect(select(/^Quem corrige/).value).toBe("");
+    expect(select(/^Responsável pelo PR/).value).toBe("");
   });
 
   it("a person without a Claude account shows in the reviewer list, disabled", async () => {
@@ -185,7 +185,7 @@ describe("RequestReviewDialog", () => {
 
     expect(within(select(/^Revisor/)).getByRole("option", { name: /kim/ })).toBeDisabled();
     // ...but can still fix, co-author or merge: the account is only the reviewer's session.
-    const authorOptions = Array.from(select(/^Quem corrige/).options);
+    const authorOptions = Array.from(select(/^Responsável pelo PR/).options);
     expect(authorOptions.find((o) => o.value === "u3")).not.toBeDisabled();
     expect(Array.from(select(/^Co-autor/).options).find((o) => o.value === "u3")).not.toBeDisabled();
   });
@@ -212,7 +212,7 @@ describe("RequestReviewDialog", () => {
     open({ actorUserId: "u2" });
     await loaded();
 
-    await userEvent.selectOptions(select(/^Quem corrige/), "u1");
+    await userEvent.selectOptions(select(/^Responsável pelo PR/), "u1");
 
     expect(screen.getByRole("alert")).toHaveTextContent("O autor do PR não pode revisar o próprio PR.");
     expect(startButton()).toBeDisabled();
@@ -331,7 +331,7 @@ describe("RequestReviewDialog", () => {
     await userEvent.click(startButton());
 
     const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("quem corrige");
+    expect(alert).toHaveTextContent("responsável pelo PR");
     expect(alert).toHaveTextContent("responsável pelo merge");
     expect(alert).toHaveTextContent(/só tem leitura/i);
   });

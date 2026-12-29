@@ -2090,7 +2090,7 @@ describe("CardTerminalView — avisos de estado no cabeçalho da conversa", () =
     act(() => {
       client.setQueryData(cardsKey(project.id), [card({ openedAt: 10, review: { id: "r1", prNumber: 227, phase: "fixing", round: 2 } })]);
     });
-    expect(await screen.findByTestId("conversation-notices")).toHaveTextContent("PR #227 · round 2/3");
+    expect(await screen.findByTestId("conversation-notices")).toHaveTextContent("PR #227 · round 2");
     act(() => {
       client.setQueryData(cardsKey(project.id), [card({ openedAt: 10, review: { id: "r1", prNumber: 227, phase: "impasse", round: 3 } })]);
     });
@@ -2119,7 +2119,7 @@ describe("CardTerminalView — avisos de estado no cabeçalho da conversa", () =
   it("o clique na linha da revisão, nos avisos, abre o painel da revisão dentro da conversa", async () => {
     renderWithCache([card({ openedAt: 10, review: { id: "r1", prNumber: 227, phase: "fixing", round: 2 } })]);
     await screen.findByTestId("xterm");
-    await userEvent.click(within(screen.getByTestId("conversation-notices")).getByRole("link", { name: "PR #227 · round 2/3" }));
+    await userEvent.click(within(screen.getByTestId("conversation-notices")).getByRole("link", { name: "PR #227 · round 2" }));
     expect(await screen.findByTestId("review-panel")).toHaveAttribute("data-card", "c1");
   });
 });

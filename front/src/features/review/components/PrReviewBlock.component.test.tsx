@@ -181,11 +181,11 @@ describe("PrReviewBlock", () => {
     expect(screen.getByRole("button", { name: "Pedir revisão" })).toBeInTheDocument();
   });
 
-  it("em revisão mostra rodada 2/3 e abre o painel ao clicar", async () => {
+  it("em revisão mostra a rodada e abre o painel ao clicar", async () => {
     const onOpenPanel = vi.fn();
     renderApp(<PrReviewBlock cardId="c1" pr={PR} review={reviewOf()} onOpenPanel={onOpenPanel} />);
 
-    expect(screen.getByText("rodada 2/3")).toBeInTheDocument();
+    expect(screen.getByText("rodada 2")).toBeInTheDocument();
     // A review already runs: the button to start one is gone, so there is no second review to ask for.
     expect(screen.queryByRole("button", { name: "Pedir revisão" })).toBeNull();
     expect(screen.queryByText("sem revisão")).toBeNull();
@@ -219,7 +219,7 @@ describe("PrReviewBlock", () => {
   });
 
   it.each([
-    [{ phase: "reviewing", round: 1 }, "rodada 1/3"],
+    [{ phase: "reviewing", round: 1 }, "revisando"],
     [{ phase: "reviewing", round: 1, pendingQuestions: 1 }, "aguardando decisão"],
     [{ phase: "ready", round: 2 }, "pronto pra merge"],
     [{ phase: "impasse", round: 3 }, "impasse"],
@@ -235,7 +235,7 @@ describe("PrReviewBlock", () => {
   ] as const)("caso real (PR #633): no card com papel %s o bloco diz '%s' antes da rodada", (side, label) => {
     renderApp(<PrReviewBlock cardId="c1" pr={PR} review={reviewOf({ phase: "reviewing", round: 1 })} side={side} onOpenPanel={() => {}} />);
     expect(screen.getByText(label)).toBeInTheDocument();
-    expect(screen.getByText("rodada 1/3")).toBeInTheDocument();
+    expect(screen.getByText("revisando")).toBeInTheDocument();
     expect(screen.getByTitle(new RegExp(`^Este card ${side === "hub" ? "anexou" : "corrige"} o PR #553`))).toBeInTheDocument();
   });
 
@@ -266,7 +266,7 @@ describe("PrReviewBlocks", () => {
     live = { steps: [], review: fullReview({ phase: "reviewing", round: 2 }), working: { author: false, reviewer: true } };
     renderApp(<PrReviewBlocks active card={{ id: "c1", prs: [PR], review: reviewOf({ phase: "ready", round: 1 }) }} onOpenPanel={() => {}} />);
     // Until the first read lands, the summary speaks; then the live review does.
-    expect(await screen.findByText("rodada 2/3")).toBeInTheDocument();
+    expect(await screen.findByText("rodada 2")).toBeInTheDocument();
 
     live = { steps: [], review: fullReview({ phase: "ready", round: 2 }), working: { author: false, reviewer: false } };
     await tick(3_100);
@@ -422,7 +422,7 @@ describe("PrReviewBlocks", () => {
     live = { steps: [], review: fullReview({ id: "r2", prNumber: 12, phase: "ready", round: 1 }) };
     view.rerender(ui(reviewOf({ id: "r2", prNumber: 12, phase: "reviewing", round: 1 })));
     // the summary speaks for #12 at once, not the stale merged r1...
-    expect(screen.getByText("rodada 1/3")).toBeInTheDocument();
+    expect(screen.getByText("revisando")).toBeInTheDocument();
     // ...and the live read is taken again, so the block follows r2 without the board
     await waitFor(() => expect(reviewGets).toBe(2));
     expect(await screen.findByText("pronto pra merge")).toBeInTheDocument();
@@ -433,7 +433,7 @@ describe("PrReviewBlocks", () => {
     renderApp(
       <PrReviewBlocks active card={{ id: "c1", prs: [prs[1]], review: reviewOf({ id: "r1", prNumber: 12, phase: "ready", round: 3 }) }} onOpenPanel={() => {}} />,
     );
-    expect(await screen.findByText("rodada 1/3")).toBeInTheDocument();
+    expect(await screen.findByText("revisando")).toBeInTheDocument();
   });
 
   it("renders nothing for a card with no PR", () => {
@@ -454,7 +454,7 @@ describe("PrReviewBlocks", () => {
     const [newer, older] = screen.getAllByTestId("pr-review-block");
     expect(within(newer).getByText("sem revisão")).toBeInTheDocument();
     expect(within(newer).getByRole("button", { name: "Pedir revisão" })).toBeInTheDocument();
-    expect(within(older).getByText("rodada 2/3")).toBeInTheDocument();
+    expect(within(older).getByText("rodada 2")).toBeInTheDocument();
   });
 
   it("a merged PR leaves the chat — what is left is what still needs a decision", () => {
@@ -509,7 +509,7 @@ describe("PrReviewBlocks", () => {
     renderApp(<PrReviewBlocks active card={{ id: "c1", prs: [prs[1]], actorUserId: "u2" }} onOpenPanel={() => {}} />);
 
     await userEvent.click(screen.getByRole("button", { name: "Pedir revisão" }));
-    const author = (await screen.findByLabelText(/^Quem corrige/)) as HTMLSelectElement;
+    const author = (await screen.findByLabelText(/^Responsável pelo PR/)) as HTMLSelectElement;
     await vi.waitFor(() => expect(author.value).toBe("u2"));
   });
 
@@ -595,7 +595,7 @@ describe("PrReviewBlocks", () => {
         />,
       );
       const line = (n: number) => screen.getAllByTestId("pr-review-block").find((b) => b.getAttribute("data-pr") === String(n))!;
-      expect(await within(line(600)).findByText("rodada 2/3")).toBeInTheDocument();
+      expect(await within(line(600)).findByText("rodada 2")).toBeInTheDocument();
       expect(await within(line(599)).findByText("pronto pra merge")).toBeInTheDocument();
       expect(within(line(598)).getByText("sem revisão")).toBeInTheDocument();
       expect(within(line(598)).getByRole("button", { name: "Pedir revisão" })).toBeInTheDocument();
@@ -616,7 +616,7 @@ describe("PrReviewBlocks", () => {
         <PrReviewBlocks active card={{ id: "c1", prs: [attached(633)], review: reviewOf({ id: "r633", prNumber: 633, phase: "reviewing", round: 1, side: "hub" }) }} onOpenPanel={() => {}} />,
       );
       await waitFor(() => expect(prGets).toContain(633));
-      expect(await screen.findByText("rodada 1/3")).toBeInTheDocument();
+      expect(await screen.findByText("revisando")).toBeInTheDocument();
       expect(screen.getByText("acompanha")).toBeInTheDocument();
       hubView.unmount();
 
@@ -624,7 +624,7 @@ describe("PrReviewBlocks", () => {
         <PrReviewBlocks active card={{ id: "c1", prs: [PR], review: reviewOf({ id: "r633", prNumber: 553, phase: "reviewing", round: 1, side: "author" }) }} onOpenPanel={() => {}} />,
       );
       await waitFor(() => expect(reviewGets).toBeGreaterThan(0));
-      expect(await screen.findByText("rodada 1/3")).toBeInTheDocument();
+      expect(await screen.findByText("revisando")).toBeInTheDocument();
       expect(screen.getByText("corrige")).toBeInTheDocument();
     });
 

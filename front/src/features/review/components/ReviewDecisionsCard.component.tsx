@@ -9,7 +9,7 @@ import { reviewActions } from "@/features/board/lib/review";
 import { reviewApi } from "@/features/review/api";
 import { FindingScopeBadge } from "@/features/review/components/FindingScopeBadge.component";
 import { chatDecisionsRule } from "@/features/review/rules/chatDecisions.rule";
-import { DECISION_ANSWER_MAX_CHARS } from "@/features/review/rules/decisionChoices.rule";
+import { DECISION_ANSWER_MAX_CHARS, decisionChoicesRule } from "@/features/review/rules/decisionChoices.rule";
 import { decisionChoiceTextMapper } from "@/features/review/mappers/decisionChoiceText.mapper";
 import type { ChatAnswers, ChatDecision } from "@/features/review/types/chatDecision";
 import type { DecisionChoice, SuggestionChoice } from "@/features/review/types/decisionChoice";
@@ -21,10 +21,10 @@ const isConflict = (error: unknown): boolean => (error as { response?: { status?
 
 async function sendChatAnswers(reviewId: string, answers: ChatAnswers): Promise<{ review?: Review; stale: boolean }> {
   const requests = [
-    ...answers.decisions.map((body) => () => reviewApi.decide(reviewId, body)),
     ...(answers.apply.length + answers.skip.length > 0
       ? [() => reviewApi.chooseSuggestions(reviewId, { apply: answers.apply, skip: answers.skip })]
       : []),
+    ...answers.decisions.map((body) => () => reviewApi.decide(reviewId, body)),
   ];
   const outcome: { review?: Review; stale: boolean } = { stale: false };
   for (const send of requests) {
@@ -126,6 +126,7 @@ function ChatDecisionQuestion({ item, canAnswer, picked, comment, onPick, onComm
 }) {
   const t = useT();
   const { finding } = item;
+  const returnReason = decisionChoicesRule.readReturnReason(finding);
   const choices: (DecisionChoice | SuggestionChoice)[] = item.choices;
   const options = choices.map((choice) => ({
     key: choice.key,
@@ -146,6 +147,12 @@ function ChatDecisionQuestion({ item, canAnswer, picked, comment, onPick, onComm
         <div className="space-y-0.5">
           <div className="text-[11px] text-muted-foreground">{t("review.finding.whatHappens")}</div>
           <p className="whitespace-pre-line break-words leading-relaxed text-foreground/90">{finding.problem}</p>
+        </div>
+      ) : null}
+      {returnReason ? (
+        <div className="space-y-0.5">
+          <div className="text-[11px] text-muted-foreground">{t("review.finding.askedAgain")}</div>
+          <p className="whitespace-pre-line break-words leading-relaxed text-foreground/90">{returnReason}</p>
         </div>
       ) : null}
       {finding.fix ? (

@@ -4,7 +4,6 @@ import {
   mergeGateStatus,
   IMPASSE_HEAD_MOVED,
   MERGE_CONFIRM_MS,
-  REVIEW_MAX_ROUNDS,
   cardReviewKey,
   cardPeopleKey,
   findingCounts,
@@ -41,17 +40,16 @@ describe("reviewPill", () => {
     expect(reviewPill(undefined)).toEqual({ key: "review.pill.none", tone: "muted" });
   });
 
-  it("reviewing and fixing both read as the round — the AIs are working", () => {
-    expect(reviewPill(review({ phase: "reviewing", round: 1 }))).toEqual({
-      key: "review.pill.round", vars: { round: 1, max: REVIEW_MAX_ROUNDS }, tone: "warn",
-    });
-    expect(reviewPill(review({ phase: "fixing", round: 2 }))).toEqual({
-      key: "review.pill.round", vars: { round: 2, max: 3 }, tone: "warn",
-    });
+  it("a passada única da revisão diz 'revisando', sem contar rodada", () => {
+    expect(reviewPill(review({ phase: "reviewing", round: 1 }))).toEqual({ key: "review.pill.reviewing", tone: "warn" });
   });
 
-  it("a rodada pedida no painel além das 3 automáticas não aparece como 4/3", () => {
-    expect(reviewPill(review({ phase: "reviewing", round: 4 }))).toEqual({ key: "review.pill.roundExtra", vars: { round: 4 }, tone: "warn" });
+  it.each([
+    { phase: "reviewing", round: 2 },
+    { phase: "fixing", round: 2 },
+    { phase: "reviewing", round: 4 },
+  ] as const)("a volta do revisor diz só o número dela, sem teto: $phase na rodada $round", ({ phase, round }) => {
+    expect(reviewPill(review({ phase, round }))).toEqual({ key: "review.pill.round", vars: { round }, tone: "warn" });
   });
 
   it("ready, impasse and merged each have their own label", () => {
@@ -110,10 +108,9 @@ describe("reviewPill", () => {
     expect(reviewPill(full({ phase: "reviewing", round: 1, findings: [finding({ severity: "question" })] }))).toEqual(waiting);
     // A doubt already decided waits for nobody.
     expect(reviewPill(full({ phase: "reviewing", round: 1, findings: [finding({ severity: "question", humanDecision: "drop" })] })))
-      .toMatchObject({ key: "review.pill.round" });
-    expect(reviewPill(review({ phase: "reviewing", pendingQuestions: 0 }))).toMatchObject({ key: "review.pill.round" });
-    // While the author fixes the rest, the AIs are working: the round still reads.
-    expect(reviewPill(review({ phase: "fixing", pendingQuestions: 2 }))).toMatchObject({ key: "review.pill.round", tone: "warn" });
+      .toMatchObject({ key: "review.pill.reviewing" });
+    expect(reviewPill(review({ phase: "reviewing", pendingQuestions: 0 }))).toMatchObject({ key: "review.pill.reviewing" });
+    expect(reviewPill(review({ phase: "fixing", pendingQuestions: 2 }))).toMatchObject({ key: "review.pill.reviewing", tone: "warn" });
   });
 });
 

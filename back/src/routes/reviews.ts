@@ -354,10 +354,6 @@ export async function reviewRoutes(app: FastifyInstance): Promise<void> {
     }
   });
 
-  /**
-   * What to do with suggestions, chosen on the panel: `apply` (the author applies; `findingIds` is the old
-   * name) and `skip` ("não fazer", leaves the list). Who may: reviewer, author, merger or owner.
-   */
   app.post<{ Params: { id: string }; Body: { findingIds?: unknown; apply?: unknown; skip?: unknown } }>(
     "/api/reviews/:id/suggestions", { preHandler: requireSession },
     async (req, reply) => {
@@ -376,8 +372,9 @@ export async function reviewRoutes(app: FastifyInstance): Promise<void> {
       try {
         return await reply.send({ review: await decideSuggestions(found.review.id, { apply, skip }, found.user.username) });
       } catch (err) {
-        // ja_pedida: another person (or another tab) already sent the same suggestion to the author — a conflict, not an invalid request.
-        return await sendError(reply, err, { rules: [REVIEW_NOT_FOUND, [/revisao_encerrada|envio_falhou|ja_pedida|sugestao_fechada/, 409]] });
+        return await sendError(reply, err, {
+          rules: [REVIEW_NOT_FOUND, [/revisao_encerrada|ja_pedida|sugestao_fechada|merge_em_andamento/, 409]],
+        });
       }
     },
   );

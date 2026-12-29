@@ -370,9 +370,10 @@ takes the same right as typing in it (**work**).
 ## Pull request review and analysis
 
 Two flows, both driven by cards (see the `[vibehub · revisão de PR]` and `[vibehub · análise de PR]`
-prompts in `back/src/services/review/prompts.ts`): a **review** in rounds, where a reviewer AI and
-the author's AI take turns on one PR of a card; and an **analysis**, where one analysis card judges
-a project's PR and can merge it.
+prompts in `back/src/services/review/prompts.ts`): a **review**, where the reviewer's AI
+simplifies, reviews and fixes one PR of a card in a single pass and asks a person only about a doubtful
+fix (each batch of answers opens one more round); and an **analysis**, where one analysis card judges a
+project's PR and can merge it.
 
 | Method | Path | Body / notes |
 |---|---|---|
@@ -389,9 +390,9 @@ a project's PR and can merge it.
 | GET | `/api/cards/:id/review?pr=` | **view** — `{ review, working, merging, fleet }` for the active (or latest) review; `pr` picks one PR among those the card follows. `{ review: null }` when there is none |
 | GET | `/api/cards/:id/review/agents/:runId/:agentId/feed` | **view** — `{ items }`, the recent steps of one reviewer subagent. 400 bad id, 409 reviewer session closed, 502 runner probe failed |
 | GET | `/api/cards/:id/review/conversation/:runId` | **view** — `{ conversation }` of one reviewer fleet run |
-| POST | `/api/reviews/:id/decide` | reviewer or owner — `{ findingId, decision: "block" \| "drop" \| "keep" \| "accept_risk" }` → `{ review }` |
+| POST | `/api/reviews/:id/decide` | reviewer or owner — `{ findingId, decision: "block" \| "drop" \| "keep" \| "accept_risk", answer? }` → `{ review }`. `block` (question) and `keep` (blocking) order the fix, `answer` says how; once nothing else waits for a person the reviewer's AI gets the turn |
 | POST | `/api/reviews/:id/retry` | reviewer, merger, co-author or owner → `{ review }`; 409 when there is nothing to retry |
-| POST | `/api/reviews/:id/suggestions` | reviewer, author, co-author, merger or owner — `{ apply?, skip? }` (suggestion ids; `findingIds` is the old name of `apply`) → `{ review }` |
+| POST | `/api/reviews/:id/suggestions` | reviewer, author, co-author, merger or owner — `{ apply?, skip? }` (suggestion ids; `findingIds` is the old name of `apply`) → `{ review }`; the reviewer's AI applies them. 409 when the suggestion is already requested or closed, or the PR is being merged |
 | POST | `/api/reviews/:id/cancel` | reviewer, author, co-author, merger or owner → `{ review }`; 409 when the review is closed |
 | POST | `/api/reviews/:id/merge` | merger, reviewer, author or co-author (an owner without a role is refused) → `{ review, result }`. Only in `ready`, pinned to the approved commit, with the clicker's own GitHub connection; otherwise the refusal with its status |
 
@@ -449,7 +450,7 @@ those files is the full contract. "Own card" = the caller passes its `$VIBEHUB_C
 | **PR review and analysis** | |
 | `vibehub_review_start` | own card — starts a review of the card's PR, as the "Pedir revisão" button does |
 | `vibehub_attach_prs` | own card — attaches open PRs of the project to the card for review → `{ attached, refused, next }` |
-| `vibehub_review_submit` | reviewer card only — hands back a review round (findings or verdicts) |
+| `vibehub_review_submit` | reviewer card only — hands back the review: findings already fixed (with the commit) or asked, and one verdict per item a person ordered |
 | `vibehub_review_respond` | author card only — answers the reviewer's findings after fixing → `{ answered, recorded, ignored, unchanged, … }` (each recorded id with its title; each ignored id with the reason; `reviewSinceYourLastAnswer` when the reviewer or a person on the panel acted after the author's last recorded answer) |
 | `vibehub_review_findings` | author card only — lists the findings still standing (id, title, where each was born, whether an answer counts now) |
 | `vibehub_analysis_report` | analysis card only — records the analysis report (`fleet_unavailable`, `analysed`, `done`) |

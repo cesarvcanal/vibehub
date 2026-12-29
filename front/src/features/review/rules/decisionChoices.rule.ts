@@ -1,20 +1,22 @@
 import type { Finding, FindingDecision, FindingRecommendation } from "@/api/types";
 import type { DecisionChoice, DecisionStanding, SuggestionChoice } from "@/features/review/types/decisionChoice";
+import { suggestionAwaitsChoice } from "@/features/review/lib/decisionStanding";
 
 export const DECISION_ANSWER_MAX_CHARS = 2000;
 
-const DROP: DecisionChoice = { key: "drop", kind: "decision", decision: "drop", recommended: false };
-const ACCEPT_RISK: DecisionChoice = { key: "accept_risk", kind: "decision", decision: "accept_risk", recommended: false };
 const DECISION_OF_RECOMMENDATION: Record<FindingRecommendation, FindingDecision> = { fix: "block", leave: "drop" };
 
 export const decisionChoicesRule = {
   listDecisionChoices(finding: Finding, standing: DecisionStanding | null): DecisionChoice[] {
     if (standing === null) return [];
-    const commentDecision: FindingDecision = finding.severity === "question" ? "block" : "keep";
-    const comment: DecisionChoice = { key: "comment", kind: "comment", decision: commentDecision };
-    if (standing === "held") return [ACCEPT_RISK, DROP, comment];
-    if (standing === "stuck") {
-      return [{ key: "keep", kind: "decision", decision: "keep", recommended: true }, ACCEPT_RISK, DROP, comment];
+    const fixOrder: FindingDecision = finding.severity === "question" ? "block" : "keep";
+    const comment: DecisionChoice = { key: "comment", kind: "comment", decision: fixOrder };
+    if (standing === "stuck" || standing === "held") {
+      return [
+        { key: "fix", kind: "decision", decision: fixOrder, recommended: standing === "stuck" },
+        { key: "leave", kind: "decision", decision: "accept_risk", recommended: false },
+        comment,
+      ];
     }
     const fixOrLeave = decisionChoicesRule.listSuggestionChoices(finding).map((choice): DecisionChoice => (
       { key: choice.key, kind: "decision", decision: DECISION_OF_RECOMMENDATION[choice.key], recommended: choice.recommended }
@@ -27,6 +29,11 @@ export const decisionChoicesRule = {
     ));
     const leave = fixOrLeave.filter((choice) => choice.key === "leave");
     return reviewerRecommendsLeaving ? [...leave, ...answers, comment] : [...answers, ...leave, comment];
+  },
+
+  readReturnReason(finding: Finding): string | undefined {
+    const isOpenQuestion = finding.severity === "question" && finding.status === "open" && !finding.humanDecision;
+    return isOpenQuestion || suggestionAwaitsChoice(finding) ? finding.reviewerReply : undefined;
   },
 
   followSuggestionRecommendations(

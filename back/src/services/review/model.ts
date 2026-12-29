@@ -1,23 +1,7 @@
 import { modelLabelFor } from "../maestro/maestro.js";
 import type { WorkflowAgent, WorkflowRun } from "../sdk/workflowProbe.js";
 
-/**
- * PR REVIEW — pure rules. This is where the invariants the server imposes on the reviewer's AI and on
- * the author's live, so the loop does not depend on the prompt's goodwill: blocking only with proof, a
- * closed list from round 2 onwards, and a cap on rounds. No I/O; the orchestrator persists and fires the relays.
- *
- * Severity separates who acts. What has a clear expected behaviour, the author's AI resolves on its own:
- * `blocking` (a bug, with proof) and `improvement` (an improvement in the code the PR touches, preserving
- * rule and behaviour). What requires deciding what the system should do waits for a person: `question`.
- * What is optional waits for a person to choose: `suggestion`. Technical autonomy (how to solve it) is the
- * AI's; a product decision (what the system does) belongs to people.
- */
-
 export const MAX_ROUNDS = 3;
-
-export function roundOfMaxText(round: number): string {
-  return round > MAX_ROUNDS ? `${round}, além das ${MAX_ROUNDS} automáticas` : `${round} de ${MAX_ROUNDS}`;
-}
 
 export type ReviewPhase = "reviewing" | "fixing" | "ready" | "impasse" | "merged" | "cancelled";
 /** Review closed: the PR was merged or the review cancelled. `impasse` is NOT here: it waits for a human. */
@@ -81,12 +65,6 @@ export interface Finding {
   humanDecision?: "keep" | "accept_risk" | "block" | "drop";
   answerOptions?: string[];
   humanAnswer?: string;
-  /**
-   * A suggestion a person already told the author to apply (who and when). While it stays open, the
-   * panel does not offer "fazer" again and the server refuses the resend: without this, the list sent
-   * came back with the same choices and the same thing could be sent to the author twice (production, 2026-11-09).
-   * Disappears when the finding changes hands: the author's answer or the reviewer's verdict clears the mark.
-   */
   requested?: { by: string; at: number };
 }
 
@@ -272,11 +250,18 @@ export interface Review {
   updatedAt: number;
 }
 
-/** `introducedInRound` is optional on input: from round 2 on it is the "created by the fix" mark. */
 export type SubmittedFinding = Omit<Finding, "id" | "status" | "introducedInRound"> & {
   id?: string;
-  introducedInRound?: number;
+  prDescriptionChange?: string;
 };
+
+export interface ReviewerVerdict {
+  id: string;
+  status: FindingStatus;
+  commit?: string;
+  reviewerReply?: string;
+  answerOptions?: string[];
+}
 
 const PROOF_KINDS: ReadonlySet<string> = new Set(["failing_test", "rule", "scenario"]);
 
@@ -327,68 +312,74 @@ export const reviewModel = {
     const improvementWithoutFile = item.severity === "improvement" && !item.file?.trim();
     return blockingWithoutProof || improvementWithoutFile ? "suggestion" : item.severity;
   },
-};
 
-/**
- * Turns what the reviewer's AI sent into new findings. Blocking without proof is downgraded to a
- * suggestion (the server guarantees it, not the prompt). From round 2 on the list is closed: a new
- * finding only gets in if the reviewer marked it as created by the fix (`introducedInRound === round`);
- * items that cite an existing id are verdicts (they go through `applyReviewerVerdicts`) and create no new finding.
- */
-export function normalizeSubmittedFindings(input: SubmittedFinding[], round: number, existing: Finding[]): Finding[] {
-  const known = new Set(existing.map((f) => f.id));
-  const out: Finding[] = [];
-  for (const item of input) {
-    if (item.id && known.has(item.id)) continue;
-    if (round >= 2 && item.introducedInRound !== round) {
-      throw new Error(
-        `lista fechada: a rodada ${round} não aceita achado novo sem introducedInRound=${round} ` +
-          `(só o que a correção do autor introduziu): "${item.title}"`,
-      );
+  normalizeSubmittedFindings(submitted: SubmittedFinding[], round: number, existing: Finding[]): Finding[] {
+    const knownIds = new Set(existing.map((finding) => finding.id));
+    const newItems = submitted.filter((item) => !item.id || !knownIds.has(item.id));
+    return newItems.map((item, index) => {
+      const severity = reviewModel.classifySubmittedSeverity(item);
+      const fixed = severity !== "question" && (item.commit !== undefined || item.prDescriptionChange !== undefined);
+      return {
+        id: `f${existing.length + index + 1}`,
+        severity,
+        title: item.title,
+        status: fixed ? "fixed" : "open",
+        introducedInRound: round,
+        ...(item.problem !== undefined ? { problem: item.problem } : {}),
+        ...(item.file !== undefined ? { file: item.file } : {}),
+        ...(item.line !== undefined ? { line: item.line } : {}),
+        ...(item.proof !== undefined ? { proof: item.proof } : {}),
+        ...(item.fix !== undefined ? { fix: item.fix } : {}),
+        ...(item.scope !== undefined ? { scope: item.scope } : {}),
+        ...(item.recommendation !== undefined ? { recommendation: item.recommendation } : {}),
+        ...(severity === "question" && item.answerOptions !== undefined ? { answerOptions: item.answerOptions } : {}),
+        ...(fixed && item.commit !== undefined ? { commit: item.commit } : {}),
+        ...(fixed && item.prDescriptionChange !== undefined ? { reviewerReply: item.prDescriptionChange } : {}),
+      };
+    });
+  },
+
+  applyReviewerVerdicts(review: Review, verdicts: ReviewerVerdict[]): Finding[] {
+    const judged = review.findings.map((finding) => ({ ...finding }));
+    for (const verdict of verdicts) {
+      const finding = mustFind(judged, verdict.id);
+      finding.status = verdict.status;
+      delete finding.requested;
+      if (verdict.reviewerReply !== undefined) finding.reviewerReply = verdict.reviewerReply;
+      if (verdict.commit !== undefined) finding.commit = verdict.commit;
+      const asksPersonAgain = verdict.status === "open" && verdict.answerOptions !== undefined && finding.severity !== "suggestion";
+      if (asksPersonAgain) {
+        finding.severity = "question";
+        finding.answerOptions = verdict.answerOptions;
+        delete finding.humanDecision;
+        delete finding.humanAnswer;
+      }
     }
-    const severity = reviewModel.classifySubmittedSeverity(item);
-    // Explicit allowlist: humanDecision, commit, authorReply and reviewerReply belong to the server/human/author
-    // and can never come from the reviewer's AI (a question already "decided" would release ready without a human).
-    const finding: Finding = {
-      id: `f${existing.length + out.length + 1}`,
-      severity,
-      title: item.title,
-      status: "open",
-      introducedInRound: round,
-    };
-    if (item.problem !== undefined) finding.problem = item.problem;
-    if (item.file !== undefined) finding.file = item.file;
-    if (item.line !== undefined) finding.line = item.line;
-    if (item.proof !== undefined) finding.proof = item.proof;
-    if (item.fix !== undefined) finding.fix = item.fix;
-    if (item.scope !== undefined) finding.scope = item.scope;
-    if (item.recommendation !== undefined) finding.recommendation = item.recommendation;
-    if (severity === "question" && item.answerOptions !== undefined) finding.answerOptions = item.answerOptions;
-    out.push(finding);
-  }
-  return out;
-}
+    return judged;
+  },
+
+  isOrderedByPerson(finding: Finding): boolean {
+    if (finding.status !== "open") return false;
+    if (finding.severity === "suggestion") return finding.requested !== undefined;
+    return actionableForAuthor(finding) && (finding.humanDecision === "block" || finding.humanDecision === "keep");
+  },
+
+  readPhaseAfterReviewerRound(review: Review): { phase: ReviewPhase; impasseReason?: string; reviewerApplies?: true } {
+    const awaitsAuthor = review.findings.some((finding) => actionableForAuthor(finding) && !reviewModel.isOrderedByPerson(finding));
+    if (awaitsAuthor) {
+      return review.round >= MAX_ROUNDS ? { phase: "impasse", impasseReason: IMPASSE_ROUNDS } : { phase: "fixing" };
+    }
+    if (review.round < MAX_ROUNDS && pendingImprovements(review.findings).length > 0) return { phase: "fixing" };
+    if (pendingQuestions(review.findings).length > 0) return { phase: "reviewing" };
+    if (review.findings.some(reviewModel.isOrderedByPerson)) return { phase: "reviewing", reviewerApplies: true };
+    return { phase: "ready" };
+  },
+};
 
 function mustFind(findings: Finding[], id: string): Finding {
   const f = findings.find((x) => x.id === id);
   if (!f) throw new Error(`achado desconhecido: ${id}`);
   return f;
-}
-
-/** Reviewer verdicts on existing findings. Returns the new list; does not mutate the review. */
-export function applyReviewerVerdicts(
-  review: Review,
-  updates: { id: string; status: FindingStatus; reviewerReply?: string }[],
-): Finding[] {
-  const out = review.findings.map((f) => ({ ...f }));
-  for (const u of updates) {
-    const f = mustFind(out, u.id);
-    f.status = u.status;
-    // The request to the author is over: an "open" from the reviewer is a new suggestion to decide, not the same pending one.
-    delete f.requested;
-    if (u.reviewerReply !== undefined) f.reviewerReply = u.reviewerReply;
-  }
-  return out;
 }
 
 /**
@@ -489,26 +480,7 @@ export function readReviewNewsSince(r: Review, since: number): ReviewNews | unde
   return news;
 }
 
-/**
- * Next phase, called AFTER applying the reviewer's round (`review.round` = the round just reviewed).
- * A question decided as `block` weighs as blocking; `drop` counts as resolved. A pending question alone
- * holds ready without spending a round (it waits for the human); with an open blocking one the normal rule wins.
- * A pending improvement gives the turn to the author (they apply it without waiting for anyone), but never
- * becomes an impasse: on the last round it stays unapplied.
- */
 export const IMPASSE_ROUNDS = "rodadas";
-
-export function phaseAfterReviewerRound(review: Review): { phase: ReviewPhase; impasseReason?: string } {
-  const blocking =
-    blockingOpen(review.findings).length +
-    review.findings.filter((f) => f.severity === "question" && f.humanDecision === "block" && isOpen(f)).length;
-  if (blocking > 0) {
-    return review.round >= MAX_ROUNDS ? { phase: "impasse", impasseReason: IMPASSE_ROUNDS } : { phase: "fixing" };
-  }
-  if (review.round < MAX_ROUNDS && pendingImprovements(review.findings).length > 0) return { phase: "fixing" };
-  if (pendingQuestions(review.findings).length > 0) return { phase: "reviewing" };
-  return { phase: "ready" };
-}
 
 export type HeadMovedFrom = Extract<ReviewPhase, "ready" | "impasse">;
 export type HeadMovedCause = "merge" | "push";
@@ -555,7 +527,6 @@ export function cardsToConclude(review: Review): string[] {
   return review.concludeWhenMerged ? [review.hubCardId ?? review.cardId] : [];
 }
 
-/** A suggestion the authorised merge lets through: standing and not requested from the author. PURE. */
 function isWaived(review: Review, f: Finding): boolean {
   return !!review.mergeAuthorized && f.severity === "suggestion" && !f.requested;
 }
@@ -582,9 +553,6 @@ export function waivedText(review: Review): string | null {
  * finding standing, of any severity — blocking, question or open/disputed suggestion. A suggestion does not
  * hold `ready`, but it holds the automatic merge: it is precisely what somebody may want applied first.
  * Without this the PR sat "pronto pra merge" waiting for somebody to come back to the card just to say "pode mergear".
- * An improvement never holds: it already had the author's turn, who decided on their own, and it is nobody's choice.
- * With the merge already authorised (`mergeAuthorized`) that person has already spoken: a standing suggestion does
- * not hold, except one somebody already told the author to apply ("Fazer"), which holds until they push ({@link waivedSuggestions}).
  * PURE.
  */
 export function autoMergeEligible(review: Review): boolean {

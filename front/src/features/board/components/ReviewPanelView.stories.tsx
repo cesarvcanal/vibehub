@@ -68,7 +68,7 @@ const line = (o: Omit<ReviewEvent, "at"> & { min: number }): ReviewEvent => {
 };
 
 const ROUND1: ReviewEvent[] = [
-  line({ min: 0, round: 1, who: "system", text: "Revisão iniciada: o revisor confere o PR #211 (rodada 1 de 3)." }),
+  line({ min: 0, round: 1, who: "system", text: "Revisão iniciada: o revisor confere o PR #211 e corrige o que achar." }),
   line({
     min: 12, round: 1, who: "reviewer",
     text: "Dois bloqueantes no stash do composer: chip em erro que volta a cada F5 e o limite do sessionStorage. Quatro sugestões e uma dúvida pro humano.",
@@ -86,7 +86,7 @@ const ROUND1: ReviewEvent[] = [
       { id: "f2", status: "fixed", commit: "9c1e2a4", reply: "Arquivos ficam no store do módulo; o sessionStorage guarda só os ids." },
     ],
   }),
-  line({ min: 31, round: 2, who: "system", text: "Rodada 2 de 3: o revisor confere só o diff." }),
+  line({ min: 31, round: 2, who: "system", text: "Rodada 2: o revisor confere só o diff." }),
 ];
 
 const ROUND2: ReviewEvent[] = [
@@ -148,8 +148,20 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const RevisorLendo: Story = {
-  name: "1. Revisor lendo o PR (rodada 1)",
+  name: "1. A IA do revisor revisa e corrige",
   args: { working: { author: false, reviewer: true } },
+};
+
+export const BugsCorrigidosEUmaPergunta: Story = {
+  name: "1b. Bugs corrigidos pela IA, só o duvidoso vira pergunta",
+  args: {
+    review: review({
+      phase: "reviewing", round: 1, lastSubmitRound: 1,
+      findings: fixed(["f1", "f2"], FINDINGS.filter((finding) => finding.severity !== "suggestion")),
+    }),
+    initialTab: "findings",
+    actions: { ...NO_ACTIONS, decide: true, cancel: true },
+  },
 };
 
 const AGENT_STEPS: FeedLine[] = [
