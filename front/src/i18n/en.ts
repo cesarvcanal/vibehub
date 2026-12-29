@@ -650,7 +650,6 @@ export const en: Record<string, string> = {
   "chat.pendingStuck": "Sent, but never confirmed in the conversation — Claude may have restarted or the terminal was busy.",
   "chat.resend": "Resend",
   "chat.discard": "Discard",
-  "chat.attachedImage": "Attached image",
   "chat.viewAttachedImage": "View image",
   "chat.openImageInTab": "Open in a new tab",
   "chat.imageCommentPlaceholder": "Comment on this image…",

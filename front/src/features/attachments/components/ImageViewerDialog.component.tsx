@@ -7,17 +7,21 @@ import { useT } from "@/i18n";
 
 export type SendChatMessage = (text: string) => Promise<void>;
 
-export const ImageCommentContext = React.createContext<SendChatMessage | null>(null);
+export interface ViewedImage {
+  src: string;
+  displayName: string;
+  imagePath: string;
+}
 
 interface ImageViewerDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  src: string;
-  displayName: string;
-  runnerPath: string;
+  image: ViewedImage;
+  sendChatMessage?: SendChatMessage;
 }
 
-export function ImageViewerDialog({ open, onOpenChange, src, displayName, runnerPath }: ImageViewerDialogProps) {
+export function ImageViewerDialog({ open, onOpenChange, image, sendChatMessage }: ImageViewerDialogProps) {
+  const { src, displayName, imagePath } = image;
   const t = useT();
   const [broken, setBroken] = React.useState(false);
   return (
@@ -33,43 +37,51 @@ export function ImageViewerDialog({ open, onOpenChange, src, displayName, runner
           </DialogDescription>
         </DialogHeader>
         {broken ? (
-          <p className="break-all font-mono text-sm text-muted-foreground">{runnerPath}</p>
+          <p className="break-all font-mono text-sm text-muted-foreground">{imagePath}</p>
         ) : (
           <img
             src={src}
-            alt={t("chat.attachedImage")}
+            alt={displayName}
             data-testid="image-viewer-image"
             onError={() => setBroken(true)}
             className="mx-auto min-h-0 max-w-full flex-1 rounded-md border border-border/70 object-contain"
           />
         )}
-        <ImageCommentForm runnerPath={runnerPath} onSent={() => onOpenChange(false)} />
+        {sendChatMessage ? (
+          <ImageCommentForm imagePath={imagePath} sendChatMessage={sendChatMessage} onSent={() => onOpenChange(false)} />
+        ) : null}
       </DialogContent>
     </Dialog>
   );
 }
 
-function ImageCommentForm({ runnerPath, onSent }: { runnerPath: string; onSent: () => void }) {
+interface ImageCommentFormProps {
+  imagePath: string;
+  sendChatMessage: SendChatMessage;
+  onSent: () => void;
+}
+
+function ImageCommentForm({ imagePath, sendChatMessage, onSent }: ImageCommentFormProps) {
   const t = useT();
-  const sendChatMessage = React.useContext(ImageCommentContext);
   const [comment, setComment] = React.useState("");
   const [sending, setSending] = React.useState(false);
-  if (!sendChatMessage) throw new Error("ImageViewerDialog needs an ImageCommentContext provider");
+  const formRef = React.useRef<HTMLDivElement>(null);
   const canSend = comment.trim() !== "" && !sending;
 
   const send = async (): Promise<void> => {
     if (!canSend) return;
     setSending(true);
     try {
-      await sendChatMessage(appendPathsToMessage(comment, [runnerPath]));
-      onSent();
+      await sendChatMessage(appendPathsToMessage(comment, [imagePath]));
+      const isStillOpen = formRef.current !== null;
+      if (isStillOpen) onSent();
     } catch {
       setSending(false);
     }
   };
 
   return (
-    <div className="flex items-end gap-2">
+    <div ref={formRef} className="flex items-end gap-2">
       <textarea
         value={comment}
         onChange={(event) => setComment(event.target.value)}

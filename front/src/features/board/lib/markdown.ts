@@ -1,3 +1,8 @@
+import remarkBreaks from "remark-breaks";
+import remarkGfm from "remark-gfm";
+import remarkParse from "remark-parse";
+import { unified } from "unified";
+
 /**
  * The markdown layer of a chat message.
  *
@@ -195,23 +200,6 @@ interface MdNode {
 }
 
 /**
- * The ONLY hrefs an agent's answer may produce: http(s), mailto (what GFM's autolink makes of a
- * bare e-mail) and the panel's own `/preview/<port>/` paths. Everything else — `javascript:`,
- * `data:`, `file:`, a stray relative path — comes back empty, and react-markdown then renders the
- * anchor without an href (see the `a` component, which degrades it to plain text).
- *
- * An allowlist rather than a denylist, because the interesting attacks are always the scheme you
- * did not think to deny. PURE, TOTAL.
- */
-export function safeUrl(url: string): string {
-  const raw = String(url ?? "").trim();
-  if (/^https?:\/\/[^\s]/i.test(raw)) return raw;
-  if (/^mailto:[^\s]/i.test(raw)) return raw;
-  if (WHOLE_PREVIEW_PATH.test(raw)) return raw;
-  return "";
-}
-
-/**
  * Raw HTML in the source becomes LITERAL TEXT.
  *
  * react-markdown does not render raw HTML without `rehype-raw`, but its default is to DROP those
@@ -219,7 +207,7 @@ export function safeUrl(url: string): string {
  * would watch it vanish mid-sentence). Turning the node into a text node shows exactly what was
  * written, escaped by React on the way out, which is both honest and inert.
  */
-export function remarkEscapeHtml() {
+function remarkEscapeHtml() {
   return (tree: MdNode): void => escapeHtml(tree);
 }
 
@@ -238,47 +226,140 @@ function escapeHtml(node: MdNode): void {
   }
 }
 
-/**
- * Links the panel's relative `/preview/<port>/…` paths, which GFM's autolink does not (it only
- * knows absolute URLs and e-mails).
- */
-export function remarkPreviewPaths() {
-  return (tree: MdNode): void => linkPreviewPaths(tree);
+export interface PanelImage {
+  src: string;
+  displayName: string;
+  canChange: boolean;
 }
 
-function linkPreviewPaths(node: MdNode): void {
-  const children = node.children;
-  if (!children) return;
-  if (node.type === "link" || node.type === "linkReference") return; // a link inside a link is not a thing
-  for (let i = 0; i < children.length; i += 1) {
-    const child = children[i] as MdNode;
-    const isPreviewPathCode = child.type === "inlineCode" && WHOLE_PREVIEW_PATH.test(child.value ?? "");
-    if (isPreviewPathCode) {
-      children[i] = { type: "link", url: child.value, children: [child] };
-      continue;
-    }
-    if (child.type !== "text") {
-      linkPreviewPaths(child);
-      continue;
-    }
-    const split = splitPreviewPaths(child.value ?? "");
-    if (!split) continue;
-    children.splice(i, 1, ...split);
-    i += split.length - 1;
-  }
+export interface HastText {
+  value?: string;
+  children?: HastText[];
 }
 
-/** `null` when there is nothing to link — the caller then leaves the node untouched. PURE. */
-function splitPreviewPaths(value: string): MdNode[] | null {
-  const pattern = new RegExp(PREVIEW_SOURCE, "g");
-  const out: MdNode[] = [];
-  let last = 0;
-  for (let m = pattern.exec(value); m; m = pattern.exec(value)) {
-    if (m.index > last) out.push({ type: "text", value: value.slice(last, m.index) });
-    out.push({ type: "link", url: m[0], children: [{ type: "text", value: m[0] }] });
-    last = m.index + m[0].length;
-  }
-  if (!out.length) return null;
-  if (last < value.length) out.push({ type: "text", value: value.slice(last) });
-  return out;
+interface HastNode extends HastText {
+  type: string;
+  tagName?: string;
+  properties?: { href?: string; src?: string; alt?: string };
+  children?: HastNode[];
 }
+
+export const answerMarkdown = {
+  safeUrl(url: string): string {
+    const raw = String(url ?? "").trim();
+    if (/^https?:\/\/[^\s]/i.test(raw)) return raw;
+    if (/^mailto:[^\s]/i.test(raw)) return raw;
+    if (WHOLE_PREVIEW_PATH.test(raw)) return raw;
+    if (answerMarkdown.readPanelImage(raw)) return raw;
+    return "";
+  },
+
+  readPanelImage(url: string): PanelImage | null {
+    const upload = parseUploadPath(url);
+    if (upload) {
+      if (!isUploadImage(upload.file)) return null;
+      return { src: uploadImageUrl(upload.cardId, upload.file), displayName: uploadDisplayName(upload.file), canChange: false };
+    }
+    if (!WHOLE_PREVIEW_PATH.test(url)) return null;
+    const pathname = url.replace(/[?#].*$/, "");
+    const fileName = pathname.slice(pathname.lastIndexOf("/") + 1);
+    return isUploadImage(fileName.toLowerCase()) ? { src: url, displayName: fileName, canChange: true } : null;
+  },
+
+  imageUrlReadAt(src: string, readAt: number): string {
+    const address = src.replace(/#.*$/, "");
+    return `${address}${address.includes("?") ? "&" : "?"}vibehub-read=${readAt}`;
+  },
+
+  showsPanelImage(text: string): boolean {
+    return answerMarkdown.hasPanelImage(answerParser.runSync(answerParser.parse(text)));
+  },
+
+  hasPanelImage(node: MdNode): boolean {
+    return answerMarkdown.readPanelImage(node.url ?? "") !== null || (node.children ?? []).some(answerMarkdown.hasPanelImage);
+  },
+
+  remarkPanelPaths() {
+    return (tree: MdNode): void => answerMarkdown.linkPanelPaths(tree);
+  },
+
+  linkPanelPaths(node: MdNode): void {
+    const children = node.children;
+    if (!children) return;
+    if (node.type === "link" || node.type === "linkReference") return;
+    node.children = children.flatMap((child) => {
+      if (child.type === "text") return answerMarkdown.splitPanelPaths(child.value ?? "");
+      if (child.type === "inlineCode") return [answerMarkdown.panelPathNode(child.value ?? "", child) ?? child];
+      answerMarkdown.linkPanelPaths(child);
+      return [child];
+    });
+  },
+
+  splitPanelPaths(value: string): MdNode[] {
+    return value
+      .split(new RegExp(`(${UPLOAD_SOURCE}|${PREVIEW_SOURCE})`, "g"))
+      .filter((piece) => piece !== "")
+      .map((piece) => {
+        const text: MdNode = { type: "text", value: piece };
+        return answerMarkdown.panelPathNode(piece, text) ?? text;
+      });
+  },
+
+  panelPathNode(path: string, label: MdNode): MdNode | null {
+    if (answerMarkdown.readPanelImage(path)) return { type: "image", url: path };
+    return WHOLE_PREVIEW_PATH.test(path) ? { type: "link", url: path, children: [label] } : null;
+  },
+
+  rehypeLinkedImages() {
+    return (tree: HastNode): void => answerMarkdown.separateLinkedImages(tree);
+  },
+
+  separateLinkedImages(node: HastNode): void {
+    if (!node.children) return;
+    node.children = node.children.flatMap((child) => {
+      if (child.tagName === "a") return answerMarkdown.splitLinkedImages(child);
+      answerMarkdown.separateLinkedImages(child);
+      return [child];
+    });
+  },
+
+  splitLinkedImages(link: HastNode): HastNode[] {
+    const images = answerMarkdown.findImages(link);
+    if (images.length === 0) return [link];
+    const href = link.properties?.href ?? "";
+    const panelImages = images.filter(answerMarkdown.isPanelImageNode);
+    const words = answerMarkdown.withoutImages(link);
+    const hasWords = answerMarkdown.textOf(words).trim() !== "";
+    const opensItsOwnImage = panelImages.some((image) => image.properties?.src === href);
+    if (!hasWords && opensItsOwnImage) return panelImages;
+    const pageLink = hasWords ? words : { ...link, children: [{ type: "text", value: href }] };
+    return [pageLink, ...panelImages.filter((image) => image.properties?.src !== href)];
+  },
+
+  findImages(node: HastNode): HastNode[] {
+    if (node.tagName === "img") return [node];
+    return (node.children ?? []).flatMap(answerMarkdown.findImages);
+  },
+
+  isPanelImageNode(image: HastNode): boolean {
+    return answerMarkdown.readPanelImage(image.properties?.src ?? "") !== null;
+  },
+
+  withoutImages(node: HastNode): HastNode {
+    if (!node.children) return node;
+    const children = node.children.flatMap((child) => {
+      if (child.tagName !== "img") return [answerMarkdown.withoutImages(child)];
+      if (answerMarkdown.isPanelImageNode(child)) return [];
+      return [{ type: "text", value: child.properties?.alt || child.properties?.src }];
+    });
+    return { ...node, children };
+  },
+
+  textOf(node: HastText): string {
+    return node.value ?? (node.children ?? []).map(answerMarkdown.textOf).join("");
+  },
+};
+
+export const ANSWER_REMARK_PLUGINS = [remarkGfm, remarkBreaks, remarkEscapeHtml, answerMarkdown.remarkPanelPaths];
+
+const answerParser = unified().use(remarkParse).use(ANSWER_REMARK_PLUGINS);

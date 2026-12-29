@@ -1,7 +1,8 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import ReactMarkdown from "react-markdown";
 import { toast } from "sonner";
+import { ImageViewerProvider } from "@/features/attachments/providers/ImageViewer.provider";
 import { Markdown } from "@/features/board/components/ChatView";
 
 vi.mock("sonner", () => ({
@@ -107,6 +108,112 @@ describe("Markdown — GFM", () => {
     const { container } = render(<Markdown text={text} />);
     expect(container.querySelector("a")?.getAttribute("href")).toBe(href);
     expect(container.querySelector("a code")?.textContent).toBe(href);
+  });
+});
+
+describe("Markdown — imagem que o agente manda", () => {
+  const renderAnswer = (text: string) => render(<ImageViewerProvider><Markdown text={text} /></ImageViewerProvider>);
+  const imageAddress = (image: HTMLElement) => (image.getAttribute("src") ?? "").replace(/[?&]vibehub-read=\d+$/, "");
+
+  const UPLOAD = "/work/.uploads/63c19710-2b07-4439-8824-1047992d9121/1798496410203-tela.png";
+  const UPLOAD_URL = "/api/cards/63c19710-2b07-4439-8824-1047992d9121/uploads/1798496410203-tela.png";
+
+  it.each([
+    ["link com palavras", "Centralizei: [ver a nova versão](/preview/4793/longo.png) (atualize).", "/preview/4793/longo.png"],
+    ["caminho de preview solto", "ficou assim: /preview/4793/longo.png", "/preview/4793/longo.png"],
+    ["caminho de preview entre crases", "ficou assim: `/preview/4793/longo.png`", "/preview/4793/longo.png"],
+    ["endereço com versão e extensão maiúscula", "[tela](/preview/4793/longo.PNG?v=2)", "/preview/4793/longo.PNG?v=2"],
+    ["imagem em markdown", "![tela](/preview/4793/longo.png)", "/preview/4793/longo.png"],
+    ["miniatura que também é link", "[![tela](/preview/4793/longo.png)](/preview/4793/longo.png)", "/preview/4793/longo.png"],
+    ["anexo do card em markdown", `![tela](${UPLOAD})`, UPLOAD_URL],
+    ["anexo do card como link", `[tela](${UPLOAD})`, UPLOAD_URL],
+    ["anexo do card solto", `ficou assim: ${UPLOAD}`, UPLOAD_URL],
+    ["anexo do card entre crases", `ficou assim: \`${UPLOAD}\``, UPLOAD_URL],
+  ])("aparece na própria resposta: %s", (_shape, text, src) => {
+    renderAnswer(text);
+    expect(screen.getAllByTestId("chat-image").map(imageAddress)).toEqual([src]);
+  });
+
+  it("o link com palavras continua na frase, com a imagem junto", () => {
+    renderAnswer("Centralizei: [ver a nova versão](/preview/4793/longo.png)");
+    expect(screen.getByRole("link", { name: "ver a nova versão" })).toHaveAttribute("href", "/preview/4793/longo.png");
+    expect(screen.getByTestId("chat-image")).toBeInTheDocument();
+  });
+
+  it("o clique abre a imagem ampliada com a legenda, sem campo de comentar onde não há conversa", async () => {
+    renderAnswer(`![tela centralizada](${UPLOAD})`);
+    fireEvent.click(screen.getByTestId("chat-image"));
+    expect(await screen.findByTestId("image-viewer-image")).toHaveAttribute("src", UPLOAD_URL);
+    expect(screen.getByRole("heading", { name: "tela centralizada" })).toBeInTheDocument();
+    expect(screen.queryByTestId("image-viewer-comment")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["![tela](/preview/4793/longo.png)", "tela", "/preview/4793/longo.png"],
+    ["[ver a tela](/preview/4793/longo.png)", "ver a tela", "/preview/4793/longo.png"],
+    ["/preview/4793/longo.png", "/preview/4793/longo.png", "/preview/4793/longo.png"],
+    [`![tela](${UPLOAD})`, "tela", UPLOAD_URL],
+  ])("a imagem que não carrega vira um link só: %s", (text, name, href) => {
+    renderAnswer(text);
+    fireEvent.error(screen.getByTestId("chat-image"));
+    expect(screen.queryByTestId("chat-image")).not.toBeInTheDocument();
+    expect(screen.getAllByRole("link").map((link) => [link.textContent, link.getAttribute("href")])).toEqual([[name, href]]);
+  });
+
+  it.each([
+    ["![gráfico](https://fora.dev/pixel.png?d=segredo)", "gráfico", "https://fora.dev/pixel.png?d=segredo"],
+    ["![](https://fora.dev/pixel.png)", "https://fora.dev/pixel.png", "https://fora.dev/pixel.png"],
+    ["[gráfico](https://fora.dev/pixel.png)", "gráfico", "https://fora.dev/pixel.png"],
+  ])("imagem de site externo é link e nunca carrega sozinha: %s", (text, name, href) => {
+    const { container } = renderAnswer(text);
+    expect(container.querySelector("img")).toBeNull();
+    expect(screen.getByRole("link", { name })).toHaveAttribute("href", href);
+  });
+
+  it.each([
+    ["miniatura do painel", "[![tela](/preview/4793/thumb.png)](/preview/4793/pagina.html)", "/preview/4793/pagina.html"],
+    ["miniatura do painel que leva a um site", `[![tela](${UPLOAD})](https://fora.dev/pagina)`, "https://fora.dev/pagina"],
+  ])("%s que leva a outra página mostra a imagem e o endereço da página", (_shape, text, href) => {
+    renderAnswer(text);
+    expect(screen.getAllByTestId("chat-image")).toHaveLength(1);
+    expect(screen.getByTestId("chat-image").closest("a")).toBeNull();
+    expect(screen.getAllByRole("link").map((link) => [link.textContent, link.getAttribute("href")])).toEqual([[href, href]]);
+  });
+
+  it.each([
+    ["selo", "[![build](https://img.dev/x.svg)](https://github.com/o/r/actions)", "build"],
+    ["selo sem legenda", "[![](https://img.dev/x.svg)](https://github.com/o/r/actions)", "https://img.dev/x.svg"],
+    ["selo por referência", "[![build][figura]][pagina]\n\n[figura]: https://img.dev/x.svg\n[pagina]: https://github.com/o/r/actions", "build"],
+    ["selo em negrito com texto", "[veja **![build](https://img.dev/x.svg)**](https://github.com/o/r/actions)", "veja build"],
+  ])("%s de site externo é um link só, para a página de destino", (_shape, text, name) => {
+    const { container } = renderAnswer(text);
+    expect(container.querySelector("img")).toBeNull();
+    expect([...container.querySelectorAll("a")].map((link) => [link.textContent, link.getAttribute("href")])).toEqual([
+      [name, "https://github.com/o/r/actions"],
+    ]);
+  });
+
+  it("print refeito no mesmo endereço de preview é buscado de novo na mensagem nova", () => {
+    const clock = vi.spyOn(Date, "now");
+    onTestFinished(() => clock.mockRestore());
+    clock.mockReturnValue(1_000);
+    renderAnswer("![antes](/preview/4793/tela.png?v=2)");
+    clock.mockReturnValue(2_000);
+    renderAnswer("![depois](/preview/4793/tela.png?v=2)");
+    const [before, after] = screen.getAllByTestId("chat-image").map((image) => image.getAttribute("src"));
+    expect(before).toBe("/preview/4793/tela.png?v=2&vibehub-read=1000");
+    expect(after).toBe("/preview/4793/tela.png?v=2&vibehub-read=2000");
+  });
+
+  it("página de preview continua link", () => {
+    renderAnswer("[abrir](/preview/4793/cadastro.html)");
+    expect(screen.getByRole("link", { name: "abrir" })).toBeInTheDocument();
+    expect(screen.queryByTestId("chat-image")).not.toBeInTheDocument();
+  });
+
+  it("caminho de imagem dentro de bloco de código continua código", () => {
+    renderAnswer("```\ncp a.png " + UPLOAD + "\n```");
+    expect(screen.queryByTestId("chat-image")).not.toBeInTheDocument();
   });
 });
 
