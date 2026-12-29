@@ -1886,6 +1886,10 @@ function queueEffortSwitch(id, level) {
     .catch((err) => { trace(`effort switch failed: ${err && err.message ? err.message : String(err)}`); });
 }
 
+function isSlashCommand(text) {
+  return /^\/[^\s/]+(?:\s|$)/.test(text.trim());
+}
+
 function sendUser(text) {
   const ultra = ultraKeywords(text);
   const fresh = !channel;
@@ -1934,7 +1938,7 @@ function sendUser(text) {
   // running (or coalesces with a queued one) and will NOT produce its own result — the manager
   // takes back this send's +1 on its turn count, and the front labels the bubble ("entrou no
   // turno em andamento"). Emitted AFTER the push so a result racing past can never precede it.
-  if (absorbed) emit({ type: "turn_absorbed" });
+  if (absorbed) emit({ type: "turn_absorbed", ...(isSlashCommand(text) ? { heldCommand: true } : {}) });
 }
 
 /** The current turn ended (result or dead stream): no tool keeps running, and whoever was waiting is released. */
@@ -1949,8 +1953,7 @@ function turnEnded() {
 const SEND_NOW_TIMEOUT_MS = 10_000;
 
 async function sendUserNow(text) {
-  const isSlashCommand = /^\/[^\s/]+(?:\s|$)/.test(text.trim());
-  const cannotJoinTurn = toolsInFlight.size > 0 || isSlashCommand;
+  const cannotJoinTurn = toolsInFlight.size > 0 || isSlashCommand(text);
   if (turnActive && cannotJoinTurn && currentQuery && typeof currentQuery.interrupt === "function") {
     const closed = new Promise((resolve) => { turnEndWaiters.push(resolve); });
     // A pending question or permission belongs to the turn being cut.

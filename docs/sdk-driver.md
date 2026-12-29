@@ -125,6 +125,8 @@ during a running turn produced a single `result` whose answer already honoured i
 
 - **`turn_absorbed`**: the driver emits it after pushing a message into a running turn. That send
   will not produce its own `result`, so the manager takes back its +1 on `activeTurns` (floor 1).
+  `heldCommand: true` marks a slash command: the CLI does not fold it, it holds the command and runs it
+  after the turn's `result`, with a `result` of its own. The chat tracks it in `heldCommands`.
 - **Closing a turn**: a turn that ends without a `result` (interrupt, stream death) is closed with
   `result { subtype: "aborted" }`, so the manager's count always returns to zero. An interrupted
   turn (`terminal_reason` `aborted_streaming`/`aborted_tools`) reports `isError: false`. The CLI's
@@ -168,7 +170,7 @@ line that is not JSON, becomes `parse_error`.
 { "type": "permission_request", "id": "…", "tool": "Bash", "input"?: …, "reason"?: "…" }
 { "type": "user_question", "id": "…", "questions": [ { "question": "…", "header"?: "…", "options": [ { "label": "…", "description"?: "…" } ], "multiSelect"?: bool } ] }
 { "type": "question_result", "id": "…", "answers"?: [ { "selected": ["…"] } ], "timedOut"?: bool, "superseded"?: bool, "sent"?: "…", "cancelledBy"?: "…", "cancelledHow"?: "stop"|"send_now"|"edit" }
-{ "type": "turn_absorbed" }
+{ "type": "turn_absorbed", "heldCommand"?: true }
 { "type": "rewound", "ok": bool, "uuid"?: "…", "reason"?: "no-fork-point"|"absorbed"|"not-delivered", "originalText"?: "…", "text"?: "…", "first"?: bool }
 { "type": "catalog", "commands": [ { "name": "…", "description"?: "…", "argumentHint"?: "…", "aliases"?: ["…"], "source": "skill"|"plugin"|"command" } ] }
 { "type": "effort_default", "effort": "…" }

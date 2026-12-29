@@ -164,7 +164,7 @@ export type StopHow = "stop" | "send_now" | "edit";
  * turn count; the front labels the bubble ("entrou no turno em andamento") so the message never
  * looks lost. Live-only feedback: it is not replayed (by the time of a replay the turn is history).
  */
-export interface TurnAbsorbedEvent { type: "turn_absorbed" }
+export interface TurnAbsorbedEvent { type: "turn_absorbed"; heldCommand?: true }
 
 /**
  * An EDIT was applied, and how.

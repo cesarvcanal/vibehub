@@ -6382,7 +6382,7 @@ describe("SdkChatView — comando do catálogo", () => {
     ws.deliver({ type: "catalog", commands: [{ name: "compact", source: "command" }] });
     const box = (await screen.findByLabelText(/Enter/)) as HTMLTextAreaElement;
     await userEvent.type(box, "/compact{Escape}{Enter}");
-    ws.deliver({ type: "turn_absorbed" });
+    ws.deliver({ type: "turn_absorbed", heldCommand: true });
     ws.deliver({ type: "user", text: "ao terminar, mergeia", from: { kind: "user", name: "mussa" } });
     ws.deliver({ type: "turn_absorbed" });
 
@@ -6393,22 +6393,38 @@ describe("SdkChatView — comando do catálogo", () => {
 
   it.each<[string, SdkEvent]>([
     ["/compact", { type: "compaction", phase: "started", trigger: "manual" }],
-    ["/code-review", { type: "tool_use", id: "t9", name: "Bash", input: { command: "git diff" } }],
+    ["/simplify", { type: "tool_use", id: "t9", name: "Bash", input: { command: "git diff" } }],
   ])("%s guardado passa a executando quando o turno acaba e o Claude Code o roda, e só então a executado", async (text, firstReaction) => {
     renderSdkChat();
     const ws = await socket();
     ws.accept();
     ws.deliver({ type: "ready" });
-    ws.deliver({ type: "catalog", commands: [{ name: "compact", source: "command" }, { name: "code-review", source: "skill" }] });
+    ws.deliver({ type: "catalog", commands: [{ name: "compact", source: "command" }, { name: "simplify", source: "skill" }] });
     const box = (await screen.findByLabelText(/Enter/)) as HTMLTextAreaElement;
     await userEvent.type(box, `${text}{Escape}{Enter}`);
-    ws.deliver({ type: "turn_absorbed" });
+    ws.deliver({ type: "turn_absorbed", heldCommand: true });
     await waitFor(() => expect(screen.getByTestId("sdk-command")).toHaveTextContent("aguardando o turno terminar"));
 
     ws.deliver({ type: "result", isError: false });
     await waitFor(() => expect(screen.getByTestId("sdk-command")).toHaveTextContent("executando…"));
     ws.deliver({ type: "user", text: "ao terminar, mergeia", from: { kind: "user", name: "mussa" } });
     ws.deliver(firstReaction);
+    expect(screen.getByTestId("sdk-command")).toHaveTextContent("executando…");
+
+    ws.deliver({ type: "result", isError: false });
+    await waitFor(() => expect(screen.getByTestId("sdk-command")).toHaveTextContent("executado"));
+  });
+
+  it("/code-review que o servidor trocou por texto comum e entrou no turno termina com ele, sem ficar preso em executando", async () => {
+    renderSdkChat();
+    const ws = await socket();
+    ws.accept();
+    ws.deliver({ type: "ready" });
+    ws.deliver({ type: "catalog", commands: [{ name: "code-review", source: "skill" }] });
+    const box = (await screen.findByLabelText(/Enter/)) as HTMLTextAreaElement;
+    await userEvent.type(box, "/code-review{Escape}{Enter}");
+    ws.deliver({ type: "turn_absorbed" });
+    ws.deliver({ type: "tool_use", id: "t1", name: "Agent", input: { description: "Code review" } });
     expect(screen.getByTestId("sdk-command")).toHaveTextContent("executando…");
 
     ws.deliver({ type: "result", isError: false });

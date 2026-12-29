@@ -10,7 +10,7 @@
  */
 
 import { normalizeMessage, parseOrigin, type MessageOrigin } from "@/features/board/lib/chat";
-import { invokedCommand, type SlashCommandInfo } from "@/features/board/lib/slashMenu";
+import type { SlashCommandInfo } from "@/features/board/lib/slashMenu";
 import { heldCommandRule, NO_HELD_COMMANDS, type HeldCommands } from "@/features/sdk/rules/heldCommand.rule";
 import type { ServerText } from "@/features/board/lib/sdkOutbox";
 import { hasToolDiff } from "@/features/board/lib/toolDiff";
@@ -118,6 +118,7 @@ export interface SdkEvent {
   sessionId?: string;
   resume?: string;
   turnActive?: boolean;
+  heldCommand?: true;
   id?: string;
   name?: string;
   tool?: string;
@@ -1941,7 +1942,7 @@ export function applySdkEvent(state: SdkChatState, event: SdkEvent): SdkChatStat
       const next = markUserAbsorbed(state);
       if (next === state && !state.awaiting) return state;
       const newestUserRow = next.rows.findLast((row) => row.kind === "user");
-      const holdsCommand = next !== state && newestUserRow !== undefined && invokedCommand(newestUserRow.text, state.commands) !== null;
+      const holdsCommand = event.heldCommand === true && next !== state && newestUserRow !== undefined;
       const heldCommands = holdsCommand ? heldCommandRule.holdCommand(state.heldCommands, newestUserRow.id) : state.heldCommands;
       return { ...next, heldCommands, turnActive: nextTurnActive(next, false), awaiting: false };
     }

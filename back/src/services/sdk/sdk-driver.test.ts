@@ -861,6 +861,18 @@ describe("sdk-driver.mjs — enviar agora", () => {
     expect(driver.events.slice(from).filter((e) => e.type === "turn_absorbed")).toHaveLength(0);
   }, 60_000);
 
+  it.each([
+    { text: "/simplify", heldCommand: true },
+    { text: "Rode o code review desta branch", heldCommand: undefined },
+  ])("mensagem encaixada no turno diz se é comando que o CLI guarda: $text", async ({ text, heldCommand }) => {
+    const driver = await driverAfterOneTurn();
+    const from = driver.events.length;
+    driver.send({ type: "user", text: "slow" });
+    await driver.waitMark("slow:running");
+    driver.send({ type: "user", text });
+    expect((await driver.waitFor((e) => e.type === "turn_absorbed", from)).heldCommand).toBe(heldCommand);
+  }, 60_000);
+
   it("mensagem que começa com um caminho de arquivo não é comando: `now` dobra no turno e não interrompe", async () => {
     const driver = await driverAfterOneTurn();
     const from = driver.events.length;

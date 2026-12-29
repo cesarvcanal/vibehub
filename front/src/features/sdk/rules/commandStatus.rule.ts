@@ -8,10 +8,12 @@ type SentCommandsSource = Pick<SdkChatState, "rows" | "commands" | "heldCommands
 export const commandStatusRule = {
   listSentCommands({ rows, commands, heldCommands }: SentCommandsSource, turnRunning: boolean): Map<string, SentCommand> {
     const standingRows = rows.filter((row) => row.kind === "user").filter((row) => row.edited !== true);
-    const turnOwnerId = turnRunning ? standingRows.findLast(opensTurn)?.id : undefined;
+    const turnStartIndex = standingRows.findLastIndex(opensTurn);
+    const currentTurnRows = turnRunning ? standingRows.slice(Math.max(turnStartIndex, 0)) : [];
+    const currentTurnIds = new Set(currentTurnRows.map((row) => row.id));
     const readStatus = (rowId: string): CommandStatus => {
       if (heldCommands.waitingIds.includes(rowId)) return "waiting";
-      return rowId === heldCommands.runningId || rowId === turnOwnerId ? "running" : "done";
+      return rowId === heldCommands.runningId || currentTurnIds.has(rowId) ? "running" : "done";
     };
     return new Map(standingRows.flatMap((row): [string, SentCommand][] => {
       const command = invokedCommand(row.text, commands);

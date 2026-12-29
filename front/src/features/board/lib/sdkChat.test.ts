@@ -587,7 +587,7 @@ describe("escada de estados — awaiting (Preparando/Pensando antes do primeiro 
       { type: "ready" },
       { type: "user", text: "revisa" },
       { type: "user", text: "/compact" },
-      { type: "turn_absorbed" },
+      { type: "turn_absorbed", heldCommand: true },
       { type: "result", isError: false },
     ]);
     expect(afterTurnEnd.rows.filter(opensTurn).map((row) => (row.kind === "user" ? row.text : row.kind))).toEqual(["revisa"]);

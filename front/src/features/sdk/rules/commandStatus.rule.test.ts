@@ -27,6 +27,8 @@ describe("listSentCommands", () => {
       [sentRow("c", "/compact"), sentRow("u2", "segue")], true, "done"],
     ["comando encaixado num turno anterior está executado",
       [sentRow("u1", "corrija"), absorbedRow("c", "/compact"), sentRow("u2", "segue")], true, "done"],
+    ["comando que entrou como texto comum no turno em andamento executa com ele",
+      [sentRow("u1", "corrija"), absorbedRow("c", "/compact")], true, "running"],
     ["comando guardado que chegou a vez está executando, mesmo com uma mensagem nova já enviada",
       [sentRow("u1", "corrija"), absorbedRow("c", "/compact"), sentRow("u2", "segue")], false, "running", runningHeldCommand],
     ["comando guardado que já rodou está executado",
