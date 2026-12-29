@@ -9,7 +9,9 @@ export const commandStatusRule = {
   listSentCommands({ rows, commands, heldCommands }: SentCommandsSource, turnRunning: boolean): Map<string, SentCommand> {
     const standingRows = rows.filter((row) => row.kind === "user").filter((row) => row.edited !== true);
     const turnStartIndex = standingRows.findLastIndex(opensTurn);
-    const currentTurnRows = turnRunning ? standingRows.slice(Math.max(turnStartIndex, 0)) : [];
+    const heldCommandOwnsTurn = standingRows.findIndex((row) => row.id === heldCommands.runningId) > turnStartIndex;
+    const messageOwnsTurn = turnRunning && !heldCommandOwnsTurn;
+    const currentTurnRows = messageOwnsTurn ? standingRows.slice(Math.max(turnStartIndex, 0)) : [];
     const currentTurnIds = new Set(currentTurnRows.map((row) => row.id));
     const readStatus = (rowId: string): CommandStatus => {
       if (heldCommands.waitingIds.includes(rowId)) return "waiting";
