@@ -25,6 +25,7 @@ import {
   parseWorkflowScriptMeta,
   toolHeadline,
   toolLiveLabel,
+  opensTurn,
   turnHasRoomForMore,
   toolSummary,
   type SdkChatState,
@@ -571,6 +572,29 @@ describe("escada de estados — awaiting (Preparando/Pensando antes do primeiro 
     expect(live.awaiting).toBe(true);
     const replayed = applySdkEvent(INITIAL_SDK_STATE, { type: "user", text: "oi" });
     expect(replayed.awaiting).toBe(false);
+  });
+
+  it("mensagem do painel ou de outra pessoa ao vivo abre o turno na tela, antes da primeira palavra do modelo", () => {
+    const injected = feed([{ type: "ready" }, { type: "user", text: "corrija os achados", from: { kind: "agent", name: "vibehub" } }]);
+    expect(injected.awaiting).toBe(true);
+    expect(turnHasRoomForMore(injected)).toBe(false);
+    expect(feed([{ type: "turn_absorbed" }], injected)).toMatchObject({ awaiting: false, turnActive: true });
+  });
+
+  it("comando guardado não vira abertura do turno que o guardou quando esse turno acaba", () => {
+    const afterTurnEnd = feed([
+      { type: "catalog", commands: [{ name: "compact", source: "command" }] },
+      { type: "ready" },
+      { type: "user", text: "revisa" },
+      { type: "user", text: "/compact" },
+      { type: "turn_absorbed", heldCommand: true },
+      { type: "result", isError: false },
+    ]);
+    expect(afterTurnEnd.rows.filter(opensTurn).map((row) => (row.kind === "user" ? row.text : row.kind))).toEqual(["revisa"]);
+  });
+
+  it("mensagem espelhada da aba Terminal não abre turno no chat", () => {
+    expect(feed([{ type: "ready" }, { type: "user", text: "oi", source: "terminal" }]).awaiting).toBe(false);
   });
 
   it("`ready` does NOT clear it (that is the Preparando→Pensando transition)", () => {

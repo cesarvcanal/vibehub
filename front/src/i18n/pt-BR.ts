@@ -719,6 +719,7 @@ export const ptBR: Record<string, string> = {
   "sdk.session": "sessão {id}",
   "sdk.terminalActivity": "Atividade no terminal — a conversa seguiu na aba Terminal",
   "sdk.offline": "Sem conexão — a mensagem não foi enviada. Ela fica no campo.",
+  "sdk.commandWaiting": "aguardando o turno terminar",
   "sdk.commandRunning": "executando…",
   "sdk.commandDone": "executado",
   "sdk.commandSource.command": "Comando do Claude Code",

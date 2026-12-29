@@ -164,7 +164,7 @@ export type StopHow = "stop" | "send_now" | "edit";
  * turn count; the front labels the bubble ("entrou no turno em andamento") so the message never
  * looks lost. Live-only feedback: it is not replayed (by the time of a replay the turn is history).
  */
-export interface TurnAbsorbedEvent { type: "turn_absorbed" }
+export interface TurnAbsorbedEvent { type: "turn_absorbed"; heldCommand?: true }
 
 /**
  * An EDIT was applied, and how.
@@ -461,11 +461,6 @@ export interface UserControl {
   type: "user";
   text: string;
   cid?: string;
-  /**
-   * The queue's "Enviar agora": with a main-agent tool running, the driver interrupts so the
-   * message is read right away — without it the CLI only reads it when the tool returns (see `sendUserNow`
-   * in sdk-driver.mjs). Absent = the usual send, which folds into the turn in progress.
-   */
   now?: true;
   /**
    * Only the back sets this (the browser has no way to: `parseSdkClientFrame` builds the control from scratch). The

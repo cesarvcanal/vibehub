@@ -125,6 +125,8 @@ during a running turn produced a single `result` whose answer already honoured i
 
 - **`turn_absorbed`**: the driver emits it after pushing a message into a running turn. That send
   will not produce its own `result`, so the manager takes back its +1 on `activeTurns` (floor 1).
+  `heldCommand: true` marks a slash command: the CLI does not fold it, it holds the command and runs it
+  after the turn's `result`, with a `result` of its own. The chat tracks it in `heldCommands`.
 - **Closing a turn**: a turn that ends without a `result` (interrupt, stream death) is closed with
   `result { subtype: "aborted" }`, so the manager's count always returns to zero. An interrupted
   turn (`terminal_reason` `aborted_streaming`/`aborted_tools`) reports `isError: false`. The CLI's
@@ -168,7 +170,7 @@ line that is not JSON, becomes `parse_error`.
 { "type": "permission_request", "id": "…", "tool": "Bash", "input"?: …, "reason"?: "…" }
 { "type": "user_question", "id": "…", "questions": [ { "question": "…", "header"?: "…", "options": [ { "label": "…", "description"?: "…" } ], "multiSelect"?: bool } ] }
 { "type": "question_result", "id": "…", "answers"?: [ { "selected": ["…"] } ], "timedOut"?: bool, "superseded"?: bool, "sent"?: "…", "cancelledBy"?: "…", "cancelledHow"?: "stop"|"send_now"|"edit" }
-{ "type": "turn_absorbed" }
+{ "type": "turn_absorbed", "heldCommand"?: true }
 { "type": "rewound", "ok": bool, "uuid"?: "…", "reason"?: "no-fork-point"|"absorbed"|"not-delivered", "originalText"?: "…", "text"?: "…", "first"?: bool }
 { "type": "catalog", "commands": [ { "name": "…", "description"?: "…", "argumentHint"?: "…", "aliases"?: ["…"], "source": "skill"|"plugin"|"command" } ] }
 { "type": "effort_default", "effort": "…" }
@@ -323,8 +325,10 @@ Each queued message has a **Send now** action (`sdk-queued-send-now`), which sen
 `now: true`. The CLI reads a pushed message only when the running tool returns (observed: 51 s
 blind behind a 60 s `Bash`). So with a main-agent tool in flight the driver (`sendUserNow`)
 denies pending permissions, abandons pending questions, interrupts, waits up to
-`SEND_NOW_TIMEOUT_MS` (10 s) for the turn to close and sends the message as a new turn. With no
-tool running it folds into the turn like any other send.
+`SEND_NOW_TIMEOUT_MS` (10 s) for the turn to close and sends the message as a new turn. A slash
+command (`/compact`) always takes this path, tool or not: pushed mid-turn, the CLI holds it until
+the whole turn ends. Any other message, with no tool running, folds into the turn like any other
+send.
 
 ### Interrupt
 
@@ -647,7 +651,7 @@ command is sent as a normal user message; a local command (`/cost`, `/usage`) an
   delivered", without Resend.
 - **Relay.** An accepted message (or edit) is relayed to the card's other tabs as `user` (preceded by
   `message_edited`), never back to the sender, never twice for the same `cid`. A tab still setting up
-  receives what it missed after attaching (`missedDuringSetup`).
+  receives what it missed right before `ready`, like the history (`missedDuringSetup`).
 - **Typing.** The front sends `typing` at most every `TYPING_SEND_EVERY_MS` (2.5 s) and "stopped"
   after `TYPING_IDLE_MS` (3 s) idle (`lib/peerTyping.ts`). The back relays `peer_typing` to the
   other sockets, at most one "typing" per socket per `TYPING_RELAY_MIN_MS` (1 s). The front expires
@@ -672,7 +676,8 @@ command is sent as a normal user message; a local command (`/cost`, `/usage`) an
 3. Send "create hello.txt with HELLO and read it back". Expected: streamed answer, tool rows
    (Write, Read) with result summaries, end of turn.
 4. Send a second message while a turn runs: it waits in the queue and enters at the next breathing
-   point; "Send now" interrupts a running tool and sends it as a new turn.
+   point; "Send now" interrupts a running tool and sends it as a new turn. A slash command
+   interrupts even with no tool running.
 5. Edit a sent message: the rows below it disappear and the model answers the new version.
 6. With `sdkPermissionMode` set to `ask-sensitive`, ask for `rm -rf .`: a permission card with
    Allow/Deny appears; no answer denies after 5 minutes.
