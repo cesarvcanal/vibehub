@@ -587,9 +587,7 @@ function needsMergeGate(review: Review, opts: MergeGateCheckOptions): boolean {
 
 type MergeGateCheckOptions = { again?: boolean; by?: string; scheduledFor?: string };
 
-type MergeVerdict = GateResult & { conflict?: true };
-
-async function readMergeVerdict(r: Review, sha: string): Promise<MergeVerdict> {
+async function readMergeVerdict(r: Review, sha: string): Promise<GateResult> {
   try {
     const pr = await readPrState(r.cardId, r.prUrl);
     if (pr?.mergeable === "CONFLICTING") return { passed: false, conflict: true, output: mergeConflictOutput(r) };
@@ -599,7 +597,7 @@ async function readMergeVerdict(r: Review, sha: string): Promise<MergeVerdict> {
   }
 }
 
-function mergeVerdictNote(r: Review, sha: string, verdict: MergeVerdict, exhausted: boolean): string {
+function mergeVerdictNote(r: Review, sha: string, verdict: GateResult, exhausted: boolean): string {
   const commit = sha.slice(0, 7);
   if (verdict.passed) return `Testes do merge verdes no commit aprovado (${commit}): o merge sai na hora.`;
   if (verdict.noVerifyScript) return "Merge recusado: o repositório não tem o script verify:changed. Adicione o script verify:changed ao package.json.";
@@ -694,7 +692,7 @@ async function runMergeGate(review: Review, sha: string, opts: MergeGateCheckOpt
   await sendMergeGateFailure(after);
 }
 
-async function clearMergeGateAfterNotRun(reviewId: string, sha: string, verdict: MergeVerdict, by: string | undefined): Promise<void> {
+async function clearMergeGateAfterNotRun(reviewId: string, sha: string, verdict: GateResult, by: string | undefined): Promise<void> {
   const attempts = countMergeGateNotRun(reviewId, sha);
   const notRunText = mergeGateNotRunText(sha, verdict.output, nextMergeGateRetry(attempts));
   const outcome = { landed: false };
