@@ -6391,6 +6391,30 @@ describe("SdkChatView — comando do catálogo", () => {
     expect(chip).not.toHaveTextContent("executado");
   });
 
+  it.each<[string, SdkEvent]>([
+    ["/compact", { type: "compaction", phase: "started", trigger: "manual" }],
+    ["/code-review", { type: "tool_use", id: "t9", name: "Bash", input: { command: "git diff" } }],
+  ])("%s guardado passa a executando quando o turno acaba e o Claude Code o roda, e só então a executado", async (text, firstReaction) => {
+    renderSdkChat();
+    const ws = await socket();
+    ws.accept();
+    ws.deliver({ type: "ready" });
+    ws.deliver({ type: "catalog", commands: [{ name: "compact", source: "command" }, { name: "code-review", source: "skill" }] });
+    const box = (await screen.findByLabelText(/Enter/)) as HTMLTextAreaElement;
+    await userEvent.type(box, `${text}{Escape}{Enter}`);
+    ws.deliver({ type: "turn_absorbed" });
+    await waitFor(() => expect(screen.getByTestId("sdk-command")).toHaveTextContent("aguardando o turno terminar"));
+
+    ws.deliver({ type: "result", isError: false });
+    await waitFor(() => expect(screen.getByTestId("sdk-command")).toHaveTextContent("executando…"));
+    ws.deliver({ type: "user", text: "ao terminar, mergeia", from: { kind: "user", name: "mussa" } });
+    ws.deliver(firstReaction);
+    expect(screen.getByTestId("sdk-command")).toHaveTextContent("executando…");
+
+    ws.deliver({ type: "result", isError: false });
+    await waitFor(() => expect(screen.getByTestId("sdk-command")).toHaveTextContent("executado"));
+  });
+
   it("uma frase que só cita um comando continua sendo a bolha de sempre", async () => {
     renderSdkChat();
     const ws = await socket();

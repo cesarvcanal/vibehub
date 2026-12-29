@@ -1537,8 +1537,8 @@ export function SdkChatView({
   const conversationEntries = rendered.filter((entry) => !runningWork.pinnedFleetIds.has(entry.id));
   const finishedAnswers = React.useMemo(() => finishedAnswerIds(state.rows, settled), [state.rows, settled]);
   const sentCommands = React.useMemo(
-    () => commandStatusRule.listSentCommands(state.rows, state.commands, turnRunning),
-    [state.rows, state.commands, turnRunning],
+    () => commandStatusRule.listSentCommands({ rows: state.rows, commands: state.commands, heldCommands: state.heldCommands }, turnRunning),
+    [state.rows, state.commands, state.heldCommands, turnRunning],
   );
   // A read-aloud of this card does not survive the card being closed nor a voice call.
   React.useEffect(() => {

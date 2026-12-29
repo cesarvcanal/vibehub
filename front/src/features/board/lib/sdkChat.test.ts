@@ -25,6 +25,7 @@ import {
   parseWorkflowScriptMeta,
   toolHeadline,
   toolLiveLabel,
+  opensTurn,
   turnHasRoomForMore,
   toolSummary,
   type SdkChatState,
@@ -578,6 +579,18 @@ describe("escada de estados — awaiting (Preparando/Pensando antes do primeiro 
     expect(injected.awaiting).toBe(true);
     expect(turnHasRoomForMore(injected)).toBe(false);
     expect(feed([{ type: "turn_absorbed" }], injected)).toMatchObject({ awaiting: false, turnActive: true });
+  });
+
+  it("comando guardado não vira abertura do turno que o guardou quando esse turno acaba", () => {
+    const afterTurnEnd = feed([
+      { type: "catalog", commands: [{ name: "compact", source: "command" }] },
+      { type: "ready" },
+      { type: "user", text: "revisa" },
+      { type: "user", text: "/compact" },
+      { type: "turn_absorbed" },
+      { type: "result", isError: false },
+    ]);
+    expect(afterTurnEnd.rows.filter(opensTurn).map((row) => (row.kind === "user" ? row.text : row.kind))).toEqual(["revisa"]);
   });
 
   it("mensagem espelhada da aba Terminal não abre turno no chat", () => {

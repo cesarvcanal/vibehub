@@ -10,7 +10,8 @@
  */
 
 import { normalizeMessage, parseOrigin, type MessageOrigin } from "@/features/board/lib/chat";
-import type { SlashCommandInfo } from "@/features/board/lib/slashMenu";
+import { invokedCommand, type SlashCommandInfo } from "@/features/board/lib/slashMenu";
+import { heldCommandRule, NO_HELD_COMMANDS, type HeldCommands } from "@/features/sdk/rules/heldCommand.rule";
 import type { ServerText } from "@/features/board/lib/sdkOutbox";
 import { hasToolDiff } from "@/features/board/lib/toolDiff";
 import type { RateLimitInfo } from "@/features/board/lib/planUsage";
@@ -626,6 +627,7 @@ export interface SdkChatState {
    */
   backgroundTasks: BackgroundTask[];
   commandAgent: CommandAgent | null;
+  heldCommands: HeldCommands;
   /**
    * THE STATE OF EACH SUBAGENT keyed by the call that started it (`agent_task`): status, counters and
    * the sentence of what it is doing now. It is what the fleet and the tray draw.
@@ -655,6 +657,7 @@ export const INITIAL_SDK_STATE: SdkChatState = {
   workflowMeta: {},
   backgroundTasks: [],
   commandAgent: null,
+  heldCommands: NO_HELD_COMMANDS,
   agentTasks: {},
   rateLimits: {},
   accountAccessLoss: null,
@@ -1136,7 +1139,7 @@ function isLongRunningCommand(row: SdkRow): row is Extract<SdkRow, { kind: "tool
 }
 
 export function opensTurn(row: SdkRow): boolean {
-  return row.kind === "user" && row.absorbed !== true;
+  return row.kind === "user" && row.absorbed !== true && row.state !== "undelivered";
 }
 
 export function listCurrentTurnRows(rows: readonly SdkRow[]): SdkRow[] {
@@ -1661,6 +1664,7 @@ export function applySdkEvent(state: SdkChatState, event: SdkEvent): SdkChatStat
         // "rodando em segundo plano" strip hanging around after the process running it died.
         backgroundTasks: [],
         commandAgent: null,
+        heldCommands: NO_HELD_COMMANDS,
         // Same for the limit warning: the back resends the current one behind the `ready`; a new driver
         // (a switched account, included) does not inherit the previous account's warning.
         rateLimits: {},
@@ -1936,7 +1940,10 @@ export function applySdkEvent(state: SdkChatState, event: SdkEvent): SdkChatStat
       // time the turn is history).
       const next = markUserAbsorbed(state);
       if (next === state && !state.awaiting) return state;
-      return { ...next, turnActive: nextTurnActive(next, false), awaiting: false };
+      const newestUserRow = next.rows.findLast((row) => row.kind === "user");
+      const holdsCommand = next !== state && newestUserRow !== undefined && invokedCommand(newestUserRow.text, state.commands) !== null;
+      const heldCommands = holdsCommand ? heldCommandRule.holdCommand(state.heldCommands, newestUserRow.id) : state.heldCommands;
+      return { ...next, heldCommands, turnActive: nextTurnActive(next, false), awaiting: false };
     }
     case "rewound": {
       // The conversation was taken back to before the edited message: what the model forgot, the
@@ -1961,6 +1968,7 @@ export function applySdkEvent(state: SdkChatState, event: SdkEvent): SdkChatStat
         awaiting: false,
         interruptRequested: false,
         rows: settleCompaction(settleLiveTools(dropProvisionalTools(settleStreaming(state.rows)))),
+        heldCommands: heldCommandRule.startNextCommand(state.heldCommands),
       };
       if (event.sessionId) next.sessionId = event.sessionId;
       if (!event.isError) return next;
@@ -1979,7 +1987,7 @@ export function applySdkEvent(state: SdkChatState, event: SdkEvent): SdkChatStat
     case "error": {
       const text = (event.message ?? "").trim();
       return appendErrorRow(
-        { ...state, turnActive: false, awaiting: false },
+        { ...state, turnActive: false, awaiting: false, heldCommands: NO_HELD_COMMANDS },
         dropProvisionalTools(settleStreaming(state.rows)),
         text !== "" ? text : SDK_ERROR_NO_DETAIL,
       );
