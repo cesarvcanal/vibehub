@@ -56,9 +56,10 @@ export function useStickToBottom(content: unknown, { smooth = false }: { smooth?
     const el = scrollerRef.current;
     if (!el) return;
     const nearEnd = el.scrollHeight - el.scrollTop - el.clientHeight < STICK_THRESHOLD_PX;
-    const movedUp = el.scrollTop < lastScrollTop.current;
+    const previousTop = lastScrollTop.current;
     lastScrollTop.current = el.scrollTop;
-    const stillFollowing = stickRef.current && !movedUp;
+    const glidingDown = cancelGlide.current !== null && el.scrollTop >= previousTop;
+    const stillFollowing = stickRef.current && (glidingDown || el.scrollTop === previousTop);
     const stuck = nearEnd || stillFollowing;
     stickRef.current = stuck;
     setAtBottom(stuck);
@@ -96,6 +97,7 @@ export function useStickToBottom(content: unknown, { smooth = false }: { smooth?
       if (smooth && !first.current) {
         const cancel = animateScrollToBottom(el, () => {
           if (cancelGlide.current === cancel) cancelGlide.current = null;
+          lastScrollTop.current = el.scrollTop;
         });
         cancelGlide.current = cancel;
         return;

@@ -73,6 +73,17 @@ describe("useStickToBottom com rolagem suave", () => {
     act(() => { vi.advanceTimersByTime(700); });
     expect(scroller.scrollTop).toBe(stoppedAt);
   });
+
+  it("a imagem que ganha altura logo que a descida animada termina não solta o leitor do fim", () => {
+    const scroller = fakeScroller();
+    const hook = renderSmoothStick(scroller);
+    scroller.scrollHeight = 1_300;
+    hook.rerender({ content: 2 });
+    act(() => { vi.advanceTimersByTime(700); });
+    scroller.scrollHeight = 1_600;
+    act(() => hook.result.current.onScroll());
+    expect(hook.result.current.atBottom).toBe(true);
+  });
 });
 
 describe("useStickToBottom com o leitor rolado para cima", () => {
@@ -143,5 +154,36 @@ describe("useStickToBottom com o conteúdo crescendo entre a rolagem e o aviso d
 
     act(() => hook.result.current.onContentLoad());
     expect(scroller.scrollTop).toBe(1_100);
+  });
+
+  type StickScroller = ReturnType<typeof renderStickAtBottom>["scroller"];
+
+  it.each([
+    ["abre um bloco longo e desce para ler", (scroller: StickScroller) => {
+      scroller.scrollTop += 200;
+    }],
+    ["interrompe no meio a descida que a seta começou", (scroller: StickScroller, hook: StickHook) => {
+      scroller.scrollTop = 100;
+      act(() => hook.result.current.onScroll());
+      act(() => hook.result.current.scrollToBottom());
+      scroller.scrollTop = 1_000;
+    }],
+    ["volta a uma aba que recebeu respostas escondida e sobe um pouco", (scroller: StickScroller, hook: StickHook) => {
+      setConversationHeight(scroller, 0);
+      scroller.scrollTop = 0;
+      hook.rerender({ content: 3 });
+      setConversationHeight(scroller, 2_600);
+      scroller.scrollTop = 770;
+    }],
+  ])("quem %s vê a seta e não é puxado para o fim", (_action, moveReader) => {
+    const { scroller, hook } = renderStickAtBottom();
+    setConversationHeight(scroller, 2_600);
+    moveReader(scroller, hook);
+    const readerTop = scroller.scrollTop;
+    act(() => hook.result.current.onScroll());
+    expect(hook.result.current.atBottom).toBe(false);
+
+    hook.rerender({ content: 4 });
+    expect(scroller.scrollTop).toBe(readerTop);
   });
 });
