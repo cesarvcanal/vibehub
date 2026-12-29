@@ -649,7 +649,7 @@ command is sent as a normal user message; a local command (`/cost`, `/usage`) an
   delivered", without Resend.
 - **Relay.** An accepted message (or edit) is relayed to the card's other tabs as `user` (preceded by
   `message_edited`), never back to the sender, never twice for the same `cid`. A tab still setting up
-  receives what it missed after attaching (`missedDuringSetup`).
+  receives what it missed right before `ready`, like the history (`missedDuringSetup`).
 - **Typing.** The front sends `typing` at most every `TYPING_SEND_EVERY_MS` (2.5 s) and "stopped"
   after `TYPING_IDLE_MS` (3 s) idle (`lib/peerTyping.ts`). The back relays `peer_typing` to the
   other sockets, at most one "typing" per socket per `TYPING_RELAY_MIN_MS` (1 s). The front expires
