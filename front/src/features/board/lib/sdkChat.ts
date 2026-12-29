@@ -1438,6 +1438,7 @@ export function applySdkEvent(state: SdkChatState, event: SdkEvent): SdkChatStat
       return appendUserRow({ ...rest, rows: settleStreaming(marked.rows) }, event.text, event.from, {
         at: typeof event.at === "number" ? event.at : undefined,
         revision: revisionPending === true,
+        awaiting: state.ready && !viaTerminal,
       });
     }
     case "catalog": {
@@ -2001,9 +2002,6 @@ export function applySdkEvent(state: SdkChatState, event: SdkEvent): SdkChatStat
   }
 }
 
-/** Append a user message: one's own send (no `from`), or a replayed/external one with provenance.
- *  `opts.awaiting` — a LIVE send of one's own: starts the status ladder ("Preparando…"/"Pensando…")
- *  until the driver's first reaction. Replay and external messages never pass it. PURE. */
 export function appendUserRow(
   state: SdkChatState,
   text: string,

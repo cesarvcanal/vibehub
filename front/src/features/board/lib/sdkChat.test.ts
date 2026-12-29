@@ -573,6 +573,17 @@ describe("escada de estados — awaiting (Preparando/Pensando antes do primeiro 
     expect(replayed.awaiting).toBe(false);
   });
 
+  it("mensagem do painel ou de outra pessoa ao vivo abre o turno na tela, antes da primeira palavra do modelo", () => {
+    const injected = feed([{ type: "ready" }, { type: "user", text: "corrija os achados", from: { kind: "agent", name: "vibehub" } }]);
+    expect(injected.awaiting).toBe(true);
+    expect(turnHasRoomForMore(injected)).toBe(false);
+    expect(feed([{ type: "turn_absorbed" }], injected)).toMatchObject({ awaiting: false, turnActive: true });
+  });
+
+  it("mensagem espelhada da aba Terminal não abre turno no chat", () => {
+    expect(feed([{ type: "ready" }, { type: "user", text: "oi", source: "terminal" }]).awaiting).toBe(false);
+  });
+
   it("`ready` does NOT clear it (that is the Preparando→Pensando transition)", () => {
     const state = feed([{ type: "ready" }], appendUserRow(INITIAL_SDK_STATE, "oi", undefined, { awaiting: true }));
     expect(state.awaiting).toBe(true);
