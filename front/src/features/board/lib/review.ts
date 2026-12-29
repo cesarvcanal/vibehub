@@ -284,11 +284,6 @@ export function pendingQuestions(findings: Finding[]): Finding[] {
   return findings.filter((f) => f.severity === "question" && !f.humanDecision && findingIsOpen(f));
 }
 
-/**
- * What an impasse is stuck ON: blocking findings still open or contested. A doubt the human turned
- * into a block weighs the same on the server (`phaseAfterReviewerRound`), so it is stuck too — the
- * panel offers it only "aceitar risco", because the server refuses `keep` on a doubt. PURE.
- */
 export function stuckItems(findings: Finding[]): Finding[] {
   return findings.filter(
     (f) => isOpen(f) && (f.severity === "blocking" || (f.severity === "question" && f.humanDecision === "block")),
@@ -328,7 +323,6 @@ export interface ReviewActions {
   retry: boolean;
   cancel: boolean;
   merge: boolean;
-  /** Choose open suggestions and ask the author's AI to apply them. */
   request: boolean;
   rerun: RerunAvailability;
 }
@@ -356,7 +350,6 @@ function rerunAvailabilityOf(canRerun: boolean, turnOpen: boolean): RerunAvailab
  *    or a turn an AI may have dropped — `fixing`, or `reviewing` before the reviewer's round is in
  *    (after it, only doubts are left and the turn is the human's);
  *  - **cancel**: the reviewer, the author, the co-author, the merger or an owner, while the review is active;
- *  - **request** (ask the author to apply chosen suggestions): the same people, while it is active.
  * PURE.
  */
 export function reviewActions(
@@ -456,10 +449,6 @@ export function reviewTurn(
   }
 }
 
-/**
- * When a suggestion was sent to the author, as `dd/mm/aaaa hh:mm` in São Paulo time — the company's
- * clock, whatever the browser's timezone, and a fixed shape a test can assert. PURE.
- */
 export function requestedAtText(at: number): string {
   const parts = new Intl.DateTimeFormat("pt-BR", {
     timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23",

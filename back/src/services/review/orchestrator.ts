@@ -32,7 +32,7 @@ import {
 import {
   approvePendingText, autoMergeFailedText, authorFixPrompt, authorReviewNewsText, authorMergeConflictPrompt, authorMergeGatePrompt, mergeConflictOutput, mergeGateFailedReason, mergeGateFailedText, mergeGateNotRunNextStep, mergeGateNotRunText, authorQuestionNoticeText, headMovedPrefix,
   impasseText, nudgePrefix, ordersWithoutVerdictText, phaseNoticeText, questionNoticeText, reviewerApprovePrompt, reviewerDeltaPrompt, reviewerOrdersPrompt,
-  reviewerRoundPrompt,TOOL_RESPOND, TOOL_SUBMIT,
+  reviewerRoundPrompt, TOOL_RESPOND, TOOL_SUBMIT,
 } from "./prompts.js";
 
 /**
@@ -145,7 +145,8 @@ export const reviewOrchestrator = {
     const verdictById = new Map(verdicts.map((verdict) => [verdict.id, verdict]));
     const unanswered = review.findings.filter(reviewModel.isOrderedByPerson).filter((finding) => {
       const verdict = verdictById.get(finding.id);
-      const returnsToPerson = verdict?.status === "open" && (finding.severity === "suggestion" || verdict.answerOptions !== undefined);
+      const explained = finding.severity === "suggestion" ? verdict?.reviewerReply : verdict?.answerOptions;
+      const returnsToPerson = verdict?.status === "open" && explained !== undefined;
       return verdict?.status !== "fixed" && !returnsToPerson;
     });
     if (unanswered.length > 0) throw new Error(ordersWithoutVerdictText(unanswered));
@@ -167,13 +168,6 @@ async function githubLogin(userId: string): Promise<string | undefined> {
   return own ? (await getGithubConnection(own))?.login : undefined;
 }
 
-/**
- * The review roles GitHub also has, recorded on the PR: the RESPONSIBLE one (who fixes, commits and
- * pushes) becomes the assignee — the owner of the delivery —, and the REVIEWER becomes the requested
- * reviewer. Co-author and whoever merges have no field on the PR (the co-author gets the credit in the
- * commits, through the Co-authored-by line). The conversation tells what went out. Never throws: a PR
- * without the names does not stop the review.
- */
 async function namePeopleOnGithub(r: Review): Promise<void> {
   try {
     const [assignee, reviewer] = await Promise.all([githubLogin(r.authorUserId), githubLogin(r.reviewerUserId)]);
@@ -341,8 +335,6 @@ async function unpauseAuthor(r: Review): Promise<void> {
  *    send becomes an impasse with the reason (which "tentar de novo" resolves after they unpause).
  *  - `approve`: it is the Approve request. A failure keeps `ready` with `approvePending` and a notice (the
  *    human merge is not stuck because of GitHub); success clears the mark.
- *  - `optional`: a request the review does not wait for (suggestions chosen by a person). A failure does
- *    not touch the review: it throws the reason, so whoever asked knows.
  * Any other failure becomes `impasse` with the error, but only if the review is still in the phase and
  * round the text went out for (an answer that landed in between wins). Never throws. Returns whether it delivered.
  */
@@ -1264,12 +1256,6 @@ export async function submitAuthorResponse(
 
 /* ------------------------------------------------------------------ humano */
 
-/**
- * A person decided, on the panel, what to do with the reviewer's suggestions (`POST
- * /api/reviews/:id/suggestions`; who may is the route's call): `apply` goes to the author to apply, `skip`
- * leaves the list ("não fazer" — withdrawn by human decision, like a question's `drop`). Only open
- * suggestions, and none on both sides; a closed review refuses.
- */
 export async function decideSuggestions(
   reviewId: string, choice: { apply?: string[]; skip?: string[] }, by: string,
 ): Promise<Review> {
@@ -1289,8 +1275,6 @@ export async function decideSuggestions(
   if (closed.length) {
     throw new Error(`sugestao_fechada: ${closed.join(", ")} já ${closed.length === 1 ? "foi decidida" : "foram decididas"}; releia a revisão`);
   }
-  // Already requested and the author has not answered yet: sending it again only duplicates their work.
-  // "Não fazer" still applies (the person changed their mind).
   const again = review.findings.filter((f) => apply.includes(f.id) && f.requested).map((f) => f.id);
   if (again.length) {
     throw new Error(`ja_pedida: ${again.join(", ")} já ${again.length === 1 ? "foi pedida" : "foram pedidas"} ao revisor, que ainda não aplicou`);
@@ -1339,16 +1323,10 @@ async function reviewerApproved(r: Review): Promise<boolean> {
   return card?.declaredState === "ready" && card.status !== "working";
 }
 
-/** "Fazer" only: the chosen suggestions go to the author ({@link decideSuggestions}). */
 export async function requestSuggestions(reviewId: string, findingIds: string[], by: string): Promise<Review> {
   return await decideSuggestions(reviewId, { apply: findingIds }, by);
 }
 
-/**
- * The HUMAN reviewer's decision on an item: a question (`question`) or a stuck blocking one.
- *  - question: `block` (fix it), `drop` (withdrawn) or `accept_risk`; `keep` does not apply here.
- *  - blocking: `keep`/`block` (fix it), `accept_risk` or `drop`.
- */
 export async function decideQuestion(
   reviewId: string, findingId: string, decision: Decision, by: string, answer?: string,
 ): Promise<Review> {

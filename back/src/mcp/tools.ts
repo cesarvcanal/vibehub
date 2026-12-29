@@ -49,8 +49,6 @@ import { WAIT_INSTRUCTION_MAX } from "../services/board/cardWait.js";
  * PR REVIEW — the shapes the two review AIs hand back. The enums are the server's contract, checked
  * here before anything reaches the orchestrator: a severity, proof kind or status outside the list is
  * refused, never coerced (an unknown severity would read as "not blocking" and let a PR go ready).
- * Server-owned fields (status, humanDecision, commit, replies) are not in the finding schema, so zod
- * strips them if an AI sends them anyway.
  */
 const reviewRound = z.number().int().min(1).describe("the review round you were asked for");
 const reviewHeadSha = z.string().regex(HEAD_SHA_RE, "the full sha of `git rev-parse HEAD`")

@@ -1043,10 +1043,6 @@ export interface AttachmentPreview {
 
 /** `cancelled` exists on the server but never reaches a card summary. */
 export type ReviewPhase = "reviewing" | "fixing" | "ready" | "impasse" | "merged" | "cancelled";
-/**
- * Who acts on it: `blocking` (a bug) and `improvement` (a change inside the PR that keeps behavior) the
- * author's AI handles on its own; `question` waits for a person's decision; `suggestion` for a person's choice.
- */
 export type FindingSeverity = "blocking" | "improvement" | "suggestion" | "question" | "refuted";
 /** What a person decided about a finding. */
 export type FindingDecision = "keep" | "accept_risk" | "block" | "drop";
@@ -1076,7 +1072,6 @@ export interface ReviewSummary {
   id: string;
   prNumber: number;
   phase: ReviewPhase;
-  /** 1-based; the server stops at 3. */
   round: number;
   side?: "author" | "hub";
   /**
@@ -1125,7 +1120,6 @@ export interface Finding {
   humanDecision?: FindingDecision;
   answerOptions?: string[];
   humanAnswer?: string;
-  /** A suggestion someone already sent the author to apply; while it stays open it is not offered again. */
   requested?: { by: string; at: number };
 }
 

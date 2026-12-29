@@ -373,7 +373,7 @@ export async function reviewRoutes(app: FastifyInstance): Promise<void> {
         return await reply.send({ review: await decideSuggestions(found.review.id, { apply, skip }, found.user.username) });
       } catch (err) {
         return await sendError(reply, err, {
-          rules: [REVIEW_NOT_FOUND, [/revisao_encerrada|envio_falhou|ja_pedida|sugestao_fechada|merge_em_andamento/, 409]],
+          rules: [REVIEW_NOT_FOUND, [/revisao_encerrada|ja_pedida|sugestao_fechada|merge_em_andamento/, 409]],
         });
       }
     },

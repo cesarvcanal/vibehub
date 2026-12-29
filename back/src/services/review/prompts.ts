@@ -293,8 +293,14 @@ function codeReviewStep(review: Review, stepNumber: number): string[] {
   ];
 }
 
-export interface ReviewerPromptOptions {
+interface ReviewerPromptOptions {
   coauthorTrailer?: string;
+}
+
+function coauthorCreditLine(coauthorTrailer: string | undefined): string[] {
+  return coauthorTrailer
+    ? [`   Em cada commit, termine a mensagem com esta linha (o crédito do coautor no Git): ${coauthorTrailer}`]
+    : [];
 }
 
 function checkoutStep(review: Review): string[] {
@@ -314,9 +320,7 @@ function fixStep(review: Review, stepNumber: number, opts: ReviewerPromptOptions
     "   Bug com solução clara nunca vira pergunta. Pergunte (question, com answerOptions) só quando você não tem certeza da " +
       "correção porque ela: exige decidir o que o sistema deve fazer; pode quebrar ou mudar algo que já funciona; contradiz uma " +
       "regra ou uma decisão do PR; mexe fora do que o PR mudou; ou aumenta muito o tamanho do PR. Nesses casos, não aplique nada desse item.",
-    ...(opts.coauthorTrailer
-      ? [`   Em cada commit, termine a mensagem com esta linha (o crédito do coautor no Git): ${opts.coauthorTrailer}`]
-      : []),
+    ...coauthorCreditLine(opts.coauthorTrailer),
     "   Achado que se corrige só na descrição do PR: gh pr view --json body, mude só o trecho errado e grave com gh pr edit " +
       "--body-file (arquivo fora do repositório); no lugar do commit, ele leva prDescriptionChange.",
     "   No fim, releia uma vez o diff da sua correção e resolva o que ela tiver quebrado. Não rode as skills de novo.",
@@ -382,9 +386,7 @@ export function reviewerOrdersPrompt(review: Review, opts: ReviewerPromptOptions
     "2. Para cada item, faça exatamente a resposta de quem decidiu; sem resposta escrita, faça o que o item mostra em \"como resolver\". " +
       "Em bug, com o teste que falha sem a correção. Não dá para fazer exatamente isso: não improvise, devolva como open com respostas novas.",
     lines(review.findings.filter(reviewModel.isOrderedByPerson), "nenhum item"),
-    ...(opts.coauthorTrailer
-      ? [`   Em cada commit, termine a mensagem com esta linha (o crédito do coautor no Git): ${opts.coauthorTrailer}`]
-      : []),
+    ...coauthorCreditLine(opts.coauthorTrailer),
     ...pushStep(review, 3),
     ...publishStep(review, 4),
     `5. ${submitCall(review, `${ORDER_VERDICTS}, um para cada item acima, e findings: []`)}`,
@@ -401,7 +403,6 @@ function answeredSinceReviewer(r: Review): Set<string> {
   return ids;
 }
 
-/** Round 2+: only the diff since the previous round, against the closed list. */
 export function reviewerDeltaPrompt(r: Review, opts: ReviewerPromptOptions = {}): string {
   const judged = r.findings.filter(underReview);
   const humanBlocked = judged.filter((f) => f.humanDecision === "block" || f.humanDecision === "keep");
@@ -430,12 +431,12 @@ export function reviewerDeltaPrompt(r: Review, opts: ReviewerPromptOptions = {})
     ...(requestedOnPanel
       ? ["   Nesta rodada, use o resultado do /code-review para conferir cada item da lista abaixo e para achar o que ainda não foi achado, em qualquer ponto do PR."]
       : [`   Nesta rodada, olhe o que mudou desde a rodada anterior: ${since}. Se nada mudou no código, pule a skill e só confira a lista.`]),
-    `3. Lista da revisão (confira cada item no código e dê um veredito):`,
+    "3. Lista da revisão (confira cada item no código e dê um veredito):",
     lines(judged, "nenhum item em aberto"),
     ...(humanBlocked.length
       ? [
-        `   ${humanBlocked.map((f) => f.id).join(", ")}: um humano mandou bloquear. Só fixed ou open; dropped é ignorado ` +
-          "pelo servidor (a IA não retira o que um humano bloqueou).",
+        `   ${humanBlocked.map((f) => f.id).join(", ")}: uma pessoa mandou corrigir. Mande fixed com o commit ou, se não der para ` +
+          "fazer exatamente o que ela disse, open com reviewerReply e answerOptions novas. Sem um dos dois, a ferramenta recusa a entrega.",
       ]
       : []),
     ...(answeredDoubts.length
@@ -893,7 +894,7 @@ export function analysisPrompt(a: AnalysisInput): string {
     "   Quando a pessoa responder uma question: se a resposta pede mudança, corrija como no passo 5, entregue (passo 7) e " +
       "marque fixed com o commit; se não pede, marque com status \"decided\" e decision (a decisão dela, numa frase). Nos " +
       "dois casos, se o done já foi gravado, grave de novo o relatório done (passo 8).",
-    ...(a.coauthorTrailer ? [`   Em cada commit, termine a mensagem com esta linha (o crédito do coautor no Git): ${a.coauthorTrailer}`] : []),
+    ...coauthorCreditLine(a.coauthorTrailer),
     `6. Simplificação: com as correções commitadas, rode a skill /simplify pela ferramenta Skill sobre o diff do PR (git diff ${wholePrRange(a.base)}). ` +
       `Só vale o que mexe no código que o PR mudou: desfaça o resto ${UNDO_SNIPPET}. O que ficar vai num commit próprio, ` +
       "com os testes do recorte verdes, e numa linha do summary do done (\"simplificação aplicada: …\"). Se ela não tiver " +

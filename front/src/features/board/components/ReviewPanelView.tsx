@@ -350,10 +350,6 @@ export function TabButton({ active, onClick, children }: { active: boolean; onCl
   );
 }
 
-/**
- * The closed list in the order that matters: what a person must decide, what blocks, what the author's
- * AI applies on its own, the suggestions, what fell.
- */
 const GROUPS: FindingSeverity[] = ["question", "blocking", "improvement", "suggestion", "refuted"];
 
 function emptyFindingsTextKey(review: Review): string {
@@ -377,7 +373,6 @@ function FindingsList({
 }) {
   const t = useT();
   const [choices, setChoices] = React.useState<Map<string, FindingRecommendation>>(() => new Map());
-  // An open suggestion already sent to the author is not a choice any more: it waits for the author.
   const openSuggestionFindings = review.findings.filter(suggestionAwaitsChoice);
   const openSuggestions = openSuggestionFindings.map((finding) => finding.id);
   const followedRecommendations = decisionChoicesRule.followSuggestionRecommendations(openSuggestionFindings, choices);
@@ -821,7 +816,6 @@ function Verdict({ review }: { review: Review }) {
 
   const blocking = review.findings.filter((f) => f.severity === "blocking");
   const resolved = blocking.filter((f) => !findingIsOpen(f)).length;
-  // The ones already sent to the author are not waiting on anyone's choice: said apart.
   const open = review.findings.filter((f) => f.severity === "suggestion" && f.status === "open");
   const withAuthor = open.filter((f) => f.requested).length;
   const suggestions = open.length - withAuthor;

@@ -65,12 +65,6 @@ export interface Finding {
   humanDecision?: "keep" | "accept_risk" | "block" | "drop";
   answerOptions?: string[];
   humanAnswer?: string;
-  /**
-   * A suggestion a person already told the author to apply (who and when). While it stays open, the
-   * panel does not offer "fazer" again and the server refuses the resend: without this, the list sent
-   * came back with the same choices and the same thing could be sent to the author twice (production, 2026-11-09).
-   * Disappears when the finding changes hands: the author's answer or the reviewer's verdict clears the mark.
-   */
   requested?: { by: string; at: number };
 }
 
@@ -533,7 +527,6 @@ export function cardsToConclude(review: Review): string[] {
   return review.concludeWhenMerged ? [review.hubCardId ?? review.cardId] : [];
 }
 
-/** A suggestion the authorised merge lets through: standing and not requested from the author. PURE. */
 function isWaived(review: Review, f: Finding): boolean {
   return !!review.mergeAuthorized && f.severity === "suggestion" && !f.requested;
 }
@@ -560,9 +553,6 @@ export function waivedText(review: Review): string | null {
  * finding standing, of any severity — blocking, question or open/disputed suggestion. A suggestion does not
  * hold `ready`, but it holds the automatic merge: it is precisely what somebody may want applied first.
  * Without this the PR sat "pronto pra merge" waiting for somebody to come back to the card just to say "pode mergear".
- * An improvement never holds: it already had the author's turn, who decided on their own, and it is nobody's choice.
- * With the merge already authorised (`mergeAuthorized`) that person has already spoken: a standing suggestion does
- * not hold, except one somebody already told the author to apply ("Fazer"), which holds until they push ({@link waivedSuggestions}).
  * PURE.
  */
 export function autoMergeEligible(review: Review): boolean {

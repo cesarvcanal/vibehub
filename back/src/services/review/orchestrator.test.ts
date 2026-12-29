@@ -328,7 +328,7 @@ describe("iniciar a revisão", () => {
     const text = lastText();
     for (const piece of [
       'skill "code-review"', "PR #7", PR.url, review.id, "rodada 1.", `reset --hard origin/${PR.branch}`,
-      "git rev-parse HEAD", `git push origin HEAD:${PR.branch}`, "--comment","vibehub_review_submit", `card: "${reviewer!.id}"`,
+      "git rev-parse HEAD", `git push origin HEAD:${PR.branch}`, "--comment", "vibehub_review_submit", `card: "${reviewer!.id}"`,
       "Não mergeie o PR por conta própria", "teste que falha", "question",
     ]) expect(text).toContain(piece);
     expect(lastOpts()).toMatchObject({
@@ -4824,6 +4824,18 @@ describe("o revisor corrige o que acha, e a resposta da pessoa volta a ele", () 
     await expect(submit([{ id: "f1", status: "dropped" }])).rejects.toThrow(/ordem_sem_resposta: f1/);
     await expect(submit([{ id: "f1", status: "open" }])).rejects.toThrow(/ordem_sem_resposta: f1/);
     expect(await o.store.getReview(review.id)).toMatchObject({ phase: "reviewing", lastSubmitRound: 1 });
+  });
+
+  it("sugestão pedida só volta aberta com o motivo: sem ele, o pedido da pessoa sumiria calado", async () => {
+    const o = await load();
+    const { review } = await submitFirstRound(o, [SUGGESTION]);
+    await o.orch.requestSuggestions(review.id, ["f1"], "mussa");
+    const giveBack = (reviewerReply?: string) => o.orch.submitReviewerRound(review.reviewerCardId, {
+      round: 2, findings: [], headSha: SHA2, summary: "não dá", verdicts: [{ id: "f1", status: "open", reviewerReply }],
+    });
+    await expect(giveBack()).rejects.toThrow(/ordem_sem_resposta: f1/);
+    const returned = await giveBack("O nome novo já existe em outra tela.");
+    expect(returned.findings[0]).toMatchObject({ status: "open", reviewerReply: "O nome novo já existe em outra tela." });
   });
 
   it("ordem que não dá para cumprir volta à pessoa com respostas novas", async () => {

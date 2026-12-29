@@ -232,7 +232,7 @@ describe("applyReviewerVerdicts", () => {
   });
 });
 
-describe("phaseAfterReviewerRound", () => {
+describe("readPhaseAfterReviewerRound", () => {
   it("ready só sem bloqueante aberto e sem dúvida pendente", () => {
     const done = [
       finding({ status: "fixed" }),
@@ -275,7 +275,7 @@ describe("phaseAfterReviewerRound", () => {
     expect(reviewModel.readPhaseAfterReviewerRound(review([answered, unanswered]))).toEqual({ phase: "reviewing" });
   });
   it("helpers", () => {
-    const fs = [finding(),finding({ id: "f2", status: "contested" }), finding({ id: "f3", status: "fixed" }),
+    const fs = [finding(), finding({ id: "f2", status: "contested" }), finding({ id: "f3", status: "fixed" }),
       finding({ id: "f4", severity: "question" }), finding({ id: "f5", severity: "question", humanDecision: "keep" })];
     expect(blockingOpen(fs).map((f) => f.id)).toEqual(["f1", "f2"]);
     expect(pendingQuestions(fs).map((f) => f.id)).toEqual(["f4"]);
@@ -335,7 +335,7 @@ describe("requested — o pedido ao autor acaba quando o achado muda de mão (f1
 
   it("o veredito do revisor apaga o pedido", () => {
     const r = review([finding({ severity: "suggestion", requested })]);
-    expect(reviewModel.applyReviewerVerdicts(r,[{ id: "f1", status: "open" }])[0]!.requested).toBeUndefined();
+    expect(reviewModel.applyReviewerVerdicts(r, [{ id: "f1", status: "open" }])[0]!.requested).toBeUndefined();
   });
 });
 

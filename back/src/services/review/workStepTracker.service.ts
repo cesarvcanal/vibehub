@@ -159,7 +159,7 @@ export const workStepTrackerService = {
       if (!event.description.startsWith(CODE_REVIEW_COMMAND)) return;
       const cardFlow = await workStepTrackerService.readCardFlow(cardId);
       if (tracked) await workStepTrackerService.endStep(cardId, tracked, "done", tracked.actions, observedAt);
-      const started = cardFlow &&await workStepTrackerService.startStep(cardId, "codeReview", { timelineId: event.agentId }, cardFlow, observedAt);
+      const started = cardFlow && await workStepTrackerService.startStep(cardId, "codeReview", { timelineId: event.agentId }, cardFlow, observedAt);
       if (started) codeReviewHelpers.set(cardId, { agentId: event.agentId, stepId: started.stepId });
       return;
     }
