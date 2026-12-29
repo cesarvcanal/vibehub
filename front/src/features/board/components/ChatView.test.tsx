@@ -5,6 +5,7 @@ import { act, Profiler } from "react";
 import { ChatView } from "@/features/board/components/ChatView";
 import { resetDraftsForTesting } from "@/features/board/components/TerminalComposer";
 import { renderApp } from "@/test/render";
+import { scrollReaderFromEndTo } from "@/test/scroller.fixture";
 import { get, post } from "@/lib/api";
 import { toast } from "sonner";
 import type { ChatEvent } from "@/features/board/lib/chat";
@@ -885,15 +886,7 @@ describe("ChatView — 'ir pro fim' flutuante (mesmo comportamento do chat nativ
     expect(screen.queryByTestId("jump-latest")).toBeNull();
 
     const scroller = screen.getByTestId("chat-scroller");
-    Object.defineProperty(scroller, "scrollHeight", { configurable: true, value: 1000 });
-    Object.defineProperty(scroller, "clientHeight", { configurable: true, value: 200 });
-    let top = 0;
-    Object.defineProperty(scroller, "scrollTop", {
-      configurable: true,
-      get: () => top,
-      set: (v: number) => { top = v; },
-    });
-    fireEvent.scroll(scroller);
+    scrollReaderFromEndTo(scroller, 0);
     expect(screen.getByTestId("jump-latest")).toBeInTheDocument();
     expect(screen.queryByTestId("jump-latest-new")).toBeNull();
 

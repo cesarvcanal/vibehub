@@ -53,8 +53,8 @@ export function useStickToBottom(content: unknown, { smooth = false }: { smooth?
     const nearEnd = el.scrollHeight - el.scrollTop - el.clientHeight < STICK_THRESHOLD_PX;
     const movedUp = el.scrollTop < lastScrollTop.current;
     lastScrollTop.current = el.scrollTop;
-    const glidingDown = cancelGlide.current !== null && !movedUp;
-    const stuck = nearEnd || glidingDown;
+    const stillFollowing = stickRef.current && !movedUp;
+    const stuck = nearEnd || stillFollowing;
     stickRef.current = stuck;
     setAtBottom(stuck);
     if (stuck) {
@@ -65,11 +65,16 @@ export function useStickToBottom(content: unknown, { smooth = false }: { smooth?
     cancelGlide.current = null;
   }, []);
 
+  const jumpToEnd = React.useCallback((el: HTMLDivElement): void => {
+    el.scrollTop = el.scrollHeight;
+    lastScrollTop.current = el.scrollTop;
+  }, []);
+
   const onContentLoad = React.useCallback((): void => {
     const el = scrollerRef.current;
     if (!el || !stickRef.current || cancelGlide.current) return;
-    el.scrollTop = el.scrollHeight;
-  }, []);
+    jumpToEnd(el);
+  }, [jumpToEnd]);
 
   const scrollToBottom = React.useCallback((): void => {
     const el = scrollerRef.current;
@@ -95,13 +100,13 @@ export function useStickToBottom(content: unknown, { smooth = false }: { smooth?
         cancelGlide.current = cancel;
         return;
       }
-      el.scrollTop = el.scrollHeight;
+      jumpToEnd(el);
       return;
     }
     // Scrolled up: never yank — just note that the conversation moved on (skip the mount pass,
     // which is the replay drawing what was already there).
     if (!first.current && !newSinceShown.current) setNewSince(true);
-  }, [content, smooth]);
+  }, [content, smooth, jumpToEnd]);
   React.useEffect(() => {
     first.current = false;
     return () => cancelGlide.current?.();

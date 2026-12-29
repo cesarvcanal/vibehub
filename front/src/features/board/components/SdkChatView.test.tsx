@@ -7,6 +7,7 @@ import { AUTO_RESEND_DELAYS_MS, AUTO_RESEND_MAX_AGE_MS, OUTBOX_ACK_TIMEOUT_MS } 
 import { RECONNECT_MAX_MS } from "@/features/board/lib/reconnect";
 import { PEER_TYPING_TTL_MS } from "@/features/board/lib/peerTyping";
 import { renderApp } from "@/test/render";
+import { scrollReaderFromEndTo, setConversationHeight } from "@/test/scroller.fixture";
 import { MOBILE_QUERY } from "@/lib/useIsMobile";
 import type { SdkEvent, SdkRow } from "@/features/board/lib/sdkChat";
 import { resetLanguage, setLanguage } from "@/i18n";
@@ -1056,19 +1057,8 @@ describe("SdkChatView — a conversa não estica a página", () => {
 });
 
 describe("SdkChatView — 'ir pro fim' flutuante", () => {
-  function fakeScrollMetrics(el: HTMLElement, { scrollTop = 0 } = {}) {
-    Object.defineProperty(el, "scrollHeight", { configurable: true, value: 1000 });
-    Object.defineProperty(el, "clientHeight", { configurable: true, value: 200 });
-    let top = scrollTop;
-    Object.defineProperty(el, "scrollTop", {
-      configurable: true,
-      get: () => top,
-      set: (v: number) => { top = v; },
-    });
-  }
-
   it.each([
-    ["quem está no fim continua no fim, com a imagem à vista", 800, 1_250],
+    ["quem está no fim continua no fim, com a imagem à vista", 800, 1_050],
     ["quem rolou para cima não é puxado", 100, 100],
   ])("imagem que carrega depois da resposta: %s", async (_reader, readerTop, expectedTop) => {
     renderSdkChat();
@@ -1078,10 +1068,9 @@ describe("SdkChatView — 'ir pro fim' flutuante", () => {
     ws.deliver({ type: "assistant_text", text: "Ficou assim: ![tela](/preview/4793/longo.png)" });
     const image = await screen.findByTestId("chat-image");
     const scroller = screen.getByTestId("sdk-chat-scroller");
-    fakeScrollMetrics(scroller, { scrollTop: readerTop });
-    fireEvent.scroll(scroller);
+    scrollReaderFromEndTo(scroller, readerTop);
 
-    Object.defineProperty(scroller, "scrollHeight", { configurable: true, value: 1_250 });
+    setConversationHeight(scroller, 1_250);
     fireEvent.load(image);
 
     expect(scroller.scrollTop).toBe(expectedTop);
@@ -1099,8 +1088,7 @@ describe("SdkChatView — 'ir pro fim' flutuante", () => {
 
     // the reader scrolls UP
     const scroller = screen.getByTestId("sdk-chat-scroller");
-    fakeScrollMetrics(scroller, { scrollTop: 0 });
-    fireEvent.scroll(scroller);
+    scrollReaderFromEndTo(scroller, 0);
     expect(screen.getByTestId("jump-latest")).toBeInTheDocument();
     expect(screen.queryByTestId("jump-latest-new")).toBeNull();
 
@@ -1125,8 +1113,7 @@ describe("SdkChatView — 'ir pro fim' flutuante", () => {
     ws.deliver({ type: "assistant_text", text: "oi" });
 
     const scroller = screen.getByTestId("sdk-chat-scroller");
-    fakeScrollMetrics(scroller, { scrollTop: 0 });
-    fireEvent.scroll(scroller);
+    scrollReaderFromEndTo(scroller, 0);
     expect(screen.getByTestId("jump-latest")).toBeInTheDocument();
 
     scroller.scrollTop = 900; // 1000 - 900 - 200 < 120 → at the bottom again
@@ -5656,10 +5643,7 @@ describe("SdkChatView — o medidor de contexto", () => {
     ws.deliver({ type: "ready" });
     ws.deliver({ type: "user", text: "oi" });
     const scroller = screen.getByTestId("sdk-chat-scroller");
-    Object.defineProperty(scroller, "scrollHeight", { configurable: true, value: 1000 });
-    Object.defineProperty(scroller, "clientHeight", { configurable: true, value: 200 });
-    Object.defineProperty(scroller, "scrollTop", { configurable: true, get: () => 0, set: () => {} });
-    fireEvent.scroll(scroller);
+    scrollReaderFromEndTo(scroller, 0);
     expect(screen.getByTestId("jump-latest")).toHaveClass("bottom-3");
 
     ws.deliver({ type: "context_usage", usedTokens: 24_000, maxTokens: 200_000, percent: 12 } as SdkEvent);
