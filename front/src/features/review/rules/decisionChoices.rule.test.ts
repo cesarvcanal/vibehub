@@ -66,6 +66,8 @@ describe("readReturnReason — por que a dúvida respondida voltou à pessoa", (
     ["dúvida que ninguém respondeu ainda", doubt(), undefined],
     ["dúvida já respondida de novo", doubt({ reviewerReply: "quebra o relatório", humanDecision: "block" }), undefined],
     ["dúvida já corrigida", doubt({ reviewerReply: "feito", status: "fixed" }), undefined],
+    ["sugestão pedida que a IA não conseguiu aplicar", doubt({ severity: "suggestion", reviewerReply: "o nome já existe" }), "o nome já existe"],
+    ["sugestão pedida de novo", doubt({ severity: "suggestion", reviewerReply: "o nome já existe", requested: { by: "cesar", at: 1 } }), undefined],
     ["bloqueante com fala do revisor", stuckBlocking({ reviewerReply: "ainda falha" }), undefined],
   ] as const)("%s", (_case, finding, expected) => {
     expect(decisionChoicesRule.readReturnReason(finding)).toBe(expected);

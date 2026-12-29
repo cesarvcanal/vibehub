@@ -1,5 +1,6 @@
 import type { Finding, FindingDecision, FindingRecommendation } from "@/api/types";
 import type { DecisionChoice, DecisionStanding, SuggestionChoice } from "@/features/review/types/decisionChoice";
+import { suggestionAwaitsChoice } from "@/features/review/lib/decisionStanding";
 
 export const DECISION_ANSWER_MAX_CHARS = 2000;
 
@@ -31,8 +32,8 @@ export const decisionChoicesRule = {
   },
 
   readReturnReason(finding: Finding): string | undefined {
-    const waitsForAnswer = finding.severity === "question" && finding.status === "open" && !finding.humanDecision;
-    return waitsForAnswer ? finding.reviewerReply : undefined;
+    const isOpenQuestion = finding.severity === "question" && finding.status === "open" && !finding.humanDecision;
+    return isOpenQuestion || suggestionAwaitsChoice(finding) ? finding.reviewerReply : undefined;
   },
 
   followSuggestionRecommendations(
