@@ -1149,7 +1149,7 @@ describe("GET da revisão confere o PR no GitHub (merge feito fora do painel)", 
   });
 });
 
-describe("pedir ao autor aplicar sugestões", () => {
+describe("pedir a aplicação de sugestões", () => {
   it("revisor, autor, merger e owner pedem; quem não tem papel recebe 403; sugestão inválida é 400", async () => {
     const w = await world();
     const started = (await startReview(w)).json().review as { id: string; reviewerCardId: string };
@@ -1164,11 +1164,28 @@ describe("pedir ao autor aplicar sugestões", () => {
     send.mockClear();
     const ok = await ask(w.merger, ["f1"]);
     expect(ok.statusCode).toBe(200);
-    expect(ok.json().review.log.at(-1)).toMatchObject({ who: "human", by: "merger" });
+    const log = ok.json().review.log as { who: string; by?: string }[];
+    expect(log.findLast((event) => event.who === "human")).toMatchObject({ by: "merger" });
     expect(send).toHaveBeenCalledTimes(1);
   });
 
-  it("pedir de novo uma sugestão que já está com o autor é 409 (a revisão mudou sob o clique), com o motivo", async () => {
+  it("pedir sugestão com o merge do PR em andamento é 409, com o motivo", async () => {
+    const people = await world();
+    const started = (await startReview(people)).json().review as { id: string; reviewerCardId: string };
+    const reviews = await orchestrator();
+    await reviews.submitReviewerRound(started.reviewerCardId, {
+      round: 1, findings: [{ severity: "suggestion", title: "renomear" }], headSha: SHA1, summary: "uma sugestão",
+    });
+    expect(reviews.claimMerge(started.id)).toBe(true);
+    onTestFinished(() => reviews.releaseMerge(started.id));
+    const response = await app.inject({
+      method: "POST", url: `/api/reviews/${started.id}/suggestions`, headers: { cookie: people.autor.cookie }, payload: { apply: ["f1"] },
+    });
+    expect(response.statusCode).toBe(409);
+    expect(response.json().error).toMatch(/^merge_em_andamento/);
+  });
+
+  it("pedir de novo uma sugestão que já está com a IA é 409 (a revisão mudou sob o clique), com o motivo", async () => {
     const w = await world();
     const started = (await startReview(w)).json().review as { id: string; reviewerCardId: string };
     await (await orchestrator()).submitReviewerRound(started.reviewerCardId, {
@@ -1602,7 +1619,7 @@ describe("decidir, tentar de novo e cancelar", () => {
     const review = await withQuestion(w);
     const res = await decide(review.id, w.owner, { findingId: "f1", decision: "block" });
     expect(res.statusCode).toBe(200);
-    expect(res.json().review.phase).toBe("fixing");
+    expect(res.json().review).toMatchObject({ phase: "reviewing", round: 2 });
   });
 
   it("retry: revisor, merger ou owner; esperando a decisão humana é 409; vez parada ou impasse reenviam", async () => {

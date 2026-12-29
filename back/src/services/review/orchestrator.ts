@@ -17,8 +17,8 @@ import { eventsAfter, onCardEvent, recordMessage, type CardEvent, type Severity 
 import { logger } from "../../utils/logger.js";
 import { clipLine } from "../../utils/clipLine.js";
 import {
-  actionableForAuthor, MAX_ROUNDS, MERGE_GATE_AUTO_RETRIES, MERGE_GATE_NOT_RUN_RETRIES, mergeGateFailedOnReviewedSha, mergeGateSelfHealing, applyAuthorResponses, applyReviewerVerdicts, autoMergeEligible, cardsToConclude, waivedText, type ReviewOrders, blockingOpen, normalizeSubmittedFindings, pendingImprovements, pendingQuestions, roundOfMaxText,
-  isOpen, isReviewClosed, phaseAfterReviewerRound, reopensOnNewHead, IMPASSE_ROUNDS, type HeadMovedCause, type HeadMovedFrom,
+  actionableForAuthor, MAX_ROUNDS, MERGE_GATE_AUTO_RETRIES, MERGE_GATE_NOT_RUN_RETRIES, mergeGateFailedOnReviewedSha, mergeGateSelfHealing, applyAuthorResponses, autoMergeEligible, cardsToConclude, waivedText, type ReviewOrders, blockingOpen, pendingImprovements, pendingQuestions,
+  isOpen, isReviewClosed, type ReviewerVerdict, reopensOnNewHead, IMPASSE_ROUNDS, type HeadMovedCause, type HeadMovedFrom,
   type AuthorAnswer, type AuthorAnswerStatus, type AuthorResponse, type Finding, type FindingStatus, type HeldTurnReason, type IgnoredAnswer, type IgnoredAnswerReason, type Review, type ReviewEvent, type ReviewEventItem,
   type SubmittedFinding, readDistinctHubCardId, readReviewNewsSince, type ReviewNews,
   type MergeGate, type MergeGateRetry, reviewModel,
@@ -30,25 +30,12 @@ import {
   activeReviewForPr, getReview, insertReview, listOpenReviews, listReviewsForCards, listReviewsWaitingUsageLimit, mutateReview, reviewByReviewerCard,
 } from "./store.js";
 import {
-  approvePendingText, autoMergeFailedText, authorFixPrompt, authorReviewNewsText, authorMergeConflictPrompt, authorMergeGatePrompt, mergeConflictOutput, mergeGateFailedReason, mergeGateFailedText, mergeGateNotRunNextStep, mergeGateNotRunText, authorQuestionNoticeText, authorSuggestionsPrompt, headMovedPrefix,
-  impasseText, nudgePrefix, phaseNoticeText, questionNoticeText, reviewerApprovePrompt, reviewerDeltaPrompt,
-  reviewerRoundPrompt, TOOL_RESPOND, TOOL_SUBMIT,
+  approvePendingText, autoMergeFailedText, authorFixPrompt, authorReviewNewsText, authorMergeConflictPrompt, authorMergeGatePrompt, mergeConflictOutput, mergeGateFailedReason, mergeGateFailedText, mergeGateNotRunNextStep, mergeGateNotRunText, authorQuestionNoticeText, headMovedPrefix,
+  impasseText, nudgePrefix, ordersWithoutVerdictText, phaseNoticeText, questionNoticeText, reviewerApprovePrompt, reviewerDeltaPrompt, reviewerOrdersPrompt,
+  reviewerRoundPrompt,TOOL_RESPOND, TOOL_SUBMIT,
 } from "./prompts.js";
 
 /**
- * PR REVIEW ORCHESTRATOR — the server is the mail carrier between the reviewer's AI (on a hidden card,
- * in the reviewer's Claude account) and the author's AI (on the author's card). No person carries messages.
- *
- *   startReview ──► reviewer's card: round 1 (/code-review)
- *   vibehub_review_submit ──► fixing: closed list to the author | ready: Approve on GitHub | impasse
- *   vibehub_review_respond ──► round N+1: the reviewer checks only the diff
- *   turn_finished without the tool ──► a reminder; on the second, impasse "IA não respondeu"
- *   human ──► decideQuestion | retryReview (impasse from a failure, pending Approve) | cancelReview
- *   merge button (route) ──► markReviewMerged | PR head moved: reopenAfterHeadMoved
- *
- * The rules of the game (proof, closed list, cap on rounds) live in the pure model; here live the
- * persistence, who may call what, and the relays. Three guarantees run through the file:
- *
  *  - IDEMPOTENCY: the same round submitted/answered twice (an AI retry) does not fire a second relay.
  *    The check is redone INSIDE the mutation, so two simultaneous submits also become one.
  *  - AUTHORSHIP: before each text, the target card's actor becomes the person on that side (author on
@@ -144,14 +131,35 @@ async function coauthorTrailer(r: Review): Promise<string | undefined> {
   return git?.gitName && git.gitEmail ? `Co-authored-by: ${git.gitName} <${git.gitEmail}>` : undefined;
 }
 
-/**
- * The text this side's turn asks for: the whole round 1, the delta from round 2 on, or the author's
- * list (with the co-author's credit line, when there is one).
- */
-async function promptFor(r: Review, side: Side, news?: { summary: ReviewNews; situation: string }): Promise<string> {
-  if (side === "author") return authorFixPrompt(r, { coauthorTrailer: await coauthorTrailer(r), news });
-  return r.round <= 1 ? reviewerRoundPrompt(r) : reviewerDeltaPrompt(r);
-}
+export const reviewOrchestrator = {
+  startOrderedRound(review: Review): void {
+    review.round += 1;
+    review.phase = "reviewing";
+    review.nudges = 0;
+    review.impasseReason = undefined;
+    review.approvePending = undefined;
+    note(review, "system", `Rodada ${review.round}: o revisor aplica o que foi respondido no painel.`);
+  },
+
+  assertOrdersAnswered(review: Review, verdicts: ReviewerVerdict[]): void {
+    const verdictById = new Map(verdicts.map((verdict) => [verdict.id, verdict]));
+    const unanswered = review.findings.filter(reviewModel.isOrderedByPerson).filter((finding) => {
+      const verdict = verdictById.get(finding.id);
+      const returnsToPerson = verdict?.status === "open" && (finding.severity === "suggestion" || verdict.answerOptions !== undefined);
+      return verdict?.status !== "fixed" && !returnsToPerson;
+    });
+    if (unanswered.length > 0) throw new Error(ordersWithoutVerdictText(unanswered));
+  },
+
+  async readPrompt(review: Review, side: Side, news?: { summary: ReviewNews; situation: string }): Promise<string> {
+    const credit = { coauthorTrailer: await coauthorTrailer(review) };
+    if (side === "author") return authorFixPrompt(review, { ...credit, news });
+    if (review.round <= 1) return reviewerRoundPrompt(review, credit);
+    const codeUnchanged = review.prHeadSha === review.reviewedSha && review.fullFleetRound !== review.round;
+    const onlyOrders = codeUnchanged && review.findings.some(reviewModel.isOrderedByPerson);
+    return onlyOrders ? reviewerOrdersPrompt(review, credit) : reviewerDeltaPrompt(review, credit);
+  },
+};
 
 /** The GitHub login of a person's OWN connection on vibehub; without one, undefined. */
 async function githubLogin(userId: string): Promise<string | undefined> {
@@ -436,7 +444,7 @@ async function dispatch(r: Review): Promise<Review> {
     // The round's first relay: the only one that takes the author's card out of Paused.
     const summary = readUnseenByAuthor(r);
     const news = summary ? { summary, situation: describeNextStep(r, "author") } : undefined;
-    await relayReview(r, "author", await promptFor(r, "author", news), { unpause: true, carriesNews: news !== undefined });
+    await relayReview(r, "author", await reviewOrchestrator.readPrompt(r, "author", news), { unpause: true, carriesNews: news !== undefined });
   } else if (r.phase === "ready") {
     await announcePhase(r);
     await tellAuthorReviewNews(r);
@@ -448,6 +456,10 @@ async function dispatch(r: Review): Promise<Review> {
   } else if (r.phase === "impasse") {
     await announcePhase(r);
     await tellAuthorReviewNews(r);
+  } else if (awaitingTool(r, "reviewer")) {
+    clearTimeout(humanDecisionsNotices.get(r.id));
+    humanDecisionsNotices.delete(r.id);
+    await relayReview(r, "reviewer", await reviewOrchestrator.readPrompt(r, "reviewer"));
   } else if (r.phase === "reviewing") {
     await tellAuthorReviewNews(r);
   }
@@ -933,10 +945,10 @@ export async function startReview(input: {
         createdAt: now,
         updatedAt: now,
       };
-      note(fresh, "system", `Revisão iniciada: o revisor confere o PR #${pr.number} (rodada ${roundOfMaxText(1)}).`);
+      note(fresh, "system", `Revisão iniciada: o revisor confere o PR #${pr.number} e corrige o que achar.`);
       if (input.orders) applyReviewOrders(fresh, input.orders, card.id);
-      if (fixCard) note(fresh, "system", `A correção roda no card "${fixCard.title}", na conta Claude do autor.`);
-      else if (authorCard.id !== card.id) note(fresh, "system", `A correção roda no card "${authorCard.title}", que já trabalha a branch do PR.`);
+      if (fixCard) note(fresh, "system", `Conflito com a base e teste do merge vermelho se resolvem no card "${fixCard.title}", na conta Claude do autor.`);
+      else if (authorCard.id !== card.id) note(fresh, "system", `Conflito com a base e teste do merge vermelho se resolvem no card "${authorCard.title}", que já trabalha a branch do PR.`);
       // The fix on a card that is not the one that asked: the author (actor at each relay) and the merger
       // (the merge operates on the author's card) need `work` there too — the route only checked the asking card.
       if (authorCard.id !== card.id) {
@@ -962,7 +974,7 @@ export async function startReview(input: {
     }
   });
   // GitHub does not depend on the relay (nor the relay on it): the two go out together.
-  await Promise.all([relayReview(review, "reviewer", reviewerRoundPrompt(review)), namePeopleOnGithub(review)]);
+  await Promise.all([relayReview(review, "reviewer", await reviewOrchestrator.readPrompt(review, "reviewer")), namePeopleOnGithub(review)]);
   return (await getReview(review.id)) ?? review;
 }
 
@@ -978,7 +990,7 @@ export async function submitReviewerRound(
   payload: {
     round: number;
     findings: SubmittedFinding[];
-    verdicts?: { id: string; status: FindingStatus; reviewerReply?: string }[];
+    verdicts?: ReviewerVerdict[];
     headSha: string;
     summary: string;
     reviewId?: string;
@@ -1020,10 +1032,9 @@ export async function submitReviewerRound(
     };
     const skipped = verdicts.filter(overridesHuman).map((v) => `${v.id} (${v.status})`);
     const applied = verdicts.filter((v) => !overridesHuman(v));
-    const judged = applyReviewerVerdicts(r, applied);
-    const requestedOnPanel = r.fullFleetRound === r.round;
-    const submitted = requestedOnPanel ? payload.findings.map((finding) => ({ ...finding, introducedInRound: r.round })) : payload.findings;
-    const added = normalizeSubmittedFindings(submitted, r.round, r.findings).map((finding) => ({ ...finding, introducedAtSha: headSha }));
+    reviewOrchestrator.assertOrdersAnswered(r, applied);
+    const judged = reviewModel.applyReviewerVerdicts(r, applied);
+    const added = reviewModel.normalizeSubmittedFindings(payload.findings, r.round, r.findings).map((finding) => ({ ...finding, introducedAtSha: headSha }));
     r.findings = [...judged, ...added];
     r.reviewedSha = headSha;
     r.prHeadSha = headSha;
@@ -1036,15 +1047,19 @@ export async function submitReviewerRound(
     delete r.usageLimitResumes;
     note(r, "reviewer", payload.summary || `Rodada ${r.round}: ${added.length} achado(s) novo(s), ${verdicts.length} veredito(s).`, {
       items: [
-        ...applied.map((v) => ({ id: v.id, status: v.status, reply: v.reviewerReply })),
-        ...added.map((f) => ({ id: f.id, status: f.status, isNew: true })),
+        ...applied.map((v) => ({ id: v.id, status: v.status, reply: v.reviewerReply, commit: v.commit })),
+        ...added.map((f) => ({ id: f.id, status: f.status, commit: f.commit, isNew: true })),
       ],
     });
     if (skipped.length) note(r, "system", `Vereditos ignorados (desfariam uma decisão humana): ${skipped.join(", ")}.`);
-    const next = phaseAfterReviewerRound(r);
-    r.phase = next.phase;
-    if (next.impasseReason) r.impasseReason = next.impasseReason;
-    note(r, "system", outcomeNote(r));
+    const next = reviewModel.readPhaseAfterReviewerRound(r);
+    if (next.reviewerApplies) {
+      reviewOrchestrator.startOrderedRound(r);
+    } else {
+      r.phase = next.phase;
+      if (next.impasseReason) r.impasseReason = next.impasseReason;
+      note(r, "system", outcomeNote(r));
+    }
     landed = true;
   });
   if (!landed) return after;
@@ -1225,7 +1240,7 @@ export async function submitAuthorResponse(
     if (doubts) {
       if (r.round < MAX_ROUNDS) r.round += 1;
       else r.lastSubmitRound = r.round - 1;
-      note(r, "system", `O autor respondeu dúvida: rodada ${roundOfMaxText(r.round)}, o revisor confere.`);
+      note(r, "system", `O autor respondeu dúvida: rodada ${r.round}, o revisor confere.`);
       opened = true;
       return;
     }
@@ -1237,13 +1252,13 @@ export async function submitAuthorResponse(
     if (r.round < MAX_ROUNDS) r.round += 1;
     else r.lastSubmitRound = r.round - 1;
     r.phase = "reviewing";
-    note(r, "system", `Rodada ${roundOfMaxText(r.round)}: o revisor confere só o diff.`);
+    note(r, "system", `Rodada ${r.round}: o revisor confere só o diff.`);
     opened = true;
   });
   if (!opened) return after;
   cancelUsageResume(after.id);
   await closeAuthorWorkSteps(after, "done");
-  await relayReview(after, "reviewer", reviewerDeltaPrompt(after));
+  await relayReview(after, "reviewer", await reviewOrchestrator.readPrompt(after, "reviewer"));
   return (await getReview(after.id)) ?? after;
 }
 
@@ -1253,9 +1268,7 @@ export async function submitAuthorResponse(
  * A person decided, on the panel, what to do with the reviewer's suggestions (`POST
  * /api/reviews/:id/suggestions`; who may is the route's call): `apply` goes to the author to apply, `skip`
  * leaves the list ("não fazer" — withdrawn by human decision, like a question's `drop`). Only open
- * suggestions, and none on both sides; a closed review refuses. The delivery to the author comes before any
- * record: if it fails, nothing changes and the reason comes back. The author applies, pushes and answers item
- * by item (`fixed`/`wontfix`); the push after ready sends the review back to the reviewer, who checks.
+ * suggestions, and none on both sides; a closed review refuses.
  */
 export async function decideSuggestions(
   reviewId: string, choice: { apply?: string[]; skip?: string[] }, by: string,
@@ -1280,21 +1293,17 @@ export async function decideSuggestions(
   // "Não fazer" still applies (the person changed their mind).
   const again = review.findings.filter((f) => apply.includes(f.id) && f.requested).map((f) => f.id);
   if (again.length) {
-    throw new Error(`ja_pedida: ${again.join(", ")} já ${again.length === 1 ? "foi pedida" : "foram pedidas"} ao autor, que ainda não respondeu`);
-  }
-  if (apply.length) {
-    const chosen = review.findings.filter((f) => apply.includes(f.id));
-    const text = authorSuggestionsPrompt(review, chosen, { by, coauthorTrailer: await coauthorTrailer(review) });
-    await relayReview(review, "author", text, { unpause: true, optional: true });
+    throw new Error(`ja_pedida: ${again.join(", ")} já ${again.length === 1 ? "foi pedida" : "foram pedidas"} ao revisor, que ainda não aplicou`);
   }
   logger.info({ audit: true, action: "review.suggestions", review: reviewId, apply, skip, by }, "PR review: suggestions decided");
+  const outcome = { reviewerCalled: false };
   const after = await mutateReview(reviewId, (r) => {
+    if (apply.length && merging.has(r.id)) throw new Error("merge_em_andamento: o PR está sendo mergeado");
     if (skip.length) {
       for (const f of r.findings) {
         if (!skip.includes(f.id) || f.status !== "open") continue;
         f.status = "dropped";
         f.humanDecision = "drop";
-        // Withdrawn, it is no longer with the author (even if it was requested before).
         delete f.requested;
       }
       note(r, "human", `Não fazer ${skip.length === 1 ? "a sugestão" : "as sugestões"} ${skip.join(", ")}.`, {
@@ -1304,11 +1313,17 @@ export async function decideSuggestions(
     if (apply.length) {
       const at = Date.now();
       for (const f of r.findings) if (apply.includes(f.id) && f.status === "open") f.requested = { by, at };
-      note(r, "human", `Pediu ao autor aplicar ${apply.length === 1 ? "a sugestão" : "as sugestões"} ${apply.join(", ")}.`, {
+      note(r, "human", `Pediu ao revisor aplicar ${apply.length === 1 ? "a sugestão" : "as sugestões"} ${apply.join(", ")}.`, {
         items: apply.map((id) => ({ id, status: "open" as const })), by,
       });
     }
+    const reviewerIsFree = r.phase === "ready" || (r.phase === "reviewing" && r.lastSubmitRound === r.round);
+    if (reviewerIsFree && reviewModel.readPhaseAfterReviewerRound(r).reviewerApplies) {
+      reviewOrchestrator.startOrderedRound(r);
+      outcome.reviewerCalled = true;
+    }
   });
+  if (outcome.reviewerCalled) return await dispatch(after);
   // "Não fazer" on the last suggestion of a review the reviewer ALREADY approved: nothing is left standing
   // and the turn ending that would fire the merge has already passed. No waiting: it is a person's click, not CI.
   if (skip.length && apply.length === 0 && autoMergeEligible(after) && (await reviewerApproved(after))) {
@@ -1331,11 +1346,8 @@ export async function requestSuggestions(reviewId: string, findingIds: string[],
 
 /**
  * The HUMAN reviewer's decision on an item: a question (`question`) or a stuck blocking one.
- *  - question: `block` (becomes blocking), `drop` (withdrawn) or `accept_risk`; `keep` does not apply here.
- *  - blocking: `keep`/`block` (keeps blocking; the dev resolves it), `accept_risk` or `drop`.
- * In `reviewing` with the reviewer's round already delivered, the phase is recomputed (author, Approve or impasse).
- * In `impasse` with the reviewer's round delivered, for whatever reason, it moves to `ready` when the last
- * stuck item is released; without it, it only records (the way out is `retryReview`). Otherwise, it only records.
+ *  - question: `block` (fix it), `drop` (withdrawn) or `accept_risk`; `keep` does not apply here.
+ *  - blocking: `keep`/`block` (fix it), `accept_risk` or `drop`.
  */
 export async function decideQuestion(
   reviewId: string, findingId: string, decision: Decision, by: string, answer?: string,
@@ -1354,41 +1366,30 @@ export async function decideQuestion(
     if (f.severity === "question" && decision === "keep") {
       throw new Error(`keep vale para bloqueante travado; na dúvida ${findingId} decida block, drop ou accept_risk`);
     }
-    if (f.humanDecision === decision && f.humanAnswer === answer) return;
+    const givesOrder = decision === "keep" || decision === "block";
+    const repeated = f.humanDecision === decision && f.humanAnswer === answer;
+    const orderStillStuck = givesOrder && r.phase === "impasse" && reviewModel.readPhaseAfterReviewerRound(r).reviewerApplies === true;
+    if (repeated && !orderStillStuck) return;
     f.humanDecision = decision;
     if (answer === undefined) delete f.humanAnswer;
     else f.humanAnswer = answer;
     if (decision === "accept_risk") f.status = "accepted_risk";
     else if (decision === "drop") f.status = "dropped";
-    else if (f.status === "dropped" || f.status === "accepted_risk") f.status = "open";
-    const said: Record<Decision, string> = { block: "bloqueia", keep: "mantém o bloqueio", drop: "retira", accept_risk: "aceita o risco" };
+    else if (f.status !== "fixed") f.status = "open";
+    const said: Record<Decision, string> = { block: "manda corrigir", keep: "manda corrigir", drop: "retira", accept_risk: "deixa como está" };
     note(r, "human", `Decisão humana em ${findingId}: ${said[decision]}.`, { items: [{ id: f.id, status: f.status, reply: answer }], by });
 
-    if (r.phase === "reviewing") {
-      // In the middle of the reviewer's round, what closes the phase is their submit.
-      if (r.lastSubmitRound !== r.round) return;
-      const next = phaseAfterReviewerRound(r);
-      if (next.phase === r.phase) return;
-      r.phase = next.phase;
-      if (next.impasseReason) r.impasseReason = next.impasseReason;
-    } else if (r.phase === "impasse") {
-      // Without the reviewer's check in this round, the author's "fixed" is their word: going to ready
-      // here would ask for an Approve of code nobody looked at (and a "fixed" without a commit would merge
-      // the bug). The decision stays recorded; the way out is "tentar de novo", and the reviewer's submit honours it.
-      if (r.lastSubmitRound !== r.round) return;
-      const authorTakesHumanOrder = answer !== undefined && (decision === "keep" || decision === "block");
-      if (authorTakesHumanOrder) {
-        r.phase = "fixing";
-        r.impasseReason = undefined;
-        r.nudges = 0;
-      } else {
-        if (phaseAfterReviewerRound(r).phase !== "ready") return;
-        r.phase = "ready";
-        r.impasseReason = undefined;
-      }
-    } else {
+    const reviewerDelivered = r.phase !== "fixing" && r.lastSubmitRound === r.round;
+    if (!reviewerDelivered) return;
+    const next = reviewModel.readPhaseAfterReviewerRound(r);
+    if (next.reviewerApplies) {
+      reviewOrchestrator.startOrderedRound(r);
+      recompute = true;
       return;
     }
+    if (r.phase === "impasse" ? next.phase !== "ready" : next.phase === r.phase) return;
+    r.phase = next.phase;
+    r.impasseReason = next.impasseReason;
     note(r, "system", outcomeNote(r));
     recompute = true;
   });
@@ -1440,13 +1441,13 @@ export async function retryReview(reviewId: string, by: string): Promise<Review>
     delete r.usageLimitWait;
     delete r.usageLimitResumes;
     note(r, "human", side === "approve" ? "Tentar de novo: o pedido de Approve volta ao revisor." :
-      `Tentar de novo: a vez volta ao ${side === "reviewer" ? "revisor" : "autor"} (rodada ${roundOfMaxText(r.round)}).`, { by });
+      `Tentar de novo: a vez volta ao ${side === "reviewer" ? "revisor" : "autor"} (rodada ${r.round}).`, { by });
   });
   cancelUsageResume(reviewId);
   logger.info({ audit: true, action: "review.retry", review: reviewId, side, by }, "PR review retried");
   if (side === "gate") void checkMergeGate(reviewId, { again: true, by });
   else if (side === "approve") await relayReview(after, "reviewer", reviewerApprovePrompt(after), { approve: true });
-  else if (side) await relayReview(after, side, await promptFor(after, side));
+  else if (side) await relayReview(after, side, await reviewOrchestrator.readPrompt(after, side));
   return (await getReview(reviewId)) ?? after;
 }
 
@@ -1473,7 +1474,7 @@ export async function requestFleetRound(reviewId: string, by: string): Promise<R
   });
   cancelUsageResume(reviewId);
   logger.info({ audit: true, action: "review.fleet_round", review: reviewId, round: after.round, by }, "PR review: fleet round requested");
-  await relayReview(after, "reviewer", await promptFor(after, "reviewer"));
+  await relayReview(after, "reviewer", await reviewOrchestrator.readPrompt(after, "reviewer"));
   return (await getReview(reviewId)) ?? after;
 }
 
@@ -1591,13 +1592,13 @@ export async function reopenAfterHeadMoved(
     r.phase = "reviewing";
     if (r.round < MAX_ROUNDS) {
       r.round += 1;
-      note(r, "system", `${why} Rodada ${roundOfMaxText(r.round)}: o revisor confere o que entrou.`);
+      note(r, "system", `${why} Rodada ${r.round}: o revisor confere o que entrou.`);
     } else {
       // With no round left, the reviewer still checks what came in (applying suggestions after ready must not
       // lock the PR): the last round reopens for them. If they find a blocking one, the cap on rounds applies
       // as always — impasse.
       r.lastSubmitRound = r.round - 1;
-      note(r, "system", `${why} Rodada ${roundOfMaxText(r.round)} (conferência extra): o revisor confere o que entrou.`);
+      note(r, "system", `${why} Rodada ${r.round} (conferência extra): o revisor confere o que entrou.`);
     }
     outcome.reopenedFrom = from;
   });
@@ -1605,7 +1606,7 @@ export async function reopenAfterHeadMoved(
     { audit: true, action: "review.head_moved", review: reviewId, cause, reopened: outcome.reopenedFrom !== null, from: outcome.reopenedFrom, by },
     "PR review: head moved after ready or impasse",
   );
-  if (outcome.reopenedFrom) await relayReview(after, "reviewer", headMovedPrefix(after, cause, outcome.reopenedFrom) + reviewerDeltaPrompt(after));
+  if (outcome.reopenedFrom) await relayReview(after, "reviewer", headMovedPrefix(after, cause, outcome.reopenedFrom) + (await reviewOrchestrator.readPrompt(after, "reviewer")));
   return (await getReview(reviewId)) ?? after;
 }
 
@@ -1892,7 +1893,7 @@ async function onTurnFinished(event: CardEvent): Promise<void> {
         outcome.action = "nudge";
       }
     });
-    if (outcome.action === "nudge") await relayReview(after, side, nudgePrefix(tool) + (await promptFor(after, side)));
+    if (outcome.action === "nudge") await relayReview(after, side, nudgePrefix(tool) + (await reviewOrchestrator.readPrompt(after, side)));
     else if (outcome.action === "impasse") await announcePhase(after);
     else if (outcome.action === "wait") scheduleUsageResume(after);
   }
@@ -1933,7 +1934,7 @@ async function resumeAfterUsageLimit(reviewId: string): Promise<void> {
     resumed.side = wait.side;
     note(review, "system", `O limite da conta Claude do ${wait.side === "reviewer" ? "revisor" : "autor"} voltou: a rodada ${review.round} segue.`);
   });
-  if (resumed.side) await relayReview(after, resumed.side, await promptFor(after, resumed.side));
+  if (resumed.side) await relayReview(after, resumed.side, await reviewOrchestrator.readPrompt(after, resumed.side));
 }
 
 async function failUsageResume(reviewId: string, err: unknown): Promise<void> {
@@ -2067,7 +2068,7 @@ function describeNextStep(r: Review, side: Side): string {
       const waived = waivedText(r);
       return `pronto${waived ? ` (${waived})` : " e sem nada em pé"}: o painel mergeia sozinho; nenhuma IA mergeia daqui`;
     }
-    if (r.mergeAuthorized) return "pronto para o merge humano (sugestão pedida ao autor ainda em pé); ninguém mergeia daqui";
+    if (r.mergeAuthorized) return "pronto para o merge humano (sugestão pedida ainda em pé); ninguém mergeia daqui";
     return "pronto para o merge humano (há sugestão em aberto); ninguém mergeia daqui";
   }
   if (r.phase === "impasse") return `impasse: ${impasseText(r.impasseReason)}`;

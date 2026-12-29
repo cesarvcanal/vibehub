@@ -4,19 +4,13 @@ import { verifyCommandLine } from "../maestro/verify.service.js";
 import { clipLine } from "../../utils/clipLine.js";
 import { defuseUltraWords } from "../../utils/ultraWords.js";
 import {
-  actionableForAuthor, autoMergeEligible, waivedText, IMPASSE_ROUNDS, MAX_ROUNDS, MERGE_GATE_AUTO_RETRIES, MERGE_GATE_NOT_RUN_RETRIES, pendingImprovements, pendingQuestions, roundOfMaxText, type Finding,
-  type FindingStatus, type HeadMovedCause, type HeadMovedFrom, type MergeGateRetry, type Review, type ReviewNews,
+  actionableForAuthor, autoMergeEligible, waivedText, IMPASSE_ROUNDS, MERGE_GATE_AUTO_RETRIES, MERGE_GATE_NOT_RUN_RETRIES, pendingImprovements, pendingQuestions, type Finding,
+  reviewModel, type FindingStatus, type HeadMovedCause, type HeadMovedFrom, type MergeGateRetry, type Review, type ReviewNews,
 } from "./model.js";
 import type { AnalysisFinding } from "./analysisModel.js";
 
 /**
  * PR REVIEW TEXTS — what the orchestrator types into the reviewer's card and into the author's.
- *
- * Each text is SELF-SUFFICIENT: the card that receives it does not have the review's context (the
- * reviewer's was just born; the author's may have been in another conversation for days). That is why
- * all of them spell out the four things the loop needs: that the AI only merges on order, the rule of
- * blocking only with proof, where we are (review, PR, round N of 3) and which tool to call at the end,
- * with the exact `card`.
  *
  * What came from the other AI (titles, answers, proofs) goes in on a single line and capped: the text
  * travels through a heredoc to tmux, and a multi-page answer helps nobody decide.
@@ -59,7 +53,7 @@ const STATUS_PT: Record<FindingStatus, string> = {
 function header(r: Review): string {
   return (
     `[vibehub · revisão de PR] Revisão ${r.id} · PR #${r.prNumber} (${r.prUrl}) · ` +
-    `branch ${r.prBranch} -> ${r.base} · rodada ${roundOfMaxText(r.round)}.`
+    `branch ${r.prBranch} -> ${r.base} · rodada ${r.round}.`
   );
 }
 
@@ -76,7 +70,7 @@ function rules(): string {
       "regressão) TEM essa prova: é bloqueante e se resolve neste PR, nunca sugestão. Sugestão é só o que não é bug no " +
       "escopo nem viola regra escrita do repo (estilo, nome ou refatoração que nenhuma regra escrita decide, melhoria opcional): " +
       "aparece, não bloqueia, não abre rodada; " +
-      "a melhoria que preserva o comportamento no código do PR é improvement, que o autor aplica sozinho. Achado fora do que " +
+      "a melhoria que preserva o comportamento no código do PR é improvement, que a IA aplica sozinha. Achado fora do que " +
       "o PR mudou (problema antigo, outro lugar) é scope \"outside\" com recommendation, perguntado à pessoa.",
     // Measured in the transcripts of the erp-aux reviews (PRs #599, #605, #624, #627): most of the round
     // went into 5-to-10-minute commands (the whole suite, `npm ci`, `tsc --force`), one after the other.
@@ -98,7 +92,7 @@ function findingLine(f: Finding): string {
   const loc = where(f);
   const tags = [
     f.severity, STATUS_PT[f.status], f.humanDecision ? `decisão humana: ${f.humanDecision}` : "",
-    f.requested ? `pedida ao autor por ${clipLine(f.requested.by, 60)}` : "",
+    f.requested ? `pedida por ${clipLine(f.requested.by, 60)}` : "",
   ].filter(Boolean);
   const head = `- ${f.id} [${tags.join(", ")}] ${quoted(f.title, 200)}${loc ? ` (${loc})` : ""}`;
   const parts = [`prova: ${proofText(f)}`];
@@ -132,14 +126,14 @@ function underReview(f: Finding): boolean {
  * illustrate the criterion, they are not a closed list (César's request, 2026-11-12).
  */
 const FINDING_CLASSES = [
-  "Quem age em cada achado (o revisor classifica assim, e o autor age assim). A pergunta que separa: o comportamento " +
+  "Quem age em cada achado. A pergunta que separa: o comportamento " +
     "esperado está claro? Se está, a IA resolve sozinha, e decide COMO resolver. Se resolver exige decidir O QUE o sistema " +
     "deve fazer, uma pessoa decide. Autonomia técnica não é autonomia de produto.",
-  "- blocking — a IA do autor corrige sem perguntar: bug, erro de lógica, inconsistência, validação ausente, comportamento " +
+  "- blocking — a IA corrige sem perguntar: bug, erro de lógica, inconsistência, validação ausente, comportamento " +
     "que contraria o que o PR quis fazer, contradição com uma solução evidente. Precisa de prova (regras acima). Linha do " +
     "PR que viola uma regra escrita do repo (AGENTS.md, CLAUDE.md ou equivalente) é blocking com proof.kind = rule, mesmo " +
     "quando é de estilo, nome, comentário, duplicação ou volta desnecessária.",
-  "- improvement — a IA do autor aplica sozinha, na mesma rodada: melhoria técnica válida no código que o PR já mexe, que " +
+  "- improvement — a IA aplica sozinha, na mesma rodada: melhoria técnica válida no código que o PR já mexe, que " +
     "preserva a regra de negócio, a intenção e o comportamento esperado (simplificar, tirar duplicação, deixar mais claro " +
     "ou mais seguro o que o PR escreveu) que nenhuma regra escrita exige: se uma regra escrita exige a melhoria, é blocking. " +
     "file obrigatório, num arquivo que o PR altera. Não amplia escopo: se aplicar " +
@@ -167,7 +161,9 @@ const FINDING_CLASSES = [
 const FINDING_FIELDS =
   "findings: [{ severity: \"blocking\" | \"improvement\" | \"suggestion\" | \"question\" | \"refuted\", title, problem, " +
   "scope: \"pr\" | \"outside\", recommendation?: { choice: \"fix\" | \"leave\", reason }, file?, line?, " +
-  "proof?: { kind: \"failing_test\" | \"rule\" | \"scenario\", ref, detail? }, fix, answerOptions? }]";
+  "proof?: { kind: \"failing_test\" | \"rule\" | \"scenario\", ref, detail? }, fix, answerOptions?, " +
+  "commit? | prDescriptionChange? }]  (todo blocking e improvement do PR leva o commit da correção, ou prDescriptionChange quando " +
+  "ela foi só na descrição do PR: o servidor recusa o que você só apontou)";
 
 export const FINDING_TEXT_RULES = [
   "Escreva cada achado para uma pessoa que vai decidir pelo painel, sem abrir o código e sem saber programar:",
@@ -180,7 +176,7 @@ export const FINDING_TEXT_RULES = [
     "faz: \"o teste da tela de entrada de mercadoria\", não \"a describe do seletor\"; \"a resposta no comentário do " +
     "PR\", não \"a thread\"; \"uma mudança\", não \"um commit\". O servidor recusa title e problem com código de commit ou número de achado.",
   "- O que é técnico (commit, arquivo:linha, nome de função, comando) vai em file, line e proof (o detalhe em proof.detail), " +
-    "onde a IA do autor lê.",
+    "onde a IA lê.",
 ];
 
 function classification(): string {
@@ -197,9 +193,8 @@ function classification(): string {
       "outside, como acima. Bug ou incongruência " +
       "no que o PR fez não é sugestão: é blocking com proof.kind = scenario (ref = arquivo:linha, detail = o caso que dá " +
       "errado). Na dúvida entre os dois, e o defeito é real e alcançável, é blocking.",
-    "- improvement: o autor aplica na rodada seguinte e você confere; na última rodada ela fica só registrada. Nunca segura o merge.",
-    "- question: fica esperando decisão: o revisor humano decide no painel, ou o autor resolve/explica e você confere na " +
-      "rodada seguinte. O ciclo segue com o resto.",
+    "- improvement: você aplica agora, junto dos bugs. Nunca segura o merge.",
+    "- question: uma pessoa responde no painel e a resposta volta para você aplicar. Resolva todo o resto sem esperar por ela.",
     "- refuted: achado que você conferiu no código e derrubou (fica só no histórico).",
     "- scope em todo achado, e recommendation em question, suggestion e todo outside, como acima: o servidor recusa o achado sem eles.",
     "",
@@ -207,7 +202,7 @@ function classification(): string {
     "- fix: o que a IA vai fazer, numa frase concreta que a pessoa entende e com o resultado esperado; onde mudar " +
       "(arquivo, função) vai em proof.detail. Obrigatório em todo blocking, improvement e suggestion.",
     "- answerOptions: obrigatório em question: 2 ou 3 respostas concretas para a pessoa escolher no painel, cada uma " +
-      "uma frase com o que o autor fará se ela for a escolhida; a primeira é a que você recomenda, e recommendation.reason " +
+      "uma frase própria deste caso, com o que você fará se ela for a escolhida (nada de resposta genérica, como manter ou aceitar o risco); a primeira é a que você recomenda, e recommendation.reason " +
       "diz por quê; recommendation.choice é fix se a recomendada muda o código, leave se deixa como está. Deixar como está " +
       "e um comentário livre o painel já oferece: não os repita como opção.",
   ].join("\n");
@@ -239,9 +234,9 @@ function ghReviewFallback(tool: string): string {
   );
 }
 
-function reviewerIdentity(): string {
-  return "Você é o REVISOR deste PR. Não escreva no código do autor: não faça commit, não faça push. vibehub_deliver aqui só serve para o merge por ordem (regras abaixo).";
-}
+const REVIEWER_IDENTITY =
+  "Você é o REVISOR deste PR, e é você quem corrige o que achar: commits e push na branch do PR saem na sua conta. O card do " +
+  "autor não recebe lista de correção. vibehub_deliver aqui só serve para o merge por ordem (regras abaixo).";
 
 const wholePrRange = (base: string): string => `origin/${base}...HEAD`;
 const codeReviewRange = (base: string, sinceSha: string | undefined): string => (sinceSha ? `${sinceSha}..HEAD` : wholePrRange(base));
@@ -282,13 +277,13 @@ function codeReviewScopeNote(review: Review, sinceSha: string | undefined, reque
   return [];
 }
 
-function codeReviewStep(review: Review): string[] {
+function codeReviewStep(review: Review, stepNumber: number): string[] {
   const requestedOnPanel = review.fullFleetRound === review.round;
   const readsWholePr = review.round === 1 || requestedOnPanel;
   const sinceSha = readsWholePr ? undefined : review.reviewedSha;
   return [
-    `2. Rode a skill /code-review high pela ferramenta Skill: skill "code-review", args "high ${codeReviewRange(review.base, sinceSha)}". ` +
-      "Você só lê: sem a opção de corrigir, a skill só aponta, e espere o resultado dela antes de seguir.",
+    `${stepNumber}. Rode a skill /code-review high pela ferramenta Skill: skill "code-review", args "high ${codeReviewRange(review.base, sinceSha)}". ` +
+      "Uma vez só. A skill só aponta, quem corrige é você: espere o resultado dela antes de seguir.",
     ...codeReviewScopeNote(review, sinceSha, requestedOnPanel),
     CODE_REVIEW_OUTPUT,
     "   Se a skill parar sem resultado (o processo do Claude Code caiu, como num reinício do painel), rode-a de novo, uma vez.",
@@ -298,22 +293,101 @@ function codeReviewStep(review: Review): string[] {
   ];
 }
 
-export function reviewerRoundPrompt(r: Review): string {
+export interface ReviewerPromptOptions {
+  coauthorTrailer?: string;
+}
+
+function checkoutStep(review: Review): string[] {
   return [
-    header(r),
-    reviewerIdentity(),
+    "1. Ponha o worktree na cabeça do PR:",
+    `   git fetch origin && git reset --hard origin/${review.prBranch}`,
+    "   e guarde o sha: git rev-parse HEAD",
+    "   Leia o AGENTS.md (e o CLAUDE.md, se houver) da raiz: é contra eles que o código é julgado e corrigido.",
+  ];
+}
+
+function fixStep(review: Review, stepNumber: number, opts: ReviewerPromptOptions): string[] {
+  return [
+    `${stepNumber}. Corrija você mesmo, sem perguntar, todo blocking e todo improvement no que o PR mudou, um commit por assunto. ` +
+      "Em bug, escreva o teste que reproduz a falha e veja falhar antes de corrigir.",
+    `   ${REPO_WORKFLOW_STEPS}`,
+    "   Bug com solução clara nunca vira pergunta. Pergunte (question, com answerOptions) só quando você não tem certeza da " +
+      "correção porque ela: exige decidir o que o sistema deve fazer; pode quebrar ou mudar algo que já funciona; contradiz uma " +
+      "regra ou uma decisão do PR; mexe fora do que o PR mudou; ou aumenta muito o tamanho do PR. Nesses casos, não aplique nada desse item.",
+    ...(opts.coauthorTrailer
+      ? [`   Em cada commit, termine a mensagem com esta linha (o crédito do coautor no Git): ${opts.coauthorTrailer}`]
+      : []),
+    "   Achado que se corrige só na descrição do PR: gh pr view --json body, mude só o trecho errado e grave com gh pr edit " +
+      "--body-file (arquivo fora do repositório); no lugar do commit, ele leva prDescriptionChange.",
+    "   No fim, releia uma vez o diff da sua correção e resolva o que ela tiver quebrado. Não rode as skills de novo.",
+    stepSummaryLine(review.reviewerCardId, "fixes", "Ao fim das correções", "Corrigi 2 bugs e deixei 1 pergunta"),
+  ];
+}
+
+function pushStep(review: Review, stepNumber: number): string[] {
+  return [
+    `${stepNumber}. Rode uma vez os testes do que você mexeu e o typecheck do pacote, corrija o que falhar e envie: git push origin HEAD:${review.prBranch}`,
+    `   Push recusado porque o PR andou: git fetch origin && git rebase origin/${review.prBranch}, rode de novo os testes do conflito e envie. ` +
+      'Recusado por falta de permissão: não use outra credencial; chame vibehub_report com state "blocked" e o erro no summary, e pare.',
+  ];
+}
+
+function publishStep(review: Review, stepNumber: number): string[] {
+  return [
+    `${stepNumber}. Publique no GitHub, na sua conta, a lista (severidade, arquivo:linha, problema, prova, como resolver) com o commit que ` +
+      `corrigiu cada item e as perguntas em aberto: gh pr review ${review.prNumber} --comment --body "<lista>"`,
+    ghReviewFallback(TOOL_SUBMIT),
+  ];
+}
+
+export function reviewerRoundPrompt(review: Review, opts: ReviewerPromptOptions = {}): string {
+  return [
+    header(review),
+    REVIEWER_IDENTITY,
     rules(),
     "",
-    "1. Ponha o worktree na cabeça do PR:",
-    `   git fetch origin && git reset --hard origin/${r.prBranch}`,
-    "   e guarde o sha: git rev-parse HEAD",
-    ...codeReviewStep(r),
-    `3. ${classification()} A skill não classifica: a severidade e o scope de cada item são seus, por esse critério.`,
-    "4. Publique a rodada no GitHub, na sua conta, com a lista (severidade, arquivo:linha, problema, prova, como resolver):",
-    `   - com algum blocking: gh pr review ${r.prNumber} --request-changes --body "<lista>"`,
-    `   - sem blocking: gh pr review ${r.prNumber} --comment --body "<lista>"`,
-    ghReviewFallback(TOOL_SUBMIT),
-    `5. ${submitCall(r, FINDING_FIELDS)}`,
+    ...checkoutStep(review),
+    `2. Rode a skill /simplify pela ferramenta Skill sobre o diff do PR (git diff ${wholePrRange(review.base)}). Só vale o que mexe no ` +
+      `código que o PR mudou, sem mudar comportamento: desfaça o resto ${UNDO_SNIPPET}. O que ficar vai num commit próprio, antes do passo 3.`,
+    stepSummaryLine(review.reviewerCardId, "simplify", "Ao fim do passo 2", "Simplifiquei 2 trechos, sem mudar o comportamento"),
+    ...codeReviewStep(review, 3),
+    `4. ${classification()} A skill não classifica: a severidade e o scope de cada item são seus, por esse critério.`,
+    ...fixStep(review, 5, opts),
+    ...pushStep(review, 6),
+    ...publishStep(review, 7),
+    `8. ${submitCall(review, FINDING_FIELDS)}`,
+  ].join("\n");
+}
+
+export function ordersWithoutVerdictText(unanswered: Finding[]): string {
+  return [
+    `ordem_sem_resposta: ${unanswered.map((finding) => finding.id).join(", ")}. Uma pessoa mandou corrigir no painel. Faça o que ela ` +
+      "respondeu, envie e mande em verdicts fixed com o commit; se não der para fazer exatamente isso, mande open com reviewerReply e answerOptions novas:",
+    lines(unanswered, ""),
+  ].join("\n");
+}
+
+const ORDER_VERDICTS =
+  "verdicts: [{ id, status: \"fixed\" (com commit) | \"open\" (não dá para fazer exatamente isso: reviewerReply diz por quê, em palavras " +
+  "de quem usa o sistema, e answerOptions traz 2 ou 3 respostas novas), commit?, reviewerReply?, answerOptions? }]";
+
+export function reviewerOrdersPrompt(review: Review, opts: ReviewerPromptOptions = {}): string {
+  return [
+    header(review),
+    REVIEWER_IDENTITY,
+    "Uma pessoa respondeu no painel. Aplique o que ela mandou, e nada além.",
+    rules(),
+    "",
+    ...checkoutStep(review),
+    "2. Para cada item, faça exatamente a resposta de quem decidiu; sem resposta escrita, faça o que o item mostra em \"como resolver\". " +
+      "Em bug, com o teste que falha sem a correção. Não dá para fazer exatamente isso: não improvise, devolva como open com respostas novas.",
+    lines(review.findings.filter(reviewModel.isOrderedByPerson), "nenhum item"),
+    ...(opts.coauthorTrailer
+      ? [`   Em cada commit, termine a mensagem com esta linha (o crédito do coautor no Git): ${opts.coauthorTrailer}`]
+      : []),
+    ...pushStep(review, 3),
+    ...publishStep(review, 4),
+    `5. ${submitCall(review, `${ORDER_VERDICTS}, um para cada item acima, e findings: []`)}`,
   ].join("\n");
 }
 
@@ -328,7 +402,7 @@ function answeredSinceReviewer(r: Review): Set<string> {
 }
 
 /** Round 2+: only the diff since the previous round, against the closed list. */
-export function reviewerDeltaPrompt(r: Review): string {
+export function reviewerDeltaPrompt(r: Review, opts: ReviewerPromptOptions = {}): string {
   const judged = r.findings.filter(underReview);
   const humanBlocked = judged.filter((f) => f.humanDecision === "block" || f.humanDecision === "keep");
   const waiting = pendingQuestions(r.findings);
@@ -345,25 +419,18 @@ export function reviewerDeltaPrompt(r: Review): string {
   const requestedOnPanel = r.fullFleetRound === r.round;
   return [
     header(r),
-    reviewerIdentity(),
+    REVIEWER_IDENTITY,
     requestedOnPanel
-      ? "Uma pessoa pediu no painel para rodar os agentes de novo: revise o PR inteiro outra vez, sem esperar correção do autor."
-      : "O autor respondeu à lista da rodada anterior e empurrou as correções.",
+      ? "Uma pessoa pediu no painel para rodar os agentes de novo: revise o PR inteiro outra vez."
+      : "O PR mudou, ou o autor respondeu, depois da sua última entrega: confira só o que entrou.",
     rules(),
     "",
-    FINDING_CLASSES,
-    "",
-    "1. Ponha o worktree na cabeça do PR:",
-    `   git fetch origin && git reset --hard origin/${r.prBranch}`,
-    "   e guarde o sha: git rev-parse HEAD",
-    ...codeReviewStep(r),
+    ...checkoutStep(r),
+    ...codeReviewStep(r, 2),
     ...(requestedOnPanel
       ? ["   Nesta rodada, use o resultado do /code-review para conferir cada item da lista abaixo e para achar o que ainda não foi achado, em qualquer ponto do PR."]
-      : [
-        `   Nesta rodada, use o resultado do /code-review para conferir a lista fechada e achar bug que a correção criou, olhando o que mudou desde a rodada anterior: ${since}`,
-        "   Confira cada item da lista fechada contra esse diff, contra o /code-review e contra a resposta do autor.",
-      ]),
-    `3. ${requestedOnPanel ? "Lista da revisão" : "Lista fechada"} (dê um veredito para cada item):`,
+      : [`   Nesta rodada, olhe o que mudou desde a rodada anterior: ${since}. Se nada mudou no código, pule a skill e só confira a lista.`]),
+    `3. Lista da revisão (confira cada item no código e dê um veredito):`,
     lines(judged, "nenhum item em aberto"),
     ...(humanBlocked.length
       ? [
@@ -392,23 +459,20 @@ export function reviewerDeltaPrompt(r: Review): string {
       ? [
         "   Melhorias que o autor respondeu: fixed se aplicou de verdade, sem sair do escopo; open se disse que aplicou e " +
           "não aplicou; dropped se aceita o motivo do wontfix. Se a melhoria saiu do escopo do PR ou mudou comportamento: " +
-          `achado novo blocking com introducedInRound: ${r.round}.`,
+          "achado novo blocking, que você corrige.",
         lines(improvements, ""),
       ]
       : []),
-    "   Vereditos possíveis, e só estes: fixed (corrigido de verdade, conferido no diff), open (continua; diga o porquê em " +
-      "reviewerReply), dropped (você aceita a contestação do autor).",
-    requestedOnPanel
-      ? `4. Achado novo entra em qualquer ponto do PR, com introducedInRound: ${r.round}; não repita item que já está na lista.`
-      : `4. Achado novo só entra se a PRÓPRIA correção criou o bug: marque introducedInRound: ${r.round}. Qualquer outro achado ` +
-        "novo é recusado pelo servidor (a lista é fechada).",
-    ...FINDING_TEXT_RULES,
-    `5. Publique a rodada no GitHub: gh pr review ${r.prNumber} --request-changes --body "<vereditos>" se sobrar bloqueante ` +
-      `aberto; senão gh pr review ${r.prNumber} --comment --body "<vereditos>".`,
-    ghReviewFallback(TOOL_SUBMIT),
-    `6. ${submitCall(
+    "   Vereditos possíveis, e só estes: fixed (corrigido de verdade, conferido no diff: se ainda falha, corrija você e mande o " +
+      "commit), dropped (você aceita a contestação do autor), open (só o que precisa de uma pessoa: reviewerReply diz por quê e, " +
+      "fora das sugestões, answerOptions traz 2 ou 3 respostas concretas).",
+    `4. ${classification()} Achado novo entra em findings; não repita item que já está na lista.`,
+    ...fixStep(r, 5, opts),
+    ...pushStep(r, 6),
+    ...publishStep(r, 7),
+    `8. ${submitCall(
       r,
-      `verdicts: [{ id, status: "fixed" | "open" | "dropped", reviewerReply? }], findings: [] (ou só os novos com introducedInRound: ${r.round})`,
+      `verdicts: [{ id, status: "fixed" | "open" | "dropped", commit?, reviewerReply?, answerOptions? }], ${FINDING_FIELDS}`,
     )}`,
   ].join("\n");
 }
@@ -521,40 +585,6 @@ export function authorFixPrompt(
   ].join("\n");
 }
 
-export function authorSuggestionsPrompt(r: Review, list: Finding[], opts: { by: string; coauthorTrailer?: string }): string {
-  return [
-    header(r),
-    `${opts.by} pediu, no painel da revisão, que você aplique estas sugestões do revisor neste PR: a pessoa leu e aprovou ` +
-      "o que cada uma mostra em \"como resolver\".",
-    rules(),
-    "",
-    "Sugestões pedidas:",
-    lines(list, ""),
-    "",
-    "Para cada uma:",
-    "- Cada sugestão traz o problema e como resolver: faça exatamente o que ela mostra em \"como resolver\", e nada além.",
-    "- Aplicou: commit, com teste do que mudou.",
-    "- Não dá para fazer exatamente o que ela mostra (não funciona, piora outra coisa, já resolvida, dúvida de intenção): " +
-      "não improvise outra solução; responda wontfix com o motivo no reply.",
-    ...(opts.coauthorTrailer
-      ? [`Em cada commit, termine a mensagem com esta linha (o crédito do co-autor no Git): ${opts.coauthorTrailer}`]
-      : []),
-    "",
-    "Depois:",
-    "1. Rode os testes do que você mexeu.",
-    `2. Faça push na branch do PR: git push origin HEAD:${r.prBranch}`,
-    "3. Guarde o sha: git rev-parse HEAD",
-    `4. Chame a ferramenta MCP ${TOOL_RESPOND} com:`,
-    `   card: "${r.cardId}"   (o $VIBEHUB_CARD_ID deste terminal)`,
-    `   review: "${r.id}"`,
-    `   round: ${r.round}`,
-    "   headSha: o sha do passo 3 (40 caracteres)",
-    "   items: [{ id, status: \"fixed\" (com commit) | \"wontfix\" (reply com o motivo), commit?, reply }]",
-    "   Responda TODAS as sugestões pedidas nesta mesma chamada: a que ficar de fora faz a ferramenta recusar a resposta.",
-    "   O push faz a revisão voltar ao revisor, que confere o que entrou: é o esperado. Não mergeie por conta própria.",
-  ].join("\n");
-}
-
 /** The notice, on the author's card (the reviewer's stays hidden from the board), of a question waiting for whoever decides. */
 export function authorQuestionNoticeText(r: Review, decider: string): string {
   const n = pendingQuestions(r.findings).length;
@@ -597,7 +627,7 @@ export function reviewerApprovePrompt(r: Review): string {
     rules(),
     "",
     `1. Aprove no GitHub, na sua conta: gh pr review ${r.prNumber} --approve --body "<resumo>"`,
-    "   O resumo diz o que foi revisado, o que o autor corrigiu e as sugestões que ficaram.",
+    "   O resumo diz o que foi revisado, o que foi corrigido e as sugestões que ficaram.",
     ...(risks.length ? ["   Cite os riscos aceitos pelo revisor humano:", lines(risks, "")] : []),
     ghReviewFallback("vibehub_report"),
     autoMergeEligible(r)
@@ -634,7 +664,7 @@ export function headMovedPrefix(r: Review, cause: HeadMovedCause, from: HeadMove
 
 /** The phase change notice, recorded on the author's card: PR, phase and the reason on one line. */
 export function phaseNoticeText(r: Review): string {
-  const at = `rodada ${roundOfMaxText(r.round)}`;
+  const at = `rodada ${r.round}`;
   switch (r.phase) {
     case "ready":
       return autoMergeEligible(r)
@@ -745,7 +775,7 @@ export function questionNoticeText(r: Review): string {
 /** The impasse reason in words: "rodadas" is the model's code, the rest already comes written. */
 export function impasseText(reason: string | undefined): string {
   if (reason === IMPASSE_ROUNDS) {
-    return `${MAX_ROUNDS} rodadas com bloqueante aberto ou contestado; o revisor humano decide cada item travado`;
+    return "as rodadas acabaram com item em aberto; o revisor humano responde cada um no painel e a IA do revisor corrige";
   }
   return clipLine(reason || "motivo não informado", 200);
 }

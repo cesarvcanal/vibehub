@@ -327,8 +327,8 @@ describe("iniciar a revisão", () => {
     expect(calls).toEqual([`actor:u-revisor:${reviewer!.id}`, `send:${reviewer!.id}`]);
     const text = lastText();
     for (const piece of [
-      'skill "code-review"', "PR #7", PR.url, review.id, "rodada 1 de 3", `reset --hard origin/${PR.branch}`,
-      "git rev-parse HEAD", "--request-changes", "--comment", "vibehub_review_submit", `card: "${reviewer!.id}"`,
+      'skill "code-review"', "PR #7", PR.url, review.id, "rodada 1.", `reset --hard origin/${PR.branch}`,
+      "git rev-parse HEAD", `git push origin HEAD:${PR.branch}`, "--comment","vibehub_review_submit", `card: "${reviewer!.id}"`,
       "Não mergeie o PR por conta própria", "teste que falha", "question",
     ]) expect(text).toContain(piece);
     expect(lastOpts()).toMatchObject({
@@ -375,7 +375,7 @@ describe("iniciar a revisão", () => {
       round: 1, items: [{ id: "f1", status: "fixed", commit: "c1", reply: "feito" }], headSha: SHA2,
     });
     const delta = lastText();
-    expect(delta).toContain("rodada 2 de 3");
+    expect(delta).toContain("rodada 2.");
     await o.orch.submitReviewerRound(review.reviewerCardId, {
       round: 2, findings: [], verdicts: [{ id: "f1", status: "fixed" }], headSha: SHA2, summary: "r2",
     });
@@ -712,7 +712,7 @@ describe("rodada do revisor", () => {
     const text = lastText();
     for (const piece of [
       "f1", "token vaza no log", "src/auth.ts:42", "src/auth.test.ts:12", "receiving-code-review", "gh pr comment",
-      "vibehub_review_respond", `card: "${author.id}"`, review.id, "rodada 1 de 3", "Não mergeie o PR por conta própria", PR.branch,
+      "vibehub_review_respond", `card: "${author.id}"`, review.id, "rodada 1.", "Não mergeie o PR por conta própria", PR.branch,
     ]) expect(text).toContain(piece);
     expect(lastOpts()).toMatchObject({ wake: true, requireAgent: true, origin: { kind: "system", name: "revisão de PR" } });
     // the push is git push on the PR's branch; vibehub_deliver is not a path in this review
@@ -1094,20 +1094,6 @@ describe("rodada do revisor", () => {
     expect(await o.store.getReview(review.id)).toEqual(before);
   });
 
-  it("achado novo na rodada 2 sem introducedInRound é recusado (lista fechada) e nada muda", async () => {
-    const o = await load();
-    const { author, review } = await started(o);
-    await o.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [BLOCKER], headSha: SHA1, summary: "r1" });
-    await o.orch.submitAuthorResponse(author.id, { round: 1, items: [{ id: "f1", status: "fixed", commit: "c1", reply: "ok" }], headSha: SHA2 });
-    send.mockClear();
-    const before = await o.store.getReview(review.id);
-    await expect(o.orch.submitReviewerRound(review.reviewerCardId, {
-      round: 2, findings: [{ ...BLOCKER, title: "outro" }], verdicts: [{ id: "f1", status: "fixed" }], headSha: SHA2, summary: "r2",
-    })).rejects.toThrow(/lista fechada/);
-    expect(await o.store.getReview(review.id)).toEqual(before);
-    expect(send).not.toHaveBeenCalled();
-  });
-
   it("sha inválido é recusado", async () => {
     const o = await load();
     const { review } = await started(o);
@@ -1133,8 +1119,8 @@ describe("resposta do autor", () => {
     expect(calls).toEqual([`actor:u-revisor:${review.reviewerCardId}`, `send:${review.reviewerCardId}`]);
     const text = lastText();
     for (const piece of [
-      `reset --hard origin/${PR.branch}`, SHA1, "rodada 2 de 3", "f1", "token removido", "c0ffee1",
-      "introducedInRound", "verdicts", "vibehub_review_submit", `card: "${review.reviewerCardId}"`, "Não mergeie o PR por conta própria",
+      `reset --hard origin/${PR.branch}`, SHA1, "rodada 2.", "f1", "token removido", "c0ffee1",
+      "verdicts", "vibehub_review_submit", `card: "${review.reviewerCardId}"`, "Não mergeie o PR por conta própria",
     ]) expect(text).toContain(piece);
     expect(after.log.some((e) => e.who === "author" && /1 corrigido/.test(e.text))).toBe(true);
 
@@ -1274,7 +1260,7 @@ describe("resposta do autor", () => {
     await o.orch.submitAuthorResponse(author.id, {
       round: 2, items: [{ id: "f1", status: "fixed", reply: "agora sim" }, { id: "f2", status: "wontfix", reply: "fora do escopo" }], headSha: SHA3,
     });
-    expect(lastText()).toContain("rodada 3 de 3");
+    expect(lastText()).toContain("rodada 3.");
     expect(lastText()).toContain("nome de variável confuso");
     expect(lastText()).toContain("fora do escopo");
   });
@@ -1380,7 +1366,7 @@ describe("decisão humana com a resposta de quem decidiu", () => {
 });
 
 describe("decisão humana", () => {
-  it("dúvida decidida pelo humano como block volta a ser bloqueante", async () => {
+  it("dúvida que a pessoa manda corrigir vai ao revisor, na conta dele", async () => {
     const o = await load();
     const { author, review } = await started(o);
     const waiting = await o.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [QUESTION], headSha: SHA1, summary: "uma dúvida" });
@@ -1393,8 +1379,8 @@ describe("decisão humana", () => {
 
     const after = await o.orch.decideQuestion(review.id, "f1", "block", "u-revisor");
     expect(after.findings[0]).toMatchObject({ humanDecision: "block", status: "open" });
-    expect(after.phase).toBe("fixing");
-    expect(calls).toEqual([`actor:u-autor:${author.id}`, `send:${author.id}`]);
+    expect(after).toMatchObject({ phase: "reviewing", round: 2 });
+    expect(calls).toEqual([`actor:u-revisor:${review.reviewerCardId}`, `send:${review.reviewerCardId}`]);
     expect(lastText()).toContain("a sessão expira no meio do checkout?");
     expect(after.log.some((e) => e.who === "human")).toBe(true);
   });
@@ -1442,7 +1428,7 @@ describe("decisão humana", () => {
     await expect(o.orch.decideQuestion(review.id, "f1", "block", "u-revisor")).rejects.toThrow();
   });
 
-  it("impasse: manter segura (o clique repetido não grava a decisão de novo), aceitar o risco do último item libera o ready", async () => {
+  it("impasse com dois itens: mandar corrigir um espera a decisão do outro (o clique repetido não grava de novo), e deixar os dois como estão libera o ready", async () => {
     const o = await load();
     const { author, review } = await started(o);
     const two = [BLOCKER, { ...BLOCKER, title: "sql sem bind", line: 80 }];
@@ -1461,18 +1447,18 @@ describe("decisão humana", () => {
     const kept = await o.orch.decideQuestion(review.id, "f1", "keep", "u-revisor");
     expect(kept.phase).toBe("impasse");
     const keptAgain = await o.orch.decideQuestion(review.id, "f1", "keep", "u-revisor");
-    expect(keptAgain.log.filter((event) => event.text.includes("f1: mantém o bloqueio"))).toHaveLength(1);
-    const half = await o.orch.decideQuestion(review.id, "f2", "accept_risk", "u-revisor");
+    expect(keptAgain.log.filter((event) => event.text.includes("f1: manda corrigir"))).toHaveLength(1);
+    const half = await o.orch.decideQuestion(review.id, "f1", "accept_risk", "u-revisor");
     expect(half.phase).toBe("impasse");
-    expect(half.findings[1]).toMatchObject({ status: "accepted_risk", humanDecision: "accept_risk" });
+    expect(half.findings[0]).toMatchObject({ status: "accepted_risk", humanDecision: "accept_risk" });
     expect(send).not.toHaveBeenCalled();
-    const done = await o.orch.decideQuestion(review.id, "f1", "accept_risk", "u-revisor");
+    const done = await o.orch.decideQuestion(review.id, "f2", "accept_risk", "u-revisor");
     expect(done.phase).toBe("ready");
     expect(readTextsSentTo(review.reviewerCardId)).toEqual([expect.stringContaining("--approve")]);
     expect(readOrdersSentTo(author.id)).toEqual([]);
   });
 
-  it("impasse por rodadas: o comentário de quem decide dá um turno ao autor, e o revisor confere na mesma última rodada", async () => {
+  it("impasse por rodadas: o comentário de quem decide vai ao revisor como ordem, e a correção dele deixa a revisão pronta", async () => {
     const orchestratorHarness = await load();
     const { author, review } = await started(orchestratorHarness);
     await orchestratorHarness.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [BLOCKER], headSha: SHA1, summary: "r1" });
@@ -1486,23 +1472,26 @@ describe("decisão humana", () => {
     send.mockClear();
 
     const ordered = await orchestratorHarness.orch.decideQuestion(review.id, "f1", "keep", "u-revisor", "Corrija com o teto de 500");
-    expect(ordered).toMatchObject({ phase: "fixing", round: 3 });
+    expect(ordered).toMatchObject({ phase: "reviewing", round: 4 });
     expect(ordered.impasseReason).toBeUndefined();
-    expect(send).toHaveBeenCalledTimes(1);
-    expect(lastText()).toContain("resposta de quem decidiu (faça o que ela diz): Corrija com o teto de 500");
+    expect(readTextsSentTo(review.reviewerCardId))
+      .toEqual([expect.stringContaining("resposta de quem decidiu (faça o que ela diz): Corrija com o teto de 500")]);
 
-    const answered = await orchestratorHarness.orch.submitAuthorResponse(author.id, {
-      round: 3, items: [{ id: "f1", status: "fixed", commit: "abc1234", reply: "teto de 500" }], headSha: SHA2,
-    });
-    expect(answered).toMatchObject({ phase: "reviewing", round: 3 });
     const checked = await orchestratorHarness.orch.submitReviewerRound(review.reviewerCardId, {
-      round: 3, findings: [], verdicts: [{ id: "f1", status: "fixed" }], headSha: SHA2, summary: "ok",
+      round: 4, findings: [], verdicts: [{ id: "f1", status: "fixed", commit: "abc1234" }], headSha: SHA3, summary: "ok",
     });
     expect(checked.phase).toBe("ready");
   });
 
-  describe("segunda ordem de correção na última rodada", () => {
+  describe("revisão que o deploy pegou com a correção no autor, na última rodada", () => {
     const FIRST_ANSWER = { id: "f1", status: "fixed", commit: "abc1234", reply: "teto de 500" } as const;
+
+    const leaveOrderWithAuthor = (loaded: Loaded, reviewId: string, findingId: string, humanAnswer: string) =>
+      loaded.store.mutateReview(reviewId, (stored) => {
+        const ordered = stored.findings.find((finding) => finding.id === findingId)!;
+        Object.assign(ordered, { status: "open", humanDecision: "keep", humanAnswer });
+        Object.assign(stored, { phase: "fixing", round: 3, lastSubmitRound: 3, impasseReason: undefined });
+      });
 
     async function orderedTwiceInLastRound(loaded: Loaded, orderedAgain: "f1" | "f2" = "f2", checkedSha = SHA2) {
       const { author, review } = await started(loaded);
@@ -1510,17 +1499,16 @@ describe("decisão humana", () => {
         stored.round = 3;
       });
       await loaded.orch.submitReviewerRound(review.reviewerCardId, {
-        round: 3, findings: [{ ...BLOCKER, introducedInRound: 3 }], headSha: SHA1, summary: "bloqueante",
+        round: 3, findings: [BLOCKER], headSha: SHA1, summary: "bloqueante",
       });
-      await loaded.orch.decideQuestion(review.id, "f1", "keep", "u-revisor", "Corrija com o teto de 500");
+      await leaveOrderWithAuthor(loaded, review.id, "f1", "Corrija com o teto de 500");
       await loaded.orch.submitAuthorResponse(author.id, { round: 3, items: [FIRST_ANSWER], headSha: SHA2 });
       await loaded.orch.submitReviewerRound(review.reviewerCardId, {
         round: 3, headSha: checkedSha, summary: "ainda bloqueia",
-        findings: orderedAgain === "f2" ? [{ ...BLOCKER, title: "teto sem teste", introducedInRound: 3 }] : [],
+        findings: orderedAgain === "f2" ? [{ ...BLOCKER, title: "teto sem teste" }] : [],
         verdicts: [{ id: "f1", status: orderedAgain === "f1" ? "open" : "fixed" }],
       });
-      const ordered = await loaded.orch.decideQuestion(review.id, orderedAgain, "keep", "u-revisor", "Cubra o teto com teste");
-      expect(ordered).toMatchObject({ phase: "fixing", round: 3 });
+      const ordered = await leaveOrderWithAuthor(loaded, review.id, orderedAgain, "Cubra o teto com teste");
       send.mockClear();
       return { author, review: ordered };
     }
@@ -1657,7 +1645,7 @@ describe("decisão humana", () => {
     const retried = await o.orch.retryReview(review.id, "u-revisor");
     expect(retried).toMatchObject({ phase: "reviewing", round: 2 });
     expect(send.mock.calls[0]![0]).toBe(review.reviewerCardId);
-    expect(lastText()).toContain("rodada 2 de 3");
+    expect(lastText()).toContain("rodada 2.");
     expect(lastText()).toContain("f1");
 
     // the reviewer's submit honours the human decision (the AI's open on f2 is ignored)
@@ -1696,21 +1684,12 @@ describe("decisão humana", () => {
     expect(r2.findings.find((f) => f.id === "f2")).toMatchObject({ status: "open", humanDecision: "block", reviewerReply: "o ttl novo não cobre o refresh" });
     // risk accepted by a human is final: the AI's open is ignored
     expect(r2.findings.find((f) => f.id === "f3")).toMatchObject({ status: "accepted_risk", humanDecision: "accept_risk" });
-    expect(r2.phase).toBe("fixing");
+    expect(r2).toMatchObject({ phase: "reviewing", round: 3, lastSubmitRound: 2 });
     expect(r2.log.some((e) => e.who === "system" && e.text.includes("f3 (open)") && /decisão humana/.test(e.text))).toBe(true);
-    // the delta showed the reviewer that f2 only accepts fixed or open
-    await o.orch.submitAuthorResponse(author.id, {
-      round: 2, items: [{ id: "f2", status: "contested", reply: "o refresh usa o mesmo ttl (src/session.ts:40)" }], headSha: SHA3,
-    });
-    expect(lastText()).toMatch(/f2: um humano mandou bloquear\. Só fixed ou open/);
-
-    // round 3: the AI accepts the dispute (dropped) of an item a human blocked -> ignored
-    const r3 = await o.orch.submitReviewerRound(review.reviewerCardId, {
+    await expect(o.orch.submitReviewerRound(review.reviewerCardId, {
       round: 3, findings: [], verdicts: [{ id: "f2", status: "dropped" }], headSha: SHA3, summary: "r3",
-    });
-    expect(r3.findings.find((f) => f.id === "f2")).toMatchObject({ status: "contested", humanDecision: "block" });
-    expect(r3).toMatchObject({ phase: "impasse", impasseReason: "rodadas" });
-    expect(r3.log.some((e) => e.who === "system" && e.text.includes("f2 (dropped)"))).toBe(true);
+    })).rejects.toThrow(/ordem_sem_resposta: f2/);
+    expect((await o.store.getReview(review.id))?.findings[1]).toMatchObject({ status: "open", humanDecision: "block" });
   });
 
   it("sugestão não espera decisão e keep não vale para dúvida", async () => {
@@ -1780,10 +1759,10 @@ describe("dúvidas resolvidas pelas IAs (o autor corrige ou explica, o revisor c
   });
 });
 
-describe("pedir ao autor aplicar as sugestões escolhidas", () => {
-  it("manda ao card do autor só as sugestões escolhidas, com o que fazer e como responder, e a conversa conta", async () => {
+describe("pedir ao revisor aplicar as sugestões escolhidas", () => {
+  it("manda ao card do revisor só as sugestões escolhidas, com o que fazer e como responder, e a conversa conta", async () => {
     const o = await load();
-    const { author, review } = await started(o);
+    const { review } = await started(o);
     await o.orch.submitReviewerRound(review.reviewerCardId, {
       round: 1, findings: [SUGGESTION, { severity: "suggestion", title: "extrair helper", fix: "mover pra lib" }, { severity: "suggestion", title: "trocar lib" }],
       headSha: SHA1, summary: "só sugestões",
@@ -1791,17 +1770,17 @@ describe("pedir ao autor aplicar as sugestões escolhidas", () => {
     send.mockClear();
     calls.length = 0;
     const after = await o.orch.requestSuggestions(review.id, ["f1", "f2"], "mussa");
-    expect(calls).toEqual([`actor:u-autor:${author.id}`, `send:${author.id}`]);
-    for (const piece of ["nome de variável confuso", "extrair helper", "mover pra lib", "vibehub_review_respond", "wontfix", `git push origin HEAD:${PR.branch}`, "mussa"]) {
+    expect(calls).toEqual([`actor:u-revisor:${review.reviewerCardId}`, `send:${review.reviewerCardId}`]);
+    for (const piece of ["nome de variável confuso", "extrair helper", "mover pra lib", "vibehub_review_submit", `git push origin HEAD:${PR.branch}`, "mussa"]) {
       expect(lastText()).toContain(piece);
     }
     expect(lastText()).not.toContain("trocar lib");
-    expect(after.log.at(-1)).toMatchObject({ who: "human", by: "mussa", items: [{ id: "f1" }, { id: "f2" }] });
+    expect(after.log.findLast((event) => event.who === "human")).toMatchObject({ who: "human", by: "mussa", items: [{ id: "f1" }, { id: "f2" }] });
   });
 
-  it("'não fazer' tira a sugestão da lista por decisão de uma pessoa; 'fazer' vai ao autor, na mesma chamada", async () => {
+  it("'não fazer' tira a sugestão da lista por decisão de uma pessoa; 'fazer' vai ao revisor, na mesma chamada", async () => {
     const o = await load();
-    const { author, review } = await started(o);
+    const { review } = await started(o);
     await o.orch.submitReviewerRound(review.reviewerCardId, {
       round: 1, findings: [SUGGESTION, { severity: "suggestion", title: "extrair helper" }, { severity: "suggestion", title: "trocar lib" }],
       headSha: SHA1, summary: "só sugestões",
@@ -1812,11 +1791,11 @@ describe("pedir ao autor aplicar as sugestões escolhidas", () => {
       ["f1", "dropped", "drop"], ["f2", "open", undefined], ["f3", "dropped", "drop"],
     ]);
     expect(send).toHaveBeenCalledTimes(1);
-    expect(send.mock.calls[0]![0]).toBe(author.id);
+    expect(send.mock.calls[0]![0]).toBe(review.reviewerCardId);
     expect(lastText()).toContain("extrair helper");
     expect(lastText()).not.toContain("trocar lib");
     const human = after.log.filter((e) => e.who === "human");
-    expect(human.map((e) => e.text)).toEqual(["Não fazer as sugestões f1, f3.", "Pediu ao autor aplicar a sugestão f2."]);
+    expect(human.map((e) => e.text)).toEqual(["Não fazer as sugestões f1, f3.", "Pediu ao revisor aplicar a sugestão f2."]);
     // only 'não fazer': nothing goes to the author
     send.mockClear();
     const o2 = await o.orch.decideSuggestions(review.id, { skip: ["f2"] }, "mussa");
@@ -1890,15 +1869,35 @@ describe("pedir ao autor aplicar as sugestões escolhidas", () => {
     expect(send).toHaveBeenCalledTimes(1);
   });
 
-  it("a mesma sugestão nos dois lados, ou envio ao autor que falha, não muda nada", async () => {
+  it("envio ao revisor que falha para a revisão com o motivo, e 'Tentar de novo' reenvia a mesma sugestão pedida", async () => {
+    const o = await load();
+    const { review } = await started(o);
+    await o.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [SUGGESTION], headSha: SHA1, summary: "ok" });
+    sendFailure = new Error("terminal fora do ar");
+    const stuck = await o.orch.decideSuggestions(review.id, { apply: ["f1"] }, "mussa");
+    expect(stuck).toMatchObject({ phase: "impasse", impasseReason: expect.stringContaining("terminal fora do ar") });
+    sendFailure = null;
+    send.mockClear();
+    expect(await o.orch.retryReview(review.id, "mussa")).toMatchObject({ phase: "reviewing", round: 2 });
+    expect(readTextsSentTo(review.reviewerCardId)).toEqual([expect.stringContaining("nome de variável confuso")]);
+  });
+
+  it("com o merge saindo, pedir uma sugestão é recusado e nada muda", async () => {
+    const o = await load();
+    const { review } = await started(o);
+    await o.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [SUGGESTION], headSha: SHA1, summary: "ok" });
+    expect(o.orch.claimMerge(review.id)).toBe(true);
+    onTestFinished(() => o.orch.releaseMerge(review.id));
+    await expect(o.orch.requestSuggestions(review.id, ["f1"], "mussa")).rejects.toThrow(/merge_em_andamento/);
+    expect((await o.store.getReview(review.id))?.findings[0]?.requested).toBeUndefined();
+  });
+
+  it("a mesma sugestão nos dois lados não muda nada", async () => {
     const o = await load();
     const { review } = await started(o);
     await o.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [SUGGESTION], headSha: SHA1, summary: "ok" });
     await expect(o.orch.decideSuggestions(review.id, { apply: ["f1"], skip: ["f1"] }, "mussa")).rejects.toThrow(/sem_sugestao/);
-    sendFailure = new Error("card pausado");
-    await expect(o.orch.decideSuggestions(review.id, { apply: ["f1"] }, "mussa")).rejects.toThrow(/envio_falhou/);
     expect((await o.store.getReview(review.id))?.findings[0]).toMatchObject({ status: "open" });
-    // the send that failed does not leave the suggestion marked as requested: it can be tried again
     expect((await o.store.getReview(review.id))?.findings[0]?.requested).toBeUndefined();
   });
 
@@ -2059,7 +2058,7 @@ describe("merge humano: push depois do pronto e mergeado", () => {
     // through the same path as the relay: reviewer as actor, then the text of round 2's delta
     expect(calls).toEqual([`actor:u-revisor:${review.reviewerCardId}`, `send:${review.reviewerCardId}`]);
     const text = lastText();
-    for (const piece of ["rodada 2 de 3", `git diff ${SHA1}..HEAD`, "vibehub_review_submit", "push depois do pronto"]) {
+    for (const piece of ["rodada 2.", `git diff ${SHA1}..HEAD`, "vibehub_review_submit", "push depois do pronto"]) {
       expect(text).toContain(piece);
     }
     expect(after.log.some((e) => e.who === "system" && /push depois do pronto/i.test(e.text))).toBe(true);
@@ -2074,7 +2073,7 @@ describe("merge humano: push depois do pronto e mergeado", () => {
     expect(after.impasseReason).toBeUndefined();
     // the reviewer gets round 3's delta and can submit again on it
     expect(send).toHaveBeenCalledTimes(1);
-    expect(lastText()).toContain("rodada 3 de 3");
+    expect(lastText()).toContain("rodada 3.");
     expect(after.log.at(-1)?.text).toMatch(/conferência extra/);
     const checked = await o.orch.submitReviewerRound(review.reviewerCardId, { round: 3, findings: [], headSha: SHA2, summary: "ok" });
     expect(checked).toMatchObject({ phase: "ready", reviewedSha: SHA2 });
@@ -2156,12 +2155,12 @@ describe("push do autor depois do pronto (a IA do autor mexeu no PR)", () => {
       await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
       expect(send.mock.calls[0]![0]).toBe(review.reviewerCardId);
       expect(calls).toEqual([`actor:u-revisor:${review.reviewerCardId}`, `send:${review.reviewerCardId}`]);
-      for (const piece of ["O autor empurrou commits no PR #7", "rodada 2 de 3", `git diff ${SHA1}..HEAD`, "vibehub_review_submit"]) {
+      for (const piece of ["O autor empurrou commits no PR #7", "rodada 2.", `git diff ${SHA1}..HEAD`, "vibehub_review_submit"]) {
         expect(lastText()).toContain(piece);
       }
       expect(lastText()).not.toContain("Merge recusado");
       expect(after.log.at(-1)).toMatchObject({ who: "system" });
-      expect(after.log.at(-1)?.text).toMatch(/O autor empurrou depois do pronto \(head bbbbbbb\).*Rodada 2 de 3/);
+      expect(after.log.at(-1)?.text).toMatch(/O autor empurrou depois do pronto \(head bbbbbbb\).*Rodada 2:/);
       expect(deliverSpy).not.toHaveBeenCalled();
     } finally {
       off();
@@ -2266,14 +2265,13 @@ describe("push do autor depois do pronto (a IA do autor mexeu no PR)", () => {
     await o.store.mutateReview(review.id, (r) => {
       r.round = 3;
     });
-    await o.orch.submitReviewerRound(review.reviewerCardId, {
-      round: 3, findings: [{ ...BLOCKER, introducedInRound: 3 }], headSha: SHA1, summary: "bloqueante novo",
+    const stuck = await o.orch.submitReviewerRound(review.reviewerCardId, {
+      round: 3, findings: [BLOCKER], headSha: SHA1, summary: "bloqueante novo",
     });
-    const kept = await o.orch.decideQuestion(review.id, "f1", "keep", "mussa");
-    expect(kept).toMatchObject({ phase: "impasse", impasseReason: "rodadas" });
+    expect(stuck).toMatchObject({ phase: "impasse", impasseReason: "rodadas" });
     send.mockClear();
     calls.length = 0;
-    return { author, review: kept };
+    return { author, review: stuck };
   }
 
   it("push depois do impasse por rodadas volta ao revisor numa conferência extra, e o fixed dele deixa a revisão pronta", async () => {
@@ -3290,9 +3288,12 @@ describe("melhoria autônoma: o autor aplica sem esperar ninguém", () => {
     const noFix = await call({ ...base, findings: [{ severity: "improvement", title: "t", problem: "p", file: "src/a.ts" }] });
     expect(noFix.isError).toBe(true);
     expect(noFix.text).toMatch(/fix/);
-    const ok = await call({ ...base, findings: [IMPROVEMENT] });
-    expect(ok.isError).toBe(false);
-    expect(JSON.parse(ok.text)).toMatchObject({ phase: "fixing" });
+    const onlyPointedOut = await call({ ...base, findings: [IMPROVEMENT] });
+    expect(onlyPointedOut.isError).toBe(true);
+    expect(onlyPointedOut.text).toMatch(/fix it yourself/);
+    const applied = await call({ ...base, findings: [{ ...IMPROVEMENT, commit: "abc1234" }] });
+    expect(applied.isError).toBe(false);
+    expect(JSON.parse(applied.text)).toMatchObject({ phase: "ready" });
   });
 });
 
@@ -3441,7 +3442,7 @@ describe("ferramentas MCP", () => {
 
     expect(answer.ignored).toEqual([{ id: "f1", title: "token vaza no log", reason: "outside_fixing_round" }]);
     expect(answer.next).toBe(
-      "impasse: 3 rodadas com bloqueante aberto ou contestado; o revisor humano decide cada item travado; " +
+      "impasse: as rodadas acabaram com item em aberto; o revisor humano responde cada um no painel e a IA do revisor corrige; " +
         "um push seu que mude o diff do PR volta ao revisor numa conferência extra quando o seu turno terminar",
     );
   });
@@ -3452,7 +3453,7 @@ describe("ferramentas MCP", () => {
 
     const impasseNews = readTextsSentTo(author.id).at(-1);
 
-    expect(impasseNews).toContain("Situação: impasse: 3 rodadas com bloqueante aberto ou contestado; o revisor humano decide cada item travado");
+    expect(impasseNews).toContain("Situação: impasse: as rodadas acabaram com item em aberto; o revisor humano responde cada um no painel e a IA do revisor corrige");
     expect(impasseNews).not.toMatch(/push/);
   });
 
@@ -3463,7 +3464,7 @@ describe("ferramentas MCP", () => {
     if (!stuck) throw new Error("a revisão sumiu do store");
 
     expect(o.orch.reviewToolAnswer(stuck, "reviewer", 3).next).toBe(
-      "impasse: 3 rodadas com bloqueante aberto ou contestado; o revisor humano decide cada item travado",
+      "impasse: as rodadas acabaram com item em aberto; o revisor humano responde cada um no painel e a IA do revisor corrige",
     );
   });
 
@@ -3565,9 +3566,9 @@ describe("ferramentas MCP", () => {
     expect(refused.error).toMatch(/não é deste card/);
   });
 
-  it("vibehub_review_submit e vibehub_review_respond levam a rodada adiante e validam severidade, prova e status", async () => {
+  it("vibehub_review_submit valida severidade, prova e veredito, e o bug já corrigido deixa a revisão pronta", async () => {
     const o = await load();
-    const { author, review } = await started(o);
+    const { review } = await started(o);
     const call = await connect();
 
     // enums no schema: severidade, tipo de prova, veredito e status do autor
@@ -3588,10 +3589,17 @@ describe("ferramentas MCP", () => {
     expect((await o.store.getReview(review.id))?.lastSubmitRound).toBeUndefined();
 
     const ok = await call("vibehub_review_submit", {
-      card: review.reviewerCardId, review: review.id, round: 1, headSha: SHA1, summary: "um bloqueante", findings: [BLOCKER],
+      card: review.reviewerCardId, review: review.id, round: 1, headSha: SHA1, summary: "um bloqueante", findings: [{ ...BLOCKER, commit: "abc1234" }],
     });
     expect(ok.isError).toBe(false);
-    expect(JSON.parse(ok.text)).toMatchObject({ review: review.id, phase: "fixing", round: 1 });
+    expect(JSON.parse(ok.text)).toMatchObject({ review: review.id, phase: "ready", round: 1 });
+  });
+
+  it("vibehub_review_respond leva adiante a rodada de correção que ainda está com o autor e valida o status", async () => {
+    const o = await load();
+    const { author, review } = await started(o);
+    await o.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings: [BLOCKER], headSha: SHA1, summary: "um bloqueante" });
+    const call = await connect();
 
     const badStatus = await call("vibehub_review_respond", {
       card: author.id, round: 1, headSha: SHA2, items: [{ id: "f1", status: "dropped", reply: "x" }],
@@ -4299,15 +4307,14 @@ describe("o autor fica sabendo da revisão nova que o painel publicou", () => {
     await o.store.mutateReview(review.id, (r) => {
       r.round = 3;
     });
-    await o.orch.submitReviewerRound(review.reviewerCardId, {
-      round: 3, findings: [{ ...BLOCKER, introducedInRound: 3 }], headSha: SHA1, summary: "bloqueante novo",
+    const stuck = await o.orch.submitReviewerRound(review.reviewerCardId, {
+      round: 3, findings: [BLOCKER], headSha: SHA1, summary: "bloqueante novo",
     });
-    const kept = await o.orch.decideQuestion(review.id, "f1", "keep", "mussa");
-    expect(kept).toMatchObject({ phase: "impasse", impasseReason: "rodadas" });
+    expect(stuck).toMatchObject({ phase: "impasse", impasseReason: "rodadas" });
     prHeadNow = SHA2;
     expect(await o.orch.syncReviewWithGithub(review.id)).toMatchObject({ phase: "reviewing" });
     send.mockClear();
-    return { author, review: kept };
+    return { author, review: stuck };
   }
 
   it("caso real (erp-aux#633): o juiz da conferência extra depois do push publica bloqueantes novos e o card do autor recebe a revisão na conversa", async () => {
@@ -4476,19 +4483,19 @@ describe("decisões humanas no painel chegam ao autor numa mensagem só", () => 
 
     await o.orch.decideQuestion(review.id, "f1", "keep", "mussa");
     await vi.advanceTimersByTimeAsync(o.orch.HUMAN_DECISIONS_NOTICE_MS - 1_000);
-    await o.orch.decideQuestion(review.id, "f2", "accept_risk", "mussa");
+    await o.orch.decideQuestion(review.id, "f1", "accept_risk", "mussa");
     await vi.advanceTimersByTimeAsync(o.orch.HUMAN_DECISIONS_NOTICE_MS - 1_000);
     expect(readTextsSentTo(author.id)).toEqual([]);
 
     await vi.advanceTimersByTimeAsync(1_000);
     await vi.waitFor(() => expect(readTextsSentTo(author.id)).toHaveLength(1));
     const [news] = readTextsSentTo(author.id);
-    expect(news).toContain("Decisões humanas no painel: f1: aberto (mussa); f2: risco aceito (mussa)");
+    expect(news).toContain("Decisões humanas no painel: f1: aberto (mussa); f1: risco aceito (mussa)");
     expect(news).toContain("Situação: impasse");
     expect(news).toContain("Achados novos: nenhum");
   });
 
-  it("decisão que já devolveu a correção ao autor não gera a mensagem agrupada depois", async () => {
+  it("decisões que dão a vez ao revisor não gastam uma mensagem no card do autor", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     onTestFinished(() => { vi.useRealTimers(); });
     const o = await load();
@@ -4497,13 +4504,11 @@ describe("decisões humanas no painel chegam ao autor numa mensagem só", () => 
     send.mockClear();
 
     await o.orch.decideQuestion(review.id, "f1", "drop", "mussa");
-    const fixing = await o.orch.decideQuestion(review.id, "f2", "block", "mussa");
-    expect(fixing.phase).toBe("fixing");
-    expect(readTextsSentTo(author.id)).toEqual([expect.stringContaining("Lista fechada (responda cada um)")]);
-    expect(readTextsSentTo(author.id)[0]).toContain("f1: retirado (mussa)");
-
+    const applying = await o.orch.decideQuestion(review.id, "f2", "block", "mussa");
+    expect(applying).toMatchObject({ phase: "reviewing", round: 2 });
     await vi.advanceTimersByTimeAsync(o.orch.HUMAN_DECISIONS_NOTICE_MS);
-    expect(readTextsSentTo(author.id)).toHaveLength(1);
+    expect(readTextsSentTo(author.id)).toEqual([]);
+    expect(readTextsSentTo(review.reviewerCardId)).toHaveLength(1);
   });
 
   it("parar o orquestrador cancela o aviso agrupado que ainda não saiu", async () => {
@@ -4545,13 +4550,13 @@ describe("decisões humanas no painel chegam ao autor numa mensagem só", () => 
     sendHook = async () => {
       await vi.advanceTimersByTimeAsync(20_000);
     };
-    const fixing = await o.orch.decideQuestion(review.id, "f2", "block", "mussa");
-    expect(fixing.phase).toBe("fixing");
+    const ready = await o.orch.decideQuestion(review.id, "f2", "drop", "mussa");
+    expect(ready.phase).toBe("ready");
     await vi.advanceTimersByTimeAsync(o.orch.HUMAN_DECISIONS_NOTICE_MS);
     expect(readTextsSentTo(author.id)).toEqual([expect.stringContaining("f1: retirado (mussa)")]);
   });
 
-  it("pedir ao autor aplicar uma sugestão não é decisão: o aviso agrupado traz só o 'não fazer' da outra", async () => {
+  it("pedir que uma sugestão seja aplicada não é decisão: o aviso agrupado traz só o 'não fazer' da outra", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     onTestFinished(() => { vi.useRealTimers(); });
     const o = await load();
@@ -4565,8 +4570,7 @@ describe("decisões humanas no painel chegam ao autor numa mensagem só", () => 
     await vi.advanceTimersByTimeAsync(10_000);
     await o.orch.decideSuggestions(review.id, { apply: ["f3"] }, "mussa");
     await vi.advanceTimersByTimeAsync(o.orch.HUMAN_DECISIONS_NOTICE_MS);
-    const [applyRequest, ...notices] = readTextsSentTo(author.id);
-    expect(applyRequest).toContain("log sem contexto");
+    const notices = readTextsSentTo(author.id);
     expect(notices).toEqual([expect.stringContaining("f2: retirado (mussa)")]);
     expect(notices[0]).not.toContain("f3:");
   });
@@ -4752,11 +4756,117 @@ describe("Rodar os agentes de novo: rodada pedida no painel", () => {
     expect(await o.store.getReview(review.id)).toMatchObject({ round: 1, phase: "ready" });
   });
 
-  it("acima das 3 rodadas automáticas, o pedido ao revisor não diz 'rodada 4 de 3'", async () => {
+  it("o pedido ao revisor diz só o número da rodada, sem teto", async () => {
     const o = await load();
     const { review } = await readyAtRound(o, 3);
     await o.orch.requestFleetRound(review.id, "merger");
-    expect(lastText()).toContain("rodada 4, além das 3 automáticas");
-    expect(lastText()).not.toContain("rodada 4 de 3");
+    expect(lastText()).toContain("rodada 4.");
+  });
+});
+
+describe("o revisor corrige o que acha, e a resposta da pessoa volta a ele", () => {
+  const FIXED_BUG: SubmittedFinding = { ...BLOCKER, commit: "abc1234" };
+  const ANSWERS = ["Vale só no preço cheio", "Vale nos dois"];
+  const DOUBT: SubmittedFinding = { ...QUESTION, answerOptions: ANSWERS };
+
+  async function submitFirstRound(o: Loaded, findings: SubmittedFinding[]) {
+    const { author, review } = await started(o);
+    const after = await o.orch.submitReviewerRound(review.reviewerCardId, { round: 1, findings, headSha: SHA1, summary: "uma passada" });
+    return { author, review: after };
+  }
+
+  it("bug entregue já corrigido deixa a revisão pronta na primeira rodada, sem lista para o autor", async () => {
+    const o = await load();
+    const { author, review } = await submitFirstRound(o, [FIXED_BUG]);
+    expect(review).toMatchObject({ phase: "ready", round: 1 });
+    expect(review.findings).toEqual([expect.objectContaining({ severity: "blocking", status: "fixed", commit: "abc1234" })]);
+    expect(readOrdersSentTo(author.id)).toEqual([]);
+    expect(readTextsSentTo(review.reviewerCardId)).toEqual([expect.stringContaining("--approve")]);
+  });
+
+  it("a resposta da pessoa abre a vez do revisor com a ordem, e o item corrigido deixa a revisão pronta", async () => {
+    const o = await load();
+    const { author, review } = await submitFirstRound(o, [FIXED_BUG, DOUBT]);
+    expect(review.phase).toBe("reviewing");
+    send.mockClear();
+
+    const answered = await o.orch.decideQuestion(review.id, "f2", "block", "mussa", ANSWERS[0]);
+    expect(answered).toMatchObject({ phase: "reviewing", round: 2, lastSubmitRound: 1 });
+    expect(readTextsSentTo(review.reviewerCardId)).toEqual([expect.stringContaining(`resposta de quem decidiu (faça o que ela diz): ${ANSWERS[0]}`)]);
+    expect(readOrdersSentTo(author.id)).toEqual([]);
+
+    const applied = await o.orch.submitReviewerRound(review.reviewerCardId, {
+      round: 2, findings: [], verdicts: [{ id: "f2", status: "fixed", commit: "def5678" }], headSha: SHA2, summary: "apliquei",
+    });
+    expect(applied).toMatchObject({ phase: "ready", round: 2 });
+    expect(applied.findings[1]).toMatchObject({ status: "fixed", commit: "def5678" });
+  });
+
+  it("com duas perguntas, o revisor só é chamado depois da última resposta, com as duas ordens", async () => {
+    const o = await load();
+    const { review } = await submitFirstRound(o, [DOUBT, { ...DOUBT, title: "e o frete?" }]);
+    send.mockClear();
+    expect(await o.orch.decideQuestion(review.id, "f1", "block", "mussa", ANSWERS[0])).toMatchObject({ round: 1 });
+    expect(send).not.toHaveBeenCalled();
+    expect(await o.orch.decideQuestion(review.id, "f2", "block", "mussa", ANSWERS[1])).toMatchObject({ round: 2 });
+    const [orders, ...more] = readTextsSentTo(review.reviewerCardId);
+    expect(more).toEqual([]);
+    for (const answer of ANSWERS) expect(orders).toContain(answer);
+  });
+
+  it("ordem que o revisor deixa sem veredito, ou tenta retirar, é recusada: ela não some nem repete sem fim", async () => {
+    const o = await load();
+    const { review } = await submitFirstRound(o, [DOUBT]);
+    await o.orch.decideQuestion(review.id, "f1", "block", "mussa", ANSWERS[0]);
+    const submit = (verdicts: { id: string; status: "open" | "dropped" }[]) =>
+      o.orch.submitReviewerRound(review.reviewerCardId, { round: 2, findings: [], verdicts, headSha: SHA2, summary: "x" });
+    await expect(submit([])).rejects.toThrow(/ordem_sem_resposta: f1/);
+    await expect(submit([{ id: "f1", status: "dropped" }])).rejects.toThrow(/ordem_sem_resposta: f1/);
+    await expect(submit([{ id: "f1", status: "open" }])).rejects.toThrow(/ordem_sem_resposta: f1/);
+    expect(await o.store.getReview(review.id)).toMatchObject({ phase: "reviewing", lastSubmitRound: 1 });
+  });
+
+  it("ordem que não dá para cumprir volta à pessoa com respostas novas", async () => {
+    const o = await load();
+    const { review } = await submitFirstRound(o, [DOUBT]);
+    await o.orch.decideQuestion(review.id, "f1", "block", "mussa", ANSWERS[0]);
+    const answerOptions = ["Bloquear o desconto", "Avisar no caixa"];
+    const asked = await o.orch.submitReviewerRound(review.reviewerCardId, {
+      round: 2, findings: [], headSha: SHA2, summary: "não dá",
+      verdicts: [{ id: "f1", status: "open", reviewerReply: "O preço cheio não chega ao caixa.", answerOptions }],
+    });
+    expect(asked).toMatchObject({ phase: "reviewing", round: 2, lastSubmitRound: 2 });
+    expect(asked.findings[0]).toMatchObject({ severity: "question", status: "open", answerOptions });
+    expect(asked.findings[0]).not.toHaveProperty("humanDecision");
+  });
+
+  it.each([
+    ["pronta", [SUGGESTION], "ready"],
+    ["com pergunta em aberto", [SUGGESTION, DOUBT], "reviewing"],
+  ] as const)("sugestão pedida com a revisão %s é do revisor, que só é chamado quando nada mais espera a pessoa", async (_case, findings, phase) => {
+    const o = await load();
+    const { author, review } = await submitFirstRound(o, [...findings]);
+    expect(review.phase).toBe(phase);
+    send.mockClear();
+    const requested = await o.orch.requestSuggestions(review.id, ["f1"], "mussa");
+    const reviewerCalled = phase === "ready";
+    expect(requested).toMatchObject({ phase: "reviewing", round: reviewerCalled ? 2 : 1 });
+    expect(readTextsSentTo(review.reviewerCardId)).toHaveLength(reviewerCalled ? 1 : 0);
+    expect(readOrdersSentTo(author.id)).toEqual([]);
+  });
+
+  it("revisão que já estava em impasse: mandar corrigir dá a vez ao revisor", async () => {
+    const o = await load();
+    const { review } = await started(o);
+    await o.store.mutateReview(review.id, (stored) => {
+      stored.round = 3;
+    });
+    await o.orch.submitReviewerRound(review.reviewerCardId, { round: 3, findings: [BLOCKER], headSha: SHA1, summary: "entrega antiga" });
+    expect((await o.store.getReview(review.id))?.phase).toBe("impasse");
+    send.mockClear();
+    const ordered = await o.orch.decideQuestion(review.id, "f1", "keep", "mussa");
+    expect(ordered).toMatchObject({ phase: "reviewing", round: 4, lastSubmitRound: 3 });
+    expect(ordered.impasseReason).toBeUndefined();
+    expect(readTextsSentTo(review.reviewerCardId)).toEqual([expect.stringContaining("token vaza no log")]);
   });
 });

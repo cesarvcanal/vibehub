@@ -85,7 +85,7 @@ describe.skipIf(!claudeCodeAvailable)("Claude Code de verdade escreve o achado p
   ])("%s", { timeout: SESSION_TIMEOUT_MS }, async (_case, technicalNote) => {
     const finding = await askReviewerForFinding(technicalNote);
     const parsed = reviewFinding.safeParse({
-      severity: "blocking", scope: "pr", ...finding, proof: { kind: "scenario", ref: "arquivo:linha", detail: technicalNote },
+      severity: "blocking", scope: "pr", ...finding, commit: "abc1234", proof: { kind: "scenario", ref: "arquivo:linha", detail: technicalNote },
     });
     expect(parsed.error?.issues ?? [], `título: ${finding.title}\nproblema: ${finding.problem}`).toEqual([]);
     expect(`${finding.title}\n${finding.problem}`).not.toMatch(CODE_WORDS);

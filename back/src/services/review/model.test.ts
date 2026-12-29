@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
   applyAuthorResponses,
-  applyReviewerVerdicts,
   autoMergeEligible,
   fleetRunForReaders,
   readDistinctHubCardId,
@@ -9,10 +8,9 @@ import {
   readReviewNewsSince,
   waivedSuggestions,
   blockingOpen,
-  normalizeSubmittedFindings,
   pendingImprovements,
   pendingQuestions,
-  phaseAfterReviewerRound,
+  reviewModel,
   type Finding,
   type Review,
 } from "./model.js";
@@ -31,11 +29,11 @@ function review(findings: Finding[], round = 1): Review {
 
 describe("normalizeSubmittedFindings", () => {
   it("bloqueante sem prova vira sugestão", () => {
-    expect(normalizeSubmittedFindings([{ severity: "blocking", title: "x" }], 1, [])[0].severity).toBe("suggestion");
-    const vazia = normalizeSubmittedFindings(
+    expect(reviewModel.normalizeSubmittedFindings([{ severity: "blocking", title: "x" }], 1, [])[0].severity).toBe("suggestion");
+    const vazia = reviewModel.normalizeSubmittedFindings(
       [{ severity: "blocking", title: "x", proof: { kind: "rule", ref: "" } }], 1, []);
     expect(vazia[0].severity).toBe("suggestion");
-    const ok = normalizeSubmittedFindings(
+    const ok = reviewModel.normalizeSubmittedFindings(
       [
         { severity: "blocking", title: "x", proof: { kind: "failing_test", ref: "a.test.ts:12" } },
         { severity: "blocking", title: "y", proof: { kind: "rule", ref: "CLAUDE.md#3" } },
@@ -50,13 +48,13 @@ describe("normalizeSubmittedFindings", () => {
     ["melhoria ancorada num arquivo", { severity: "improvement" as const, file: "src/old.ts" }],
   ])("%s fora do PR vira pergunta e guarda a recomendação: fora do PR, a IA só mexe se a pessoa mandar", (_case, item) => {
     const recommendation = { choice: "leave" as const, reason: "O código antigo não é do PR." };
-    const [stored] = normalizeSubmittedFindings([{ ...item, title: "x", scope: "outside", recommendation }], 1, []);
+    const [stored] = reviewModel.normalizeSubmittedFindings([{ ...item, title: "x", scope: "outside", recommendation }], 1, []);
     expect(stored).toMatchObject({ severity: "question", scope: "outside", recommendation });
   });
 
   it("sugestão e pergunta fora do PR ficam como vieram", () => {
     const recommendation = { choice: "leave" as const, reason: "O código antigo não é do PR." };
-    const stored = normalizeSubmittedFindings([
+    const stored = reviewModel.normalizeSubmittedFindings([
       { severity: "suggestion", title: "s", scope: "outside", recommendation },
       { severity: "question", title: "q", scope: "outside", recommendation },
     ], 1, []);
@@ -64,49 +62,54 @@ describe("normalizeSubmittedFindings", () => {
   });
 
   it("guarda o problema explicado e como resolver que o revisor mandou", () => {
-    const [f] = normalizeSubmittedFindings(
+    const [f] = reviewModel.normalizeSubmittedFindings(
       [{ severity: "suggestion", title: "cache sem teto", problem: "O mapa cresce sem limite e derruba o back.", fix: "Use um LRU de 500." }],
       1, []);
     expect(f).toMatchObject({ problem: "O mapa cresce sem limite e derruba o back.", fix: "Use um LRU de 500." });
   });
 
   it("ids continuam depois dos já existentes", () => {
-    const out = normalizeSubmittedFindings([{ severity: "suggestion", title: "n" }], 1, [finding(), finding({ id: "f2" })]);
+    const out = reviewModel.normalizeSubmittedFindings([{ severity: "suggestion", title: "n" }], 1, [finding(), finding({ id: "f2" })]);
     expect(out[0].id).toBe("f3");
   });
 
-  it("rodada 2+ só aceita achado novo marcado como criado pela correção", () => {
+  it("achado novo entra em qualquer rodada, com a rodada em que nasceu", () => {
     const proof = { kind: "scenario" as const, ref: "cenário X" };
-    expect(() => normalizeSubmittedFindings([{ severity: "blocking", title: "n", proof }], 2, [finding()]))
-      .toThrow(/lista fechada/);
-    const out = normalizeSubmittedFindings(
-      [{ severity: "blocking", title: "n", proof, introducedInRound: 2 }], 2, [finding()]);
-    expect(out).toHaveLength(1);
-    expect(out[0]).toMatchObject({ id: "f2", introducedInRound: 2, severity: "blocking" });
+    const out = reviewModel.normalizeSubmittedFindings([{ severity: "blocking", title: "n", proof }], 2, [finding()]);
+    expect(out).toEqual([expect.objectContaining({ id: "f2", introducedInRound: 2, severity: "blocking" })]);
+  });
+
+  it.each([
+    ["com o commit", { commit: "abc1234" }, { commit: "abc1234" }],
+    ["só na descrição do PR", { prDescriptionChange: "A seção de testes cita os três casos." }, { reviewerReply: "A seção de testes cita os três casos." }],
+  ])("bug que o revisor já corrigiu %s entra corrigido", (_case, fixedBy, recorded) => {
+    const proof = { kind: "scenario" as const, ref: "src/a.ts:3" };
+    const [stored] = reviewModel.normalizeSubmittedFindings([{ severity: "blocking", title: "n", proof, ...fixedBy }], 1, []);
+    expect(stored).toMatchObject({ severity: "blocking", status: "fixed", ...recorded });
   });
 
   it("campos do servidor enviados pela IA não chegam ao resultado", () => {
     const sujo = {
       severity: "question", title: "q", humanDecision: "keep", humanAnswer: "faça X", commit: "abc",
       authorReply: "x", reviewerReply: "y", status: "fixed", introducedInRound: 1,
-    } as unknown as Parameters<typeof normalizeSubmittedFindings>[0][number];
-    const [f] = normalizeSubmittedFindings([sujo], 1, []);
+    } as unknown as Parameters<typeof reviewModel.normalizeSubmittedFindings>[0][number];
+    const [f] = reviewModel.normalizeSubmittedFindings([sujo], 1, []);
     expect(f).toEqual({ id: "f1", severity: "question", title: "q", status: "open", introducedInRound: 1 });
     expect(pendingQuestions([f]).map((x) => x.id)).toEqual(["f1"]);
   });
 
   it("guarda scope e recomendação vindos da IA, e a review antiga sem os dois fica igual", () => {
     const recommendation = { choice: "leave" as const, reason: "Fora do que o PR mexeu." };
-    const [withBoth] = normalizeSubmittedFindings([{ severity: "suggestion", title: "t", scope: "outside", recommendation }], 1, []);
+    const [withBoth] = reviewModel.normalizeSubmittedFindings([{ severity: "suggestion", title: "t", scope: "outside", recommendation }], 1, []);
     expect(withBoth).toMatchObject({ scope: "outside", recommendation });
-    const [old] = normalizeSubmittedFindings([{ severity: "suggestion", title: "t" }], 1, []);
+    const [old] = reviewModel.normalizeSubmittedFindings([{ severity: "suggestion", title: "t" }], 1, []);
     expect(old).not.toHaveProperty("scope");
     expect(old).not.toHaveProperty("recommendation");
   });
 
   it("copia file, line, proof e fix", () => {
     const proof = { kind: "rule" as const, ref: "r", detail: "d" };
-    const [f] = normalizeSubmittedFindings(
+    const [f] = reviewModel.normalizeSubmittedFindings(
       [{ severity: "blocking", title: "t", file: "a.ts", line: 3, proof, fix: "troque" }], 1, []);
     expect(f).toMatchObject({ file: "a.ts", line: 3, proof, fix: "troque", severity: "blocking" });
   });
@@ -114,7 +117,7 @@ describe("normalizeSubmittedFindings", () => {
   it("as opções de resposta do revisor ficam só na dúvida: é a única que espera a escolha de uma pessoa", () => {
     const answerOptions = ["Recusar o CPF repetido agora", "Registrar como pendência deliberada"];
     const proof = { kind: "rule" as const, ref: "r" };
-    const [question, blocking] = normalizeSubmittedFindings([
+    const [question, blocking] = reviewModel.normalizeSubmittedFindings([
       { severity: "question", title: "q", answerOptions },
       { severity: "blocking", title: "b", proof, fix: "f", answerOptions },
     ], 1, []);
@@ -123,32 +126,28 @@ describe("normalizeSubmittedFindings", () => {
   });
 
   it("item com id já existente é pulado (é veredito, não achado novo)", () => {
-    const out = normalizeSubmittedFindings(
+    const out = reviewModel.normalizeSubmittedFindings(
       [{ id: "f1", severity: "suggestion", title: "de novo" }, { severity: "suggestion", title: "novo" }], 1, [finding()]);
     expect(out).toHaveLength(1);
     expect(out[0]).toMatchObject({ id: "f2", title: "novo" });
   });
 
   it("id informado que não existe é regerado como f<n>", () => {
-    const out = normalizeSubmittedFindings([{ id: "zzz", severity: "suggestion", title: "n" }], 1, [finding()]);
+    const out = reviewModel.normalizeSubmittedFindings([{ id: "zzz", severity: "suggestion", title: "n" }], 1, [finding()]);
     expect(out[0].id).toBe("f2");
   });
 
-  it("introducedInRound de outra rodada não vale como marca", () => {
-    expect(() => normalizeSubmittedFindings([{ severity: "suggestion", title: "n", introducedInRound: 1 }], 2, []))
-      .toThrow(/lista fechada/);
-  });
 });
 
 describe("melhoria autônoma (improvement)", () => {
   const imp = { severity: "improvement" as const, title: "extrai o laço duplicado", problem: "p", fix: "x" };
 
   it("entra presa ao arquivo que o PR mexe; sem arquivo, vira sugestão opcional", () => {
-    const [anchored] = normalizeSubmittedFindings([{ ...imp, file: "src/a.ts", line: 3 }], 1, []);
+    const [anchored] = reviewModel.normalizeSubmittedFindings([{ ...imp, file: "src/a.ts", line: 3 }], 1, []);
     expect(anchored).toMatchObject({ severity: "improvement", status: "open", file: "src/a.ts" });
-    const [loose] = normalizeSubmittedFindings([imp], 1, []);
+    const [loose] = reviewModel.normalizeSubmittedFindings([imp], 1, []);
     expect(loose.severity).toBe("suggestion");
-    const [blank] = normalizeSubmittedFindings([{ ...imp, file: "  " }], 1, []);
+    const [blank] = reviewModel.normalizeSubmittedFindings([{ ...imp, file: "  " }], 1, []);
     expect(blank.severity).toBe("suggestion");
   });
 
@@ -169,20 +168,20 @@ describe("melhoria autônoma (improvement)", () => {
   });
 
   it("melhoria pendente leva a vez ao autor sem esperar ninguém; respondida, não segura", () => {
-    expect(phaseAfterReviewerRound(review([finding({ severity: "improvement" })], 1)).phase).toBe("fixing");
+    expect(reviewModel.readPhaseAfterReviewerRound(review([finding({ severity: "improvement" })], 1)).phase).toBe("fixing");
     const answered = finding({ severity: "improvement", authorReply: "apliquei" });
-    expect(phaseAfterReviewerRound(review([answered], 2)).phase).toBe("ready");
+    expect(reviewModel.readPhaseAfterReviewerRound(review([answered], 2)).phase).toBe("ready");
   });
 
   it("na última rodada a melhoria não vira impasse nem rodada nova", () => {
-    expect(phaseAfterReviewerRound(review([finding({ severity: "improvement" })], 3)).phase).toBe("ready");
+    expect(reviewModel.readPhaseAfterReviewerRound(review([finding({ severity: "improvement" })], 3)).phase).toBe("ready");
     const q = finding({ id: "f2", severity: "question" });
-    expect(phaseAfterReviewerRound(review([finding({ severity: "improvement" }), q], 3)).phase).toBe("reviewing");
+    expect(reviewModel.readPhaseAfterReviewerRound(review([finding({ severity: "improvement" }), q], 3)).phase).toBe("reviewing");
   });
 
   it("melhoria e dúvida juntas: o autor aplica a melhoria enquanto a dúvida espera a pessoa", () => {
     const q = finding({ id: "f2", severity: "question" });
-    expect(phaseAfterReviewerRound(review([finding({ severity: "improvement" }), q], 1)).phase).toBe("fixing");
+    expect(reviewModel.readPhaseAfterReviewerRound(review([finding({ severity: "improvement" }), q], 1)).phase).toBe("fixing");
   });
 
   it("melhoria nunca segura o merge automático", () => {
@@ -215,10 +214,21 @@ describe("applyAuthorResponses", () => {
 describe("applyReviewerVerdicts", () => {
   it("atualiza status e resposta; id desconhecido lança", () => {
     const r = review([finding()], 2);
-    const out = applyReviewerVerdicts(r, [{ id: "f1", status: "fixed", reviewerReply: "ok" }]);
+    const out = reviewModel.applyReviewerVerdicts(r, [{ id: "f1", status: "fixed", reviewerReply: "ok" }]);
     expect(out[0]).toMatchObject({ status: "fixed", reviewerReply: "ok" });
     expect(r.findings[0].status).toBe("open");
-    expect(() => applyReviewerVerdicts(r, [{ id: "zz", status: "fixed" }])).toThrow();
+    expect(() => reviewModel.applyReviewerVerdicts(r, [{ id: "zz", status: "fixed" }])).toThrow();
+  });
+
+  it("ordem que o revisor não consegue cumprir volta à pessoa como pergunta nova, com outras respostas", () => {
+    const ordered = finding({ humanDecision: "keep", humanAnswer: "Use o cache antigo" });
+    const answerOptions = ["Trocar por um cache novo", "Buscar sempre do servidor"];
+    const [asked] = reviewModel.applyReviewerVerdicts(review([ordered], 2), [
+      { id: "f1", status: "open", reviewerReply: "O cache antigo já foi removido.", answerOptions },
+    ]);
+    expect(asked).toMatchObject({ severity: "question", status: "open", answerOptions, reviewerReply: "O cache antigo já foi removido." });
+    expect(asked).not.toHaveProperty("humanDecision");
+    expect(asked).not.toHaveProperty("humanAnswer");
   });
 });
 
@@ -230,29 +240,42 @@ describe("phaseAfterReviewerRound", () => {
       finding({ id: "f3", status: "dropped" }),
       finding({ id: "f4", severity: "question", humanDecision: "keep" }),
     ];
-    expect(phaseAfterReviewerRound(review(done)).phase).toBe("ready");
-    expect(phaseAfterReviewerRound(review([finding()], 1)).phase).toBe("fixing");
-    expect(phaseAfterReviewerRound(review([finding({ status: "contested" })], 2)).phase).toBe("fixing");
-    expect(phaseAfterReviewerRound(review([finding()], 3))).toEqual({ phase: "impasse", impasseReason: "rodadas" });
-    expect(phaseAfterReviewerRound(review([finding({ severity: "question" })], 1)).phase).toBe("reviewing");
+    expect(reviewModel.readPhaseAfterReviewerRound(review(done)).phase).toBe("ready");
+    expect(reviewModel.readPhaseAfterReviewerRound(review([finding()], 1)).phase).toBe("fixing");
+    expect(reviewModel.readPhaseAfterReviewerRound(review([finding({ status: "contested" })], 2)).phase).toBe("fixing");
+    expect(reviewModel.readPhaseAfterReviewerRound(review([finding()], 3))).toEqual({ phase: "impasse", impasseReason: "rodadas" });
+    expect(reviewModel.readPhaseAfterReviewerRound(review([finding({ severity: "question" })], 1)).phase).toBe("reviewing");
   });
   it("dúvida pendente não gasta rodada nem ganha de bloqueante aberto", () => {
     const q = finding({ id: "f2", severity: "question" });
-    expect(phaseAfterReviewerRound(review([finding(), q], 3))).toEqual({ phase: "impasse", impasseReason: "rodadas" });
-    expect(phaseAfterReviewerRound(review([finding(), q], 1)).phase).toBe("fixing");
+    expect(reviewModel.readPhaseAfterReviewerRound(review([finding(), q], 3))).toEqual({ phase: "impasse", impasseReason: "rodadas" });
+    expect(reviewModel.readPhaseAfterReviewerRound(review([finding(), q], 1)).phase).toBe("fixing");
   });
   it("dúvida decidida como block segura; drop libera", () => {
     const blocked = finding({ severity: "question", humanDecision: "block" });
-    expect(phaseAfterReviewerRound(review([blocked], 1)).phase).toBe("fixing");
-    expect(phaseAfterReviewerRound(review([blocked], 3)).phase).toBe("impasse");
-    expect(phaseAfterReviewerRound(review([finding({ severity: "question", humanDecision: "drop" })])).phase).toBe("ready");
+    expect(reviewModel.readPhaseAfterReviewerRound(review([blocked], 1)).phase).not.toBe("ready");
+    expect(reviewModel.readPhaseAfterReviewerRound(review([finding({ severity: "question", humanDecision: "drop" })])).phase).toBe("ready");
   });
   it("sugestão nunca segura o ready", () => {
     const sug = [finding({ severity: "suggestion" }), finding({ id: "f2", severity: "suggestion" })];
-    expect(phaseAfterReviewerRound(review(sug, 3)).phase).toBe("ready");
+    expect(reviewModel.readPhaseAfterReviewerRound(review(sug, 3)).phase).toBe("ready");
+  });
+  it.each<[string, Partial<Finding>]>([
+    ["dúvida que a pessoa mandou corrigir", { severity: "question", humanDecision: "block" }],
+    ["bloqueio que a pessoa mandou corrigir", { humanDecision: "keep" }],
+    ["sugestão que a pessoa pediu", { severity: "suggestion", requested: { by: "mussa", at: 1 } }],
+  ])("%s é do revisor, em qualquer rodada", (_case, ordered) => {
+    for (const round of [1, 3, 5]) {
+      expect(reviewModel.readPhaseAfterReviewerRound(review([finding(ordered)], round))).toEqual({ phase: "reviewing", reviewerApplies: true });
+    }
+  });
+  it("com outra dúvida sem resposta, o revisor espera todas para aplicar de uma vez", () => {
+    const answered = finding({ severity: "question", humanDecision: "block" });
+    const unanswered = finding({ id: "f2", severity: "question" });
+    expect(reviewModel.readPhaseAfterReviewerRound(review([answered, unanswered]))).toEqual({ phase: "reviewing" });
   });
   it("helpers", () => {
-    const fs = [finding(), finding({ id: "f2", status: "contested" }), finding({ id: "f3", status: "fixed" }),
+    const fs = [finding(),finding({ id: "f2", status: "contested" }), finding({ id: "f3", status: "fixed" }),
       finding({ id: "f4", severity: "question" }), finding({ id: "f5", severity: "question", humanDecision: "keep" })];
     expect(blockingOpen(fs).map((f) => f.id)).toEqual(["f1", "f2"]);
     expect(pendingQuestions(fs).map((f) => f.id)).toEqual(["f4"]);
@@ -312,7 +335,7 @@ describe("requested — o pedido ao autor acaba quando o achado muda de mão (f1
 
   it("o veredito do revisor apaga o pedido", () => {
     const r = review([finding({ severity: "suggestion", requested })]);
-    expect(applyReviewerVerdicts(r, [{ id: "f1", status: "open" }])[0]!.requested).toBeUndefined();
+    expect(reviewModel.applyReviewerVerdicts(r,[{ id: "f1", status: "open" }])[0]!.requested).toBeUndefined();
   });
 });
 
