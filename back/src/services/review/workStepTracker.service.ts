@@ -158,14 +158,15 @@ export const workStepTrackerService = {
     if (event.status === "running") {
       if (!event.description.startsWith(CODE_REVIEW_COMMAND)) return;
       const cardFlow = await workStepTrackerService.readCardFlow(cardId);
-      const started = cardFlow && await workStepTrackerService.startStep(cardId, "codeReview", { timelineId: event.agentId }, cardFlow, observedAt);
+      if (tracked) await workStepTrackerService.endStep(cardId, tracked, "done", tracked.actions, observedAt);
+      const started = cardFlow &&await workStepTrackerService.startStep(cardId, "codeReview", { timelineId: event.agentId }, cardFlow, observedAt);
       if (started) codeReviewHelpers.set(cardId, { agentId: event.agentId, stepId: started.stepId });
       return;
     }
     if (tracked?.kind === "codeReview" && tracked.timelineId === event.agentId) {
       const completed = event.status === "completed";
       await workStepTrackerService.endStep(cardId, tracked, completed ? "done" : "failed", event.toolCount, observedAt);
-      if (completed && tracked.flow.kind === "analysis") await workStepTrackerService.startStep(cardId, "fixes", {}, tracked, observedAt);
+      if (completed && !workStepTrackerService.isAuthorFlow(tracked.flow)) await workStepTrackerService.startStep(cardId, "fixes", {}, tracked, observedAt);
       return;
     }
     const helper = codeReviewHelpers.get(cardId);

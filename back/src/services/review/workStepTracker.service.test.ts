@@ -329,6 +329,21 @@ describe("workStepTrackerService", () => {
     expect(world.workStepTrackerService.liveStep(card.id)).toBeUndefined();
   });
 
+  it("revisor simplifica, revisa e corrige: as três etapas aparecem na ordem, cada uma fechada quando a seguinte começa", async () => {
+    const world = await loadWorld();
+    const author = await world.createAuthorCard();
+    const reviewer = await world.createReviewerCard(author.id);
+    await world.reviews.insertReview(buildReview({ id: "rev-1", cardId: author.id, reviewerCardId: reviewer.id, round: 1 }));
+    await world.observeAll(reviewer.id, [
+      simplifySkill("t1"), toolUse("t2", "Edit"), codeReviewStarted, codeReviewEnded, toolUse("t3", "Edit"), toolUse("t4", "Bash"), turnEnded,
+    ]);
+    const steps = await world.workStepStore.listForReview("rev-1");
+    expect(steps.map((step) => [step.kind, step.outcome, step.actions])).toEqual([
+      ["simplify", "done", 1], ["codeReview", "done", undefined], ["fixes", "done", 2],
+    ]);
+    expect(steps.map((step) => step.flow)).toEqual(steps.map(() => ({ kind: "review", reviewId: "rev-1", side: "reviewer" })));
+  });
+
   it("/code-review interrompido fica failed", async () => {
     const world = await loadWorld();
     const author = await world.createAuthorCard();
