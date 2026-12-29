@@ -748,9 +748,6 @@ function queueBtw(id, question) {
 let currentQuery = null; // the live query() iterator, so an interrupt can reach it mid-turn
 let channel = null; // feeds the live query's prompt stream (null = no stream running)
 let turnActive = false; // a turn is running, or a message is already fed and about to start one
-// The MAIN agent's tools that were called and have no result yet. While there is one, the CLI reads no new
-// message at all: one that arrives sits still until it returns (measured on the SDK, 2026-10-20 — 51s blind behind
-// a 60s Bash). It is what "Enviar agora" checks to decide whether it needs to interrupt.
 const toolsInFlight = new Set();
 // Whoever is waiting for the current turn to close (the "Enviar agora" that interrupted): released on the `result`.
 let turnEndWaiters = [];

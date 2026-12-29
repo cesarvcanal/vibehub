@@ -179,7 +179,7 @@ import {
 } from "@/features/board/lib/sdkQueue";
 import { getLanguage, t as translate, useT } from "@/i18n";
 import { SdkCompactionRow } from "@/features/board/components/SdkCompactionRow";
-import { SdkCommandChip } from "@/features/board/components/SdkCommandChip";
+import { SdkCommandChip } from "@/features/sdk/components/SdkCommandChip.component";
 import { invokedCommand } from "@/features/board/lib/slashMenu";
 import { commandStatusRule, type SentCommand } from "@/features/sdk/rules/commandStatus.rule";
 import { CardFailureNotice } from "@/features/platformFailures/components/CardFailureNotice";
@@ -1041,20 +1041,6 @@ export function SdkChatView({
     setQueue((prev) => dequeue(prev, id));
   }, []);
 
-  /**
-   * FORCE THE SEND: this message does not wait for the turn to close, it goes now.
-   *
-   * Waiting is the right default — a message folded into the middle of a reasoning comes in as a context
-   * interruption, not as a new question. But not every note wants to wait: "para, tá errado", "o
-   * que você tá fazendo?" are meant precisely for NOW. It goes with `now`: if a tool is running,
-   * the driver interrupts it and the message opens a new turn — pushed without that, the CLI only read it when
-   * the tool returned (a stuck deploy left the person talking to themselves for 24 min). With no
-   * tool running, it joins the turn in progress (the `turn_absorbed`). So waiting is the
-   * person's CHOICE, not the screen's sentence.
-   *
-   * With no wire up nothing leaves the queue: forcing a send that cannot happen would only swap a stored
-   * message for a condemned bubble — exactly what the queue exists not to do.
-   */
   const sendQueuedNow = React.useCallback((id: string): void => {
     const target = queueRef.current.find((m) => m.id === id);
     if (!target) return;

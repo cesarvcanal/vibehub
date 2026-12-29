@@ -808,12 +808,6 @@ describe("sdk-driver.mjs — editar com um turno parado não espera minutos", ()
   }, 60_000);
 });
 
-/**
- * THE QUEUE'S "ENVIAR AGORA" (2026-10-20): the message went into the CLI, but the CLI only reads it when the
- * tool in progress returns — with a vibehub_deliver stuck for 24 min, the person talked to themselves all that
- * time. With a main-agent tool running, `now` interrupts and delivers the message as a NEW
- * turn; with no tool running, the model reads it on the next step and it keeps folding into the turn.
- */
 describe("sdk-driver.mjs — enviar agora", () => {
   it("com uma ferramenta presa, interrompe e o modelo responde à mensagem num turno próprio", async () => {
     const driver = await driverAfterOneTurn();

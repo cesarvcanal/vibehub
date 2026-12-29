@@ -9,11 +9,6 @@ const STATUS_DISPLAY = {
   done: { icon: <Check className="h-3 w-3 text-emerald-500" />, textKey: "sdk.commandDone" },
 } as const;
 
-/**
- * THE SEND THAT IS A COMMAND (`/context`, `/compact`, `/code-review high`): drawn as the command
- * it is — monospaced, with the icon of its kind (Claude Code's, skill, plugin) and its state —, and not
- * as a sentence. "executando…" while the turn it opened runs; "executado" when it closes.
- */
 export function SdkCommandChip({ command }: { command: SentCommand }) {
   const t = useT();
   const Icon = SOURCE_ICON[command.source];

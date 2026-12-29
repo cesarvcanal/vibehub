@@ -461,11 +461,6 @@ export interface UserControl {
   type: "user";
   text: string;
   cid?: string;
-  /**
-   * The queue's "Enviar agora": with a main-agent tool running, the driver interrupts so the
-   * message is read right away — without it the CLI only reads it when the tool returns (see `sendUserNow`
-   * in sdk-driver.mjs). Absent = the usual send, which folds into the turn in progress.
-   */
   now?: true;
   /**
    * Only the back sets this (the browser has no way to: `parseSdkClientFrame` builds the control from scratch). The
