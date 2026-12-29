@@ -651,7 +651,6 @@ export const ptBR: Record<string, string> = {
   "chat.pendingStuck": "Enviada, mas não confirmada na conversa — o Claude pode ter reiniciado ou o terminal estava ocupado.",
   "chat.resend": "Reenviar",
   "chat.discard": "Descartar",
-  "chat.attachedImage": "Imagem anexada",
   "chat.viewAttachedImage": "Ver a imagem",
   "chat.openImageInTab": "Abrir em nova aba",
   "chat.imageCommentPlaceholder": "Comentar sobre esta imagem…",

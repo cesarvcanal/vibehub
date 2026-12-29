@@ -5,7 +5,7 @@ import {
   decisionReplies,
   parseDecisionReply,
   pendingDecisions,
-  proseOptions,
+  proseChoices,
   proseQuestion,
   splitProseQuestion,
 } from "./pendingDecisions";
@@ -70,20 +70,60 @@ describe("proseQuestion — pergunta que fecha com uma lista de opções", () =>
   });
 });
 
+describe("proseChoices.readOptions — opção com imagem", () => {
+  const UPLOAD = "/work/.uploads/63c19710-2b07-4439-8824-1047992d9121";
+  it.each([
+    ["imagem em markdown", `1. ![Opção A](${UPLOAD}/1-a.png)\n2. ![Opção B](${UPLOAD}/2-b.png)`],
+    ["link para a imagem", "1. [Opção A](/preview/4793/a.png)\n2. [Opção B](/preview/4793/b.png)"],
+    ["caminho entre crases", "1. Opção A: `/preview/4793/a.png`\n2. Opção B: `/preview/4793/b.png`"],
+    ["caminho em negrito", "1. Opção A **/preview/4793/a.png**\n2. Opção B"],
+    ["caminho solto na linha de baixo", `1. Opção A\n   ${UPLOAD}/1-a.png\n2. Opção B`],
+  ])("a lista continua texto, para a imagem aparecer: %s", (_, list) => {
+    const question = `Qual tela você prefere?\n${list}`;
+    expect(proseQuestion(question)).toBe(question);
+    expect(proseChoices.readOptions(question)).toBeNull();
+  });
+
+  it("imagem de site externo, que o chat não mostra, continua virando botão, só com a legenda", () => {
+    expect(proseChoices.readOptions("Qual você prefere?\n1. ![A](https://fora.dev/a.png)\n2. ![B](https://fora.dev/b.png)")?.options).toEqual([
+      { label: "A" },
+      { label: "B" },
+    ]);
+  });
+
+  it("caminho no meio de um comando entre crases, que o chat mostra como código, continua virando botão", () => {
+    expect(proseChoices.readOptions("Qual você prefere?\n1. `curl /preview/4793/a.png`\n2. B")?.options).toEqual([
+      { label: "curl /preview/4793/a.png" },
+      { label: "B" },
+    ]);
+  });
+
+  it.each([
+    ["solto", "1. A https://dev.multi/preview/4793/a.png\n2. B", [{ label: "A https://dev.multi/preview/4793/a.png" }, { label: "B" }]],
+    ["em link", "1. [A](https://dev.multi/preview/4793/a.png)\n2. B", [{ label: "A" }, { label: "B" }]],
+  ])("endereço completo de um print, que o chat mostra só como link, continua virando botão: %s", (_, list, options) => {
+    expect(proseChoices.readOptions(`Qual você prefere?\n${list}`)?.options).toEqual(options);
+  });
+
+  it("link comum na opção continua virando botão", () => {
+    expect(proseChoices.readOptions("Qual você prefere?\n1. [A](/preview/4793/a.html)\n2. B")?.options).toEqual([{ label: "A" }, { label: "B" }]);
+  });
+});
+
 describe("proseQuestion — lista que não é escolha continua pendência", () => {
   it.each([
     ["perguntas numeradas", "Duas perguntas:\n1. Você quer A?\n2. Você prefere B?", "Duas perguntas:\n1. Você quer A?\n2. Você prefere B?"],
     ["pergunta no último item", "Próximos passos:\n\n- Rodo os testes\n- Quer que eu abra o PR?", "Próximos passos:\n\n- Rodo os testes\n- Quer que eu abra o PR?"],
   ])("%s", (_, text, expected) => {
     expect(proseQuestion(text)).toBe(expected);
-    expect(proseOptions(expected)).toBeNull();
+    expect(proseChoices.readOptions(expected)).toBeNull();
   });
 });
 
-describe("proseOptions — as opções clicáveis de uma pergunta em prosa", () => {
+describe("proseChoices.readOptions — as opções clicáveis de uma pergunta em prosa", () => {
   it("separa o enunciado das opções numeradas (o caso do 'Decisão sua:')", () => {
     expect(
-      proseOptions("Decisão sua:\n1. Eu crio esse PR de teste (recomendado).\n2. Você autoriza o merge em `main`, o que já é deploy."),
+      proseChoices.readOptions("Decisão sua:\n1. Eu crio esse PR de teste (recomendado).\n2. Você autoriza o merge em `main`, o que já é deploy."),
     ).toEqual({
       lead: "Decisão sua:",
       options: [
@@ -99,32 +139,32 @@ describe("proseOptions — as opções clicáveis de uma pergunta em prosa", () 
     ["título e travessão sem negrito", "Rápida — só o front.", { label: "Rápida", description: "só o front." }],
     ["só negrito, sem explicação", "**Rápida**", { label: "Rápida" }],
   ])("o título vira rótulo e o resto vira explicação: %s", (_, item, expected) => {
-    expect(proseOptions(`Qual você prefere?\n1. ${item}\n2. B`)?.options[0]).toEqual(expected);
+    expect(proseChoices.readOptions(`Qual você prefere?\n1. ${item}\n2. B`)?.options[0]).toEqual(expected);
   });
 
   it("a linha de continuação de um item entra na explicação dele", () => {
-    expect(proseOptions("Qual você prefere?\n\n1. **A**\n   explica o A\n2. **B**\n   explica o B")?.options).toEqual([
+    expect(proseChoices.readOptions("Qual você prefere?\n\n1. **A**\n   explica o A\n2. **B**\n   explica o B")?.options).toEqual([
       { label: "A", description: "explica o A" },
       { label: "B", description: "explica o B" },
     ]);
   });
 
   it("sub-item indentado é explicação do item de cima, não opção própria", () => {
-    expect(proseOptions("Qual você prefere?\n1. **A** — rápido\n   - custo: baixo\n   - risco: médio\n2. **B** — lento")?.options).toEqual([
+    expect(proseChoices.readOptions("Qual você prefere?\n1. **A** — rápido\n   - custo: baixo\n   - risco: médio\n2. **B** — lento")?.options).toEqual([
       { label: "A", description: "rápido\n- custo: baixo\n- risco: médio" },
       { label: "B", description: "lento" },
     ]);
   });
 
   it("a saída livre ('Outra: descreva') não vira botão: a resposta livre já tem o seu", () => {
-    expect(proseOptions("Qual você prefere?\n1. Rápida\n2. Lenta\n3. Outra: descreva")?.options).toEqual([
+    expect(proseChoices.readOptions("Qual você prefere?\n1. Rápida\n2. Lenta\n3. Outra: descreva")?.options).toEqual([
       { label: "Rápida" },
       { label: "Lenta" },
     ]);
   });
 
   it("itálico e link saem do rótulo e da explicação", () => {
-    expect(proseOptions("Qual você prefere?\n1. *Rápida* — ver [o PR](https://x.y/1)\n2. _Lenta_")?.options).toEqual([
+    expect(proseChoices.readOptions("Qual você prefere?\n1. *Rápida* — ver [o PR](https://x.y/1)\n2. _Lenta_")?.options).toEqual([
       { label: "Rápida", description: "ver o PR" },
       { label: "Lenta" },
     ]);
@@ -135,7 +175,7 @@ describe("proseOptions — as opções clicáveis de uma pergunta em prosa", () 
     ["um item só", "Qual você prefere?\n1. A"],
     ["texto depois da lista", "Qual você prefere?\n1. A\n2. B\n\nOu outra coisa."],
   ])("sem opções clicáveis: %s", (_, question) => {
-    expect(proseOptions(question)).toBeNull();
+    expect(proseChoices.readOptions(question)).toBeNull();
   });
 });
 

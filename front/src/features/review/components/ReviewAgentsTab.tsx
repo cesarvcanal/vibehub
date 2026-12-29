@@ -41,6 +41,7 @@ export function ReviewAgentsTab({
         <div
           ref={stick.scrollerRef}
           onScroll={stick.onScroll}
+          onLoadCapture={stick.onContentLoad}
           data-testid="review-agents"
           role="log"
           aria-live="polite"
