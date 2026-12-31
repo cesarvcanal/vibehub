@@ -100,9 +100,6 @@ export async function cardSdkRoutes(app: FastifyInstance): Promise<void> {
       const bufferFrame = (raw: Buffer): void => { pendingFrames.push({ raw: raw.toString(), receivedAt: Date.now() }); };
       socket.on("message", bufferFrame);
       socket.send(JSON.stringify({ type: "server_clock", sentAt: Date.now() }));
-      // The same gap, from the OTHER side: someone else's message sent while this tab sets up lands
-      // in no replay (read too early) and in no relay (this socket is not attached yet). Heard from
-      // here — before the replay read — and delivered after the attach (see `missedDuringSetup`).
       const heardDuringSetup: HistoryEvent[] = [];
       const stopHearing = onPeerTurn(req.params.id, (event) => { heardDuringSetup.push(event); });
       socket.on("close", stopHearing);
@@ -278,6 +275,11 @@ export async function cardSdkRoutes(app: FastifyInstance): Promise<void> {
        */
       const beforeTurn = (raw: string): Promise<void> | undefined =>
         author && authorsTheTurn(raw) && !isCardActor(author, card.id) ? recordCardActor(author, card.id) : undefined;
+      stopHearing();
+      for (const missed of missedDuringSetup(heardDuringSetup, replayed)) {
+        // eslint-disable-next-line no-restricted-syntax -- best effort: a tab already gone reads the message from the replay when it reconnects
+        try { socket.send(JSON.stringify(missed)); } catch {}
+      }
       const feed = attachSocket(session, socket, wsOrigin, { beforeTurn, typistUserId: author?.id });
       const stopFailureNotices = streamCardFailureNotices(card.id, author?.role === "owner", (frame) => {
         try {
@@ -287,12 +289,6 @@ export async function cardSdkRoutes(app: FastifyInstance): Promise<void> {
         }
       });
       socket.on("close", stopFailureNotices);
-      // Attached: from now on the relay reaches this socket itself. What it missed in between goes
-      // out now, in order, minus what the replay already drew.
-      stopHearing();
-      for (const missed of missedDuringSetup(heardDuringSetup, replayed)) {
-        try { socket.send(JSON.stringify(missed)); } catch { /* going away */ }
-      }
       // Setup is done: hand the frames buffered during it to the SAME funnel the live listener
       // uses — user messages become normal user turns (queued by the driver until it is ready).
       socket.off("message", bufferFrame);

@@ -723,16 +723,55 @@ describe("githubClient.readHasPullRequestWorkflow", () => {
   });
 });
 
+describe("githubClient.readPullRequestTestMerge", () => {
+  it.each([
+    ["combinado com a base", true, { mergeable: true, testMergeSha: "f".repeat(40) }],
+    ["ainda sendo combinado, sem devolver o commit combinado antigo", null, { mergeable: null }],
+    ["em conflito com a base, sem devolver o commit combinado antigo", false, { mergeable: false }],
+  ])("lê a abertura e a situação do PR %s", async (_case, mergeable, testMerge) => {
+    const { gh } = await fresh();
+    const fetchMock = vi.fn(async () => jsonResponse({ created_at: "2026-12-28T20:00:00Z", mergeable, merge_commit_sha: "f".repeat(40) }));
+    vi.stubGlobal("fetch", fetchMock);
+    expect(await gh.githubClient.readPullRequestTestMerge("tok", "octocat/hello", 7)).toEqual({ openedAt: Date.UTC(2026, 11, 28, 20), ...testMerge });
+    expect(fetchMock.mock.calls[0]?.[0]).toBe("https://api.github.com/repos/octocat/hello/pulls/7");
+  });
+
+  it("falha do GitHub falha à vista", async () => {
+    const { gh } = await fresh();
+    vi.stubGlobal("fetch", vi.fn(async () => jsonResponse({ message: "boom" }, { status: 500 })));
+    await expect(gh.githubClient.readPullRequestTestMerge("tok", "octocat/hello", 7)).rejects.toThrow(/500/);
+  });
+});
+
+describe("githubClient.listPullRequestFiles", () => {
+  it("lê todas as páginas dos arquivos do PR", async () => {
+    const { gh } = await fresh();
+    const firstPage = Array.from({ length: 100 }, (_, index) => ({ filename: `src/${index}.ts` }));
+    const fetchMock = vi.fn(async (url: string) => jsonResponse(url.endsWith("&page=1") ? firstPage : [{ filename: "README.md" }]));
+    vi.stubGlobal("fetch", fetchMock);
+    const files = await gh.githubClient.listPullRequestFiles("tok", "octocat/hello", 7);
+    expect(files).toHaveLength(101);
+    expect(files.at(-1)).toBe("README.md");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("falha do GitHub falha à vista", async () => {
+    const { gh } = await fresh();
+    vi.stubGlobal("fetch", vi.fn(async () => jsonResponse({ message: "boom" }, { status: 500 })));
+    await expect(gh.githubClient.listPullRequestFiles("tok", "octocat/hello", 7)).rejects.toThrow(/500/);
+  });
+});
+
 describe("githubClient.listWorkflowRuns", () => {
   it("lê as execuções do commit com a tentativa de cada uma", async () => {
     const { gh } = await fresh();
     const fetchMock = vi.fn(async () => jsonResponse({
-      workflow_runs: [{ id: 7, name: "CI", status: "completed", conclusion: "failure", run_attempt: 2, html_url: "https://github.com/octocat/hello/actions/runs/7" }],
+      workflow_runs: [{ id: 7, name: "CI", status: "completed", conclusion: "failure", run_attempt: 2, event: "pull_request", html_url: "https://github.com/octocat/hello/actions/runs/7" }],
     }));
     vi.stubGlobal("fetch", fetchMock);
     const sha = "a".repeat(40);
     expect(await gh.githubClient.listWorkflowRuns("tok", "octocat/hello", sha)).toEqual([
-      { id: 7, name: "CI", status: "completed", conclusion: "failure", runAttempt: 2, url: "https://github.com/octocat/hello/actions/runs/7" },
+      { id: 7, name: "CI", status: "completed", conclusion: "failure", runAttempt: 2, event: "pull_request", url: "https://github.com/octocat/hello/actions/runs/7" },
     ]);
     expect(fetchMock.mock.calls[0]?.[0]).toBe(`https://api.github.com/repos/octocat/hello/actions/runs?head_sha=${sha}&per_page=100`);
   });

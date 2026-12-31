@@ -22,12 +22,18 @@ export interface StickToBottom {
   scrollerRef: React.MutableRefObject<HTMLDivElement | null>;
   /** Wire to the scroller's onScroll. */
   onScroll: () => void;
+  onContentLoad: () => void;
   /** The reader is at (or near) the end. */
   atBottom: boolean;
   /** New content landed while the reader was scrolled up. */
   newSince: boolean;
   /** Scroll to the end (smooth) and re-arm the sticky follow. */
   scrollToBottom: () => void;
+}
+
+function jumpToEnd(el: HTMLDivElement, lastScrollTop: React.MutableRefObject<number>): void {
+  el.scrollTop = el.scrollHeight;
+  lastScrollTop.current = el.scrollTop;
 }
 
 /**
@@ -50,10 +56,11 @@ export function useStickToBottom(content: unknown, { smooth = false }: { smooth?
     const el = scrollerRef.current;
     if (!el) return;
     const nearEnd = el.scrollHeight - el.scrollTop - el.clientHeight < STICK_THRESHOLD_PX;
-    const movedUp = el.scrollTop < lastScrollTop.current;
+    const previousTop = lastScrollTop.current;
     lastScrollTop.current = el.scrollTop;
-    const glidingDown = cancelGlide.current !== null && !movedUp;
-    const stuck = nearEnd || glidingDown;
+    const glidingDown = cancelGlide.current !== null && el.scrollTop >= previousTop;
+    const stillFollowing = stickRef.current && (glidingDown || el.scrollTop === previousTop);
+    const stuck = nearEnd || stillFollowing;
     stickRef.current = stuck;
     setAtBottom(stuck);
     if (stuck) {
@@ -62,6 +69,12 @@ export function useStickToBottom(content: unknown, { smooth = false }: { smooth?
     }
     cancelGlide.current?.();
     cancelGlide.current = null;
+  }, []);
+
+  const onContentLoad = React.useCallback((): void => {
+    const el = scrollerRef.current;
+    if (!el || !stickRef.current || cancelGlide.current) return;
+    jumpToEnd(el, lastScrollTop);
   }, []);
 
   const scrollToBottom = React.useCallback((): void => {
@@ -84,11 +97,12 @@ export function useStickToBottom(content: unknown, { smooth = false }: { smooth?
       if (smooth && !first.current) {
         const cancel = animateScrollToBottom(el, () => {
           if (cancelGlide.current === cancel) cancelGlide.current = null;
+          lastScrollTop.current = el.scrollTop;
         });
         cancelGlide.current = cancel;
         return;
       }
-      el.scrollTop = el.scrollHeight;
+      jumpToEnd(el, lastScrollTop);
       return;
     }
     // Scrolled up: never yank — just note that the conversation moved on (skip the mount pass,
@@ -100,7 +114,7 @@ export function useStickToBottom(content: unknown, { smooth = false }: { smooth?
     return () => cancelGlide.current?.();
   }, []);
 
-  return { scrollerRef, onScroll, atBottom, newSince, scrollToBottom };
+  return { scrollerRef, onScroll, onContentLoad, atBottom, newSince, scrollToBottom };
 }
 
 /**

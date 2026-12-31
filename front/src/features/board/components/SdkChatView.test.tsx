@@ -7,6 +7,7 @@ import { AUTO_RESEND_DELAYS_MS, AUTO_RESEND_MAX_AGE_MS, OUTBOX_ACK_TIMEOUT_MS } 
 import { RECONNECT_MAX_MS } from "@/features/board/lib/reconnect";
 import { PEER_TYPING_TTL_MS } from "@/features/board/lib/peerTyping";
 import { renderApp } from "@/test/render";
+import { scrollReaderFromEndTo, setConversationHeight } from "@/test/scroller.fixture";
 import { MOBILE_QUERY } from "@/lib/useIsMobile";
 import type { SdkEvent, SdkRow } from "@/features/board/lib/sdkChat";
 import { resetLanguage, setLanguage } from "@/i18n";
@@ -289,9 +290,9 @@ describe("SdkChatView", () => {
     renderSdkChat();
     const ws = await socket();
     ws.accept();
-    ws.deliver({ type: "ready" });
     const path = "/work/.uploads/2f76af45-3e76-4e32-a49d-bc30b799713d/1792422236057-image.png";
     ws.deliver({ type: "user", text: `olha esse erro ${path}` });
+    ws.deliver({ type: "ready" });
 
     await userEvent.click(await screen.findByTestId("chat-image"));
     await userEvent.type(await screen.findByTestId("image-viewer-comment"), "e esse rodapé?{Enter}");
@@ -301,13 +302,48 @@ describe("SdkChatView", () => {
     await waitFor(() => expect(screen.queryByTestId("image-viewer")).not.toBeInTheDocument());
   });
 
-  it("comentário na imagem com uma mensagem em edição no composer sai como mensagem nova, sem mexer na edição", async () => {
+  it("a imagem que o agente mandou recebe comentário pela conversa, com o caminho dela junto", async () => {
     renderSdkChat();
     const ws = await socket();
     ws.accept();
     ws.deliver({ type: "ready" });
+    ws.deliver({ type: "assistant_text", text: "Ficou assim: [ver a nova versão](/preview/4793/longo.png)" });
+
+    await userEvent.click(await screen.findByTestId("chat-image"));
+    await userEvent.type(await screen.findByTestId("image-viewer-comment"), "sobe o rodapé{Enter}");
+
+    await waitFor(() => expect(ws.sent.length).toBe(1));
+    expect(JSON.parse(ws.sent[0]!)).toMatchObject({ type: "user", text: "sobe o rodapé /preview/4793/longo.png" });
+  });
+
+  it.each([
+    ["com uma frase", "Ficou assim: ![tela](/preview/4793/longo.png)"],
+    ["com uma pergunta", "Ficou assim: ![tela](/preview/4793/longo.png)\n\nVocê quer que eu suba?"],
+  ])("a imagem ampliada e o comentário em andamento sobrevivem ao fim da resposta %s, sem baixar a imagem de novo", async (_ending, answer) => {
+    renderSdkChat();
+    const ws = await socket();
+    ws.accept();
+    ws.deliver({ type: "ready" });
+    ws.deliver({ type: "assistant_delta", text: "Ficou assim: ![tela](/preview/4793/longo.png)" });
+    await userEvent.click(await screen.findByTestId("chat-image"));
+    await userEvent.type(await screen.findByTestId("image-viewer-comment"), "sobe o rodapé");
+    const addressWhileStreaming = screen.getByTestId("chat-image").getAttribute("src");
+
+    ws.deliver({ type: "assistant_text", text: answer });
+    ws.deliver({ type: "result", isError: false });
+
+    await waitFor(() => expect(screen.getByTestId("sdk-assistant")).toHaveTextContent(answer.endsWith("?") ? "suba?" : "Ficou assim:"));
+    expect(screen.getByTestId("image-viewer-comment")).toHaveValue("sobe o rodapé");
+    expect(screen.getByTestId("chat-image")).toHaveAttribute("src", addressWhileStreaming);
+  });
+
+  it("comentário na imagem com uma mensagem em edição no composer sai como mensagem nova, sem mexer na edição", async () => {
+    renderSdkChat();
+    const ws = await socket();
+    ws.accept();
     const path = "/work/.uploads/2f76af45-3e76-4e32-a49d-bc30b799713d/1792422236057-image.png";
     ws.deliver({ type: "user", text: `olha esse erro ${path}` });
+    ws.deliver({ type: "ready" });
     await userEvent.click(screen.getByTestId("sdk-edit"));
 
     await userEvent.click(await screen.findByTestId("chat-image"));
@@ -1021,16 +1057,24 @@ describe("SdkChatView — a conversa não estica a página", () => {
 });
 
 describe("SdkChatView — 'ir pro fim' flutuante", () => {
-  function fakeScrollMetrics(el: HTMLElement, { scrollTop = 0 } = {}) {
-    Object.defineProperty(el, "scrollHeight", { configurable: true, value: 1000 });
-    Object.defineProperty(el, "clientHeight", { configurable: true, value: 200 });
-    let top = scrollTop;
-    Object.defineProperty(el, "scrollTop", {
-      configurable: true,
-      get: () => top,
-      set: (v: number) => { top = v; },
-    });
-  }
+  it.each([
+    ["quem está no fim continua no fim, com a imagem à vista", 800, 1_050],
+    ["quem rolou para cima não é puxado", 100, 100],
+  ])("imagem que carrega depois da resposta: %s", async (_reader, readerTop, expectedTop) => {
+    renderSdkChat();
+    const ws = await socket();
+    ws.accept();
+    ws.deliver({ type: "ready" });
+    ws.deliver({ type: "assistant_text", text: "Ficou assim: ![tela](/preview/4793/longo.png)" });
+    const image = await screen.findByTestId("chat-image");
+    const scroller = screen.getByTestId("sdk-chat-scroller");
+    scrollReaderFromEndTo(scroller, readerTop);
+
+    setConversationHeight(scroller, 1_250);
+    fireEvent.load(image);
+
+    expect(scroller.scrollTop).toBe(expectedTop);
+  });
 
   it("appears when scrolled up, badges on a NEW message (no auto-scroll), and a click returns to the end", async () => {
     renderSdkChat();
@@ -1044,8 +1088,7 @@ describe("SdkChatView — 'ir pro fim' flutuante", () => {
 
     // the reader scrolls UP
     const scroller = screen.getByTestId("sdk-chat-scroller");
-    fakeScrollMetrics(scroller, { scrollTop: 0 });
-    fireEvent.scroll(scroller);
+    scrollReaderFromEndTo(scroller, 0);
     expect(screen.getByTestId("jump-latest")).toBeInTheDocument();
     expect(screen.queryByTestId("jump-latest-new")).toBeNull();
 
@@ -1070,8 +1113,7 @@ describe("SdkChatView — 'ir pro fim' flutuante", () => {
     ws.deliver({ type: "assistant_text", text: "oi" });
 
     const scroller = screen.getByTestId("sdk-chat-scroller");
-    fakeScrollMetrics(scroller, { scrollTop: 0 });
-    fireEvent.scroll(scroller);
+    scrollReaderFromEndTo(scroller, 0);
     expect(screen.getByTestId("jump-latest")).toBeInTheDocument();
 
     scroller.scrollTop = 900; // 1000 - 900 - 200 < 120 → at the bottom again
@@ -5579,7 +5621,7 @@ describe("SdkChatView — o medidor de contexto", () => {
     expect(scroller).not.toHaveClass("pb-10");
 
     // The last row is now the user's bubble, on the right: the meter goes to the corner and the log reserves the strip.
-    ws.deliver({ type: "user", text: "mais uma" });
+    ws.deliver({ type: "user", text: "mais uma", source: "terminal" });
     expect(screen.getByTestId("sdk-context-corner")).toContainElement(screen.getByTestId("context-meter"));
     expect(screen.getByTestId("sdk-answer-actions")).not.toContainElement(screen.queryByTestId("context-meter"));
     expect(scroller).toHaveClass("pb-10");
@@ -5601,10 +5643,7 @@ describe("SdkChatView — o medidor de contexto", () => {
     ws.deliver({ type: "ready" });
     ws.deliver({ type: "user", text: "oi" });
     const scroller = screen.getByTestId("sdk-chat-scroller");
-    Object.defineProperty(scroller, "scrollHeight", { configurable: true, value: 1000 });
-    Object.defineProperty(scroller, "clientHeight", { configurable: true, value: 200 });
-    Object.defineProperty(scroller, "scrollTop", { configurable: true, get: () => 0, set: () => {} });
-    fireEvent.scroll(scroller);
+    scrollReaderFromEndTo(scroller, 0);
     expect(screen.getByTestId("jump-latest")).toHaveClass("bottom-3");
 
     ws.deliver({ type: "context_usage", usedTokens: 24_000, maxTokens: 200_000, percent: 12 } as SdkEvent);
@@ -6314,6 +6353,82 @@ describe("SdkChatView — comando do catálogo", () => {
     await waitFor(() => expect(ws.sent.length).toBe(2));
     expect(JSON.parse(ws.sent[1]!)).toMatchObject({ type: "user", text: "/compact" });
     expect(await screen.findByTestId("sdk-command")).toHaveTextContent("executando…");
+  });
+
+  it("comando escrito logo depois de uma mensagem do painel espera o turno que ela abriu, mesmo antes de o modelo reagir", async () => {
+    renderSdkChat();
+    const ws = await socket();
+    ws.accept();
+    ws.deliver({ type: "ready" });
+    ws.deliver({ type: "catalog", commands: [{ name: "compact", source: "command" }] });
+    ws.deliver({ type: "user", text: "Corrija os achados da revisão", from: { kind: "agent", name: "vibehub" } });
+    const box = (await screen.findByLabelText(/Enter/)) as HTMLTextAreaElement;
+    await userEvent.type(box, "/compact{Escape}{Enter}");
+
+    expect(await screen.findByTestId("sdk-queued")).toHaveTextContent("/compact");
+    ws.deliver({ type: "tool_use", id: "t1", name: "Bash", input: { command: "npm test" } });
+    ws.deliver({ type: "tool_result", id: "t1", toolResult: {} });
+    expect(ws.sent.map((frame) => JSON.parse(frame)).filter((frame) => frame.type === "user")).toEqual([]);
+
+    ws.deliver({ type: "result", isError: false });
+    await waitFor(() => expect(JSON.parse(ws.sent.at(-1)!)).toMatchObject({ type: "user", text: "/compact" }));
+  });
+
+  it("comando que o Claude Code guardou para o fim do turno diz que está aguardando, mesmo com outra mensagem enviada depois", async () => {
+    renderSdkChat();
+    const ws = await socket();
+    ws.accept();
+    ws.deliver({ type: "ready" });
+    ws.deliver({ type: "catalog", commands: [{ name: "compact", source: "command" }] });
+    const box = (await screen.findByLabelText(/Enter/)) as HTMLTextAreaElement;
+    await userEvent.type(box, "/compact{Escape}{Enter}");
+    ws.deliver({ type: "turn_absorbed", heldCommand: true });
+    ws.deliver({ type: "user", text: "ao terminar, mergeia", from: { kind: "user", name: "mussa" } });
+    ws.deliver({ type: "turn_absorbed" });
+
+    const chip = await screen.findByTestId("sdk-command");
+    await waitFor(() => expect(chip).toHaveTextContent("aguardando o turno terminar"));
+    expect(chip).not.toHaveTextContent("executado");
+  });
+
+  it.each<[string, SdkEvent]>([
+    ["/compact", { type: "compaction", phase: "started", trigger: "manual" }],
+    ["/simplify", { type: "tool_use", id: "t9", name: "Bash", input: { command: "git diff" } }],
+  ])("%s guardado passa a executando quando o turno acaba e o Claude Code o roda, e só então a executado", async (text, firstReaction) => {
+    renderSdkChat();
+    const ws = await socket();
+    ws.accept();
+    ws.deliver({ type: "ready" });
+    ws.deliver({ type: "catalog", commands: [{ name: "compact", source: "command" }, { name: "simplify", source: "skill" }] });
+    const box = (await screen.findByLabelText(/Enter/)) as HTMLTextAreaElement;
+    await userEvent.type(box, `${text}{Escape}{Enter}`);
+    ws.deliver({ type: "turn_absorbed", heldCommand: true });
+    await waitFor(() => expect(screen.getByTestId("sdk-command")).toHaveTextContent("aguardando o turno terminar"));
+
+    ws.deliver({ type: "result", isError: false });
+    await waitFor(() => expect(screen.getByTestId("sdk-command")).toHaveTextContent("executando…"));
+    ws.deliver({ type: "user", text: "ao terminar, mergeia", from: { kind: "user", name: "mussa" } });
+    ws.deliver(firstReaction);
+    expect(screen.getByTestId("sdk-command")).toHaveTextContent("executando…");
+
+    ws.deliver({ type: "result", isError: false });
+    await waitFor(() => expect(screen.getByTestId("sdk-command")).toHaveTextContent("executado"));
+  });
+
+  it("/code-review que o servidor trocou por texto comum e entrou no turno termina com ele, sem ficar preso em executando", async () => {
+    renderSdkChat();
+    const ws = await socket();
+    ws.accept();
+    ws.deliver({ type: "ready" });
+    ws.deliver({ type: "catalog", commands: [{ name: "code-review", source: "skill" }] });
+    const box = (await screen.findByLabelText(/Enter/)) as HTMLTextAreaElement;
+    await userEvent.type(box, "/code-review{Escape}{Enter}");
+    ws.deliver({ type: "turn_absorbed" });
+    ws.deliver({ type: "tool_use", id: "t1", name: "Agent", input: { description: "Code review" } });
+    expect(screen.getByTestId("sdk-command")).toHaveTextContent("executando…");
+
+    ws.deliver({ type: "result", isError: false });
+    await waitFor(() => expect(screen.getByTestId("sdk-command")).toHaveTextContent("executado"));
   });
 
   it("uma frase que só cita um comando continua sendo a bolha de sempre", async () => {

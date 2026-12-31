@@ -7,8 +7,6 @@ import {
   Presentation, TerminalSquare, UserRound, Wrench, type LucideIcon,
 } from "lucide-react";
 import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
-import remarkBreaks from "remark-breaks";
 import { cn } from "@/lib/utils";
 import { wsUrl } from "@/lib/ws";
 import { apiErrorMessage } from "@/lib/apiError";
@@ -35,20 +33,22 @@ import {
   userEventIdsSaying,
 } from "@/features/board/lib/chat";
 import {
+  ANSWER_REMARK_PLUGINS,
+  answerMarkdown,
   linkifyTokens,
-  remarkEscapeHtml,
-  remarkPreviewPaths,
-  safeUrl,
   hasAttachmentPreview,
   splitAttachments,
   uploadDisplayName,
   uploadImageUrl,
   uploadKind,
+  type HastText,
   type MdToken,
+  type PanelImage,
   type UploadKind,
 } from "@/features/board/lib/markdown";
 import { AudioAttachment } from "@/features/board/components/AudioAttachment";
-import { ImageCommentContext, ImageViewerDialog } from "@/features/attachments/components/ImageViewerDialog";
+import { ChatImage } from "@/features/attachments/components/ChatImage.component";
+import { ImageViewerProvider } from "@/features/attachments/providers/ImageViewer.provider";
 import { UltraText } from "@/features/board/components/UltraText";
 import { copyText } from "@/features/board/lib/terminalZoom";
 import { t as translate, useT } from "@/i18n";
@@ -332,12 +332,13 @@ export function ChatView({
   const rows = React.useMemo(() => groupChatRows(events), [events]);
 
   return (
-    <ImageCommentContext.Provider value={send}>
+    <ImageViewerProvider sendChatMessage={send}>
     <div className={cn("flex min-h-0 min-w-0 flex-1 flex-col", className)}>
       <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
       <div
         ref={stick.scrollerRef}
         onScroll={stick.onScroll}
+        onLoadCapture={stick.onContentLoad}
         role="log"
         aria-label={ariaLabel ?? t("chat.aria")}
         aria-live="polite"
@@ -428,7 +429,7 @@ export function ChatView({
         }}
       />
     </div>
-    </ImageCommentContext.Provider>
+    </ImageViewerProvider>
   );
 }
 
@@ -761,40 +762,14 @@ function UploadedImage({
   runnerPath: string;
   compact?: boolean;
 }) {
-  const t = useT();
-  const [broken, setBroken] = React.useState(false);
-  const [viewerOpen, setViewerOpen] = React.useState(false);
-  const src = uploadImageUrl(cardId, file);
-  if (broken) return <>{runnerPath}</>;
   return (
-    <>
-      <button
-        type="button"
-        onClick={() => setViewerOpen(true)}
-        title={t("chat.viewAttachedImage")}
-        className={cn("w-fit cursor-zoom-in", compact ? "mr-1 mt-1 inline-block align-top" : "block")}
-      >
-        <img
-          src={src}
-          alt={t("chat.attachedImage")}
-          title={file}
-          data-testid="chat-image"
-          loading="lazy"
-          onError={() => setBroken(true)}
-          className={cn(
-            "max-w-full rounded-md border border-border/70 object-contain",
-            compact ? "h-16 w-auto" : "max-h-64",
-          )}
-        />
-      </button>
-      <ImageViewerDialog
-        open={viewerOpen}
-        onOpenChange={setViewerOpen}
-        src={src}
-        displayName={uploadDisplayName(file)}
-        runnerPath={runnerPath}
-      />
-    </>
+    <ChatImage
+      src={uploadImageUrl(cardId, file)}
+      imagePath={runnerPath}
+      displayName={uploadDisplayName(file)}
+      fallback={runnerPath}
+      compact={compact}
+    />
   );
 }
 
@@ -942,10 +917,15 @@ function AttachmentPreviewBody({ cardId, file }: { cardId: string; file: string 
   );
 }
 
-/* `remark-breaks` keeps a single newline a line break. CommonMark folds it into a space, which is
-   right for a document and wrong for a chat: an agent listing three paths on three lines would come
-   back as one run-on sentence, and that is how the hand-rolled renderer used to behave. */
-const MD_PLUGINS = [remarkGfm, remarkBreaks, remarkEscapeHtml, remarkPreviewPaths];
+const MD_REHYPE_PLUGINS = [answerMarkdown.rehypeLinkedImages];
+
+const AnswerShownAtContext = React.createContext<number | null>(null);
+
+interface MarkdownProps {
+  text: string;
+  variant?: "chat" | "document";
+  shownAt?: number;
+}
 
 /**
  * One answer, rendered as markdown.
@@ -964,22 +944,19 @@ const MD_PLUGINS = [remarkGfm, remarkBreaks, remarkEscapeHtml, remarkPreviewPath
  * plus the whole plugin chain) is the expensive part of a row — a message that did not change has
  * nothing new to parse.
  */
-export const Markdown = React.memo(function Markdown({ text, variant = "chat" }: { text: string; variant?: "chat" | "document" }) {
+export const Markdown = React.memo(function Markdown({ text, variant = "chat", shownAt }: MarkdownProps) {
+  const [mountedAt] = React.useState(() => Date.now());
   const isDocument = variant === "document";
   return (
     <div className={isDocument ? "space-y-2.5 leading-relaxed" : "space-y-2"} data-testid="chat-markdown">
-      <ReactMarkdown remarkPlugins={MD_PLUGINS} urlTransform={safeUrl} components={isDocument ? MD_DOCUMENT_COMPONENTS : MD_COMPONENTS}>
-        {String(text ?? "")}
-      </ReactMarkdown>
+      <AnswerShownAtContext.Provider value={shownAt ?? mountedAt}>
+        <ReactMarkdown remarkPlugins={ANSWER_REMARK_PLUGINS} rehypePlugins={MD_REHYPE_PLUGINS} urlTransform={answerMarkdown.safeUrl} components={isDocument ? MD_DOCUMENT_COMPONENTS : MD_COMPONENTS}>
+          {String(text ?? "")}
+        </ReactMarkdown>
+      </AnswerShownAtContext.Provider>
     </div>
   );
 });
-
-/** The slice of hast a `pre` hands us — only `value`/`children` are read. */
-interface HastNode {
-  value?: unknown;
-  children?: HastNode[];
-}
 
 /**
  * A fenced block's text exactly as the agent wrote it, read off the hast node rather than the DOM:
@@ -987,10 +964,8 @@ interface HastNode {
  * non-empty code value (it is not in the source); that one is stripped. The "copia SÓ o conteúdo
  * do bloco" test pins this, so an upgrade that stops appending it fails loudly. PURE, TOTAL.
  */
-function codeBlockSource(node: HastNode | undefined): string {
-  const text = (n: HastNode | undefined): string =>
-    !n ? "" : typeof n.value === "string" ? n.value : (n.children ?? []).map(text).join("");
-  return text(node).replace(/\n$/, "");
+function codeBlockSource(node: HastText | undefined): string {
+  return node ? answerMarkdown.textOf(node).replace(/\n$/, "") : "";
 }
 
 /**
@@ -1106,6 +1081,34 @@ function CodeBlock({ source, children }: { source: string; children: React.React
   );
 }
 
+function AnswerLink({ href, children }: { href: string; children: React.ReactNode }) {
+  return (
+    <a href={href} target="_blank" rel="noreferrer noopener" className="text-primary underline underline-offset-2">
+      {children}
+    </a>
+  );
+}
+
+interface AnswerImageProps {
+  image: PanelImage;
+  imagePath: string;
+  caption?: string;
+  fallback: React.ReactNode;
+}
+
+function AnswerImage({ image, imagePath, caption, fallback }: AnswerImageProps) {
+  const shownAt = React.useContext(AnswerShownAtContext);
+  if (shownAt === null) throw new Error("AnswerImage needs the instant its Markdown was shown");
+  return (
+    <ChatImage
+      src={image.canChange ? answerMarkdown.imageUrlReadAt(image.src, shownAt) : image.src}
+      imagePath={imagePath}
+      displayName={caption || image.displayName}
+      fallback={fallback}
+    />
+  );
+}
+
 /**
  * The element map. Headings stay visually modest on purpose — an `#` inside a chat bubble is a
  * section of an answer, not a page title, and rendering it at document scale shouts.
@@ -1148,17 +1151,22 @@ const MD_COMPONENTS: React.ComponentProps<typeof ReactMarkdown>["components"] = 
       </code>
     );
   },
-  /* An href that `safeUrl` rejected (javascript:, data:, a stray relative path) arrives here
-     undefined. It degrades to plain text rather than a dead anchor — you can read what the agent
-     wrote, and there is nothing to click. */
-  a: ({ href, children }) =>
-    href ? (
-      <a href={href} target="_blank" rel="noreferrer noopener" className="text-primary underline underline-offset-2">
-        {children}
-      </a>
-    ) : (
-      <>{children}</>
-    ),
+  a: ({ href, children }) => {
+    if (!href) return <>{children}</>;
+    const image = answerMarkdown.readPanelImage(href);
+    return (
+      <>
+        <AnswerLink href={image ? image.src : href}>{children}</AnswerLink>
+        {image ? <AnswerImage key={href} image={image} imagePath={href} fallback={null} /> : null}
+      </>
+    );
+  },
+  img: ({ src, alt }) => {
+    if (!src) return <>{alt}</>;
+    const image = answerMarkdown.readPanelImage(src);
+    const link = <AnswerLink href={image ? image.src : src}>{alt || src}</AnswerLink>;
+    return image ? <AnswerImage key={src} image={image} imagePath={src} caption={alt} fallback={link} /> : link;
+  },
   /* GFM tables. The wrapper is the important part: a table wider than the bubble scrolls on its
      own, instead of stretching the whole transcript sideways on a phone. */
   table: ({ children }) => (

@@ -4,5 +4,6 @@ export interface WorkflowRun {
   status: string;
   conclusion: string | null;
   runAttempt: number;
+  event: string;
   url: string;
 }

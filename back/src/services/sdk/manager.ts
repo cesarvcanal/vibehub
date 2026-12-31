@@ -1537,12 +1537,6 @@ function relayToPeers(session: DriverSession, sender: WebSocket | undefined, eve
   for (const listener of setupListeners.get(session.cardId) ?? []) listener(event);
 }
 
-/**
- * A tab still CONNECTING is in no `session.sockets` yet: the route reads the history (the replay),
- * then awaits for seconds before `attachSocket`. A turn sent in that gap is in neither — the newcomer
- * saw the answer without the question until an F5. The route listens from BEFORE the replay read and,
- * once attached, delivers what the replay missed (`missedDuringSetup`).
- */
 const setupListeners = new Map<string, Set<(event: HistoryEvent) => void>>();
 
 export function onPeerTurn(cardId: string, listener: (event: HistoryEvent) => void): () => void {
@@ -1638,8 +1632,6 @@ export function dispatchClientFrame(
     return { kind: "accepted", cid: control.cid, persisted };
   }
   if (control.type === "user") {
-    // The "enviar agora" with a tool running STOPS the turn (see `sendUserNow` in the driver) — and with
-    // it whatever question is open.
     if (control.now && session.openAsks.size > 0) noteStop(session, origin, "send_now");
     else if (control.now && session.activeTurns > 0) noteUserStop(session.cardId, session.label, Date.now());
     const textWithNotice = appendStoppedTasksNotice(control.text, session.stoppedTasksUnknownToModel);

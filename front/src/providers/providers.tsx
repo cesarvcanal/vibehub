@@ -2,6 +2,7 @@ import * as React from "react";
 import { BrowserRouter } from "react-router-dom";
 import { Toaster } from "sonner";
 import { QueryProvider } from "@/providers/query";
+import { ImageViewerProvider } from "@/features/attachments/providers/ImageViewer.provider";
 import { AuthProvider } from "@/providers/auth";
 import { TooltipProvider } from "@/components/ui/tooltip";
 
@@ -22,7 +23,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
       >
         <AuthProvider>
           <TooltipProvider delayDuration={200} skipDelayDuration={300}>
-            {children}
+            <ImageViewerProvider>{children}</ImageViewerProvider>
             {/* Dark to match the shell — the light palette is an explicit opt-in, not the default. */}
             <Toaster position="top-right" richColors theme="dark" />
           </TooltipProvider>

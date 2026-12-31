@@ -809,12 +809,6 @@ describe("sdk-driver.mjs — editar com um turno parado não espera minutos", ()
   }, 60_000);
 });
 
-/**
- * THE QUEUE'S "ENVIAR AGORA" (2026-10-20): the message went into the CLI, but the CLI only reads it when the
- * tool in progress returns — with a vibehub_deliver stuck for 24 min, the person talked to themselves all that
- * time. With a main-agent tool running, `now` interrupts and delivers the message as a NEW
- * turn; with no tool running, the model reads it on the next step and it keeps folding into the turn.
- */
 describe("sdk-driver.mjs — enviar agora", () => {
   it("com uma ferramenta presa, interrompe e o modelo responde à mensagem num turno próprio", async () => {
     const driver = await driverAfterOneTurn();
@@ -854,6 +848,40 @@ describe("sdk-driver.mjs — enviar agora", () => {
     expect(driver.marks).not.toContain("interrupt");
     await releaseSlowTurn();
     await driver.waitFor((e) => e.type === "assistant_text" && e.text === "reply:fold", from);
+  }, 60_000);
+
+  it("comando de barra com `now` interrompe mesmo sem ferramenta rodando: no meio do turno o CLI só o guardaria", async () => {
+    const driver = await driverAfterOneTurn();
+    const from = driver.events.length;
+    driver.send({ type: "user", text: "slow" });
+    await driver.waitMark("slow:running");
+    driver.send({ type: "user", text: "/compact", now: true });
+    await driver.waitMark("interrupt");
+    await releaseSlowTurn();
+    await driver.waitFor((e) => e.type === "compaction" && e.phase === "done", from);
+    expect(driver.events.slice(from).filter((e) => e.type === "turn_absorbed")).toHaveLength(0);
+  }, 60_000);
+
+  it.each([
+    { text: "/simplify", heldCommand: true },
+    { text: "Rode o code review desta branch", heldCommand: undefined },
+  ])("mensagem encaixada no turno diz se é comando que o CLI guarda: $text", async ({ text, heldCommand }) => {
+    const driver = await driverAfterOneTurn();
+    const from = driver.events.length;
+    driver.send({ type: "user", text: "slow" });
+    await driver.waitMark("slow:running");
+    driver.send({ type: "user", text });
+    expect((await driver.waitFor((e) => e.type === "turn_absorbed", from)).heldCommand).toBe(heldCommand);
+  }, 60_000);
+
+  it("mensagem que começa com um caminho de arquivo não é comando: `now` dobra no turno e não interrompe", async () => {
+    const driver = await driverAfterOneTurn();
+    const from = driver.events.length;
+    driver.send({ type: "user", text: "slow" });
+    await driver.waitMark("slow:running");
+    driver.send({ type: "user", text: "/work/a.png olha isso", now: true });
+    await driver.waitFor((e) => e.type === "turn_absorbed", from);
+    expect(driver.marks).not.toContain("interrupt");
   }, 60_000);
 
   it("a ferramenta que DEVOLVEU deixa de contar: `now` depois disso não interrompe", async () => {

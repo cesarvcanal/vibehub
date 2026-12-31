@@ -11,6 +11,7 @@
 
 import { normalizeMessage, parseOrigin, type MessageOrigin } from "@/features/board/lib/chat";
 import type { SlashCommandInfo } from "@/features/board/lib/slashMenu";
+import { heldCommandRule, NO_HELD_COMMANDS, type HeldCommands } from "@/features/sdk/rules/heldCommand.rule";
 import type { ServerText } from "@/features/board/lib/sdkOutbox";
 import { hasToolDiff } from "@/features/board/lib/toolDiff";
 import type { RateLimitInfo } from "@/features/board/lib/planUsage";
@@ -120,6 +121,7 @@ export interface SdkEvent {
   turnActive?: boolean;
   agentWorking?: boolean;
   working?: boolean;
+  heldCommand?: true;
   id?: string;
   name?: string;
   tool?: string;
@@ -588,15 +590,6 @@ export interface SdkChatState {
   /** The conversation's tail is coming from the TERMINAL mirror (one "atividade no terminal" note
    *  is drawn when a burst starts; the flag keeps the burst from noting every line). */
   terminalBurst: boolean;
-  /**
-   * A message of OUR OWN went out and the driver has not reacted yet — the window the status
-   * ladder fills: "Preparando…" while `ready` is still false (cold driver booting/resuming),
-   * "Pensando…" once it is (the turn is in the engine, no token yet). Any event of the MAIN agent —
-   * a delta, a tool, the result — clears it and the plain "Trabalhando…"/nothing takes over; a
-   * subagent's events do not (the main has not reacted to OUR message yet). Set only by
-   * the view's own send (`appendUserRow` with `awaiting`), never by replay or external messages:
-   * the ladder narrates OUR send, not someone else's.
-   */
   awaiting: boolean;
   /**
    * Every skill and command this card's session can run, as the driver reported it — the "/" menu
@@ -639,6 +632,7 @@ export interface SdkChatState {
    */
   backgroundTasks: BackgroundTask[];
   commandAgent: CommandAgent | null;
+  heldCommands: HeldCommands;
   /**
    * THE STATE OF EACH SUBAGENT keyed by the call that started it (`agent_task`): status, counters and
    * the sentence of what it is doing now. It is what the fleet and the tray draw.
@@ -668,6 +662,7 @@ export const INITIAL_SDK_STATE: SdkChatState = {
   workflowMeta: {},
   backgroundTasks: [],
   commandAgent: null,
+  heldCommands: NO_HELD_COMMANDS,
   agentTasks: {},
   rateLimits: {},
   accountAccessLoss: null,
@@ -1150,7 +1145,7 @@ function isLongRunningCommand(row: SdkRow): row is Extract<SdkRow, { kind: "tool
 }
 
 export function opensTurn(row: SdkRow): boolean {
-  return row.kind === "user" && row.absorbed !== true;
+  return row.kind === "user" && row.absorbed !== true && row.state !== "undelivered";
 }
 
 export function listCurrentTurnRows(rows: readonly SdkRow[]): SdkRow[] {
@@ -1443,6 +1438,7 @@ export function applySdkEvent(state: SdkChatState, event: SdkEvent): SdkChatStat
       return appendUserRow({ ...rest, rows: settleStreaming(marked.rows) }, event.text, event.from, {
         at: typeof event.at === "number" ? event.at : undefined,
         revision: revisionPending === true,
+        awaiting: state.ready && !viaTerminal,
       });
     }
     case "catalog": {
@@ -1679,6 +1675,7 @@ export function applySdkEvent(state: SdkChatState, event: SdkEvent): SdkChatStat
         // "rodando em segundo plano" strip hanging around after the process running it died.
         backgroundTasks: [],
         commandAgent: null,
+        heldCommands: NO_HELD_COMMANDS,
         // Same for the limit warning: the back resends the current one behind the `ready`; a new driver
         // (a switched account, included) does not inherit the previous account's warning.
         rateLimits: {},
@@ -1954,7 +1951,10 @@ export function applySdkEvent(state: SdkChatState, event: SdkEvent): SdkChatStat
       // time the turn is history).
       const next = markUserAbsorbed(state);
       if (next === state && !state.awaiting) return state;
-      return { ...next, turnActive: nextTurnActive(next, false), awaiting: false };
+      const absorbedRow = next === state ? undefined : next.rows.findLast((row) => row.kind === "user");
+      const trackAbsorbedRow = event.heldCommand === true ? heldCommandRule.holdCommand : heldCommandRule.joinTurn;
+      const heldCommands = absorbedRow ? trackAbsorbedRow(state.heldCommands, absorbedRow.id) : state.heldCommands;
+      return { ...next, heldCommands, turnActive: nextTurnActive(next, false), awaiting: false };
     }
     case "rewound": {
       // The conversation was taken back to before the edited message: what the model forgot, the
@@ -1979,6 +1979,7 @@ export function applySdkEvent(state: SdkChatState, event: SdkEvent): SdkChatStat
         awaiting: false,
         interruptRequested: false,
         rows: settleCompaction(settleLiveTools(dropProvisionalTools(settleStreaming(state.rows)))),
+        heldCommands: heldCommandRule.startNextCommand(state.heldCommands),
       };
       if (event.sessionId) next.sessionId = event.sessionId;
       if (!event.isError) return next;
@@ -1997,7 +1998,7 @@ export function applySdkEvent(state: SdkChatState, event: SdkEvent): SdkChatStat
     case "error": {
       const text = (event.message ?? "").trim();
       return appendErrorRow(
-        { ...state, turnActive: false, awaiting: false },
+        { ...state, turnActive: false, awaiting: false, heldCommands: NO_HELD_COMMANDS },
         dropProvisionalTools(settleStreaming(state.rows)),
         text !== "" ? text : SDK_ERROR_NO_DETAIL,
       );
@@ -2011,9 +2012,6 @@ export function applySdkEvent(state: SdkChatState, event: SdkEvent): SdkChatStat
   }
 }
 
-/** Append a user message: one's own send (no `from`), or a replayed/external one with provenance.
- *  `opts.awaiting` — a LIVE send of one's own: starts the status ladder ("Preparando…"/"Pensando…")
- *  until the driver's first reaction. Replay and external messages never pass it. PURE. */
 export function appendUserRow(
   state: SdkChatState,
   text: string,

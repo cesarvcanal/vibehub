@@ -748,9 +748,6 @@ function queueBtw(id, question) {
 let currentQuery = null; // the live query() iterator, so an interrupt can reach it mid-turn
 let channel = null; // feeds the live query's prompt stream (null = no stream running)
 let turnActive = false; // a turn is running, or a message is already fed and about to start one
-// The MAIN agent's tools that were called and have no result yet. While there is one, the CLI reads no new
-// message at all: one that arrives sits still until it returns (measured on the SDK, 2026-10-20 — 51s blind behind
-// a 60s Bash). It is what "Enviar agora" checks to decide whether it needs to interrupt.
 const toolsInFlight = new Set();
 // Whoever is waiting for the current turn to close (the "Enviar agora" that interrupted): released on the `result`.
 let turnEndWaiters = [];
@@ -1893,6 +1890,10 @@ function queueEffortSwitch(id, level) {
     .catch((err) => { trace(`effort switch failed: ${err && err.message ? err.message : String(err)}`); });
 }
 
+function isSlashCommand(text) {
+  return /^\/[^\s/]+(?:\s|$)/.test(text.trim());
+}
+
 function sendUser(text) {
   const ultra = ultraKeywords(text);
   const fresh = !channel;
@@ -1941,7 +1942,7 @@ function sendUser(text) {
   // running (or coalesces with a queued one) and will NOT produce its own result — the manager
   // takes back this send's +1 on its turn count, and the front labels the bubble ("entrou no
   // turno em andamento"). Emitted AFTER the push so a result racing past can never precede it.
-  if (absorbed) emit({ type: "turn_absorbed" });
+  if (absorbed) emit({ type: "turn_absorbed", ...(isSlashCommand(text) ? { heldCommand: true } : {}) });
 }
 
 /** The current turn ended (result or dead stream): no tool keeps running, and whoever was waiting is released. */
@@ -1955,16 +1956,9 @@ function turnEnded() {
 /** How long "Enviar agora" waits for the interrupted turn to close before sending the message anyway. */
 const SEND_NOW_TIMEOUT_MS = 10_000;
 
-/**
- * The queue's "ENVIAR AGORA". With a main-agent tool running, pushing the message is not enough:
- * the CLI only reads it when the tool returns — and a stuck vibehub_deliver left the person talking
- * to themselves for 24 min. So it interrupts (what the terminal's Esc does), waits for the interrupted turn to
- * close and sends the message as a NEW turn, with its own result. With no tool running the model reads
- * the message on the next step, in seconds: it folds into the turn like any other, cutting nothing.
- * The wait's cap never holds the message: once it expires, it goes the normal way.
- */
 async function sendUserNow(text) {
-  if (turnActive && toolsInFlight.size > 0 && currentQuery && typeof currentQuery.interrupt === "function") {
+  const cannotJoinTurn = toolsInFlight.size > 0 || isSlashCommand(text);
+  if (turnActive && cannotJoinTurn && currentQuery && typeof currentQuery.interrupt === "function") {
     const closed = new Promise((resolve) => { turnEndWaiters.push(resolve); });
     // A pending question or permission belongs to the turn being cut.
     denyPendingPermissions();

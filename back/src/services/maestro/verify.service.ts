@@ -14,6 +14,7 @@ export interface GateResult {
   noVerifyScript?: true;
   notRun?: true;
   pending?: true;
+  conflict?: true;
 }
 
 export interface VerifyTarget {

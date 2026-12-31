@@ -30,7 +30,7 @@ import { Button } from "@/components/ui/button";
 import { ChoiceOption } from "@/components/ChoiceOption";
 import { useAuth } from "@/providers/auth";
 import { TerminalComposer } from "@/features/board/components/TerminalComposer";
-import { ImageCommentContext } from "@/features/attachments/components/ImageViewerDialog";
+import { ImageViewerProvider } from "@/features/attachments/providers/ImageViewer.provider";
 import { useVoiceCall } from "@/features/voice/useVoiceCall";
 import { VoiceCallBar } from "@/features/voice/VoiceCallBar";
 import { VoiceCallContext, type VoiceCallControl } from "@/features/voice/ComposerVoiceButton";
@@ -100,7 +100,7 @@ import {
   decisionSummary,
   parseDecisionReply,
   pendingDecisions,
-  proseOptions,
+  proseChoices,
   splitProseQuestion,
   type PendingDecision,
 } from "@/features/board/lib/pendingDecisions";
@@ -179,8 +179,9 @@ import {
 } from "@/features/board/lib/sdkQueue";
 import { getLanguage, t as translate, useT } from "@/i18n";
 import { SdkCompactionRow } from "@/features/board/components/SdkCompactionRow";
-import { SdkCommandChip } from "@/features/board/components/SdkCommandChip";
-import { invokedCommand, type InvokedCommand } from "@/features/board/lib/slashMenu";
+import { SdkCommandChip } from "@/features/sdk/components/SdkCommandChip.component";
+import { invokedCommand } from "@/features/board/lib/slashMenu";
+import { commandStatusRule, type SentCommand } from "@/features/sdk/rules/commandStatus.rule";
 import { CardFailureNotice } from "@/features/platformFailures/components/CardFailureNotice";
 import { LongToolWaitNotice } from "@/features/board/components/LongToolWaitNotice";
 
@@ -1040,20 +1041,6 @@ export function SdkChatView({
     setQueue((prev) => dequeue(prev, id));
   }, []);
 
-  /**
-   * FORCE THE SEND: this message does not wait for the turn to close, it goes now.
-   *
-   * Waiting is the right default — a message folded into the middle of a reasoning comes in as a context
-   * interruption, not as a new question. But not every note wants to wait: "para, tá errado", "o
-   * que você tá fazendo?" are meant precisely for NOW. It goes with `now`: if a tool is running,
-   * the driver interrupts it and the message opens a new turn — pushed without that, the CLI only read it when
-   * the tool returned (a stuck deploy left the person talking to themselves for 24 min). With no
-   * tool running, it joins the turn in progress (the `turn_absorbed`). So waiting is the
-   * person's CHOICE, not the screen's sentence.
-   *
-   * With no wire up nothing leaves the queue: forcing a send that cannot happen would only swap a stored
-   * message for a condemned bubble — exactly what the queue exists not to do.
-   */
   const sendQueuedNow = React.useCallback((id: string): void => {
     const target = queueRef.current.find((m) => m.id === id);
     if (!target) return;
@@ -1551,20 +1538,10 @@ export function SdkChatView({
   const runningCommandAgent = connected && state.commandAgent?.status === "running" ? state.commandAgent : null;
   const conversationEntries = rendered.filter((entry) => !runningWork.pinnedFleetIds.has(entry.id));
   const finishedAnswers = React.useMemo(() => finishedAnswerIds(state.rows, settled), [state.rows, settled]);
-  // The sends that ARE catalogue commands (the chip), and which of them the current turn is running: the
-  // last one sent, while there is a turn.
-  const commandRows = React.useMemo(() => {
-    const found = new Map<string, InvokedCommand>();
-    let lastUser: string | undefined;
-    for (const row of state.rows) {
-      if (row.kind !== "user" || row.edited === true) continue;
-      lastUser = row.id;
-      const command = invokedCommand(row.text, state.commands);
-      if (command) found.set(row.id, command);
-    }
-    return { found, lastUser };
-  }, [state.rows, state.commands]);
-  const commandRunning = state.awaiting || state.turnActive;
+  const sentCommands = React.useMemo(
+    () => commandStatusRule.listSentCommands({ rows: state.rows, commands: state.commands, heldCommands: state.heldCommands }, turnRunning),
+    [state.rows, state.commands, state.heldCommands, turnRunning],
+  );
   // A read-aloud of this card does not survive the card being closed nor a voice call.
   React.useEffect(() => {
     setReadAloudErrorHandler((err) => toast.error(translate(readAloudError(err))));
@@ -1584,7 +1561,7 @@ export function SdkChatView({
    */
   const [workClock, setWorkClock] = React.useState<{ startedAt: number; turnInView: boolean; lastMessageId: string | undefined } | null>(null);
   const workStartedAt = workClock?.startedAt ?? null;
-  const lastMessageId = commandRows.lastUser;
+  const lastMessageId = state.rows.findLast((row) => row.kind === "user" && row.edited !== true)?.id;
   if (!working) {
     if (workClock !== null) setWorkClock(null);
   } else if (workClock === null || workClock.turnInView !== turnInView || workClock.lastMessageId !== lastMessageId) {
@@ -1616,7 +1593,7 @@ export function SdkChatView({
 
   return (
     <WorkflowFeedContext.Provider value={workflowFeed}>
-    <ImageCommentContext.Provider value={sendImageComment}>
+    <ImageViewerProvider sendChatMessage={sendImageComment}>
     <DetailChannelContext.Provider value={detailChannel}>
     <SdkDetailContext.Provider value={detailApi}>
     <div ref={rootRef} className={cn("flex min-h-0 min-w-0 flex-1 flex-col", className)}>
@@ -1624,6 +1601,7 @@ export function SdkChatView({
       <div
         ref={stick.scrollerRef}
         onScroll={stick.onScroll}
+        onLoadCapture={stick.onContentLoad}
         role="log"
         aria-label={ariaLabel ?? t("sdk.aria")}
         aria-busy={streaming || undefined}
@@ -1699,8 +1677,7 @@ export function SdkChatView({
                 onResend={resendUndelivered}
                 onDiscard={discardUndelivered}
                 retrying={entry.row.kind === "user" && entry.row.cid !== undefined && resendPlan.pending.has(entry.row.cid)}
-                command={commandRows.found.get(entry.id)}
-                commandRunning={commandRunning && commandRows.lastUser === entry.id}
+                command={sentCommands.get(entry.id)}
                 answerOf={finishedAnswers.has(entry.id) ? cardId : undefined}
                 trailing={meterInAnswer && entry === lastEntry ? <ContextMeter usage={state.contextUsage} /> : undefined}
               />
@@ -1865,7 +1842,7 @@ export function SdkChatView({
     </div>
     </SdkDetailContext.Provider>
     </DetailChannelContext.Provider>
-    </ImageCommentContext.Provider>
+    </ImageViewerProvider>
     </WorkflowFeedContext.Provider>
   );
 }
@@ -2338,7 +2315,7 @@ const STREAMING_MARKDOWN_MS = 100;
  * answer is parsed at most once per `STREAMING_MARKDOWN_MS`; the newest text lands when the window
  * closes even if no token follows, and the settled row goes back to a plain `Markdown`.
  */
-function StreamingMarkdown({ text }: { text: string }) {
+function StreamingMarkdown({ text, shownAt }: { text: string; shownAt: number }) {
   const [shown, setShown] = React.useState(text);
   const shownAtRef = React.useRef(Date.now());
   React.useEffect(() => {
@@ -2355,7 +2332,7 @@ function StreamingMarkdown({ text }: { text: string }) {
     const timer = setTimeout(show, wait);
     return () => clearTimeout(timer);
   }, [text, shown]);
-  return <Markdown text={shown} />;
+  return <Markdown text={shown} shownAt={shownAt} />;
 }
 
 /**
@@ -2379,7 +2356,6 @@ const SdkChatRow = React.memo(function SdkChatRow({
   onDiscard,
   retrying = false,
   command,
-  commandRunning = false,
   answerOf,
   trailing,
 }: {
@@ -2408,14 +2384,13 @@ const SdkChatRow = React.memo(function SdkChatRow({
   /** On a message the server never took: the screen will resend it by itself (see `planAutoResend`). */
   retrying?: boolean;
   /** On one's own message that IS a catalogue command: drawn as the command chip (`invokedCommand`). */
-  command?: InvokedCommand;
-  /** That command is the one the running turn is executing. */
-  commandRunning?: boolean;
+  command?: SentCommand;
   /** A FINISHED answer (`finishedAnswerIds`): the card it belongs to — it gets "copiar" and "ouvir". */
   answerOf?: string;
   /** Closes this answer's copiar/ouvir row on the right: the context meter, on the last answer. */
   trailing?: React.ReactNode;
 }) {
+  const [shownAt] = React.useState(() => Date.now());
   const t = useT();
   // Whose screen this is — their own messages render unlabelled, everyone else's carry the sender.
   const viewer = useAuth().user?.username;
@@ -2553,7 +2528,7 @@ const SdkChatRow = React.memo(function SdkChatRow({
         <div className="mt-1 whitespace-pre-wrap text-foreground">{row.question}</div>
         <div className="mt-2 border-t border-blue-500/25 pt-2">
           {row.text !== undefined ? (
-            <div className="leading-relaxed text-foreground/85"><Markdown text={row.text} /></div>
+            <div className="leading-relaxed text-foreground/85"><Markdown text={row.text} shownAt={shownAt} /></div>
           ) : row.error !== undefined ? (
             <div className="text-xs leading-5 text-destructive">{t("sdk.btwError", { error: row.error })}</div>
           ) : (
@@ -2672,7 +2647,7 @@ const SdkChatRow = React.memo(function SdkChatRow({
     if (command && !reply && row.state !== "undelivered") {
       return (
         <div className="group flex flex-col items-end" data-revision={row.revision || undefined}>
-          <SdkCommandChip command={command} running={commandRunning} />
+          <SdkCommandChip command={command} />
           {editedBadge}
         </div>
       );
@@ -2721,11 +2696,11 @@ const SdkChatRow = React.memo(function SdkChatRow({
       summary: decisionSummary(prose.question),
       answerable: true,
     };
-    const choices = answered === undefined && onPickOption ? proseOptions(prose.question) : null;
+    const choices = answered === undefined && onPickOption ? proseChoices.readOptions(prose.question) : null;
     const stackedChoices = choices !== null && hasDescriptions(choices.options);
     return (
       <div data-testid="sdk-assistant" className="max-w-full select-text text-sm leading-relaxed">
-        {prose.body !== "" ? <Markdown text={prose.body} /> : null}
+        {prose.body !== "" ? <Markdown text={prose.body} shownAt={shownAt} /> : null}
         <div
           data-testid="sdk-prose-question"
           data-answered={answered !== undefined || undefined}
@@ -2736,7 +2711,7 @@ const SdkChatRow = React.memo(function SdkChatRow({
               : "border-amber-500/30 bg-amber-500/5",
           )}
         >
-          <Markdown text={choices ? choices.lead : prose.question} />
+          <Markdown text={choices ? choices.lead : prose.question} shownAt={shownAt} />
           {choices && onPickOption ? (
             <div className={cn("mt-1.5 flex gap-1.5", stackedChoices ? "flex-col" : "flex-wrap")}>
               {choices.options.map((option, optionIndex) => (
@@ -2774,7 +2749,7 @@ const SdkChatRow = React.memo(function SdkChatRow({
   }
   return (
     <div data-testid="sdk-assistant" className="max-w-full select-text text-sm leading-relaxed">
-      {row.streaming ? <StreamingMarkdown text={row.text} /> : <Markdown text={row.text} />}
+      {row.streaming ? <StreamingMarkdown text={row.text} shownAt={shownAt} /> : <Markdown text={row.text} shownAt={shownAt} />}
       {row.streaming ? <span className="ml-0.5 inline-block h-3 w-1.5 animate-pulse bg-foreground/60 align-baseline" /> : null}
       {actions}
     </div>

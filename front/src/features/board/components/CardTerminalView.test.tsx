@@ -1397,14 +1397,6 @@ describe("CardTerminalView — narrow screens", () => {
   });
 });
 
-/**
- * The phone.
- *
- * Four separate reports, one screen: no way back except the drawer, a bar whose controls sat on top
- * of each other at 390px, a page that scrolled while the terminal did not, and a keyboard that
- * zoomed everything. What is asserted here is the STRUCTURE those fixes depend on — two rows on a
- * phone, one row on a desktop, and an arrow that goes back from either.
- */
 describe("CardTerminalView — the phone", () => {
   const originalMatchMedia = window.matchMedia;
 
@@ -1524,7 +1516,7 @@ describe("CardTerminalView — the phone", () => {
     expect(screen.queryByText(/native chat/i)).toBeNull();
   });
 
-  it("leaves the desktop bar as the single row it has always been", async () => {
+  it("keeps identity and controls in one bar on a desktop, without the phone's two fixed rows", async () => {
     renderApp(<CardTerminalView project={project} cardId="c1" onBack={vi.fn()} />);
 
     const bar = await screen.findByTestId("card-bar");
@@ -1532,6 +1524,24 @@ describe("CardTerminalView — the phone", () => {
     expect(screen.queryByTestId("card-bar-actions")).not.toBeInTheDocument();
     expect(bar.className).toContain("items-center");
     expect(bar.className).not.toContain("flex-col");
+  });
+
+  it("wraps the desktop bar instead of squeezing the title until the notices sit under the buttons", async () => {
+    renderApp(<CardTerminalView project={project} cardId="c1" onBack={vi.fn()} />);
+
+    const title = await screen.findByRole("button", { name: /fix the totals/ });
+    expect(title).toHaveClass("w-32", "max-w-max", "grow");
+    expect(title.parentElement).toHaveClass("min-w-min");
+    expect(screen.getByTestId("card-bar")).toHaveClass("flex-wrap");
+    expect(screen.getByTestId("card-bar-settings")).toHaveClass("flex-wrap");
+  });
+
+  it("reserves the same width for the title while renaming, so the click does not wrap the bar", async () => {
+    const user = userEvent.setup();
+    renderApp(<CardTerminalView project={project} cardId="c1" onBack={vi.fn()} />);
+
+    await user.click(await screen.findByRole("button", { name: /fix the totals/ }));
+    expect(screen.getByRole("textbox", { name: "Card title" })).toHaveClass("w-32", "min-w-0", "grow");
   });
 
   it("locks the page while a card is open on a phone, and unlocks it on the way out", async () => {

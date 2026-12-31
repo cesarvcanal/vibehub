@@ -267,6 +267,28 @@ describe("/api/cards/:id/sdk — a hora do servidor", () => {
   });
 });
 
+describe("/api/cards/:id/sdk — a mensagem de outra pessoa enviada durante o setup", () => {
+  it("chega antes do ready, como o histórico: o ready que a segue diz se o turno dela ainda roda", async () => {
+    const handler = await captureHandler();
+    h.install?.resolve();
+    const senderTab = fakeSocket();
+    await handler(senderTab as unknown as WebSocket, { params: { id: CARD } });
+    ensureDriverSession({ cardId: CARD, label: "t", command: { file: "docker", args: ["exec"] } }).ready = true;
+    const connectingTab = fakeSocket();
+    const setup = handler(connectingTab as unknown as WebSocket, { params: { id: CARD } });
+    senderTab.emit("message", Buffer.from(`{"type":"user","text":"sobe o deploy"}`));
+    await setup;
+    const frames = connectingTab.sent.map((frame) => JSON.parse(frame) as { type: string; text?: string; turnActive?: boolean });
+    const missedIndex = frames.findIndex((frame) => frame.text === "sobe o deploy");
+    const readyIndex = frames.findIndex((frame) => frame.type === "ready");
+
+    expect(missedIndex).toBeGreaterThan(-1);
+    expect(readyIndex).toBeGreaterThan(missedIndex);
+    expect(frames[readyIndex]?.turnActive).toBe(true);
+    expect(frames.filter((frame) => frame.text === "sobe o deploy")).toHaveLength(1);
+  });
+});
+
 describe("/api/cards/:id/sdk — o rascunho guardado durante o setup", () => {
   afterEach(() => { vi.useRealTimers(); });
 
