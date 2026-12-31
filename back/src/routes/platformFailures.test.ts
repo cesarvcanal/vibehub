@@ -177,7 +177,7 @@ describe("rotas de falha da plataforma", () => {
     const firstInvestigation = (await app.inject({ method: "POST", url: `/api/platform-failures/${failure.id}/investigate`, headers: { cookie: world.ownerCookie } })).json();
     await app.inject({ method: "PATCH", url: `/api/cards/${firstInvestigation.card.id}`, headers: { cookie: world.ownerCookie }, payload: { column: "done" } });
     const platformFailuresService = await import("../services/platformFailures/platformFailures.js");
-    await platformFailuresService.settlePlatformFailureInvestigation(firstInvestigation.card.id, { merged: false });
+    await platformFailuresService.platformFailureService.settleInvestigation(firstInvestigation.card.id, {});
     const secondInvestigationResponse = await app.inject({ method: "POST", url: `/api/platform-failures/${failure.id}/investigate`, headers: { cookie: world.ownerCookie } });
     expect(secondInvestigationResponse.statusCode).toBe(200);
     expect(secondInvestigationResponse.json().card.id).not.toBe(firstInvestigation.card.id);
@@ -235,7 +235,7 @@ describe("rotas de falha da plataforma", () => {
     const firstInvestigation = (await app.inject({ method: "POST", url: `/api/platform-failures/${failure.id}/investigate`, headers: { cookie: world.ownerCookie } })).json();
     await app.inject({ method: "PATCH", url: `/api/cards/${firstInvestigation.card.id}`, headers: { cookie: world.ownerCookie }, payload: { column: "done" } });
     const platformFailuresService = await import("../services/platformFailures/platformFailures.js");
-    await platformFailuresService.settlePlatformFailureInvestigation(firstInvestigation.card.id, { merged: false });
+    await platformFailuresService.platformFailureService.settleInvestigation(firstInvestigation.card.id, {});
     sendToTerminal.mockRejectedValueOnce(new Error("runner down"));
     const failedInvestigationResponse = await app.inject({ method: "POST", url: `/api/platform-failures/${failure.id}/investigate`, headers: { cookie: world.ownerCookie } });
     expect(failedInvestigationResponse.statusCode).toBe(500);

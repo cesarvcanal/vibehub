@@ -57,7 +57,7 @@ describe("registro de falhas da plataforma", () => {
     const recorded = await failures.recordPlatformFailure(backendReport("driver gone"), mergedAt - 1_000);
     await failures.claimPlatformFailureInvestigation(recorded!.id);
     await failures.setPlatformFailureInvestigationCard(recorded!.id, "fix-card");
-    await failures.settlePlatformFailureInvestigation("fix-card", { merged: true }, mergedAt);
+    await failures.platformFailureService.settleInvestigation("fix-card", { prMergedAt: mergedAt });
     return recorded!;
   }
 
@@ -108,7 +108,7 @@ describe("registro de falhas da plataforma", () => {
     const recorded = await failures.recordPlatformFailure(backendReport("driver gone"));
     await failures.claimPlatformFailureInvestigation(recorded!.id);
     await failures.setPlatformFailureInvestigationCard(recorded!.id, "fix-card");
-    expect(await failures.settlePlatformFailureInvestigation("fix-card", { merged: false }))
+    expect(await failures.platformFailureService.settleInvestigation("fix-card", {}))
       .toMatchObject({ status: "concluded_without_fix", investigationCardId: "fix-card" });
   });
 
@@ -124,7 +124,7 @@ describe("registro de falhas da plataforma", () => {
       pendingDecision: "Tratar o estouro do npm test padrão como vermelho do projeto?",
     };
     await failures.saveFailureInvestigationReport("fix-card", report, 5_000);
-    await failures.settlePlatformFailureInvestigation("fix-card", { merged: false });
+    await failures.platformFailureService.settleInvestigation("fix-card", {});
     expect(await failures.getPlatformFailure(failureId))
       .toMatchObject({ status: "concluded_without_fix", investigationReport: { ...report, reportedAt: 5_000 } });
   });
@@ -135,7 +135,7 @@ describe("registro de falhas da plataforma", () => {
     await failures.saveFailureInvestigationReport(
       "fix-card", { ...INVESTIGATION_REPORT, verdict: "vibehub_bug", fixedByPrUrl: "https://github.com/acme/vibehub/pull/459" }, 5_000,
     );
-    expect(await failures.settlePlatformFailureInvestigation("fix-card", { merged: false }, 6_000))
+    expect(await failures.platformFailureService.settleInvestigation("fix-card", {}, 6_000))
       .toMatchObject({ id: failureId, status: "resolved", resolvedAt: 6_000 });
     expect(await failures.listActivePlatformFailures()).toEqual([]);
   });
@@ -148,8 +148,17 @@ describe("registro de falhas da plataforma", () => {
     const failures = await fresh();
     const failureId = await startInvestigation(failures, "fix-card", 3_000);
     await failures.saveFailureInvestigationReport("fix-card", FIXED_BY_PR_REPORT, 5_000);
-    expect(await failures.settlePlatformFailureInvestigation("fix-card", { merged: false }, 6_000))
+    expect(await failures.platformFailureService.settleInvestigation("fix-card", {}, 6_000))
       .toMatchObject({ id: failureId, status: "resolved", resolvedAt: 4_000 });
+  });
+
+  it.each([
+    ["dentro da carência do deploy resolve a falha", 0, "resolved"],
+    ["passada a carência do deploy mostra que o merge não a corrigiu, e ela continua na lista", 1, "concluded_without_fix"],
+  ])("falha vista depois do merge do próprio card %s", async (_case, msAfterGrace, status) => {
+    const failures = await fresh();
+    await startInvestigation(failures, "fix-card", 4_000 + failures.RESOLVED_GRACE_MS + msAfterGrace);
+    expect(await failures.platformFailureService.settleInvestigation("fix-card", { prMergedAt: 4_000 })).toMatchObject({ status });
   });
 
   it.each([
@@ -169,7 +178,7 @@ describe("registro de falhas da plataforma", () => {
     const failureId = await startInvestigation(failures, "fix-card", 3_000);
     await failures.saveFailureInvestigationReport("fix-card", FIXED_BY_PR_REPORT, 5_000);
     await failures.recordPlatformFailure(backendReport("driver gone"), 4_000 + failures.RESOLVED_GRACE_MS + 1);
-    expect(await failures.settlePlatformFailureInvestigation("fix-card", { merged: false }))
+    expect(await failures.platformFailureService.settleInvestigation("fix-card", {}))
       .toMatchObject({ id: failureId, status: "concluded_without_fix" });
     expect((await failures.listActivePlatformFailures()).map((failure) => failure.id)).toEqual([failureId]);
   });
@@ -178,7 +187,7 @@ describe("registro de falhas da plataforma", () => {
     const failures = await fresh();
     const failureId = await startInvestigation(failures, "fix-card");
     await failures.saveFailureInvestigationReport("fix-card", { ...INVESTIGATION_REPORT, verdict: "not_a_bug" }, 5_000);
-    expect(await failures.settlePlatformFailureInvestigation("fix-card", { merged: false }, 6_000))
+    expect(await failures.platformFailureService.settleInvestigation("fix-card", {}, 6_000))
       .toMatchObject({ id: failureId, status: "dismissed", dismissedAt: 6_000, dismissedBy: "investigation", investigationReport: { verdict: "not_a_bug" } });
     expect(await failures.listActivePlatformFailures()).toEqual([]);
     expect(await failures.recordPlatformFailure(backendReport("driver gone"), 6_000 + failures.TEMPORARY_DISMISSAL_MS)).toBeNull();
@@ -191,7 +200,7 @@ describe("registro de falhas da plataforma", () => {
     const failures = await fresh();
     const failureId = await startInvestigation(failures, "fix-card");
     await failures.saveFailureInvestigationReport("fix-card", { ...INVESTIGATION_REPORT, verdict: "not_a_bug", pendingDecision: "Silenciar este erro?" });
-    await failures.settlePlatformFailureInvestigation("fix-card", { merged: false });
+    await failures.platformFailureService.settleInvestigation("fix-card", {});
     expect(await failures.dismissPlatformFailure(failureId, 2_000)).toMatchObject({ status: "dismissed", dismissedBy: "owner" });
     expect(await failures.recordPlatformFailure(backendReport("driver gone"), 3_000 + failures.TEMPORARY_DISMISSAL_MS)).toBeNull();
   });
@@ -203,7 +212,7 @@ describe("registro de falhas da plataforma", () => {
     const failures = await fresh();
     const failureId = await startInvestigation(failures, "fix-card");
     await failures.saveFailureInvestigationReport("fix-card", report);
-    await failures.settlePlatformFailureInvestigation("fix-card", { merged: false });
+    await failures.platformFailureService.settleInvestigation("fix-card", {});
     expect((await failures.listActivePlatformFailures()).map((failure) => [failure.id, failure.status])).toEqual([[failureId, "concluded_without_fix"]]);
   });
 
@@ -218,7 +227,7 @@ describe("registro de falhas da plataforma", () => {
     const failures = await fresh();
     const failureId = await startInvestigation(failures, "card-a");
     await failures.saveFailureInvestigationReport("card-a", INVESTIGATION_REPORT, 5_000);
-    await failures.settlePlatformFailureInvestigation("card-a", { merged: false });
+    await failures.platformFailureService.settleInvestigation("card-a", {});
     const reclaimed = await failures.claimPlatformFailureInvestigation(failureId);
     expect(reclaimed.failure).not.toHaveProperty("investigationReport");
     expect(reclaimed.failure.previousInvestigationReport).toMatchObject({ ...INVESTIGATION_REPORT, reportedAt: 5_000 });
@@ -228,10 +237,10 @@ describe("registro de falhas da plataforma", () => {
     const failures = await fresh();
     const failureId = await startInvestigation(failures, "card-a");
     await failures.saveFailureInvestigationReport("card-a", INVESTIGATION_REPORT);
-    await failures.settlePlatformFailureInvestigation("card-a", { merged: false });
+    await failures.platformFailureService.settleInvestigation("card-a", {});
     await failures.claimPlatformFailureInvestigation(failureId);
     await failures.setPlatformFailureInvestigationCard(failureId, "card-b");
-    await failures.settlePlatformFailureInvestigation("card-b", { merged: false });
+    await failures.platformFailureService.settleInvestigation("card-b", {});
     const failure = await failures.getPlatformFailure(failureId);
     expect(failure).not.toHaveProperty("investigationReport");
     expect(failure.previousInvestigationReport?.conclusion).toBe(INVESTIGATION_REPORT.conclusion);
@@ -241,7 +250,7 @@ describe("registro de falhas da plataforma", () => {
     const failures = await fresh();
     const failureId = await startInvestigation(failures, "card-a");
     await failures.saveFailureInvestigationReport("card-a", INVESTIGATION_REPORT);
-    await failures.settlePlatformFailureInvestigation("card-a", { merged: false });
+    await failures.platformFailureService.settleInvestigation("card-a", {});
     const { statusBeforeClaim } = await failures.claimPlatformFailureInvestigation(failureId);
     const released = await failures.releasePlatformFailureInvestigation(failureId, statusBeforeClaim);
     expect(released).toMatchObject({ status: "concluded_without_fix", investigationReport: { conclusion: INVESTIGATION_REPORT.conclusion } });
@@ -352,7 +361,7 @@ describe("sinal de mudança de falha", () => {
     await failures.releasePlatformFailureInvestigation(recorded!.id, "open");
     await failures.claimPlatformFailureInvestigation(recorded!.id);
     await failures.setPlatformFailureInvestigationCard(recorded!.id, "fix-card");
-    await failures.settlePlatformFailureInvestigation("fix-card", { merged: true });
+    await failures.platformFailureService.settleInvestigation("fix-card", { prMergedAt: Date.now() });
     expect(heard).toEqual(["investigating", "open", "investigating", "investigating", "resolved"].map((status) => expect.objectContaining({ status })));
     expect(heard.some((change) => change.newForCardId)).toBe(false);
   });

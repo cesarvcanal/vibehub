@@ -10,8 +10,8 @@ import { getSettings } from "../settings/settings.js";
 import { redactSecrets } from "../../utils/redactSecrets.js";
 import {
   PlatformFailureStateError, claimPlatformFailureInvestigation, getPlatformFailure, listActivePlatformFailures,
-  releasePlatformFailureInvestigation, saveFailureInvestigationReport,
-  setPlatformFailureInvestigationCard, settlePlatformFailureInvestigation,
+  platformFailureService, releasePlatformFailureInvestigation, saveFailureInvestigationReport,
+  setPlatformFailureInvestigationCard,
 } from "./platformFailures.js";
 import type { FailureInvestigationReportInput, PlatformFailure, PlatformFailureStatus } from "./types.js";
 
@@ -142,11 +142,27 @@ export async function reportFailureInvestigation(cardId: string, report: Failure
   });
 }
 
-export async function settleInvestigationOfCard(cardId: string): Promise<PlatformFailure | null> {
-  const card = await registry.getCard(cardId);
-  const hasMergedPr = (card?.prs ?? []).some((pr) => pr.mergedAt !== undefined);
-  return await settlePlatformFailureInvestigation(cardId, { merged: hasMergedPr });
-}
+export const failureInvestigationService = {
+  async readPrMergedAt(cardId: string, pr: registry.CardPr): Promise<number | undefined> {
+    if (pr.mergedAt !== undefined) return pr.mergedAt;
+    try {
+      return await readFixingPrMergedAt(cardId, pr.url);
+    } catch (err) {
+      const isPrNotAFix = err instanceof PlatformFailureStateError;
+      if (isPrNotAFix) return undefined;
+      throw err;
+    }
+  },
+
+  async settleInvestigationOfCard(cardId: string): Promise<PlatformFailure | null> {
+    if (!(await platformFailureService.isInvestigationCard(cardId))) return null;
+    const card = await registry.getCard(cardId);
+    const mergeInstants = await Promise.all((card?.prs ?? []).map((pr) => failureInvestigationService.readPrMergedAt(cardId, pr)));
+    const knownMergeInstants = mergeInstants.filter((mergedAt) => mergedAt !== undefined);
+    const lastMergedAt = knownMergeInstants.length > 0 ? Math.max(...knownMergeInstants) : undefined;
+    return await platformFailureService.settleInvestigation(cardId, { prMergedAt: lastMergedAt });
+  },
+};
 
 async function createInvestigationCard(failure: PlatformFailure, owner: PublicUser, selfProjectId: string): Promise<registry.Card> {
   const accountSlug = await creatorAccountSlug(owner.id);
@@ -193,7 +209,7 @@ async function investigatePlatformFailure(failureId: string, owner: PublicUser):
   const ongoingCard = isOpenCard(previousCard) ? previousCard : undefined;
   if (wasAlreadyInvestigating && ongoingCard) return { failure, card: summarizeCard(ongoingCard), isNewInvestigation: false };
   if (wasAlreadyInvestigating && previousCard) {
-    const settledFailure = await settleInvestigationOfCard(previousCard.id);
+    const settledFailure = await failureInvestigationService.settleInvestigationOfCard(previousCard.id);
     const isClosedBySettlement = settledFailure?.status === "resolved" || settledFailure?.status === "dismissed";
     if (settledFailure && isClosedBySettlement) return { failure: settledFailure, card: summarizeCard(previousCard), isNewInvestigation: false };
     return await investigatePlatformFailure(failureId, owner);
