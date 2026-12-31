@@ -166,14 +166,16 @@ const INVESTIGATION_REPORT = {
   resolution: "Criar um gate só dos testes afetados no projeto.",
 };
 
+const GATE_TIMEOUT_FAILURE = {
+  source: "backend_error" as const, component: "backend", symptom: "gate timed out", evidence: "mensagem: gate timed out",
+};
+
 describe("vibehub_failure_investigation_report", () => {
   async function connectInvestigating(options: Parameters<typeof connect>[0] = {}) {
     const connection = await connect(options);
     const registry = await import("../services/board/registry.js");
     const investigationCard = await registry.createCard({ projectId: connection.selfProject.id, title: "Investigar a falha" });
-    const recorded = await connection.failures.recordPlatformFailure({
-      source: "backend_error", component: "backend", symptom: "gate timed out", evidence: "mensagem: gate timed out",
-    }, FIXING_PR_MERGED_AT - 60_000);
+    const recorded = await connection.failures.recordPlatformFailure(GATE_TIMEOUT_FAILURE, FIXING_PR_MERGED_AT - 60_000);
     await connection.failures.claimPlatformFailureInvestigation(recorded!.id);
     await connection.failures.setPlatformFailureInvestigationCard(recorded!.id, investigationCard.id);
     const reportInvestigation = (fields: Record<string, unknown> = {}) =>
@@ -236,9 +238,7 @@ describe("vibehub_failure_investigation_report", () => {
 
   it("PR mergeado antes de a falha voltar, passada a carência do deploy, é recusado: ele não a corrigiu", async () => {
     const { reportInvestigation, failures, failureId } = await connectInvestigating();
-    await failures.recordPlatformFailure({
-      source: "backend_error", component: "backend", symptom: "gate timed out", evidence: "mensagem: gate timed out",
-    }, FIXING_PR_MERGED_AT + failures.RESOLVED_GRACE_MS + 1);
+    await failures.recordPlatformFailure(GATE_TIMEOUT_FAILURE, FIXING_PR_MERGED_AT + failures.RESOLVED_GRACE_MS + 1);
     expect((await reportInvestigation(FIXED_BY_PR)).json.error).toMatch(/after the PR was merged/);
     expect((await failures.getPlatformFailure(failureId)).investigationReport).toBeUndefined();
   });
@@ -251,7 +251,12 @@ describe("vibehub_failure_investigation_report", () => {
     expect(await failures.listActivePlatformFailures()).toEqual([]);
   });
 
-  async function concludeCardWithPr(cardId: string) {
+  async function deliverPr(cardId: string) {
+    const registry = await import("../services/board/registry.js");
+    await registry.recordCardPr(cardId, { number: 459, url: FIXING_PR_URL, base: "main", branch: "fix-459" });
+  }
+
+  async function concludeCard(cardId: string) {
     const registry = await import("../services/board/registry.js");
     const watch = await import("../services/platformFailures/watch.js");
     onTestFinished(watch.startPlatformFailureWatch());
@@ -261,7 +266,6 @@ describe("vibehub_failure_investigation_report", () => {
         if (event.kind === "concluded" && event.cardId === cardId) resolve();
       }));
     });
-    await registry.recordCardPr(cardId, { number: 459, url: FIXING_PR_URL, base: "main", branch: "fix-459" });
     await registry.updateCard(cardId, { column: "done" });
     await concluded;
     await watch.waitForPlatformFailureWatch();
@@ -269,7 +273,8 @@ describe("vibehub_failure_investigation_report", () => {
 
   it("PR do próprio card mergeado direto no GitHub, fora do vibehub: concluir o card resolve a falha na hora daquele merge", async () => {
     const { failures, failureId, investigationCardId } = await connectInvestigating();
-    await concludeCardWithPr(investigationCardId);
+    await deliverPr(investigationCardId);
+    await concludeCard(investigationCardId);
     expect(await failures.getPlatformFailure(failureId)).toMatchObject({ status: "resolved", resolvedAt: FIXING_PR_MERGED_AT });
     expect(await failures.listActivePlatformFailures()).toEqual([]);
   });
@@ -281,23 +286,32 @@ describe("vibehub_failure_investigation_report", () => {
     { githubState: "mergeado em outro ramo", githubPull: { ...MERGED_INTO_MAIN, base: "feat/x" } },
   ])("PR do próprio card $githubState: concluir o card mantém a falha na lista do dono", async ({ githubPull }) => {
     const { failures, failureId, investigationCardId } = await connectInvestigating({ githubPull });
-    await concludeCardWithPr(investigationCardId);
+    await deliverPr(investigationCardId);
+    await concludeCard(investigationCardId);
     expect(await failures.listActivePlatformFailures()).toMatchObject([{ id: failureId, status: "concluded_without_fix" }]);
   });
 
   it("falha que voltou depois do merge do próprio card, passada a carência do deploy, continua na lista do dono", async () => {
     const { failures, failureId, investigationCardId } = await connectInvestigating();
-    await failures.recordPlatformFailure({
-      source: "backend_error", component: "backend", symptom: "gate timed out", evidence: "mensagem: gate timed out",
-    }, FIXING_PR_MERGED_AT + failures.RESOLVED_GRACE_MS + 1);
-    await concludeCardWithPr(investigationCardId);
+    await failures.recordPlatformFailure(GATE_TIMEOUT_FAILURE, FIXING_PR_MERGED_AT + failures.RESOLVED_GRACE_MS + 1);
+    await deliverPr(investigationCardId);
+    await concludeCard(investigationCardId);
     expect(await failures.listActivePlatformFailures()).toMatchObject([{ id: failureId, status: "concluded_without_fix", occurrences: 2 }]);
+  });
+
+  it("PR de outra pessoa, anexado ao card só para revisão, não conta como correção da falha", async () => {
+    const { failures, failureId, investigationCardId } = await connectInvestigating();
+    const registry = await import("../services/board/registry.js");
+    await registry.attachCardPrs(investigationCardId, [{ number: 459, url: FIXING_PR_URL, base: "main", branch: "fix-459" }]);
+    await concludeCard(investigationCardId);
+    expect(await failures.listActivePlatformFailures()).toMatchObject([{ id: failureId, status: "concluded_without_fix" }]);
   });
 
   it("GitHub fora do ar na conclusão do card: a falha não é dada como sem correção e continua na lista do dono", async () => {
     const { failures, failureId, investigationCardId, readPull } = await connectInvestigating();
     readPull.mockRejectedValueOnce(new Error("GitHub returned 502 while reading the pull request"));
-    await concludeCardWithPr(investigationCardId);
+    await deliverPr(investigationCardId);
+    await concludeCard(investigationCardId);
     expect(await failures.listActivePlatformFailures()).toMatchObject([{ id: failureId, status: "investigating" }]);
   });
 
@@ -305,7 +319,8 @@ describe("vibehub_failure_investigation_report", () => {
     const { selfProject, readPull } = await connectInvestigating();
     const registry = await import("../services/board/registry.js");
     const ordinaryCard = await registry.createCard({ projectId: selfProject.id, title: "Tela nova" });
-    await concludeCardWithPr(ordinaryCard.id);
+    await deliverPr(ordinaryCard.id);
+    await concludeCard(ordinaryCard.id);
     expect(readPull).not.toHaveBeenCalled();
   });
 

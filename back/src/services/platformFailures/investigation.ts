@@ -143,7 +143,7 @@ export async function reportFailureInvestigation(cardId: string, report: Failure
 }
 
 export const failureInvestigationService = {
-  async readPrMergedAt(cardId: string, pr: registry.CardPr): Promise<number | undefined> {
+  async readCardPrMergedAt(cardId: string, pr: registry.CardPr): Promise<number | undefined> {
     if (pr.mergedAt !== undefined) return pr.mergedAt;
     try {
       return await readFixingPrMergedAt(cardId, pr.url);
@@ -157,10 +157,39 @@ export const failureInvestigationService = {
   async settleInvestigationOfCard(cardId: string): Promise<PlatformFailure | null> {
     if (!(await platformFailureService.isInvestigationCard(cardId))) return null;
     const card = await registry.getCard(cardId);
-    const mergeInstants = await Promise.all((card?.prs ?? []).map((pr) => failureInvestigationService.readPrMergedAt(cardId, pr)));
-    const knownMergeInstants = mergeInstants.filter((mergedAt) => mergedAt !== undefined);
-    const lastMergedAt = knownMergeInstants.length > 0 ? Math.max(...knownMergeInstants) : undefined;
-    return await platformFailureService.settleInvestigation(cardId, { prMergedAt: lastMergedAt });
+    const deliveredPrs = (card?.prs ?? []).filter((pr) => !pr.attached);
+    const mergeInstants = await Promise.all(deliveredPrs.map((pr) => failureInvestigationService.readCardPrMergedAt(cardId, pr)));
+    return await platformFailureService.settleInvestigation(cardId, mergeInstants.filter((mergedAt) => mergedAt !== undefined));
+  },
+
+  async investigateFailure(failureId: string, owner: PublicUser): Promise<PlatformFailureInvestigation> {
+    const { selfProjectId } = await getSettings();
+    const selfProject = selfProjectId ? await registry.getProject(selfProjectId) : undefined;
+    if (!selfProject) {
+      await getPlatformFailure(failureId);
+      throw new PlatformFailureStateError("the vibehub project is not configured or no longer exists — pick it in Settings");
+    }
+    const { failure, statusBeforeClaim } = await claimPlatformFailureInvestigation(failureId);
+    const wasAlreadyInvestigating = statusBeforeClaim === "investigating";
+    const previousCard = failure.investigationCardId ? await registry.getCard(failure.investigationCardId) : undefined;
+    const ongoingCard = isOpenCard(previousCard) ? previousCard : undefined;
+    if (wasAlreadyInvestigating && ongoingCard) return { failure, card: summarizeCard(ongoingCard), isNewInvestigation: false };
+    if (wasAlreadyInvestigating && previousCard) {
+      const settledFailure = await failureInvestigationService.settleInvestigationOfCard(previousCard.id);
+      const isClosedBySettlement = settledFailure?.status === "resolved" || settledFailure?.status === "dismissed";
+      if (settledFailure && isClosedBySettlement) return { failure: settledFailure, card: summarizeCard(previousCard), isNewInvestigation: false };
+      return await failureInvestigationService.investigateFailure(failureId, owner);
+    }
+    const investigationCard = ongoingCard ?? await createInvestigationCard(failure, owner, selfProject.id);
+    return await sendInvestigationBrief(failure, statusBeforeClaim, owner, investigationCard);
+  },
+
+  startInvestigation(failureId: string, owner: PublicUser): Promise<PlatformFailureInvestigation> {
+    const startingInvestigation = investigationsStarting.get(failureId);
+    if (startingInvestigation) return startingInvestigation;
+    const investigation = failureInvestigationService.investigateFailure(failureId, owner).finally(() => investigationsStarting.delete(failureId));
+    investigationsStarting.set(failureId, investigation);
+    return investigation;
   },
 };
 
@@ -194,34 +223,4 @@ async function sendInvestigationBrief(
     throw err;
   }
   return { failure: { ...failure, investigationCardId: card.id }, card: summarizeCard(card), isNewInvestigation: true };
-}
-
-async function investigatePlatformFailure(failureId: string, owner: PublicUser): Promise<PlatformFailureInvestigation> {
-  const { selfProjectId } = await getSettings();
-  const selfProject = selfProjectId ? await registry.getProject(selfProjectId) : undefined;
-  if (!selfProject) {
-    await getPlatformFailure(failureId);
-    throw new PlatformFailureStateError("the vibehub project is not configured or no longer exists — pick it in Settings");
-  }
-  const { failure, statusBeforeClaim } = await claimPlatformFailureInvestigation(failureId);
-  const wasAlreadyInvestigating = statusBeforeClaim === "investigating";
-  const previousCard = failure.investigationCardId ? await registry.getCard(failure.investigationCardId) : undefined;
-  const ongoingCard = isOpenCard(previousCard) ? previousCard : undefined;
-  if (wasAlreadyInvestigating && ongoingCard) return { failure, card: summarizeCard(ongoingCard), isNewInvestigation: false };
-  if (wasAlreadyInvestigating && previousCard) {
-    const settledFailure = await failureInvestigationService.settleInvestigationOfCard(previousCard.id);
-    const isClosedBySettlement = settledFailure?.status === "resolved" || settledFailure?.status === "dismissed";
-    if (settledFailure && isClosedBySettlement) return { failure: settledFailure, card: summarizeCard(previousCard), isNewInvestigation: false };
-    return await investigatePlatformFailure(failureId, owner);
-  }
-  const investigationCard = ongoingCard ?? await createInvestigationCard(failure, owner, selfProject.id);
-  return await sendInvestigationBrief(failure, statusBeforeClaim, owner, investigationCard);
-}
-
-export function startPlatformFailureInvestigation(failureId: string, owner: PublicUser): Promise<PlatformFailureInvestigation> {
-  const startingInvestigation = investigationsStarting.get(failureId);
-  if (startingInvestigation) return startingInvestigation;
-  const investigation = investigatePlatformFailure(failureId, owner).finally(() => investigationsStarting.delete(failureId));
-  investigationsStarting.set(failureId, investigation);
-  return investigation;
 }

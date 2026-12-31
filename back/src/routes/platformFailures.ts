@@ -3,7 +3,7 @@ import { requestUser, requireOwner, requireSession } from "../auth/session.js";
 import {
   PlatformFailureNotFoundError, PlatformFailureStateError, dismissPlatformFailure,
 } from "../services/platformFailures/platformFailures.js";
-import { listPlatformFailuresAwaitingOwner, startPlatformFailureInvestigation } from "../services/platformFailures/investigation.js";
+import { failureInvestigationService, listPlatformFailuresAwaitingOwner } from "../services/platformFailures/investigation.js";
 import { InvalidScreenErrorReport, parseScreenErrorReport, recordScreenError } from "../services/platformFailures/screenError.js";
 
 async function sendPlatformFailureError(reply: FastifyReply, err: unknown) {
@@ -21,7 +21,7 @@ export async function platformFailureRoutes(app: FastifyInstance): Promise<void>
     try {
       const owner = await requestUser(req);
       if (!owner) throw new Error("requireOwner let a request through without a user");
-      return await reply.send(await startPlatformFailureInvestigation(req.params.id, owner));
+      return await reply.send(await failureInvestigationService.startInvestigation(req.params.id, owner));
     } catch (err) {
       return await sendPlatformFailureError(reply, err);
     }
