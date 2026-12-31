@@ -758,10 +758,14 @@ let announcedSessionId = null; // last session id emitted as a `session` event (
 let backgroundTasksOwner = null;
 const announcedBackgroundTasks = { tasks: [] };
 
-function announceBackgroundTasks(tasks, owner) {
+function announceBackgroundTasks(tasks, owner, processEnded) {
   backgroundTasksOwner = tasks.length > 0 ? owner : null;
   announcedBackgroundTasks.tasks = tasks;
-  emit({ type: "background_tasks", tasks });
+  emit({ type: "background_tasks", tasks, processEnded });
+}
+
+function announceBackgroundTasksDiedWithProcess() {
+  announceBackgroundTasks([], null, true);
 }
 
 /* ------------------------------------------------- what each tool RETURNED */
@@ -1366,7 +1370,7 @@ async function runStream() {
     if (stillOurs) closeTurnAborted();
     // This stream's CLI process ended, and its background tasks with it: the set
     // the screen shows goes back to empty — otherwise the "rodando em segundo plano" stayed lit forever.
-    if (backgroundTasksOwner !== null && backgroundTasksOwner === myQuery) announceBackgroundTasks([], null);
+    if (stillOurs || backgroundTasksOwner === myQuery) announceBackgroundTasksDiedWithProcess();
     if (channel === myChannel) channel = null;
     if (closingQuery === myQuery) closingQuery = null;
     if (stillOurs) {
@@ -2010,7 +2014,7 @@ async function endStream() {
     // Its background tasks also stop being ours: whatever it still announces is only
     // drained (including the `[]` from when they end), and its `finally` may never run — a
     // hanging process left the strip lit and the driver "busy" forever.
-    if (backgroundTasksOwner === dying) announceBackgroundTasks([], null);
+    if (backgroundTasksOwner === dying) announceBackgroundTasksDiedWithProcess();
     if (closingQuery === dying) closingQuery = null;
     trace("stream did not let go within the teardown window — disowned, its errors are news again");
   }

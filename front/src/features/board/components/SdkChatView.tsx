@@ -1525,13 +1525,15 @@ export function SdkChatView({
   // The turn running in the Terminal tab (the interactive `claude`; the chat only mirrors) does not light
   // `turnActive` — what guarantees it is still alive are the card's hooks. Without this the screen looked
   // idle with the AI working (card "POC modo de voz", 2026-10-21).
-  const working = connected && (state.awaiting || state.turnActive || (state.terminalBurst && terminalWorking));
-  const activity = React.useMemo(() => (working ? currentActivity(state) : null), [working, state]);
-  const longToolWait = working ? findLongToolWait(state) : null;
+  const turnInView = connected && (state.awaiting || state.turnActive || (state.terminalBurst && terminalWorking));
+  const agentWorkingInView = connected && state.agentWorking;
+  const working = turnInView || agentWorkingInView;
+  const activity = React.useMemo(() => (turnInView ? currentActivity(state) : null), [turnInView, state]);
+  const longToolWait = turnInView ? findLongToolWait(state) : null;
   // "Copiar" and "ouvir" only under a FINISHED answer: the current round's waits for everything to stop —
   // the turn, and also the background tasks, which may still change what the AI will say.
   const settled = connected && !working && state.backgroundTasks.length === 0;
-  const foregroundAgents = working ? listForegroundRunningAgents(state.rows, state.agentTasks, state.backgroundTasks) : [];
+  const foregroundAgents = turnInView ? listForegroundRunningAgents(state.rows, state.agentTasks, state.backgroundTasks) : [];
   const runningWork = listRunningWork(rendered, foregroundAgents, connected ? state.backgroundTasks : [], state.agentTasks);
   const runningCommandAgent = connected && state.commandAgent?.status === "running" ? state.commandAgent : null;
   const conversationEntries = rendered.filter((entry) => !runningWork.pinnedFleetIds.has(entry.id));
@@ -1557,9 +1559,15 @@ export function SdkChatView({
    * second, for the whole turn. Adjusted in render (not in an effect), so the turn's first frame
    * already comes out with the right clock.
    */
-  const [workStartedAt, setWorkStartedAt] = React.useState<number | null>(null);
-  if (working && workStartedAt === null) setWorkStartedAt(Date.now());
-  if (!working && workStartedAt !== null) setWorkStartedAt(null);
+  const [workClock, setWorkClock] = React.useState<{ startedAt: number; turnInView: boolean; lastMessageId: string | undefined } | null>(null);
+  const workStartedAt = workClock?.startedAt ?? null;
+  const lastMessageId = state.rows.findLast((row) => row.kind === "user" && row.edited !== true)?.id;
+  if (!working) {
+    if (workClock !== null) setWorkClock(null);
+  } else if (workClock === null || workClock.turnInView !== turnInView || workClock.lastMessageId !== lastMessageId) {
+    const restarts = workClock === null || (!workClock.turnInView && workClock.lastMessageId !== lastMessageId);
+    setWorkClock({ startedAt: restarts ? Date.now() : workClock.startedAt, turnInView, lastMessageId });
+  }
   const workingKind = workingKindOf(activity, state.awaiting, state.ready);
   /*
    * THE SCREEN READER. The conversation is a `role="log"` (live region): everything that changes inside it is
@@ -1571,8 +1579,8 @@ export function SdkChatView({
   const lastRow = state.rows[state.rows.length - 1];
   const streaming = lastRow !== undefined && (lastRow.kind === "assistant" || lastRow.kind === "thinking") && lastRow.streaming;
   React.useEffect(() => {
-    if (!working) setEscalation(null);
-  }, [working]);
+    if (!turnInView) setEscalation(null);
+  }, [turnInView]);
 
   // THE CONTEXT METER closes the line at the end of the log, on the right. If it is the closed answer, it
   // goes INTO the copiar/ouvir row (same height, nothing floating). With "Trabalhando…" (which truncates
@@ -1691,7 +1699,7 @@ export function SdkChatView({
             awaiting={state.awaiting}
             ready={state.ready}
             escalation={escalation}
-            detail={liveActivityDetail(state)}
+            detail={turnInView ? liveActivityDetail(state) : null}
           />
         ) : null}
       </div>
@@ -1804,7 +1812,7 @@ export function SdkChatView({
         onUploadImage={onUploadImage}
         placeholder={replyTo ? t("sdk.replyPlaceholder") : undefined}
         commands={state.commands}
-        interrupt={{ active: state.turnActive, onInterrupt: interrupt, testId: "sdk-interrupt" }}
+        interrupt={{ active: state.turnActive || agentWorkingInView, onInterrupt: interrupt, testId: "sdk-interrupt" }}
         editing={
           editing
             ? { text: editing.original }

@@ -1,7 +1,7 @@
 import * as registry from "./registry.js";
 import { killCardSession, probeSessions, restartCard } from "./workspace.js";
 import * as outbox from "./outbox.js";
-import { cardHoldsBackgroundWork, onCardStatusSink } from "./agentState.js";
+import { cardDriverActivity, cardHoldsBackgroundWork, onCardStatusSink } from "./agentState.js";
 import { observeCardStatus } from "../events/cardEvents.js";
 import { logger } from "../../utils/logger.js";
 
@@ -19,12 +19,15 @@ import { logger } from "../../utils/logger.js";
  * also holds back the pending pause/restart and the queue, which would kill or run over the task.
  */
 export async function reportCardStatus(cardId: string, reported: registry.CardStatus): Promise<registry.Card | undefined> {
-  const status: registry.CardStatus = reported === "waiting" && cardHoldsBackgroundWork(cardId) ? "working" : reported;
+  const heldByNativeChat = reported === "waiting" && cardHoldsBackgroundWork(cardId);
+  const heldOnlyUntilTaskIsReported = heldByNativeChat && cardDriverActivity(cardId) === "idle";
+  const status: registry.CardStatus = heldByNativeChat ? "working" : reported;
   // State BEFORE the status is applied: it is what decides whether this is the moment to carry out
   // a PENDING RESTART (a card flagged while the brain/MCPs changed under a working Claude).
   // SNAPSHOT the primitives — `getCard` hands back the LIVE cached card, so applyCardStatus mutates
   // that very object and reading these fields afterwards would always show the post-status state.
   const before = await registry.getCard(cardId);
+  if (heldOnlyUntilTaskIsReported && before?.status !== "working") return before;
   const wasPending = Boolean(before?.restartPendingAt);
   const wasLive = before ? registry.hasLiveSession(before) : false;
   const wasColumn = before?.column;

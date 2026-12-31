@@ -92,7 +92,7 @@ Every value placed in the line is validated (paths, card id, session id, URLs) a
 
 `ensureDriverSession` keeps at most one driver per card, owned by the back, not by a connection.
 A reconnect or a second tab attaches to the live process and receives a synthesized `ready` (with
-the newest resume id and `turnActive`). Closing a tab only detaches its socket: the turn keeps
+the newest resume id, `turnActive` and `agentWorking`). Closing a tab only detaches its socket: the turn keeps
 running and the manager keeps writing the history, the resume id and the mirror's dedupe keys.
 
 The driver ends when:
@@ -154,7 +154,7 @@ during a running turn produced a single `result` whose answer already honoured i
 line that is not JSON, becomes `parse_error`.
 
 ```jsonc
-{ "type": "ready", "resume"?: "<sessionId>", "turnActive"?: bool }   // turnActive is stamped by the back
+{ "type": "ready", "resume"?: "<sessionId>", "turnActive"?: bool, "agentWorking"?: bool }   // the last two are stamped by the back
 { "type": "session", "sessionId": "<uuid>" }
 { "type": "assistant_delta", "text": "…" }
 { "type": "assistant_text", "text": "…", "parentToolUseId"?: "toolu_…" }
@@ -179,7 +179,7 @@ line that is not JSON, becomes `parse_error`.
 { "type": "local_output", "text": "…" }
 { "type": "btw_answer", "id": "…", "question": "…", "text"?: "…", "error"?: "…" }
 { "type": "compaction", "phase": "started"|"done"|"failed", "trigger"?: "manual"|"auto", "preTokens"?: n, "postTokens"?: n, "durationMs"?: n, "error"?: "…", "startedAt"?: ms }
-{ "type": "background_tasks", "tasks": [ { "id": "…", "type": "…", "description": "…", "toolUseId"?: "…" } ] }
+{ "type": "background_tasks", "tasks": [ { "id": "…", "type": "…", "description": "…", "toolUseId"?: "…" } ], "processEnded"?: true }   // processEnded: the CLI process died and its tasks with it
 { "type": "rate_limit", "status": "allowed"|"allowed_warning"|"rejected", "window": "…", "utilization"?: n, "resetsAt"?: ms }
 { "type": "login_failed" }
 { "type": "usage_limited", "rateLimit"?: … }
@@ -250,8 +250,16 @@ Frames only the back produces (typed in `manager.ts`, `history.ts` and `toolResu
 `system_note { text, at }`, `user { text, at, from? }` and `message_edited { originalText, first?, at }`
 (relayed from another tab, and in the replay), `peer_typing { name, active }`,
 `peer_question_draft { id, name, picked, other, at?, away? }`, `server_clock { sentAt }` (the very first
-frame of the connection, before the replay), `voice_turn` (replay), and the answer to a `detail` request
+frame of the connection, before the replay), `agent_working { working }` (below), `voice_turn` (replay), and the answer to a `detail` request
 `{ type: "detail", req, id?, path?, nonce?, data?, error? }`.
+
+`agent_working` goes out when the answer to "is the agent still working?" changes, and `ready` carries the
+same answer in `agentWorking`. It is the rule of the card's status dot: a turn in flight, a retry scheduled
+after a transient API failure, a resume after a deploy that has not taken yet, or the
+`BACKGROUND_SETTLE_MS` after the last background task ends (not when it died with the CLI process, `processEnded`).
+That last wait only holds a dot that is already lit, it never lights one, and `processEnded` cuts it short: the driver
+sends it whenever the CLI process dies, even with no task alive. `turnActive` stays narrower, only a turn in
+flight, because the composer holds messages while it is true.
 
 Question-draft times: `at` is when the person made the change; `sentAt` is the sender's clock when the
 frame left. Each side measures the other's clock offset once per connection (`receivedAt - sentAt`, taken

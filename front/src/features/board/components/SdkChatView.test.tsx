@@ -6557,3 +6557,134 @@ describe("SdkChatView — aviso de falha do vibehub no card", () => {
   });
 });
 
+describe("SdkChatView — o agente segue trabalhando entre dois turnos", () => {
+  const API_FAILURE: SdkEvent = { type: "result", isError: true, result: "API Error: Connection error." };
+
+  async function chatWaitingForNextTurn(): Promise<FakeSocket> {
+    renderSdkChat();
+    const ws = await socket();
+    ws.accept();
+    ws.deliver({ type: "ready" });
+    ws.deliver({ type: "agent_working", working: true });
+    ws.deliver({ type: "tool_use", id: "t1", name: "Bash", input: { command: "npm test", description: "Rodando os testes" } });
+    ws.deliver(API_FAILURE);
+    return ws;
+  }
+
+  it("o indicador fica aceso até o servidor dizer que o trabalho acabou", async () => {
+    const ws = await chatWaitingForNextTurn();
+    expect(screen.getByTestId("sdk-chat-working")).toBeInTheDocument();
+    expect(screen.getByTestId("sdk-activity-bar")).toBeInTheDocument();
+
+    ws.deliver({ type: "agent_working", working: false });
+
+    expect(screen.queryByTestId("sdk-chat-working")).toBeNull();
+    expect(screen.queryByTestId("sdk-activity-bar")).toBeNull();
+  });
+
+  it("não diz que a última ferramenta do turno encerrado ainda roda", async () => {
+    await chatWaitingForNextTurn();
+
+    expect(screen.getByTestId("sdk-activity-bar")).toHaveAttribute("data-kind", "working");
+    expect(screen.getByTestId("sdk-activity-label")).not.toHaveTextContent("Rodando os testes");
+    expect(screen.getByTestId("sdk-working-note")).not.toHaveTextContent("Rodando os testes");
+  });
+
+  it("a aba que conecta no meio da espera acende pelo `ready`, e o `ready` de um agente parado apaga", async () => {
+    renderSdkChat();
+    const ws = await socket();
+    ws.accept();
+    ws.deliver({ type: "ready", agentWorking: true });
+    expect(screen.getByTestId("sdk-chat-working")).toBeInTheDocument();
+
+    ws.deliver({ type: "ready" });
+
+    expect(screen.queryByTestId("sdk-chat-working")).toBeNull();
+  });
+
+  it("um erro sem relação com a espera aparece sem apagar o indicador nem o Parar", async () => {
+    const ws = await chatWaitingForNextTurn();
+
+    ws.deliver({ type: "error", message: "no pending question with id q1" });
+
+    expect(screen.getAllByTestId("sdk-error").at(-1)).toHaveTextContent("no pending question with id q1");
+    expect(screen.getByTestId("sdk-chat-working")).toBeInTheDocument();
+    expect(screen.getByTestId("sdk-interrupt")).toBeInTheDocument();
+  });
+
+  it("o agente que morre com erro apaga o indicador quando a conexão cai", async () => {
+    const ws = await chatWaitingForNextTurn();
+
+    ws.deliver({ type: "error", message: "driver exited (code 1)" });
+    act(() => ws.onclose?.());
+
+    expect(screen.queryByTestId("sdk-chat-working")).toBeNull();
+    expect(screen.queryByTestId("sdk-interrupt")).toBeNull();
+  });
+
+  it("o relógio do turno mandado por outra pessoa segue contando quando o agente começa a responder", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    onTestFinished(() => { vi.useRealTimers(); });
+    renderSdkChat();
+    const ws = await socket();
+    ws.accept();
+    ws.deliver({ type: "ready" });
+    ws.deliver({ type: "user", text: "roda a suíte" });
+    ws.deliver({ type: "agent_working", working: true });
+    act(() => { vi.advanceTimersByTime(125_000); });
+
+    ws.deliver({ type: "assistant_text", text: "Rodando." });
+
+    expect(screen.getByTestId("sdk-activity-elapsed")).toHaveTextContent("2m");
+  });
+
+  it("o selo de esforço alto some quando a resposta que o pediu termina, mesmo com o agente na espera", async () => {
+    renderSdkChat();
+    const ws = await socket();
+    ws.accept();
+    ws.deliver({ type: "ready" });
+    await userEvent.type(screen.getByRole("textbox"), "ultrathink revisa o pdv{Enter}");
+    ws.deliver({ type: "agent_working", working: true });
+    expect(await screen.findByTestId("sdk-activity-effort")).toBeInTheDocument();
+
+    ws.deliver(API_FAILURE);
+
+    expect(screen.getByTestId("sdk-activity-bar")).toBeInTheDocument();
+    expect(screen.queryByTestId("sdk-activity-effort")).toBeNull();
+  });
+
+  it("o relógio recomeça do zero na mensagem enviada durante a espera", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    onTestFinished(() => { vi.useRealTimers(); });
+    await chatWaitingForNextTurn();
+    act(() => { vi.advanceTimersByTime(540_000); });
+    expect(screen.getByTestId("sdk-activity-elapsed")).toHaveTextContent("9m");
+
+    const field = screen.getByRole("textbox");
+    fireEvent.change(field, { target: { value: "e aí?" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+
+    await waitFor(() => expect(screen.getByTestId("sdk-activity-elapsed")).not.toHaveTextContent("9m"));
+  });
+
+  it("a mensagem escrita na espera sai na hora, sem ir para a fila", async () => {
+    const ws = await chatWaitingForNextTurn();
+
+    await userEvent.type(screen.getByRole("textbox"), "e aí?{Enter}");
+
+    await waitFor(() => expect(ws.sent.map((frame) => JSON.parse(frame) as object)).toContainEqual(expect.objectContaining({ type: "user", text: "e aí?" })));
+    expect(screen.queryByTestId("sdk-queue")).toBeNull();
+  });
+
+  it("Parar funciona na espera, e o erro do turno seguinte continua aparecendo", async () => {
+    const ws = await chatWaitingForNextTurn();
+    await userEvent.click(screen.getByTestId("sdk-interrupt"));
+    expect(JSON.parse(ws.sent.at(-1)!)).toEqual({ type: "interrupt" });
+    ws.deliver({ type: "agent_working", working: false });
+
+    ws.deliver({ type: "agent_working", working: true });
+    ws.deliver({ type: "result", isError: true, result: "falha do turno seguinte" });
+
+    expect(screen.getAllByTestId("sdk-error").at(-1)).toHaveTextContent("falha do turno seguinte");
+  });
+});

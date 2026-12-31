@@ -154,13 +154,14 @@ export function query({ prompt, options }) {
         mark("bgstubborn:cleared");
         await new Promise(() => {});
       }
-      if (text === "bg" || text === "bg-off" || text === "bg-die") {
+      if (text === "bg" || text === "bg-off" || text === "bg-die" || text === "bg-off-die") {
         // TAREFAS EM SEGUNDO PLANO: o CLI anuncia o conjunto vivo inteiro a cada mudança
         // (system/background_tasks_changed, semântica de SUBSTITUIR).
-        const tasks = text === "bg-off" ? [] : [{ task_id: "b1", task_type: "local_bash", description: "Aguarda o deploy" }];
+        const tasks = text.startsWith("bg-off") ? [] : [{ task_id: "b1", task_type: "local_bash", description: "Aguarda o deploy" }];
         yield { type: "system", subtype: "background_tasks_changed", tasks, session_id: SESSION, uuid: "u-" + text };
         if (text === "bg-die") throw new Error("CLI process exited with code 1");
         yield { type: "result", subtype: "success", session_id: SESSION, result: "ok" };
+        if (text === "bg-off-die") throw new Error("CLI process exited with code 1");
         continue;
       }
       if (text === "quota") {
@@ -930,7 +931,17 @@ describe("sdk-driver.mjs — tarefas em segundo plano", () => {
     driver.send({ type: "user", text: "bg-die" });
     await driver.waitFor((e) => e.type === "background_tasks" && Array.isArray(e.tasks) && e.tasks.length === 1);
     const off = await driver.waitFor((e) => e.type === "background_tasks" && Array.isArray(e.tasks) && e.tasks.length === 0);
-    expect(off.tasks).toEqual([]);
+    expect(off).toEqual({ type: "background_tasks", tasks: [], processEnded: true });
+  });
+
+  it("o processo do CLI que morre logo depois de a tarefa terminar também avisa que morreu", async () => {
+    const driver = startDriver();
+    await driver.waitFor((e) => e.type === "ready");
+    driver.send({ type: "user", text: "bg" });
+    await driver.waitFor((e) => e.type === "result");
+    driver.send({ type: "user", text: "bg-off-die" });
+    const end = await driver.waitFor((e) => e.type === "background_tasks" && e.processEnded === true);
+    expect(end.tasks).toEqual([]);
   });
 });
 

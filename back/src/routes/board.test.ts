@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi, onTestFinished } from "vitest";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -613,6 +613,23 @@ describe("status callback", () => {
     } finally {
       off();
     }
+  });
+
+  it.each([
+    { card: "a stopped card in done", status: "waiting", column: "done" },
+    { card: "a lit card", status: "working", column: "working" },
+  ])("a late Stop leaves $card as it is while the native chat waits for the turn that reports a finished task", async ({ status, column }) => {
+    const { onCardBackgroundProbe, onCardDriverProbe } = await import("../services/board/agentState.js");
+    const card = await makeCard(await makeProject());
+    await postStatus(card, status, RUNNER_TOKEN);
+    await app.inject({ method: "PATCH", url: `/api/cards/${card}`, headers: { cookie }, payload: { column } });
+    onTestFinished(onCardBackgroundProbe((id) => id === card));
+    onTestFinished(onCardDriverProbe((id) => (id === card ? "idle" : "none")));
+
+    await postStatus(card, "waiting", RUNNER_TOKEN);
+
+    const current = (await app.inject({ method: "GET", url: `/api/cards/${card}`, headers: { cookie } })).json().card;
+    expect(current).toMatchObject({ status, column });
   });
 
   it("never drags a card out of done on an idle report", async () => {

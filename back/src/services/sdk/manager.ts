@@ -25,7 +25,7 @@ import { mergeTaskEvent, taskSnapshot, toolResultEvent, type AgentTaskEvent, typ
 import { isHarnessFiller } from "../chat/chat.js";
 import {
   NOTE_CONVERSATION_CLEARED, appendStoppedTasksNotice, routeCodeReviewCommand, buildLateAnswerText, buildOrphanAnswerText, mergePeerAnswers, buildSupersedeText, interruptNote, normalizeSlashCommands, withBtwCommand, parseDriverLine, parseSdkClientFrame, parseTypingFrame, parseVoiceCallFrame, parseQueuedNoteFrame, parseQuestionDraftFrame, isEmptyQuestionDraft, measureClockOffset, parseWorkflowFeedFrame, parseDetailFrame, encodeControl,
-  type AccountAccessLossEvent, type BackgroundTaskInfo, type CatalogEvent, type DriverControl, type DriverEvent, type EffortAckEvent, type QuestionAnswerControl, type QuestionDraft, type RunningCommandAgentEvent, type StopHow, type UserQuestionItem,
+  type AccountAccessLossEvent, type AgentWorkingEvent, type BackgroundTaskInfo, type CatalogEvent, type DriverControl, type DriverEvent, type EffortAckEvent, type QuestionAnswerControl, type QuestionDraft, type RunningCommandAgentEvent, type StopHow, type UserQuestionItem,
   type WorkflowFeedEvent, type WorkflowFeedRequest, type DetailRequest, type ResultEvent,
 } from "./protocol.js";
 import type { MessageOrigin } from "../chat/provenance.js";
@@ -88,7 +88,7 @@ export const TYPING_RELAY_MIN_MS = 1_000;
  * idle. Almost always the CLI opens a turn on its own to report the result — and that turn's `Stop`
  * is the one that says "aguardando". Only when no turn opened within this interval does the manager speak for it.
  */
-const BACKGROUND_SETTLE_MS = 15_000;
+export const BACKGROUND_SETTLE_MS = 15_000;
 
 /** How many subagents/tasks the session remembers (the oldest finished ones go first). */
 const TASKS_MAX = 200;
@@ -229,6 +229,7 @@ export interface DriverSession {
   autonomousTurn: boolean;
   /** The status this driver last wrote to the card's dot (see `syncBoardStatus`). */
   boardStatus?: registry.CardStatus;
+  announcedWorking: boolean;
   /** A scheduled wakeup (ScheduleWakeup) still to fire: the reason, as the agent described it. */
   pendingWakeup?: string;
   /**
@@ -433,6 +434,88 @@ export const sdkManager = {
     const session = liveDriverSession(cardId);
     if (session) broadcast(session, frame);
   },
+
+  isAgentWorking(session: DriverSession): boolean {
+    return turnRunning(session) || session.backgroundSettleTimer !== undefined;
+  },
+
+  syncBoardStatus(session: DriverSession, opts: { force?: boolean } = {}): void {
+    if (session.closed && !opts.force) return;
+    const working = !session.closed && sdkManager.isAgentWorking(session);
+    if (working !== session.announcedWorking) {
+      session.announcedWorking = working;
+      broadcast(session, { type: "agent_working", working } satisfies AgentWorkingEvent);
+    }
+    const awaitsTurnOfFinishedTask = working && !turnRunning(session);
+    if (awaitsTurnOfFinishedTask) return;
+    const status: registry.CardStatus = working ? "working" : "waiting";
+    if (session.boardStatus === status) return;
+    session.boardStatus = status;
+    void registry.getCard(session.cardId).then((card) => {
+      if (card && card.status !== status) reportCardStatusFromDriver(session.cardId, status);
+      // eslint-disable-next-line no-restricted-syntax -- best effort: the CLI hooks report the same status
+    }).catch(() => undefined);
+  },
+
+  syncBackgroundStatus(session: DriverSession, hadTasks: boolean, processEnded: boolean): void {
+    const hasTasks = session.backgroundTasks.length > 0;
+    if (processEnded) sdkManager.settleBackground(session);
+    if (hasTasks === hadTasks) return;
+    sdkManager.cancelBackgroundSettle(session);
+    if (hasTasks) {
+      reportCardStatusFromDriver(session.cardId, "working");
+      return;
+    }
+    session.boardStatus = undefined;
+    if (!processEnded) {
+      session.backgroundSettleTimer = setTimeout(() => sdkManager.settleBackground(session), BACKGROUND_SETTLE_MS);
+      session.backgroundSettleTimer.unref?.();
+    }
+  },
+
+  cancelBackgroundSettle(session: DriverSession): void {
+    clearTimeout(session.backgroundSettleTimer);
+    session.backgroundSettleTimer = undefined;
+  },
+
+  settleBackground(session: DriverSession): void {
+    if (!session.backgroundSettleTimer) return;
+    sdkManager.cancelBackgroundSettle(session);
+    sdkManager.syncBoardStatus(session);
+  },
+
+  countSentTurn(session: DriverSession, sentText: string): void {
+    noteTurnSent(session.cardId, Date.now());
+    if (!isTurnInFlight(session)) {
+      session.turnAccessLoss = null;
+      session.accountRefusedTurn = false;
+    }
+    session.activeTurns += 1;
+    sdkManager.syncBoardStatus(session);
+    clearIdleTimer(session);
+    noteDriverEventFor(session.cardId, { type: "user", text: sentText });
+  },
+
+  syncInflightMarker(session: DriverSession): void {
+    if (session.closed) return;
+    sdkManager.syncBoardStatus(session);
+    const running = turnRunning(session);
+    const tasks = backgroundWork(session);
+    if (!running && tasks.length === 0) {
+      session.marker = undefined;
+      void clearInflightMarker(session.cardId);
+      return;
+    }
+    const current = session.marker;
+    if (current) {
+      const same = (current.background?.tasks ?? []).join("\n") === tasks.join("\n")
+        && (tasks.length === 0 || current.background?.idle === !running);
+      if (same) return;
+      putMarker(session, current);
+      return;
+    }
+    putMarker(session, { startedAt: Date.now(), preview: AUTONOMOUS_TURN_PREVIEW, attempts: 0 });
+  },
 };
 
 /** The card's LIVE driver, or null — never spawns one. */
@@ -478,41 +561,6 @@ function isTurnInFlight(session: Pick<DriverSession, "activeTurns" | "autonomous
   return session.activeTurns > 0 || session.autonomousTurn;
 }
 
-/**
- * THE CARD'S STATUS follows the background (production, 2026-10-20: the board showed "aguardando" with
- * the suite running in the background). While there is a live task, the `Stop` hook's `waiting` counts as
- * `working` (services/board/status.ts); this is the other side — the edges no hook covers:
- *  - the set stopped being empty: `working`, because the `Stop` may have arrived BEFORE this event;
- *  - it emptied and, after BACKGROUND_SETTLE_MS, no turn opened: `waiting`, because no `Stop`
- *    will come to say Claude reached the prompt. Only when the card is still `working`.
- */
-function syncBackgroundStatus(session: DriverSession, hadTasks: boolean): void {
-  const hasTasks = session.backgroundTasks.length > 0;
-  if (hasTasks === hadTasks) return;
-  clearTimeout(session.backgroundSettleTimer);
-  session.backgroundSettleTimer = undefined;
-  if (hasTasks) {
-    reportCardStatusFromDriver(session.cardId, "working");
-    return;
-  }
-  session.backgroundSettleTimer = setTimeout(() => {
-    session.backgroundSettleTimer = undefined;
-    if (session.closed || session.backgroundTasks.length > 0) return;
-    if (isTurnInFlight(session)) return;
-    void registry.getCard(session.cardId).then((card) => {
-      if (card?.status === "working") reportCardStatusFromDriver(session.cardId, "waiting");
-    }).catch(() => { /* best-effort, like a hook */ });
-  }, BACKGROUND_SETTLE_MS);
-  session.backgroundSettleTimer.unref?.();
-}
-
-/** A live task, within the cap, holds the card at `working` (see services/board/status.ts). */
-function driverHoldsBackgroundWork(cardId: string): boolean {
-  const session = sessions.get(cardId);
-  if (!session || session.closed) return false;
-  return backgroundHoldLeft(session) > 0;
-}
-
 /** How much is left of the cap during which background tasks hold the driver (0 = they do not). */
 function backgroundHoldLeft(session: Pick<DriverSession, "backgroundTasks" | "backgroundSince">): number {
   if (session.backgroundTasks.length === 0 || session.backgroundSince === undefined) return 0;
@@ -530,11 +578,6 @@ export function driverActivity(cardId: string): DriverActivity {
   return isDriverBusy(session) ? "turn" : "idle";
 }
 
-/**
- * A turn running in this driver — the same "Trabalhando…" the chat shows. The resume the watcher
- * is still waiting for counts: the boot's empty `result` is not its end, and a dot that blinked
- * "aguardando" there would release the turn-ended notice in the middle of the resume.
- */
 function turnRunning(session: Pick<DriverSession, "activeTurns" | "autonomousTurn" | "resumeWatch" | "apiRetry">): boolean {
   // The new attempt scheduled after a transient API failure too: the turn has not ended, it is the
   // network that went down in the middle of it (see API_RETRY_DELAYS_MS).
@@ -550,23 +593,6 @@ function turnRunning(session: Pick<DriverSession, "activeTurns" | "autonomousTur
 export function driverTurnRunning(cardId: string): boolean {
   const session = sessions.get(cardId);
   return !!session && !session.closed && turnRunning(session);
-}
-
-/**
- * THE CARD'S DOT follows the driver, in process. It lived only on the CLI's hooks — a curl from inside
- * the container, with a 3s deadline — and a lost hook (back deploy, network, driver dead without `Stop`)
- * left the card grey with the chat working, or green with the chat stopped (production, 2026-10-20). The
- * manager knows exactly when a turn opens and closes, so it reports it itself, only when it changes —
- * through the same path as the hooks, which runs a pending pause/restart and the queue on `waiting`.
- */
-function syncBoardStatus(session: DriverSession, opts: { force?: boolean } = {}): void {
-  if (session.closed && !opts.force) return;
-  const status: registry.CardStatus = turnRunning(session) && !session.closed ? "working" : "waiting";
-  if (session.boardStatus === status) return;
-  session.boardStatus = status;
-  void registry.getCard(session.cardId).then((card) => {
-    if (card && card.status !== status) reportCardStatusFromDriver(session.cardId, status);
-  }).catch(() => { /* best-effort, like a hook */ });
 }
 
 /**
@@ -766,7 +792,7 @@ function applyDriverEvent(session: DriverSession, event: DriverEvent): void {
     session.ready = true;
     // Stamp the manager's live turn count on the frame: a message may already be queued on the
     // fresh driver's stdin (sent before it booted) — the front's spinner must know it.
-    event = { ...event, turnActive: isTurnInFlight(session) };
+    event = { ...event, turnActive: isTurnInFlight(session), agentWorking: sdkManager.isAgentWorking(session) };
   }
   if ((event.type === "session" || event.type === "result") && event.sessionId && event.sessionId !== session.lastSessionId) {
     session.lastSessionId = event.sessionId;
@@ -848,6 +874,7 @@ function applyDriverEvent(session: DriverSession, event: DriverEvent): void {
     // Normalised HERE, on the side that talks to the browser (like the catalog): what goes out is only what the
     // screen draws, and a crooked item from the driver does not knock down anybody's tab.
     const raw = (event as { tasks?: unknown }).tasks;
+    const processEnded = event.processEnded === true;
     const tasks: BackgroundTaskInfo[] = Array.isArray(raw)
       ? raw
         .filter((t): t is Record<string, unknown> => typeof t === "object" && t !== null && typeof (t as { id?: unknown }).id === "string")
@@ -874,8 +901,8 @@ function applyDriverEvent(session: DriverSession, event: DriverEvent): void {
     if (tasks.length === 0) session.backgroundSince = undefined;
     else if (!hadTasks) session.backgroundSince = Date.now();
     session.backgroundTasks = tasks;
-    syncBackgroundStatus(session, hadTasks);
-    syncInflightMarker(session);
+    sdkManager.syncBackgroundStatus(session, hadTasks, processEnded);
+    sdkManager.syncInflightMarker(session);
     // The idle clock is redone on every change: with a live task it waits for that task's cap; when the
     // last one ends with no turn in flight and nobody watching, NOW the 15 min start — the same
     // point at which a `result` arms it.
@@ -887,7 +914,7 @@ function applyDriverEvent(session: DriverSession, event: DriverEvent): void {
     // aborted `result`, but an error without it (an old driver, a stream that died silently) must not
     // leave the card "trabalhando" forever — with no idle stop and with the deploy marker stuck.
     session.autonomousTurn = false;
-    syncInflightMarker(session);
+    sdkManager.syncInflightMarker(session);
     maybeScheduleIdleStop(session);
   }
   const accessLoss = event.type === "login_failed" || event.type === "subscription_disabled" ? event : null;
@@ -947,6 +974,7 @@ function applyDriverEvent(session: DriverSession, event: DriverEvent): void {
     interruptNoteToFlush = session.pendingInterruptNote;
     session.pendingInterruptNote = undefined;
     session.autonomousTurn = false;
+    sdkManager.cancelBackgroundSettle(session);
     // The turn closed: nothing else waits for an answer inside it (the driver closes the cards the
     // turn left). A turn still in flight (a queued send) keeps its own.
     if (!isTurnInFlight(session)) {
@@ -969,7 +997,7 @@ function applyDriverEvent(session: DriverSession, event: DriverEvent): void {
     // The last turn in flight CLOSED: the durable marker comes off — unless work goes on in the
     // background (a task, a scheduled wake-up), which a deploy would kill just the same: then it
     // stays, now saying what is running (see `syncInflightMarker`).
-    syncInflightMarker(session);
+    sdkManager.syncInflightMarker(session);
     maybeScheduleIdleStop(session);
     event = { ...event, turnActive: isTurnInFlight(session) };
   }
@@ -1320,6 +1348,7 @@ export function ensureDriverSession(opts: EnsureDriverOpts): DriverSession {
     accountAccessLoss: null,
     turnAccessLoss: null,
     accountRefusedTurn: false,
+    announcedWorking: false,
     rewinds: [],
     idleTimer: null,
     stderrTail: "",
@@ -1418,7 +1447,7 @@ export function ensureDriverSession(opts: EnsureDriverOpts): DriverSession {
     // terminou" by the events hub, and 10 s later the card went back to working. The resumer sets
     // the dot right if it does not resume (resume.ts).
     const crashWithWork = !deliberate && !succeeded && session.marker !== undefined && crashListeners.size > 0;
-    if (!succeeded && session.boardStatus === "working" && !crashWithWork) syncBoardStatus(session, { force: true });
+    if (!succeeded && session.announcedWorking && !crashWithWork) sdkManager.syncBoardStatus(session, { force: true });
     dropPendingEffortSwitches(session);
     // Whoever was waiting for the answers died with the driver: the card no longer waits for any decision from it.
     if (!succeeded) dropOpenAsks(session);
@@ -1513,24 +1542,6 @@ function noteChatActivity(session: DriverSession, typistUserId: string | undefin
 }
 
 /**
- * The bookkeeping of a turn the driver just accepted: one more turn running (board status, no idle
- * stop) and its words in the mirror's dedupe memory, so the transcript does not echo them back.
- * A PERSON's turn is also a sign of life for the idle sweep: its callers stamp `noteChatActivity`
- * themselves, so a turn the panel injects can never keep a card awake by passing the wrong flag.
- */
-function countSentTurn(session: DriverSession, sentText: string): void {
-  noteTurnSent(session.cardId, Date.now());
-  if (!isTurnInFlight(session)) {
-    session.turnAccessLoss = null;
-    session.accountRefusedTurn = false;
-  }
-  session.activeTurns += 1;
-  syncBoardStatus(session);
-  clearIdleTimer(session);
-  noteDriverEventFor(session.cardId, { type: "user", text: sentText });
-}
-
-/**
  * A turn someone just sent, on the card's OTHER screens — the same frame the replay would draw.
  * The sender drew it already (its own bubble, settled by the receipt), so it never gets it back.
  * Without this, a second person on the card saw "está digitando…", then nothing — the answer arrived
@@ -1620,7 +1631,7 @@ export function dispatchClientFrame(
     // order, one per edit.
     session.rewinds.push({ original: control.original, text: control.text, ...first });
     // The transcript will carry the WRAPPED words — that is what the mirror must not re-emit.
-    countSentTurn(session, wrapped);
+    sdkManager.countSentTurn(session, wrapped);
     noteChatActivity(session, typistUserId);
     const at = Date.now();
     const edited: HistoryEvent = { type: "message_edited", originalText: control.original, ...first, at };
@@ -1645,7 +1656,7 @@ export function dispatchClientFrame(
     if (noticeWent) session.stoppedTasksUnknownToModel = [];
     const sentDiffers = sentText !== control.text;
     if (sentDiffers) session.sentTextByShownText.set(control.text, sentText);
-    countSentTurn(session, sentText);
+    sdkManager.countSentTurn(session, sentText);
     noteChatActivity(session, typistUserId);
     const at = Date.now();
     const sent = sentDiffers ? { sent: sentText } : {};
@@ -1713,6 +1724,7 @@ export function dispatchClientFrame(
     if (session.resumeWatch) abandonResumeWatch(session);
     // The same for the new attempt after an API failure: stopping is stopping.
     if (session.apiRetry?.timer) cancelApiRetry(session);
+    sdkManager.settleBackground(session);
     // Only a stop that actually CUT something gets narrated — a stop click with nothing running
     // would otherwise write a note claiming a turn was interrupted when none was.
     if (session.activeTurns > 0) session.pendingInterruptNote = interruptNote(control);
@@ -1734,7 +1746,7 @@ function answerLate(
   const late = buildLateAnswerText(card.questions, control.answers, origin?.name, card.by);
   if (!late || !canAcceptTurn(session)) return;
   if (!writeToDriver(session, { type: "user", text: late.sent, keepQuestions: true })) return;
-  countSentTurn(session, late.sent);
+  sdkManager.countSentTurn(session, late.sent);
   noteChatActivity(session, typistUserId);
   const line: HistoryEvent = { type: "user", text: late.shown, sent: late.sent, at: Date.now(), from: origin };
   void appendHistoryReported(session.cardId, line);
@@ -1867,7 +1879,7 @@ async function answerOrphanQuestion(
     release("driver exited before the answer reached it — answer again once the chat reconnects");
     return;
   }
-  countSentTurn(session, text);
+  sdkManager.countSentTurn(session, text);
   noteChatActivity(session, typistUserId);
   markPersonTurn(session, { startedAt: Date.now(), preview: inflightPreview(text), attempts: 0 });
   session.answeringOrphans.delete(control.id);
@@ -1938,7 +1950,7 @@ function endResumeWatch(session: DriverSession): void {
 /** The resume ended without taking (Parar, giving up): the marker and the dot stop counting on it. */
 function abandonResumeWatch(session: DriverSession): void {
   endResumeWatch(session);
-  syncInflightMarker(session);
+  sdkManager.syncInflightMarker(session);
 }
 
 /** Arms (or re-arms) the resume's deadline from now. */
@@ -1967,7 +1979,7 @@ function checkResumeWatch(session: DriverSession, signalsAtArm: number): void {
   if (isTurnInFlight(session) || session.agentSignals !== signalsAtArm) { armResumeWatch(session); return; }
   if (!watch.reengaged && writeInjectedTurn(session, RESUME_REENGAGE_TEXT, SYSTEM_ORIGIN)) {
     watch.reengaged = true;
-    syncInflightMarker(session);
+    sdkManager.syncInflightMarker(session);
     logger.info({ audit: true, action: "sdk.resume.reengage", card: session.label }, "the resumed turn closed without progress — sending the order again");
     return;
   }
@@ -2061,7 +2073,7 @@ function logFailedTurn(session: DriverSession, event: ResultEvent): void {
 function cancelApiRetry(session: DriverSession): void {
   clearTimeout(session.apiRetry?.timer);
   session.apiRetry = undefined;
-  syncInflightMarker(session);
+  sdkManager.syncInflightMarker(session);
   maybeScheduleIdleStop(session);
 }
 
@@ -2162,33 +2174,6 @@ function putMarker(session: DriverSession, base: InflightMarker): void {
 }
 
 /**
- * The marker follows the session state: it exists while THERE IS work a deploy would kill — someone's
- * turn, a turn the CLI itself opened, a background task, a scheduled
- * wakeup — and goes away when there is nothing left. It only rewrites when what it says changed.
- */
-function syncInflightMarker(session: DriverSession): void {
-  if (session.closed) return;
-  syncBoardStatus(session);
-  // The resume that has not taken yet is work in flight: the resend is on its way (see RESUME_CONFIRM_MS).
-  const running = turnRunning(session);
-  const tasks = backgroundWork(session);
-  if (!running && tasks.length === 0) {
-    session.marker = undefined;
-    void clearInflightMarker(session.cardId);
-    return;
-  }
-  const current = session.marker;
-  if (current) {
-    const same = (current.background?.tasks ?? []).join("\n") === tasks.join("\n")
-      && (tasks.length === 0 || current.background?.idle === !running);
-    if (same) return;
-    putMarker(session, current);
-    return;
-  }
-  putMarker(session, { startedAt: Date.now(), preview: AUTONOMOUS_TURN_PREVIEW, attempts: 0 });
-}
-
-/**
  * A step of the agent (text, reasoning, tool). From the MAIN agent, with no counted turn, it is a turn
  * the CLI opened on its own — a background task's notification, a scheduled wakeup firing.
  * And the main agent's ScheduleWakeup schedules (or cancels) a wakeup: pending work all the same.
@@ -2214,7 +2199,7 @@ function noteAgentWork(session: DriverSession, event: DriverEvent): void {
     }
     changed = true;
   }
-  if (changed) syncInflightMarker(session);
+  if (changed) sdkManager.syncInflightMarker(session);
 }
 
 /**
@@ -2244,7 +2229,7 @@ function writeInjectedTurn(session: DriverSession, text: string, origin: Message
 }
 
 function recordInjectedTurn(session: DriverSession, text: string, origin: MessageOrigin): void {
-  countSentTurn(session, text);
+  sdkManager.countSentTurn(session, text);
   const line: HistoryEvent = { type: "user", text, at: Date.now(), from: origin };
   void appendHistory(session.cardId, line);
   // Nobody typed it, so nobody drew it: every open tab gets it, or the answer arrives without it.
@@ -2314,7 +2299,7 @@ export function attachSocket(
   // manager's REAL state: a view remounting mid-turn (Terminal↔Chat, reload)
   // reset its own turn flag and nothing re-lit the "Trabalhando…" spinner until much later.
   if (session.ready) {
-    sendFrame(socket, { type: "ready", resume: session.lastSessionId, turnActive: isTurnInFlight(session) });
+    sendFrame(socket, { type: "ready", resume: session.lastSessionId, turnActive: isTurnInFlight(session), agentWorking: sdkManager.isAgentWorking(session) });
   }
 
   // The "/" menu is state, not conversation: it is not in the replayed history, and the driver
@@ -2725,8 +2710,10 @@ onCardDefaultEffortProbe((cardId) => driverDefaultEffort(cardId));
 
 // …and the fourth: a live background task is work — the `Stop` of the turn that fired it must not
 // put the card in "aguardando" (see services/board/status.ts).
-// The same holds for a turn in flight: the `waiting` that arrives with it open is a late hook.
-onCardBackgroundProbe((cardId) => driverHoldsBackgroundWork(cardId) || driverTurnRunning(cardId));
+onCardBackgroundProbe((cardId) => {
+  const session = liveDriverSession(cardId);
+  return session !== null && (backgroundHoldLeft(session) > 0 || sdkManager.isAgentWorking(session));
+});
 onCardUsageLimitProbe((cardId) => {
   const session = sessions.get(cardId);
   return session && !session.closed ? session.usageLimit ?? null : null;

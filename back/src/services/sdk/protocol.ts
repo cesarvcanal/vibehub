@@ -301,7 +301,7 @@ export interface BackgroundTaskInfo { id: string; type: string; description: str
  * (`background_tasks_changed`): each event REPLACES the previous one; empty = nothing running. Session
  * state, like the catalog: it never goes into the history.
  */
-export interface BackgroundTasksEvent { type: "background_tasks"; tasks: BackgroundTaskInfo[] }
+export interface BackgroundTasksEvent { type: "background_tasks"; tasks: BackgroundTaskInfo[]; processEnded?: boolean }
 /**
  * The CLI RESET the conversation (`/clear`, or another new-session flow): the model goes on in a NEW session,
  * without the previous context. The card's screen and log have to forget the old conversation too — otherwise the
@@ -328,7 +328,8 @@ export interface UsageLimitedEvent { type: "usage_limited"; rateLimit?: unknown 
  *  every `ready` it sends (real or synthesized on reattach) with the manager's live turn count, so
  *  a view mounting mid-turn knows work is running (reattach mid-turn: Terminal↔Chat during a turn
  *  remounted the view and the "Trabalhando…" spinner never lit). */
-export interface ReadyEvent { type: "ready"; resume?: string; turnActive?: boolean }
+export interface ReadyEvent { type: "ready"; resume?: string; turnActive?: boolean; agentWorking?: boolean }
+export interface AgentWorkingEvent { type: "agent_working"; working: boolean }
 /** The driver hit an error (SDK threw, auth missing, etc.). */
 export interface DriverErrorEvent { type: "error"; message: string }
 /** A line that was NOT valid JSON, or an unknown event — surfaced rather than swallowed. */

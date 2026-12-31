@@ -4,7 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { config } from "../../config/env.js";
-import { onCardStatusSink } from "../board/agentState.js";
+import { cardDriverActivity, cardHoldsBackgroundWork, onCardStatusSink } from "../board/agentState.js";
 import {
   driverTurnRunning,
   ensureDriverSession,
@@ -102,6 +102,10 @@ function ensure() {
 }
 
 describe("sdk manager — a bolinha do card segue o driver", () => {
+  const DEPLOY_WAIT = { type: "background_tasks", tasks: [{ id: "b1", type: "local_bash", description: "Aguarda o deploy" }] };
+  const NO_BACKGROUND = { type: "background_tasks", tasks: [] };
+  const emit = (event: object): void => { spawned[0]!.stdout.emit("data", line(event)); };
+
   it("grava working quando o turno abre e waiting quando o result fecha", async () => {
     const session = ensure();
     spawned[0]!.stdout.emit("data", line({ type: "ready" }));
@@ -159,6 +163,75 @@ describe("sdk manager — a bolinha do card segue o driver", () => {
     expect(applied.map((a) => a.status)).toEqual(["working", "waiting"]);
   });
 
+  it("a tarefa em segundo plano terminou e o agente fechou o turno sem dizer nada: volta para aguardando", async () => {
+    const session = ensure();
+    dispatchClientFrame(session, `{"type":"user","text":"entrega"}`);
+    emit(DEPLOY_WAIT);
+    emit({ type: "result", isError: false });
+    await flush();
+    const cardHeldByLiveTask = cards.get(CARD)!;
+    cardHeldByLiveTask.status = "working";
+    applied.length = 0;
+
+    emit(NO_BACKGROUND);
+    emit({ type: "assistant_text", text: "No response requested." });
+    emit({ type: "result", isError: false });
+    await flush();
+
+    expect(applied.map((report) => report.status)).toEqual(["waiting"]);
+  });
+
+  it("o aviso atrasado de aguardando é segurado enquanto se espera o turno que conta o resultado da tarefa", async () => {
+    ensure();
+    emit(DEPLOY_WAIT);
+    emit(NO_BACKGROUND);
+
+    expect(cardHoldsBackgroundWork(CARD)).toBe(true);
+    expect(cardDriverActivity(CARD)).toBe("idle");
+  });
+
+  it("o turno que conta o resultado da tarefa acende o card que ficou em aguardando na espera", async () => {
+    ensure();
+    emit(DEPLOY_WAIT);
+    emit(NO_BACKGROUND);
+    await flush();
+    cards.get(CARD)!.status = "waiting";
+    applied.length = 0;
+
+    emit({ type: "assistant_text", text: "Deploy no ar." });
+    await flush();
+
+    expect(applied.map((report) => report.status)).toEqual(["working"]);
+  });
+
+  it("o fim de uma tarefa antiga não acende um card que já estava parado", async () => {
+    ensure();
+    emit(DEPLOY_WAIT);
+    await flush();
+    cards.get(CARD)!.status = "waiting";
+    applied.length = 0;
+
+    emit(NO_BACKGROUND);
+    await flush();
+
+    expect(applied).toEqual([]);
+  });
+
+  it("o agente caiu com uma tarefa em segundo plano viva: o card vai para aguardando na hora", async () => {
+    const session = ensure();
+    dispatchClientFrame(session, `{"type":"user","text":"entrega"}`);
+    emit(DEPLOY_WAIT);
+    emit({ type: "error", message: "stream error" });
+    emit({ type: "result", subtype: "aborted", isError: false });
+    await flush();
+    cards.get(CARD)!.status = "working";
+    applied.length = 0;
+
+    emit({ ...NO_BACKGROUND, processEnded: true });
+    await flush();
+
+    expect(applied.map((report) => report.status)).toEqual(["waiting"]);
+  });
 });
 
 /**
