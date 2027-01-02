@@ -267,30 +267,32 @@ export async function saveFailureInvestigationReport(
   return reportedFailure;
 }
 
-export async function settlePlatformFailureInvestigation(cardId: string, outcome: { merged: boolean }, now: number = Date.now()): Promise<PlatformFailure | null> {
-  const settledFailure = await store.mutate((doc) => {
-    const failure = findFailureInvestigatedBy(doc, cardId);
-    if (!failure) return null;
-    const report = failure.investigationReport;
-    const isNotABugWithoutPendingDecision = report?.verdict === "not_a_bug" && report.pendingDecision === undefined;
-    const fixedByPrMergedAt = report?.fixedByPrMergedAt;
-    const isFixedByOtherPr = report?.fixedByPrUrl !== undefined
-      && (fixedByPrMergedAt === undefined || !isSeenAgainAfterFix(failure, fixedByPrMergedAt));
-    if (outcome.merged) {
-      failure.status = "resolved";
-      failure.resolvedAt = now;
-    } else if (isFixedByOtherPr) {
-      failure.status = "resolved";
-      failure.resolvedAt = fixedByPrMergedAt ?? now;
-    } else if (isNotABugWithoutPendingDecision) {
-      failure.status = "dismissed";
-      failure.dismissedAt = now;
-      failure.dismissedBy = "investigation";
-    } else {
-      failure.status = "concluded_without_fix";
-    }
-    return { ...failure };
-  });
-  if (settledFailure) announceFailureChange({ failure: settledFailure });
-  return settledFailure;
-}
+export const platformFailureService = {
+  async isInvestigationCard(cardId: string): Promise<boolean> {
+    return findFailureInvestigatedBy(await store.load(), cardId) !== undefined;
+  },
+
+  async settleInvestigation(cardId: string, cardPrMergeInstants: readonly number[], now: number = Date.now()): Promise<PlatformFailure | null> {
+    const settledFailure = await store.mutate((doc) => {
+      const failure = findFailureInvestigatedBy(doc, cardId);
+      if (!failure) return null;
+      const report = failure.investigationReport;
+      const isNotABugWithoutPendingDecision = report?.verdict === "not_a_bug" && report.pendingDecision === undefined;
+      const otherPrMergeInstants = report?.fixedByPrUrl === undefined ? [] : [report.fixedByPrMergedAt ?? now];
+      const fixMergedAt = [...cardPrMergeInstants, ...otherPrMergeInstants].find((mergedAt) => !isSeenAgainAfterFix(failure, mergedAt));
+      if (fixMergedAt !== undefined) {
+        failure.status = "resolved";
+        failure.resolvedAt = fixMergedAt;
+      } else if (isNotABugWithoutPendingDecision) {
+        failure.status = "dismissed";
+        failure.dismissedAt = now;
+        failure.dismissedBy = "investigation";
+      } else {
+        failure.status = "concluded_without_fix";
+      }
+      return { ...failure };
+    });
+    if (settledFailure) announceFailureChange({ failure: settledFailure });
+    return settledFailure;
+  },
+};

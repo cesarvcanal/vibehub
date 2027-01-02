@@ -156,7 +156,7 @@ describe("alarme que o próprio backend registra como recuperado", () => {
       if (statusBeforeRecovery === "concluded_without_fix") {
         await failures.claimPlatformFailureInvestigation(alarmFailure.id);
         await failures.setPlatformFailureInvestigationCard(alarmFailure.id, "card-investigacao");
-        await failures.settlePlatformFailureInvestigation("card-investigacao", { merged: false });
+        await failures.platformFailureService.settleInvestigation("card-investigacao", []);
       }
       expect(await failures.getPlatformFailure(alarmFailure.id)).toMatchObject({ status: statusBeforeRecovery });
       logger.info({ recoversAction: ALARM_ACTION }, "the runner reaches the status URL again");

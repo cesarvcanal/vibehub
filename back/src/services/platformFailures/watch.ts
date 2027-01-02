@@ -1,7 +1,7 @@
 import { logger, onLogLine } from "../../utils/logger.js";
 import { onCardEvent } from "../events/cardEvents.js";
 import { PLATFORM_FAILURE_LOG_MARK, buildBackendErrorReport, isPlatformFailureLogLine, readRecoveredAction } from "./backendError.js";
-import { settleInvestigationOfCard } from "./investigation.js";
+import { failureInvestigationService } from "./investigation.js";
 import { noteAuditLogLine, writePlatformFailureNarrative } from "./narrative.js";
 import { onPlatformFailureChange, recordPlatformFailure, resolveRecoveredPlatformFailures } from "./platformFailures.js";
 import {
@@ -70,7 +70,7 @@ export function startPlatformFailureWatch(): () => void {
   stallCheck.unref();
   const stopConclusions = onCardEvent((event) => {
     if (event.kind !== "concluded") return;
-    trackWatchTask(settleInvestigationOfCard(event.cardId).catch((err: unknown) => {
+    trackWatchTask(failureInvestigationService.settleInvestigationOfCard(event.cardId).catch((err: unknown) => {
       logger.warn({ ...PLATFORM_FAILURE_LOG_MARK, card: event.cardId, detail: (err as Error).message }, "could not settle the platform-failure investigation of a concluded card");
     }));
   });
